@@ -1,0 +1,16 @@
+blog_name = "Sanctuary"
+nickname = "Sankuchuari"
+avatar = "avatar.jpg"
+badge = ""
+bio = "偶尔写代码，经常记录生活。"
+intro_md = """
+# hi
+你好"""
+
+[[socials]]
+name = "GitHub"
+url = "https://github.com/sankuchuari"
+
+[[socials]]
+name = "X"
+url = "https://x.com/SankuShatun"
