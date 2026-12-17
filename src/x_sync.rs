@@ -163,6 +163,9 @@ fn curl_x_json(url: &str, bearer: &str) -> Result<Value, String> {
         .and_then(|v| v.as_str())
     {
         if val.get("data").is_none() {
+            if let Some(first_err) = val.pointer("/errors/0/message").and_then(|v| v.as_str()) {
+                return Err(format!("X API 返回错误: {} ({})", detail, first_err));
+            }
             return Err(format!("X API 返回错误: {}", detail));
         }
     }
@@ -195,7 +198,7 @@ fn resolve_x_user_id(username: &str, bearer: &str) -> Result<String, String> {
 }
 
 fn api_tweet_query_params() -> &'static str {
-    "tweet.fields=created_at,attachments,referenced_tweets,author_id&expansions=attachments.media_keys,referenced_tweets.id,referenced_tweets.id.author_id,referenced_tweets.id.attachments.media_keys&media.fields=url,preview_image_url,type&user.fields=name,username,profile_image_url"
+    "tweet.fields=created_at,attachments,referenced_tweets,author_id&expansions=attachments.media_keys,referenced_tweets.id,referenced_tweets.id.author_id&media.fields=url,preview_image_url,type&user.fields=name,username,profile_image_url"
 }
 
 fn collect_media_map(val: &Value) -> HashMap<String, String> {
@@ -647,10 +650,11 @@ fn fetch_tweets_via_syndication(
         .map_err(|e| format!("Syndication 请求失败: {}", e))?;
 
     if !out.status.success() {
-        return Err(format!(
-            "Syndication 接口不可用: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        ));
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        if stderr.contains("429") {
+            return Err("Syndication 免费接口触发限流（HTTP 429），已暂缓重试，请稍后再试或检查 X API Token / RSS 源配置".to_string());
+        }
+        return Err(format!("Syndication 接口不可用: {}", stderr));
     }
     let html = String::from_utf8_lossy(&out.stdout);
     let marker = r#"<script id="__NEXT_DATA__" type="application/json">"#;

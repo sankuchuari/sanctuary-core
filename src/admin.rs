@@ -32,7 +32,7 @@ fn uptime_secs() -> u64 {
 }
 
 fn project_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+    config::app_base_dir()
 }
 
 pub fn router() -> Router<AppState> {
