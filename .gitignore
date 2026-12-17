@@ -1,3 +1,11 @@
 /target
-backup/setting.json
 .chromium/
+/SanctuaryAdmin.app/Contents/MacOS/SanctuaryAdmin
+/zone_source/database/zone_content.db
+/zone_source/database/zone_content.db-shm
+/zone_source/database/zone_content.db-wal
+/owner_source/zone_setting.toml
+/zone_source/database/sanctuary.db-wal
+/zone_source/database/sanctuary.db-shm
+/zone_source/database/sanctuary.db
+/setting.json
