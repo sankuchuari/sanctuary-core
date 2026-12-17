@@ -509,8 +509,12 @@ fn fetch_tweets_via_official_api(
             url.push_str(&format!("&since_id={}", sid));
         }
         if let Some(min_ts) = since_ts {
-            if let Some(dt) = chrono::DateTime::from_timestamp(min_ts, 0) {
-                url.push_str(&format!("&start_time={}", dt.format("%Y-%m-%dT%H:%M:%SZ")));
+            // X API v2 要求 start_time 必须晚于 2010-11-06T00:00:00Z (1289001600)
+            // 默认配置 19800101 早于该下限时直接省略 start_time 参数，避免返回 400 Invalid Request
+            if min_ts > 1_289_001_600 {
+                if let Some(dt) = chrono::DateTime::from_timestamp(min_ts, 0) {
+                    url.push_str(&format!("&start_time={}", dt.format("%Y-%m-%dT%H:%M:%SZ")));
+                }
             }
         }
         if let Some(tok) = pagination_token.as_deref() {
