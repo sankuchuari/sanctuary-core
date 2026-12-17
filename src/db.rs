@@ -1,3 +1,7 @@
+macro_rules! println {
+    ($($arg:tt)*) => { $crate::logger::info(format!($($arg)*)) };
+}
+
 use sqlx::{sqlite::SqliteConnectOptions, FromRow, SqlitePool};
 use std::{
     collections::hash_map::DefaultHasher,
@@ -14,6 +18,12 @@ pub struct User {
     pub id: String,
     pub username: String,
     pub avatar_url: String,
+    #[sqlx(default)]
+    pub muted_until: i64,
+    #[sqlx(default)]
+    pub x_uid: String,
+    #[sqlx(default)]
+    pub x_handle: String,
 }
 
 #[allow(dead_code)]
@@ -29,9 +39,13 @@ pub struct GuestbookEntry {
 
 /// 初始化 SQLite 连接池与数据表
 pub async fn init_db() -> SqlitePool {
-    let opts = SqliteConnectOptions::from_str("sqlite://sanctuary.db")
-        .expect("无效的数据库路径")
-        .create_if_missing(true);
+    let _ = tokio::fs::create_dir_all(crate::config::DATABASE_DIR).await;
+    let opts = SqliteConnectOptions::from_str(&format!(
+        "sqlite://{}/sanctuary.db",
+        crate::config::DATABASE_DIR
+    ))
+    .expect("无效的数据库路径")
+    .create_if_missing(true);
 
     let pool = SqlitePool::connect_with(opts)
         .await
@@ -59,6 +73,19 @@ pub async fn init_db() -> SqlitePool {
         .execute(&pool)
         .await
         .expect("创建 users 表失败");
+
+    sqlx::query("ALTER TABLE users ADD COLUMN muted_until INTEGER NOT NULL DEFAULT 0")
+        .execute(&pool)
+        .await
+        .ok();
+    sqlx::query("ALTER TABLE users ADD COLUMN x_uid TEXT NOT NULL DEFAULT ''")
+        .execute(&pool)
+        .await
+        .ok();
+    sqlx::query("ALTER TABLE users ADD COLUMN x_handle TEXT NOT NULL DEFAULT ''")
+        .execute(&pool)
+        .await
+        .ok();
 
     sqlx::query(
         r#"
@@ -125,6 +152,41 @@ fn hash_password(raw: &str) -> String {
     format!("{:016x}", hasher.finish())
 }
 
+/// 后端强密码复杂度校验（与前端 checkPwdStrength 保持一致）
+fn validate_password_strength(pwd: &str) -> Result<(), &'static str> {
+    let chars: Vec<char> = pwd.chars().collect();
+    if chars.len() < 8 {
+        return Err("密码长度至少为 8 位");
+    }
+    let has_upper = chars.iter().any(|c| c.is_ascii_uppercase());
+    let has_lower = chars.iter().any(|c| c.is_ascii_lowercase());
+    let has_digit = chars.iter().any(|c| c.is_ascii_digit());
+    let has_symbol = chars.iter().any(|c| !c.is_ascii_alphanumeric() && !c.is_whitespace());
+    if !(has_upper && has_lower && has_digit && has_symbol) {
+        return Err("密码需同时包含大小写字母、数字和标点符号");
+    }
+    for w in chars.windows(3) {
+        let (a, b, c) = (w[0], w[1], w[2]);
+        if a.is_ascii_digit() && b.is_ascii_digit() && c.is_ascii_digit() {
+            let (x, y, z) = (a as i32, b as i32, c as i32);
+            if (y - x == 1 && z - y == 1) || (x - y == 1 && y - z == 1) {
+                return Err("密码不能包含连续 3 位数字");
+            }
+        }
+        if a.is_ascii_alphabetic() && b.is_ascii_alphabetic() && c.is_ascii_alphabetic() {
+            let (x, y, z) = (
+                a.to_ascii_lowercase() as i32,
+                b.to_ascii_lowercase() as i32,
+                c.to_ascii_lowercase() as i32,
+            );
+            if (y - x == 1 && z - y == 1) || (x - y == 1 && y - z == 1) {
+                return Err("密码不能包含连续 3 个字母");
+            }
+        }
+    }
+    Ok(())
+}
+
 fn now_secs() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -159,9 +221,7 @@ pub async fn register_user(
     if name.len() < 2 || name.len() > 24 {
         return Err("用户名长度需在 2 到 24 个字符之间");
     }
-    if password.len() < 6 {
-        return Err("密码长度至少为 6 位");
-    }
+    validate_password_strength(password)?;
     if username_exists(pool, name).await {
         return Err("该用户名已被占用");
     }
@@ -238,7 +298,7 @@ pub async fn get_user_by_cookie(pool: &SqlitePool, cookie_header: Option<&str>) 
 
     sqlx::query_as::<_, User>(
         r#"
-        SELECT u.id, u.username, u.avatar_url
+        SELECT u.id, u.username, u.avatar_url, COALESCE(u.muted_until, 0) AS muted_until, COALESCE(u.x_uid, '') AS x_uid, COALESCE(u.x_handle, '') AS x_handle
         FROM sessions s
         JOIN users u ON s.user_id = u.id
         WHERE s.token = ?1
@@ -304,9 +364,7 @@ pub async fn update_password(
     old_password: &str,
     new_password: &str,
 ) -> Result<(), &'static str> {
-    if new_password.len() < 6 {
-        return Err("新密码长度至少为 6 位");
-    }
+    validate_password_strength(new_password)?;
 
     let row: Option<(String,)> = sqlx::query_as("SELECT password FROM users WHERE id = ?1")
         .bind(uid)
@@ -394,10 +452,10 @@ pub async fn list_guestbook_entries(pool: &SqlitePool) -> Vec<GuestbookEntry> {
         .unwrap_or_default()
 }
 
-/// 启动时确保博主账号 `Sankuchuari` 存在；若不存在则自动创建并打印一次初始随机密码
+/// 启动时确保博主账号存在；若不存在则自动创建并打印一次初始随机密码
 pub async fn ensure_owner_account(pool: &SqlitePool) {
-    const OWNER_USER: &str = "Sankuchuari";
-    if username_exists(pool, OWNER_USER).await {
+    let owner_user = crate::config::owner_username();
+    if owner_user.is_empty() || username_exists(pool, owner_user).await {
         return;
     }
 
@@ -419,7 +477,7 @@ pub async fn ensure_owner_account(pool: &SqlitePool) {
         "INSERT INTO users (id, username, password, avatar_url) VALUES (?1, ?2, ?3, ?4)",
     )
         .bind(&uid)
-        .bind(OWNER_USER)
+        .bind(owner_user)
         .bind(&pwd_hash)
         .bind(default_avatar)
         .execute(pool)
@@ -427,9 +485,176 @@ pub async fn ensure_owner_account(pool: &SqlitePool) {
         .is_ok()
     {
         println!("====================================================");
-        println!("已自动创建博主账号: {}", OWNER_USER);
+        println!("已自动创建博主账号: {}", owner_user);
         println!("初始随机登录密码  : {}", raw_pwd);
         println!("请妥善保存，登录后可在个人资料页修改密码！");
         println!("====================================================");
     }
+}
+
+/// 读取全部用户的核心资料（id, username, avatar_url），用于启动时同步内容库绑定关系
+pub async fn list_all_users_basic(pool: &SqlitePool) -> Vec<User> {
+    sqlx::query_as::<_, User>("SELECT id, username, avatar_url, COALESCE(muted_until, 0) AS muted_until FROM users")
+        .fetch_all(pool)
+        .await
+        .unwrap_or_default()
+}
+
+pub async fn get_user_mute_until(pool: &SqlitePool, uid: &str) -> i64 {
+    sqlx::query_as::<_, (i64,)>("SELECT COALESCE(muted_until, 0) FROM users WHERE id = ?1")
+        .bind(uid)
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten()
+        .map(|r| r.0)
+        .unwrap_or(0)
+}
+
+pub async fn set_user_mute_until(pool: &SqlitePool, uid: &str, until_ts: i64) {
+    sqlx::query("UPDATE users SET muted_until = ?1 WHERE id = ?2")
+        .bind(until_ts)
+        .bind(uid)
+        .execute(pool)
+        .await
+        .ok();
+}
+
+pub async fn count_recent_guestbook(pool: &SqlitePool, uid: &str, since_ts: i64) -> i64 {
+    sqlx::query_as::<_, (i64,)>("SELECT COUNT(*) FROM guestbook WHERE user_id = ?1 AND created_at >= ?2")
+        .bind(uid)
+        .bind(since_ts)
+        .fetch_one(pool)
+        .await
+        .map(|r| r.0)
+        .unwrap_or(0)
+}
+
+pub async fn delete_recent_guestbook(pool: &SqlitePool, uid: &str, since_ts: i64) {
+    sqlx::query("DELETE FROM guestbook WHERE user_id = ?1 AND created_at >= ?2")
+        .bind(uid)
+        .bind(since_ts)
+        .execute(pool)
+        .await
+        .ok();
+}
+/// 通过 X 账号登录或自动注册，返回 (uid, session_token, is_new_user)
+pub async fn login_or_register_with_x(
+    pool: &SqlitePool,
+    x_uid: &str,
+    x_handle: &str,
+    display_name: &str,
+    avatar_url: &str,
+) -> Result<(String, String, bool), &'static str> {
+    let x_uid = x_uid.trim();
+    let x_handle = x_handle.trim().trim_start_matches('@');
+    if x_uid.is_empty() {
+        return Err("无效的 X 账号标识");
+    }
+
+    let existing: Option<(String,)> =
+        sqlx::query_as("SELECT id FROM users WHERE x_uid = ?1 LIMIT 1")
+            .bind(x_uid)
+            .fetch_optional(pool)
+            .await
+            .unwrap_or(None);
+
+    if let Some((uid,)) = existing {
+        if !x_handle.is_empty() {
+            let _ = sqlx::query("UPDATE users SET x_handle = ?1 WHERE id = ?2")
+                .bind(x_handle)
+                .bind(&uid)
+                .execute(pool)
+                .await;
+        }
+        let token = generate_token(&uid);
+        sqlx::query("INSERT INTO sessions (token, user_id) VALUES (?1, ?2)")
+            .bind(&token)
+            .bind(&uid)
+            .execute(pool)
+            .await
+            .map_err(|_| "创建登录会话失败")?;
+        return Ok((uid, token, false));
+    }
+
+    // 首次通过 X 登录，自动创建用户
+    let base_raw = if !display_name.trim().is_empty() {
+        display_name.trim()
+    } else if !x_handle.is_empty() {
+        x_handle
+    } else {
+        "X_User"
+    };
+    let mut base_name: String = base_raw.chars().take(20).collect();
+    if base_name.chars().count() < 2 {
+        base_name = format!("X_{}", base_name);
+    }
+
+    let mut final_name = base_name.clone();
+    let mut suffix = 1u32;
+    while username_exists(pool, &final_name).await {
+        final_name = format!("{}_{}", base_name.chars().take(16).collect::<String>(), suffix);
+        suffix += 1;
+    }
+
+    let uid = generate_uid();
+    let dummy_pwd = hash_password(&format!("x_oauth_{}_{}", x_uid, now_nanos()));
+    sqlx::query(
+        "INSERT INTO users (id, username, password, avatar_url, x_uid, x_handle) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+    )
+    .bind(&uid)
+    .bind(&final_name)
+    .bind(&dummy_pwd)
+    .bind(avatar_url.trim())
+    .bind(x_uid)
+    .bind(x_handle)
+    .execute(pool)
+    .await
+    .map_err(|_| "创建 X 关联账户失败")?;
+
+    let token = generate_token(&uid);
+    sqlx::query("INSERT INTO sessions (token, user_id) VALUES (?1, ?2)")
+        .bind(&token)
+        .bind(&uid)
+        .execute(pool)
+        .await
+        .map_err(|_| "创建登录会话失败")?;
+
+    Ok((uid, token, true))
+}
+
+/// 为已登录用户绑定 X 账号
+pub async fn bind_x_to_user(
+    pool: &SqlitePool,
+    uid: &str,
+    x_uid: &str,
+    x_handle: &str,
+) -> Result<(), &'static str> {
+    let x_uid = x_uid.trim();
+    let x_handle = x_handle.trim().trim_start_matches('@');
+    if x_uid.is_empty() {
+        return Err("无效的 X 账号标识");
+    }
+
+    let occupied: Option<(String,)> =
+        sqlx::query_as("SELECT id FROM users WHERE x_uid = ?1 AND id != ?2 LIMIT 1")
+            .bind(x_uid)
+            .bind(uid)
+            .fetch_optional(pool)
+            .await
+            .unwrap_or(None);
+
+    if occupied.is_some() {
+        return Err("该 X 账号已绑定其他用户");
+    }
+
+    sqlx::query("UPDATE users SET x_uid = ?1, x_handle = ?2 WHERE id = ?3")
+        .bind(x_uid)
+        .bind(x_handle)
+        .bind(uid)
+        .execute(pool)
+        .await
+        .map_err(|_| "绑定失败，请稍后重试")?;
+
+    Ok(())
 }
