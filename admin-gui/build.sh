@@ -42,8 +42,6 @@ cat > "$APP_DIR/Contents/Info.plist" << 'EOF'
   <true/>
   <key>NSAppTransportSecurity</key>
   <dict>
-    <key>NSAllowsLocalNetworking</key>
-    <true/>
     <key>NSAllowsArbitraryLoads</key>
     <true/>
   </dict>
