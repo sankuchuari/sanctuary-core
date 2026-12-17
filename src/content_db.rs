@@ -65,6 +65,34 @@ pub struct MomentRecord {
     pub created_at: i64,
     #[serde(default)]
     pub updated_at: Option<i64>,
+    #[serde(default)]
+    #[sqlx(default)]
+    pub source: String,
+    #[serde(default)]
+    #[sqlx(default)]
+    pub external_id: String,
+    #[serde(default)]
+    #[sqlx(default)]
+    pub quoted_json: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct QuotedTweet {
+    pub id: String,
+    #[serde(default)]
+    pub author_name: String,
+    #[serde(default)]
+    pub author_username: String,
+    #[serde(default)]
+    pub author_avatar: String,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub media_urls: Vec<String>,
+    #[serde(default)]
+    pub created_at: i64,
+    #[serde(default)]
+    pub quoted: Option<Box<QuotedTweet>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
@@ -78,6 +106,12 @@ pub struct DiaryRecord {
     pub created_at: i64,
     #[serde(default)]
     pub updated_at: i64,
+    #[serde(default)]
+    #[sqlx(default)]
+    pub source: String,
+    #[serde(default)]
+    #[sqlx(default)]
+    pub external_id: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
@@ -99,6 +133,12 @@ pub struct AlbumRecord {
     pub last_upload_at: i64,
     #[serde(default)]
     pub deleted_at: Option<i64>,
+    #[serde(default)]
+    #[sqlx(default)]
+    pub source: String,
+    #[serde(default)]
+    #[sqlx(default)]
+    pub external_id: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
@@ -106,10 +146,30 @@ pub struct CommentRecord {
     pub comment_uid: String,
     pub target_type: String, // "moment" | "diary" | "album"
     pub target_id: i64,
+    #[serde(default)]
+    pub user_id: String,
     pub username: String,
     pub content: String,
     pub created_at: i64,
     pub avatar_url: String,
+    #[serde(default)]
+    pub parent_id: Option<String>,
+    #[serde(default)]
+    pub reply_to: Option<String>,
+}
+
+#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
+pub struct AmaRecord {
+    pub id: i64,
+    pub user_id: String,
+    pub question: String,
+    pub answer: String,
+    pub card_style: String,
+    pub avatar_bg: String,
+    pub views: i64,
+    pub likes: i64,
+    pub created_at: i64,
+    pub answered_at: i64,
 }
 
 /// 供客户端全量同步的富结构体（含文本/MD 实际内容，方便客户端直接展示）
@@ -124,6 +184,12 @@ pub struct MomentSyncItem {
     pub comments_json_url: String,
     pub created_at: i64,
     pub updated_at: Option<i64>, // 新增：编辑时间（None 表示未编辑过）
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub external_id: String,
+    #[serde(default)]
+    pub quoted_json: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -154,6 +220,10 @@ pub struct AlbumSyncItem {
     pub last_upload_at: i64,
     #[serde(default)]
     pub deleted_at: Option<i64>,
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub external_id: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -187,19 +257,22 @@ fn generate_comment_uid() -> String {
 
 /// 初始化 zone_source 目录及 zone_content.db
 pub async fn init_content_db() -> SqlitePool {
-    for sub in ["image", "text", "diary", "comment"] {
+    for sub in ["image", "text", "diary", "comment", "database"] {
         fs::create_dir_all(PathBuf::from(ZONE_SOURCE_DIR).join(sub))
             .await
             .ok();
     }
 
-    let opts = SqliteConnectOptions::from_str("sqlite://zone_content.db")
-        .expect("无效的内容数据库路径")
-        .create_if_missing(true);
+    let opts = SqliteConnectOptions::from_str(&format!(
+        "sqlite://{}/database/zone_content.db",
+        ZONE_SOURCE_DIR
+    ))
+    .expect("无效的内容数据库路径")
+    .create_if_missing(true);
 
     let pool = SqlitePool::connect_with(opts)
         .await
-        .expect("连接 zone_content.db 失败");
+        .expect("连接 zone_source/database/zone_content.db 失败");
 
     sqlx::query("PRAGMA journal_mode=WAL;")
         .execute(&pool)
@@ -223,6 +296,20 @@ pub async fn init_content_db() -> SqlitePool {
         .execute(&pool)
         .await
         .expect("创建 moments 表失败");
+    let _ = sqlx::query("ALTER TABLE moments ADD COLUMN source TEXT NOT NULL DEFAULT ''")
+        .execute(&pool)
+        .await;
+    let _ = sqlx::query("ALTER TABLE moments ADD COLUMN external_id TEXT NOT NULL DEFAULT ''")
+        .execute(&pool)
+        .await;
+    let _ = sqlx::query("ALTER TABLE moments ADD COLUMN quoted_json TEXT NOT NULL DEFAULT ''")
+        .execute(&pool)
+        .await;
+    let _ = sqlx::query(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_moments_external_id ON moments(external_id) WHERE external_id != ''",
+    )
+    .execute(&pool)
+    .await;
 
     // 2. 日志表（对齐 DiaryRecord：使用 markdown 与 updated_at，移除废弃的 title / images_json）
     sqlx::query(
@@ -339,10 +426,13 @@ pub async fn init_content_db() -> SqlitePool {
             comment_uid TEXT PRIMARY KEY,
             target_type TEXT NOT NULL,
             target_id INTEGER NOT NULL,
+            user_id TEXT NOT NULL DEFAULT '',
             username TEXT NOT NULL,
             avatar_url TEXT NOT NULL DEFAULT '',
             content TEXT NOT NULL,
-            created_at INTEGER NOT NULL
+            created_at INTEGER NOT NULL,
+            parent_id TEXT,
+            reply_to TEXT
         );
         "#,
     )
@@ -376,6 +466,7 @@ pub async fn init_content_db() -> SqlitePool {
         r#"
         CREATE TABLE IF NOT EXISTS likes (
             user_id TEXT NOT NULL,
+            username TEXT NOT NULL DEFAULT '',
             target_type TEXT NOT NULL,
             target_id INTEGER NOT NULL,
             PRIMARY KEY (user_id, target_type, target_id)
@@ -386,6 +477,39 @@ pub async fn init_content_db() -> SqlitePool {
         .await
         .expect("创建 likes 表失败");
 
+    // 7. 同步状态表（记录 X 最新已同步推文 ID 等）
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS sync_state (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL DEFAULT ''
+        );
+        "#,
+    )
+        .execute(&pool)
+        .await
+        .expect("创建 sync_state 表失败");
+
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS ama_questions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id TEXT NOT NULL DEFAULT '',
+            question TEXT NOT NULL,
+            answer TEXT NOT NULL DEFAULT '',
+            card_style TEXT NOT NULL DEFAULT 'default',
+            avatar_bg TEXT NOT NULL DEFAULT '#7C6FE6',
+            views INTEGER NOT NULL DEFAULT 0,
+            likes INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL,
+            answered_at INTEGER NOT NULL DEFAULT 0
+        );
+        "#,
+    )
+        .execute(&pool)
+        .await
+        .expect("创建 ama_questions 表失败");
+
     // 常用查询索引
     sqlx::query("CREATE INDEX IF NOT EXISTS idx_comments_target ON comments(target_type, target_id);")
         .execute(&pool)
@@ -395,13 +519,52 @@ pub async fn init_content_db() -> SqlitePool {
         .execute(&pool)
         .await
         .ok();
-    // 兼容旧版 moments 表缺少 updated_at 列
+    // 兼容旧版 moments / comments / likes 表缺少列
     let _ = sqlx::query("ALTER TABLE moments ADD COLUMN updated_at INTEGER;")
+        .execute(&pool)
+        .await;
+    let _ = sqlx::query("ALTER TABLE comments ADD COLUMN user_id TEXT NOT NULL DEFAULT '';")
         .execute(&pool)
         .await;
     let _ = sqlx::query("ALTER TABLE comments ADD COLUMN avatar_url TEXT NOT NULL DEFAULT '';")
         .execute(&pool)
         .await;
+    let _ = sqlx::query("ALTER TABLE comments ADD COLUMN parent_id TEXT;")
+        .execute(&pool)
+        .await;
+    let _ = sqlx::query("ALTER TABLE comments ADD COLUMN reply_to TEXT;")
+        .execute(&pool)
+        .await;
+    let _ = sqlx::query("ALTER TABLE likes ADD COLUMN username TEXT NOT NULL DEFAULT '';")
+        .execute(&pool)
+        .await;
+    // 确保 diaries 与 albums 在建表/迁移之后均包含 source、external_id 及唯一索引
+    let _ = sqlx::query("ALTER TABLE diaries ADD COLUMN source TEXT NOT NULL DEFAULT ''")
+        .execute(&pool)
+        .await;
+    let _ = sqlx::query("ALTER TABLE diaries ADD COLUMN external_id TEXT NOT NULL DEFAULT ''")
+        .execute(&pool)
+        .await;
+    let _ = sqlx::query(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_diaries_external_id ON diaries(external_id) WHERE external_id != ''",
+    )
+    .execute(&pool)
+    .await;
+    let _ = sqlx::query("ALTER TABLE albums ADD COLUMN source TEXT NOT NULL DEFAULT ''")
+        .execute(&pool)
+        .await;
+    let _ = sqlx::query("ALTER TABLE albums ADD COLUMN external_id TEXT NOT NULL DEFAULT ''")
+        .execute(&pool)
+        .await;
+    let _ = sqlx::query(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_albums_external_id ON albums(external_id) WHERE external_id != ''",
+    )
+    .execute(&pool)
+    .await;
+    sqlx::query("CREATE INDEX IF NOT EXISTS idx_comments_user_id ON comments(user_id);")
+        .execute(&pool)
+        .await
+        .ok();
 
 
 
@@ -477,6 +640,526 @@ pub async fn create_moment(
     let id = res.last_insert_rowid();
     record_activity(pool, "moment", "moment", id, "", text, &images_json, ts).await;
     Ok(id)
+}
+
+/// 从 X（Twitter）同步推文创建说说（按 external_id 自动去重）
+pub async fn create_x_moment(
+    pool: &SqlitePool,
+    external_id: &str,
+    text: &str,
+    image_urls: &[String],
+    created_at: i64,
+    quoted_json: &str,
+) -> Result<Option<i64>, String> {
+    let ext_id = external_id.trim();
+    if ext_id.is_empty() {
+        return Ok(None);
+    }
+    let exists: Option<(i64,)> =
+        sqlx::query_as("SELECT id FROM moments WHERE external_id = ?1 LIMIT 1")
+            .bind(ext_id)
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| e.to_string())?;
+    if exists.is_some() {
+        return Ok(None);
+    }
+
+    let ts_dir = format!("x_{}", ext_id);
+    let dir = PathBuf::from(ZONE_SOURCE_DIR).join("text").join(&ts_dir);
+    fs::create_dir_all(&dir).await.map_err(|e| e.to_string())?;
+    fs::write(dir.join("content.txt"), text)
+        .await
+        .map_err(|e| e.to_string())?;
+    write_empty_comments_json(&dir).await?;
+
+    let url_prefix = format!("/{}/text/{}", ZONE_SOURCE_DIR, ts_dir);
+    let images_json = serde_json::to_string(image_urls).unwrap_or_else(|_| "[]".into());
+    let txt_url = format!("{}/content.txt", url_prefix);
+    let comments_json_url = format!("{}/comments.json", url_prefix);
+
+    let res = sqlx::query(
+        "INSERT OR IGNORE INTO moments (ts_dir, txt_url, images_json, likes, comments_json_url, created_at, source, external_id, quoted_json)
+         VALUES (?1, ?2, ?3, 0, ?4, ?5, 'x', ?6, ?7)",
+    )
+    .bind(&ts_dir)
+    .bind(&txt_url)
+    .bind(&images_json)
+    .bind(&comments_json_url)
+    .bind(created_at)
+    .bind(ext_id)
+    .bind(quoted_json)
+    .execute(pool)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    if res.rows_affected() == 0 {
+        return Ok(None);
+    }
+    let id = res.last_insert_rowid();
+    record_activity(pool, "moment", "moment", id, "", text, &images_json, created_at).await;
+    Ok(Some(id))
+}
+
+/// 查询尚未检测过引用推文的已同步 X 说说（id, external_id）
+pub async fn list_x_moments_missing_quote(pool: &SqlitePool) -> Vec<(i64, String)> {
+    sqlx::query_as::<_, (i64, String)>(
+        "SELECT id, external_id FROM moments WHERE source = 'x' AND external_id != '' AND quoted_json = '' ORDER BY created_at DESC LIMIT 20",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default()
+}
+
+/// 更新某条说说的 quoted_json（无引用时存入 "none" 避免重复请求）
+pub async fn set_moment_quoted_json(
+    pool: &SqlitePool,
+    moment_id: i64,
+    quoted_json: &str,
+) -> Result<(), String> {
+    sqlx::query("UPDATE moments SET quoted_json = ?1 WHERE id = ?2")
+        .bind(quoted_json)
+        .bind(moment_id)
+        .execute(pool)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// 从 QQ 空间同步说说创建记录（按 external_id 去重；若旧记录仍为外链防盗链 URL 则自动更新为本地 URL）
+fn is_cst_midnight(ts: i64) -> bool {
+    ts > 0 && (ts + 8 * 3600).rem_euclid(86400) == 0
+}
+
+fn cst_day_key(ts: i64) -> i64 {
+    (ts + 8 * 3600).div_euclid(86400)
+}
+
+pub async fn create_qzone_moment(
+    pool: &SqlitePool,
+    external_id: &str,
+    text: &str,
+    image_urls: &[String],
+    created_at: i64,
+    quoted_json: &str,
+) -> Result<Option<i64>, String> {
+    let ext_id = external_id.trim();
+    if ext_id.is_empty() {
+        return Ok(None);
+    }
+    let new_images_json = serde_json::to_string(image_urls).unwrap_or_else(|_| "[]".into());
+    let exists: Option<(i64, String, String, i64, String)> =
+        sqlx::query_as("SELECT id, images_json, ts_dir, created_at, quoted_json FROM moments WHERE external_id = ?1 LIMIT 1")
+            .bind(ext_id)
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| e.to_string())?;
+    if let Some((existing_id, old_images_json, ts_dir, old_created_at, old_quoted_json)) = exists {
+        let has_hotlink = old_images_json.contains("http://") || old_images_json.contains("https://");
+        let new_is_local = !new_images_json.contains("http://") && !new_images_json.contains("https://");
+        let old_urls: Vec<String> = serde_json::from_str(&old_images_json).unwrap_or_default();
+        let old_len = old_urls.len();
+        let is_vid_url = |u: &str| {
+            let l = u.to_lowercase();
+            l.ends_with(".mp4") || l.ends_with(".mov") || l.ends_with(".webm") || l.ends_with(".m4v")
+        };
+        let old_vid_cnt = old_urls.iter().filter(|u| is_vid_url(u)).count();
+        let new_vid_cnt = image_urls.iter().filter(|u| is_vid_url(u)).count();
+        let quoted_updated = !quoted_json.trim().is_empty() && old_quoted_json != quoted_json;
+        if quoted_updated {
+            let _ = sqlx::query("UPDATE moments SET quoted_json = ?1 WHERE id = ?2")
+                .bind(quoted_json)
+                .bind(existing_id)
+                .execute(pool)
+                .await;
+            // 转发说说的媒体已移入引用卡片内，外层 images_json 同步更新
+            if image_urls.is_empty() && !old_urls.is_empty() {
+                let _ = sqlx::query("UPDATE moments SET images_json = '[]' WHERE id = ?1")
+                    .bind(existing_id)
+                    .execute(pool)
+                    .await;
+                let _ = sqlx::query(
+                    "UPDATE activities SET images_json = '[]' WHERE target_type = 'moment' AND target_id = ?1",
+                )
+                .bind(existing_id)
+                .execute(pool)
+                .await;
+            }
+        }
+        if !image_urls.is_empty()
+            && new_is_local
+            && (has_hotlink
+                || image_urls.len() > old_len
+                || new_vid_cnt > old_vid_cnt
+                || image_urls != old_urls.as_slice())
+        {
+            let _ = sqlx::query("UPDATE moments SET images_json = ?1 WHERE id = ?2")
+                .bind(&new_images_json)
+                .bind(existing_id)
+                .execute(pool)
+                .await;
+            let _ = sqlx::query(
+                "UPDATE activities SET images_json = ?1 WHERE target_type = 'moment' AND target_id = ?2",
+            )
+            .bind(&new_images_json)
+            .bind(existing_id)
+            .execute(pool)
+            .await;
+        }
+        // 若旧正文因“展开查看全文”被截断而新正文更完整，则自动补全
+        let content_path = PathBuf::from(ZONE_SOURCE_DIR).join("text").join(&ts_dir).join("content.txt");
+        if let Ok(old_text) = fs::read_to_string(&content_path).await {
+            if text.trim().chars().count() > old_text.trim().chars().count() {
+                let _ = fs::write(&content_path, text).await;
+                let _ = sqlx::query(
+                    "UPDATE activities SET summary = ?1 WHERE target_type = 'moment' AND target_id = ?2",
+                )
+                .bind(text)
+                .bind(existing_id)
+                .execute(pool)
+                .await;
+            }
+        }
+        // 若旧时间精确到日（00:00 CST）而新时间来自 /main 且包含具体时分，则升级发布时间
+        if created_at > 0 && is_cst_midnight(old_created_at) && !is_cst_midnight(created_at)
+            && cst_day_key(old_created_at) == cst_day_key(created_at)
+        {
+            let _ = sqlx::query("UPDATE moments SET created_at = ?1 WHERE id = ?2")
+                .bind(created_at)
+                .bind(existing_id)
+                .execute(pool)
+                .await;
+            let _ = sqlx::query(
+                "UPDATE activities SET created_at = ?1 WHERE target_type = 'moment' AND target_id = ?2",
+            )
+            .bind(created_at)
+            .bind(existing_id)
+            .execute(pool)
+            .await;
+        }
+        return Ok(None);
+    }
+
+    let safe_dir = ext_id.replace(['/', '\\', ':', ' '], "_");
+    let ts_dir = format!("qz_{}", safe_dir);
+    let dir = PathBuf::from(ZONE_SOURCE_DIR).join("text").join(&ts_dir);
+    fs::create_dir_all(&dir).await.map_err(|e| e.to_string())?;
+    fs::write(dir.join("content.txt"), text)
+        .await
+        .map_err(|e| e.to_string())?;
+    write_empty_comments_json(&dir).await?;
+
+    let url_prefix = format!("/{}/text/{}", ZONE_SOURCE_DIR, ts_dir);
+    let images_json = serde_json::to_string(image_urls).unwrap_or_else(|_| "[]".into());
+    let txt_url = format!("{}/content.txt", url_prefix);
+    let comments_json_url = format!("{}/comments.json", url_prefix);
+
+    let res = sqlx::query(
+        "INSERT OR IGNORE INTO moments (ts_dir, txt_url, images_json, likes, comments_json_url, created_at, source, external_id, quoted_json)
+         VALUES (?1, ?2, ?3, 0, ?4, ?5, 'qzone', ?6, ?7)",
+    )
+    .bind(&ts_dir)
+    .bind(&txt_url)
+    .bind(&images_json)
+    .bind(&comments_json_url)
+    .bind(created_at)
+    .bind(ext_id)
+    .bind(quoted_json)
+    .execute(pool)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    if res.rows_affected() == 0 {
+        return Ok(None);
+    }
+    let id = res.last_insert_rowid();
+    record_activity(pool, "moment", "moment", id, "", text, &images_json, created_at).await;
+    Ok(Some(id))
+}
+
+/// 从 QQ 空间同步日志创建记录（按 external_id 去重；若旧记录为空正文或含外链防盗链图片则自动更新）
+pub async fn create_qzone_diary(
+    pool: &SqlitePool,
+    external_id: &str,
+    markdown: &str,
+    created_at: i64,
+) -> Result<Option<i64>, String> {
+    let ext_id = external_id.trim();
+    if ext_id.is_empty() {
+        return Ok(None);
+    }
+    let safe_dir = ext_id.replace(['/', '\\', ':', ' '], "_");
+    let ts_dir = format!("qz_{}", safe_dir);
+    let exists: Option<(i64, String, i64)> =
+        sqlx::query_as("SELECT id, markdown, created_at FROM diaries WHERE external_id = ?1 LIMIT 1")
+            .bind(ext_id)
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| e.to_string())?;
+    if let Some((existing_id, old_md, old_created_at)) = exists {
+        let old_empty = old_md.trim().len() < 40;
+        let has_hotlink = old_md.contains("qpic.cn") || old_md.contains("photo.store.qq.com");
+        let new_has_more = markdown.trim().len() > old_md.trim().len();
+        let (old_title, _) = extract_diary_title_and_summary(&old_md);
+        let (new_title, new_summary) = extract_diary_title_and_summary(markdown);
+        let old_title_dirty = old_title.contains("发表于") || old_title.contains("编辑于");
+        let new_title_clean = !new_title.contains("发表于") && !new_title.contains("编辑于");
+        let new_has_video = markdown.contains("<video") && !old_md.contains("<video");
+        if (old_empty && new_has_more)
+            || (has_hotlink && !markdown.contains("qpic.cn"))
+            || (old_title_dirty && new_title_clean)
+            || new_has_video
+        {
+            let dir = PathBuf::from(ZONE_SOURCE_DIR).join("diary").join(&ts_dir);
+            let _ = fs::create_dir_all(&dir).await;
+            let _ = fs::write(dir.join("content.md"), markdown).await;
+            let _ = sqlx::query("UPDATE diaries SET markdown = ?1 WHERE id = ?2")
+                .bind(markdown)
+                .bind(existing_id)
+                .execute(pool)
+                .await;
+            let _ = sqlx::query(
+                "UPDATE activities SET title = ?1, summary = ?2 WHERE target_type = 'diary' AND target_id = ?3",
+            )
+            .bind(&new_title)
+            .bind(&new_summary)
+            .bind(existing_id)
+            .execute(pool)
+            .await;
+        }
+        // 修复之前未能解析出正确发布时间（落到同步当天）或标题含时间的日志日期
+        if created_at > 0 && old_created_at != created_at
+            && (old_title_dirty || created_at < old_created_at - 3600)
+        {
+            let _ = sqlx::query("UPDATE diaries SET created_at = ?1, updated_at = ?1 WHERE id = ?2")
+                .bind(created_at)
+                .bind(existing_id)
+                .execute(pool)
+                .await;
+            let _ = sqlx::query(
+                "UPDATE activities SET created_at = ?1 WHERE target_type = 'diary' AND target_id = ?2",
+            )
+            .bind(created_at)
+            .bind(existing_id)
+            .execute(pool)
+            .await;
+        }
+        return Ok(None);
+    }
+
+    let safe_dir = ext_id.replace(['/', '\\', ':', ' '], "_");
+    let ts_dir = format!("qz_{}", safe_dir);
+    let dir = PathBuf::from(ZONE_SOURCE_DIR).join("diary").join(&ts_dir);
+    fs::create_dir_all(&dir).await.map_err(|e| e.to_string())?;
+    fs::write(dir.join("content.md"), markdown)
+        .await
+        .map_err(|e| e.to_string())?;
+    write_empty_comments_json(&dir).await?;
+
+    let md_url = format!("/{}/diary/{}/content.md", ZONE_SOURCE_DIR, ts_dir);
+    let comments_json_url = format!("/{}/diary/{}/comments.json", ZONE_SOURCE_DIR, ts_dir);
+
+    let res = sqlx::query(
+        "INSERT OR IGNORE INTO diaries (markdown, ts_dir, md_url, likes, comments_json_url, created_at, updated_at, source, external_id)
+         VALUES (?1, ?2, ?3, 0, ?4, ?5, ?5, 'qzone', ?6)",
+    )
+    .bind(markdown)
+    .bind(&ts_dir)
+    .bind(&md_url)
+    .bind(&comments_json_url)
+    .bind(created_at)
+    .bind(ext_id)
+    .execute(pool)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    if res.rows_affected() == 0 {
+        return Ok(None);
+    }
+    let id = res.last_insert_rowid();
+    let (title, summary) = extract_diary_title_and_summary(markdown);
+    record_activity(pool, "diary", "diary", id, &title, &summary, "[]", created_at).await;
+    Ok(Some(id))
+}
+
+/// 从 QQ 空间同步相册创建记录（按 external_id 去重；若旧记录仍为外链防盗链 URL 或数量少于新抓取则自动更新）
+pub async fn create_qzone_album(
+    pool: &SqlitePool,
+    external_id: &str,
+    album_name: &str,
+    description: &str,
+    image_urls: &[String],
+    created_at: i64,
+) -> Result<Option<i64>, String> {
+    let ext_id = external_id.trim();
+    if ext_id.is_empty() {
+        return Ok(None);
+    }
+    let new_images_json = serde_json::to_string(image_urls).unwrap_or_else(|_| "[]".into());
+    let exists: Option<(i64, String, String)> =
+        sqlx::query_as("SELECT id, images_json, description FROM albums WHERE external_id = ?1 LIMIT 1")
+            .bind(ext_id)
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| e.to_string())?;
+    if let Some((existing_id, old_images_json, old_desc)) = exists {
+        let old_urls: Vec<String> = serde_json::from_str(&old_images_json).unwrap_or_default();
+        let old_len = old_urls.len();
+        let old_vid_cnt = old_urls.iter().filter(|u| u.to_lowercase().ends_with(".mp4") || u.to_lowercase().ends_with(".mov") || u.to_lowercase().ends_with(".webm")).count();
+        let new_vid_cnt = image_urls.iter().filter(|u| u.to_lowercase().ends_with(".mp4") || u.to_lowercase().ends_with(".mov") || u.to_lowercase().ends_with(".webm")).count();
+        let has_hotlink = old_images_json.contains("http://") || old_images_json.contains("https://");
+        let new_is_local = !new_images_json.contains("http://") && !new_images_json.contains("https://");
+        if !image_urls.is_empty() && new_is_local && (has_hotlink || image_urls.len() > old_len || new_vid_cnt > old_vid_cnt || image_urls != old_urls.as_slice()) {
+            let mut meta_map: HashMap<String, PhotoMeta> = HashMap::new();
+            for u in image_urls {
+                meta_map.insert(
+                    u.clone(),
+                    PhotoMeta {
+                        description: String::new(),
+                        uploaded_at: created_at,
+                    },
+                );
+            }
+            let photo_meta_json = serde_json::to_string(&meta_map).unwrap_or_else(|_| "{}".into());
+            let _ = sqlx::query(
+                "UPDATE albums SET image_count = ?1, images_json = ?2, photo_meta_json = ?3 WHERE id = ?4",
+            )
+            .bind(image_urls.len() as i64)
+            .bind(&new_images_json)
+            .bind(&photo_meta_json)
+            .bind(existing_id)
+            .execute(pool)
+            .await;
+            let _ = sqlx::query(
+                "UPDATE activities SET images_json = ?1 WHERE target_type = 'album' AND target_id = ?2",
+            )
+            .bind(&new_images_json)
+            .bind(existing_id)
+            .execute(pool)
+            .await;
+        }
+        let desc_trimmed = description.trim();
+        if old_desc.trim().is_empty() && !desc_trimmed.is_empty() {
+            let _ = sqlx::query("UPDATE albums SET description = ?1 WHERE id = ?2")
+                .bind(desc_trimmed)
+                .bind(existing_id)
+                .execute(pool)
+                .await;
+            let _ = sqlx::query(
+                "UPDATE activities SET summary = ?1 WHERE target_type = 'album' AND target_id = ?2",
+            )
+            .bind(desc_trimmed)
+            .bind(existing_id)
+            .execute(pool)
+            .await;
+        }
+        return Ok(None);
+    }
+
+    let name = if album_name.trim().is_empty() {
+        "QQ空间相册"
+    } else {
+        album_name.trim()
+    };
+    let safe_dir = ext_id.replace(['/', '\\', ':', ' '], "_");
+    let ts_dir = format!("qz_{}", safe_dir);
+    let dir = PathBuf::from(ZONE_SOURCE_DIR).join("image").join(&ts_dir);
+    fs::create_dir_all(&dir).await.map_err(|e| e.to_string())?;
+    write_empty_comments_json(&dir).await?;
+
+    let url_prefix = format!("/{}/image/{}", ZONE_SOURCE_DIR, ts_dir);
+    let image_count = image_urls.len() as i64;
+    let images_json = serde_json::to_string(image_urls).unwrap_or_else(|_| "[]".into());
+    let mut meta_map: HashMap<String, PhotoMeta> = HashMap::new();
+    for u in image_urls {
+        meta_map.insert(
+            u.clone(),
+            PhotoMeta {
+                description: String::new(),
+                uploaded_at: created_at,
+            },
+        );
+    }
+    let photo_meta_json = serde_json::to_string(&meta_map).unwrap_or_else(|_| "{}".into());
+    let comments_json_url = format!("{}/comments.json", url_prefix);
+
+    let res = sqlx::query(
+        "INSERT OR IGNORE INTO albums (album_name, description, ts_dir, album_url, image_count, images_json, photo_meta_json, likes, comments_json_url, created_at, last_upload_at, source, external_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, ?9, ?9, 'qzone', ?10)",
+    )
+    .bind(name)
+    .bind(description.trim())
+    .bind(&ts_dir)
+    .bind(&url_prefix)
+    .bind(image_count)
+    .bind(&images_json)
+    .bind(&photo_meta_json)
+    .bind(&comments_json_url)
+    .bind(created_at)
+    .bind(ext_id)
+    .execute(pool)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    if res.rows_affected() == 0 {
+        return Ok(None);
+    }
+    let id = res.last_insert_rowid();
+    let summary = if description.trim().is_empty() {
+        format!("同步了QQ空间相册《{}》", name)
+    } else {
+        description.trim().to_string()
+    };
+    record_activity(pool, "album_create", "album", id, name, &summary, &images_json, created_at).await;
+    Ok(Some(id))
+}
+
+/// 读取已同步的最新一条 X 推文 ID（优先读 sync_state，缺失时回退到 moments 表最大值）
+pub async fn get_x_last_tweet_id(pool: &SqlitePool) -> Option<String> {
+    let row: Option<(String,)> =
+        sqlx::query_as("SELECT value FROM sync_state WHERE key = 'x_last_tweet_id' LIMIT 1")
+            .fetch_optional(pool)
+            .await
+            .ok()?;
+    if let Some((val,)) = row {
+        let trimmed = val.trim().to_string();
+        if !trimmed.is_empty() {
+            return Some(trimmed);
+        }
+    }
+    let fallback: Option<(String,)> = sqlx::query_as(
+        "SELECT external_id FROM moments WHERE source = 'x' AND external_id != '' ORDER BY CAST(external_id AS INTEGER) DESC LIMIT 1",
+    )
+    .fetch_optional(pool)
+    .await
+    .ok()?;
+    fallback
+        .map(|(s,)| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+/// 更新数据库中记录的 X 最新推文 ID（仅在新 ID 大于旧 ID 时更新）
+pub async fn set_x_last_tweet_id(pool: &SqlitePool, tweet_id: &str) -> Result<(), String> {
+    let tid = tweet_id.trim();
+    if tid.is_empty() {
+        return Ok(());
+    }
+    if let Some(existing) = get_x_last_tweet_id(pool).await {
+        if let (Ok(new_num), Ok(old_num)) = (tid.parse::<u128>(), existing.parse::<u128>()) {
+            if new_num <= old_num {
+                return Ok(());
+            }
+        }
+    }
+    sqlx::query(
+        "INSERT INTO sync_state (key, value) VALUES ('x_last_tweet_id', ?1)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    )
+    .bind(tid)
+    .execute(pool)
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 /// 创建日志：自动在 zone_source/diary/{ts} 创建目录、article.md、配图及 comments.json
@@ -577,121 +1260,7 @@ pub async fn create_album(
 
 
 
-/// 2. 向相册上传图片并同步在主页生成一条新动态
-pub async fn add_album_photos(
-    pool: &SqlitePool,
-    album_id: i64,
-    urls: &[String],
-) -> Result<(), sqlx::Error> {
-    if urls.is_empty() {
-        return Ok(());
-    }
 
-    let now = chrono::Utc::now().timestamp();
-    let mut tx = pool.begin().await?;
-
-    let album_title: String = sqlx::query_scalar("SELECT title FROM albums WHERE id = ?")
-        .bind(album_id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .unwrap_or_else(|| format!("相册 #{}", album_id));
-
-    for url in urls {
-        sqlx::query(
-            "INSERT INTO album_photos (album_id, url, caption, created_at)
-             VALUES (?, ?, '', ?)"
-        )
-            .bind(album_id)
-            .bind(url)
-            .bind(now)
-            .execute(&mut *tx)
-            .await?;
-    }
-
-    if let Some(first_url) = urls.first() {
-        sqlx::query(
-            "UPDATE albums
-             SET cover_url = CASE WHEN cover_url = '' THEN ? ELSE cover_url END,
-                 updated_at = ?
-             WHERE id = ?"
-        )
-            .bind(first_url)
-            .bind(now)
-            .bind(album_id)
-            .execute(&mut *tx)
-            .await?;
-    }
-
-    let preview_json = serde_json::to_string(urls).unwrap_or_else(|_| "[]".to_string());
-    let summary = format!("向相册《{}》上传了 {} 张新照片", album_title, urls.len());
-
-    sqlx::query(
-        "INSERT INTO activities (kind, target_id, title, summary, preview_images, tags, created_at)
-         VALUES ('album', ?, ?, ?, ?, '[]', ?)"
-    )
-        .bind(album_id)
-        .bind(&album_title)
-        .bind(&summary)
-        .bind(&preview_json)
-        .bind(now)
-        .execute(&mut *tx)
-        .await?;
-
-    tx.commit().await?;
-    Ok(())
-}
-
-/// 3. 删除主页单条动态（支持相册动态按勾选状态决定是否同步删除该动态对应的照片）
-pub async fn delete_activity_with_options(
-    pool: &SqlitePool,
-    activity_id: i64,
-    delete_album_photos: bool,
-) -> Result<bool, sqlx::Error> {
-    let mut tx = pool.begin().await?;
-
-    let row: Option<(String, i64, String)> = sqlx::query_as(
-        "SELECT kind, target_id, preview_images FROM activities WHERE id = ?"
-    )
-        .bind(activity_id)
-        .fetch_optional(&mut *tx)
-        .await?;
-
-    let Some((kind, target_id, preview_json)) = row else {
-        return Ok(false);
-    };
-
-    if kind == "album" && delete_album_photos {
-        let urls: Vec<String> = serde_json::from_str(&preview_json).unwrap_or_default();
-        for url in &urls {
-            sqlx::query("DELETE FROM album_photos WHERE album_id = ? AND url = ?")
-                .bind(target_id)
-                .bind(url)
-                .execute(&mut *tx)
-                .await?;
-        }
-
-        let next_cover: Option<String> = sqlx::query_scalar(
-            "SELECT url FROM album_photos WHERE album_id = ? ORDER BY id ASC LIMIT 1"
-        )
-            .bind(target_id)
-            .fetch_optional(&mut *tx)
-            .await?;
-
-        sqlx::query("UPDATE albums SET cover_url = ? WHERE id = ?")
-            .bind(next_cover.unwrap_or_default())
-            .bind(target_id)
-            .execute(&mut *tx)
-            .await?;
-    }
-
-    sqlx::query("DELETE FROM activities WHERE id = ?")
-        .bind(activity_id)
-        .execute(&mut *tx)
-        .await?;
-
-    tx.commit().await?;
-    Ok(true)
-}
 
 /// 4. 从指定相册及关联动态中移除单张照片（供相册动态右上角圆形 `-` 按钮调用）
 /// 从指定相册及关联动态中移除单张照片（操作真实的 albums.images_json 与 activities.images_json）
@@ -835,6 +1404,7 @@ pub async fn append_photos_to_album_activity(
 async fn sync_like_to_target(
     pool: &SqlitePool,
     user_id: &str,
+    username: &str,
     target_type: &str,
     target_id: i64,
     liked: bool,
@@ -848,9 +1418,11 @@ async fn sync_like_to_target(
 
     if liked {
         let _ = sqlx::query(
-            "INSERT OR IGNORE INTO likes (user_id, target_type, target_id) VALUES (?1, ?2, ?3)",
+            "INSERT INTO likes (user_id, username, target_type, target_id) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(user_id, target_type, target_id) DO UPDATE SET username = excluded.username",
         )
             .bind(user_id)
+            .bind(username)
             .bind(target_type)
             .bind(target_id)
             .execute(pool)
@@ -893,6 +1465,7 @@ async fn sync_like_to_target(
 pub async fn toggle_like(
     pool: &SqlitePool,
     user_id: &str,
+    username: &str,
     target_type: &str,
     target_id: i64,
 ) -> Result<(i64, bool, Vec<String>), String> {
@@ -909,8 +1482,9 @@ pub async fn toggle_like(
     let liked = if del_res.rows_affected() > 0 {
         false
     } else {
-        sqlx::query("INSERT INTO likes (user_id, target_type, target_id) VALUES (?1, ?2, ?3)")
+        sqlx::query("INSERT INTO likes (user_id, username, target_type, target_id) VALUES (?1, ?2, ?3, ?4)")
             .bind(user_id)
+            .bind(username)
             .bind(target_type)
             .bind(target_id)
             .execute(pool)
@@ -954,7 +1528,7 @@ pub async fn toggle_like(
                 .unwrap_or_default();
 
             for (act_id,) in act_ids {
-                let _ = sync_like_to_target(pool, user_id, "activity", act_id, liked).await;
+                let _ = sync_like_to_target(pool, user_id, username, "activity", act_id, liked).await;
             }
         }
         "activity" => {
@@ -970,11 +1544,11 @@ pub async fn toggle_like(
                 match real_type.as_str() {
                     // 说说 / 日志动态 -> 双向同步回 moment / diary
                     "moment" | "diary" => {
-                        let _ = sync_like_to_target(pool, user_id, &real_type, real_id, liked).await;
+                        let _ = sync_like_to_target(pool, user_id, username, &real_type, real_id, liked).await;
                     }
                     // 相册动态 -> 单向同步到 album
                     "album" => {
-                        let _ = sync_like_to_target(pool, user_id, "album", real_id, liked).await;
+                        let _ = sync_like_to_target(pool, user_id, username, "album", real_id, liked).await;
                     }
                     _ => {}
                 }
@@ -991,6 +1565,22 @@ pub async fn toggle_like(
                 .map_err(|e| e.to_string())?;
 
             sqlx::query("UPDATE albums SET likes = ?1 WHERE id = ?2")
+                .bind(count.0)
+                .bind(target_id)
+                .execute(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+        }
+        "ama" => {
+            let count: (i64,) = sqlx::query_as(
+                "SELECT COUNT(*) FROM likes WHERE target_type = 'ama' AND target_id = ?1",
+            )
+                .bind(target_id)
+                .fetch_one(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+
+            sqlx::query("UPDATE ama_questions SET likes = ?1 WHERE id = ?2")
                 .bind(count.0)
                 .bind(target_id)
                 .execute(pool)
@@ -1014,6 +1604,12 @@ pub async fn toggle_like(
             .map(|r| r.0)
             .unwrap_or(0),
         "album" => sqlx::query_as::<_, (i64,)>("SELECT likes FROM albums WHERE id = ?1")
+            .bind(target_id)
+            .fetch_one(pool)
+            .await
+            .map(|r| r.0)
+            .unwrap_or(0),
+        "ama" => sqlx::query_as::<_, (i64,)>("SELECT likes FROM ama_questions WHERE id = ?1")
             .bind(target_id)
             .fetch_one(pool)
             .await
@@ -1089,10 +1685,13 @@ pub async fn add_comment(
     pool: &SqlitePool,
     target_type: &str,
     target_id: i64,
+    user_id: &str,
     username: &str,
     avatar_url: &str,
     content: &str,
-) -> Result<String, String> {
+    parent_id: Option<&str>,
+    reply_to: Option<&str>,
+) -> Result<(String, i64), String> {
     let text = content.trim();
     if text.is_empty() {
         return Err("评论内容不能为空".into());
@@ -1103,18 +1702,23 @@ pub async fn add_comment(
 
     let uid = generate_comment_uid();
     let ts = now_secs();
+    let clean_parent = parent_id.map(str::trim).filter(|s| !s.is_empty());
+    let clean_reply = reply_to.map(str::trim).filter(|s| !s.is_empty());
 
     sqlx::query(
-        "INSERT INTO comments (comment_uid, target_type, target_id, username, avatar_url, content, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        "INSERT INTO comments (comment_uid, target_type, target_id, user_id, username, avatar_url, content, created_at, parent_id, reply_to)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
     )
         .bind(&uid)
         .bind(target_type)
         .bind(target_id)
+        .bind(user_id)
         .bind(username)
         .bind(avatar_url)
         .bind(text)
         .bind(ts)
+        .bind(clean_parent)
+        .bind(clean_reply)
         .execute(pool)
         .await
         .map_err(|e| e.to_string())?;
@@ -1124,7 +1728,6 @@ pub async fn add_comment(
     // 双向 / 单向同步
     match target_type {
         "moment" | "diary" => {
-            // 说说 / 日志 -> 同步到关联的 activity
             let act_ids: Vec<(i64,)> = sqlx::query_as(
                 "SELECT id FROM activities WHERE target_type = ?1 AND target_id = ?2",
             )
@@ -1136,15 +1739,18 @@ pub async fn add_comment(
 
             for (act_id,) in act_ids {
                 let _ = sqlx::query(
-                    "INSERT OR IGNORE INTO comments (comment_uid, target_type, target_id, username, avatar_url, content, created_at)
-                     VALUES (?1, 'activity', ?2, ?3, ?4, ?5, ?6)",
+                    "INSERT OR IGNORE INTO comments (comment_uid, target_type, target_id, user_id, username, avatar_url, content, created_at, parent_id, reply_to)
+                     VALUES (?1, 'activity', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                 )
                     .bind(&uid)
                     .bind(act_id)
+                    .bind(user_id)
                     .bind(username)
                     .bind(avatar_url)
                     .bind(text)
                     .bind(ts)
+                    .bind(clean_parent)
+                    .bind(clean_reply)
                     .execute(pool)
                     .await;
             }
@@ -1160,37 +1766,41 @@ pub async fn add_comment(
 
             if let Some((real_type, real_id)) = act_row {
                 match real_type.as_str() {
-                    // 说说 / 日志动态 -> 双向同步回 moment / diary
                     "moment" | "diary" => {
                         let res = sqlx::query(
-                            "INSERT OR IGNORE INTO comments (comment_uid, target_type, target_id, username, avatar_url, content, created_at)
-                             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                            "INSERT OR IGNORE INTO comments (comment_uid, target_type, target_id, user_id, username, avatar_url, content, created_at, parent_id, reply_to)
+                             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                         )
                             .bind(&uid)
                             .bind(&real_type)
                             .bind(real_id)
+                            .bind(user_id)
                             .bind(username)
                             .bind(avatar_url)
                             .bind(text)
                             .bind(ts)
+                            .bind(clean_parent)
+                            .bind(clean_reply)
                             .execute(pool)
                             .await;
                         if res.is_ok() {
                             append_comment_json_index(pool, &real_type, real_id, &uid).await;
                         }
                     }
-                    // 相册动态 -> 单向同步到 album（不反推）
                     "album" => {
                         let res = sqlx::query(
-                            "INSERT OR IGNORE INTO comments (comment_uid, target_type, target_id, username, avatar_url, content, created_at)
-                             VALUES (?1, 'album', ?2, ?3, ?4, ?5, ?6)",
+                            "INSERT OR IGNORE INTO comments (comment_uid, target_type, target_id, user_id, username, avatar_url, content, created_at, parent_id, reply_to)
+                             VALUES (?1, 'album', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                         )
                             .bind(&uid)
                             .bind(real_id)
+                            .bind(user_id)
                             .bind(username)
                             .bind(avatar_url)
                             .bind(text)
                             .bind(ts)
+                            .bind(clean_parent)
+                            .bind(clean_reply)
                             .execute(pool)
                             .await;
                         if res.is_ok() {
@@ -1201,13 +1811,44 @@ pub async fn add_comment(
                 }
             }
         }
-        "album" => {
-            // 相册页直接评论：仅写入 album，不反推到 activity
-        }
+        "album" => {}
         _ => {}
     }
 
-    Ok(uid)
+    Ok((uid, ts))
+}
+
+pub async fn delete_comment(
+    pool: &SqlitePool,
+    comment_uid: &str,
+    user_id: &str,
+    username: &str,
+    is_owner: bool,
+) -> Result<(), String> {
+    let row: Option<(String, String)> = sqlx::query_as(
+        "SELECT user_id, username FROM comments WHERE comment_uid = ?1 LIMIT 1",
+    )
+        .bind(comment_uid)
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let Some((author_id, author)) = row else {
+        return Err("评论不存在".into());
+    };
+    let is_author = (!author_id.is_empty() && author_id == user_id)
+        || (author_id.is_empty() && author == username);
+    if !is_owner && !is_author {
+        return Err("无权删除他人评论".into());
+    }
+
+    sqlx::query("DELETE FROM comments WHERE comment_uid = ?1")
+        .bind(comment_uid)
+        .execute(pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    Ok(())
 }
 
 
@@ -1215,8 +1856,8 @@ pub async fn add_comment(
 /// 导出全量说说（供客户端与网页展示）
 pub async fn list_all_moments(pool: &SqlitePool) -> Vec<MomentSyncItem> {
     let rows = sqlx::query_as::<_, MomentRecord>(
-        "SELECT id, ts_dir, txt_url, images_json, likes, comments_json_url, created_at, updated_at
-         FROM moments ORDER BY id DESC",
+        "SELECT id, ts_dir, txt_url, images_json, likes, comments_json_url, created_at, updated_at, source, external_id, quoted_json
+         FROM moments ORDER BY created_at DESC, id DESC",
     )
         .fetch_all(pool)
         .await
@@ -1241,6 +1882,9 @@ pub async fn list_all_moments(pool: &SqlitePool) -> Vec<MomentSyncItem> {
             comments_json_url: r.comments_json_url,
             created_at: r.created_at,
             updated_at: r.updated_at,
+            source: r.source,
+            external_id: r.external_id,
+            quoted_json: r.quoted_json,
         });
     }
     out
@@ -1250,8 +1894,8 @@ pub async fn list_all_moments(pool: &SqlitePool) -> Vec<MomentSyncItem> {
 /// 导出全量日志
 pub async fn list_all_diaries(pool: &SqlitePool) -> Vec<DiaryRecord> {
     sqlx::query_as::<_, DiaryRecord>(
-        "SELECT id, markdown, ts_dir, md_url, likes, comments_json_url, created_at, updated_at
-         FROM diaries ORDER BY id DESC",
+        "SELECT id, markdown, ts_dir, md_url, likes, comments_json_url, created_at, updated_at, source, external_id
+         FROM diaries ORDER BY created_at DESC, id DESC",
     )
         .fetch_all(pool)
         .await
@@ -1261,7 +1905,7 @@ pub async fn list_all_diaries(pool: &SqlitePool) -> Vec<DiaryRecord> {
 /// 导出全量正常相册（排除回收站）
 pub async fn list_all_albums(pool: &SqlitePool) -> Vec<AlbumSyncItem> {
     let rows = sqlx::query_as::<_, AlbumRecord>(
-        "SELECT id, album_name, description, ts_dir, album_url, image_count, images_json, photo_meta_json, likes, comments_json_url, created_at, last_upload_at, deleted_at
+        "SELECT id, album_name, description, ts_dir, album_url, image_count, images_json, photo_meta_json, likes, comments_json_url, created_at, last_upload_at, deleted_at, source, external_id
          FROM albums WHERE deleted_at IS NULL ORDER BY id DESC",
     )
         .fetch_all(pool)
@@ -1283,6 +1927,8 @@ pub async fn list_all_albums(pool: &SqlitePool) -> Vec<AlbumSyncItem> {
                 created_at: r.created_at,
                 last_upload_at: r.last_upload_at,
                 deleted_at: r.deleted_at,
+                source: r.source,
+                external_id: r.external_id,
             }
         })
         .collect()
@@ -1335,7 +1981,7 @@ pub async fn append_album_images(
     }
 
     let row = sqlx::query_as::<_, AlbumRecord>(
-        "SELECT id, album_name, description, ts_dir, album_url, image_count, images_json, photo_meta_json, likes, comments_json_url, created_at, last_upload_at, deleted_at
+        "SELECT id, album_name, description, ts_dir, album_url, image_count, images_json, photo_meta_json, likes, comments_json_url, created_at, last_upload_at, deleted_at, source, external_id
          FROM albums WHERE id = ?1 AND deleted_at IS NULL",
     )
         .bind(album_id)
@@ -1442,7 +2088,7 @@ pub async fn list_comments_for(
     target_id: i64,
 ) -> Vec<CommentRecord> {
     sqlx::query_as::<_, CommentRecord>(
-        "SELECT comment_uid, target_type, target_id, username, avatar_url, content, created_at
+        "SELECT comment_uid, target_type, target_id, user_id, username, avatar_url, content, created_at, parent_id, reply_to
          FROM comments WHERE target_type = ?1 AND target_id = ?2 ORDER BY created_at ASC",
     )
         .bind(target_type)
@@ -1454,17 +2100,24 @@ pub async fn list_comments_for(
 
 pub async fn list_comments_for_album(pool: &SqlitePool, album_id: i64) -> Vec<CommentRecord> {
     sqlx::query_as::<_, CommentRecord>(
-        "SELECT comment_uid, target_type, target_id, username, avatar_url, content, created_at
-         FROM comments
-         WHERE target_type = 'album' AND target_id = ?1
-         ORDER BY created_at ASC",
+        r#"
+        SELECT comment_uid, target_type, target_id, user_id, username, avatar_url, content, created_at, parent_id, reply_to
+        FROM comments
+        WHERE (target_type = 'album' AND target_id = ?1)
+           OR (
+                target_type = 'activity'
+                AND target_id IN (
+                    SELECT id FROM activities WHERE target_type = 'album' AND target_id = ?1
+                )
+              )
+        ORDER BY created_at ASC
+        "#,
     )
         .bind(album_id)
         .fetch_all(pool)
         .await
         .unwrap_or_default()
 }
-
 
 pub async fn list_comments_with_activity(
     pool: &SqlitePool,
@@ -1473,7 +2126,7 @@ pub async fn list_comments_with_activity(
 ) -> Vec<CommentRecord> {
     sqlx::query_as::<_, CommentRecord>(
         r#"
-        SELECT comment_uid, target_type, target_id, username, avatar_url, content, created_at
+        SELECT comment_uid, target_type, target_id, user_id, username, avatar_url, content, created_at, parent_id, reply_to
         FROM comments
         WHERE (target_type = ?1 AND target_id = ?2)
            OR (
@@ -1667,7 +2320,7 @@ pub async fn delete_activity_cascade(
 
 pub async fn get_moment_by_id(pool: &SqlitePool, id: i64) -> Option<MomentSyncItem> {
     let r = sqlx::query_as::<_, MomentRecord>(
-        "SELECT id, ts_dir, txt_url, images_json, likes, comments_json_url, created_at, updated_at
+        "SELECT id, ts_dir, txt_url, images_json, likes, comments_json_url, created_at, updated_at, source, external_id, quoted_json
          FROM moments WHERE id = ?1",
     )
         .bind(id)
@@ -1692,12 +2345,15 @@ pub async fn get_moment_by_id(pool: &SqlitePool, id: i64) -> Option<MomentSyncIt
         comments_json_url: r.comments_json_url,
         created_at: r.created_at,
         updated_at: r.updated_at,
+        source: r.source,
+        external_id: r.external_id,
+        quoted_json: r.quoted_json,
     })
 }
 
 pub async fn get_diary_by_id(pool: &SqlitePool, id: i64) -> Option<DiaryRecord> {
     sqlx::query_as::<_, DiaryRecord>(
-        "SELECT id, markdown, ts_dir, md_url, likes, comments_json_url, created_at, updated_at
+        "SELECT id, markdown, ts_dir, md_url, likes, comments_json_url, created_at, updated_at, source, external_id
          FROM diaries WHERE id = ?1",
     )
         .bind(id)
@@ -1710,7 +2366,7 @@ pub async fn get_diary_by_id(pool: &SqlitePool, id: i64) -> Option<DiaryRecord> 
 #[allow(dead_code)]
 pub async fn list_albums(pool: &SqlitePool) -> Vec<AlbumRecord> {
     sqlx::query_as::<_, AlbumRecord>(
-        "SELECT id, album_name, description, ts_dir, album_url, image_count, images_json, photo_meta_json, likes, comments_json_url, created_at, last_upload_at, deleted_at
+        "SELECT id, album_name, description, ts_dir, album_url, image_count, images_json, photo_meta_json, likes, comments_json_url, created_at, last_upload_at, deleted_at, source, external_id
      FROM albums
      WHERE deleted_at IS NULL
      ORDER BY created_at DESC",
@@ -1723,7 +2379,7 @@ pub async fn list_albums(pool: &SqlitePool) -> Vec<AlbumRecord> {
 
 pub async fn get_album_by_id(pool: &SqlitePool, id: i64) -> Option<AlbumRecord> {
     sqlx::query_as::<_, AlbumRecord>(
-        "SELECT id, album_name, description, ts_dir, album_url, image_count, images_json, photo_meta_json, likes, comments_json_url, created_at, last_upload_at, deleted_at
+        "SELECT id, album_name, description, ts_dir, album_url, image_count, images_json, photo_meta_json, likes, comments_json_url, created_at, last_upload_at, deleted_at, source, external_id
          FROM albums WHERE id = ?1 AND deleted_at IS NULL",
     )
         .bind(id)
@@ -1754,19 +2410,28 @@ pub async fn list_all_activities(pool: &SqlitePool) -> Vec<ActivityFeedItem> {
             _ => list_comments_for(pool, "activity", r.id).await,
         };
 
-        let table = match r.target_type.as_str() {
-            "moment" => "moments",
-            "diary" => "diaries",
-            "album" => "albums",
-            _ => "moments",
+        let likes: i64 = match r.target_type.as_str() {
+            "moment" => sqlx::query_as::<_, (i64,)>("SELECT likes FROM moments WHERE id = ?1")
+                .bind(r.target_id)
+                .fetch_one(pool)
+                .await
+                .map(|x| x.0)
+                .unwrap_or(0),
+            "diary" => sqlx::query_as::<_, (i64,)>("SELECT likes FROM diaries WHERE id = ?1")
+                .bind(r.target_id)
+                .fetch_one(pool)
+                .await
+                .map(|x| x.0)
+                .unwrap_or(0),
+            _ => sqlx::query_as::<_, (i64,)>(
+                "SELECT COUNT(*) FROM likes WHERE target_type = 'activity' AND target_id = ?1",
+            )
+                .bind(r.id)
+                .fetch_one(pool)
+                .await
+                .map(|x| x.0)
+                .unwrap_or(0),
         };
-        let q = format!("SELECT likes FROM {} WHERE id = ?1", table);
-        let likes: i64 = sqlx::query_as::<_, (i64,)>(&q)
-            .bind(r.target_id)
-            .fetch_one(pool)
-            .await
-            .map(|x| x.0)
-            .unwrap_or(0);
 
         out.push(ActivityFeedItem {
             id: r.id,
@@ -1811,19 +2476,28 @@ pub async fn get_activity_and_inc_view(pool: &SqlitePool, id: i64) -> Option<Act
         _ => list_comments_for(pool, "activity", r.id).await,
     };
 
-    let table = match r.target_type.as_str() {
-        "moment" => "moments",
-        "diary" => "diaries",
-        "album" => "albums",
-        _ => "moments",
+    let likes: i64 = match r.target_type.as_str() {
+        "moment" => sqlx::query_as::<_, (i64,)>("SELECT likes FROM moments WHERE id = ?1")
+            .bind(r.target_id)
+            .fetch_one(pool)
+            .await
+            .map(|x| x.0)
+            .unwrap_or(0),
+        "diary" => sqlx::query_as::<_, (i64,)>("SELECT likes FROM diaries WHERE id = ?1")
+            .bind(r.target_id)
+            .fetch_one(pool)
+            .await
+            .map(|x| x.0)
+            .unwrap_or(0),
+        _ => sqlx::query_as::<_, (i64,)>(
+            "SELECT COUNT(*) FROM likes WHERE target_type = 'activity' AND target_id = ?1",
+        )
+            .bind(r.id)
+            .fetch_one(pool)
+            .await
+            .map(|x| x.0)
+            .unwrap_or(0),
     };
-    let q = format!("SELECT likes FROM {} WHERE id = ?1", table);
-    let likes: i64 = sqlx::query_as::<_, (i64,)>(&q)
-        .bind(r.target_id)
-        .fetch_one(pool)
-        .await
-        .map(|x| x.0)
-        .unwrap_or(0);
 
     Some(ActivityFeedItem {
         id: r.id,
@@ -1862,7 +2536,7 @@ pub async fn soft_delete_album(pool: &SqlitePool, album_id: i64) -> Result<(), S
 /// 查询回收站中的全部已删除相册
 pub async fn list_deleted_albums(pool: &SqlitePool) -> Vec<AlbumSyncItem> {
     let rows = sqlx::query_as::<_, AlbumRecord>(
-        "SELECT id, album_name, description, ts_dir, album_url, image_count, images_json, photo_meta_json, likes, comments_json_url, created_at, last_upload_at, deleted_at
+        "SELECT id, album_name, description, ts_dir, album_url, image_count, images_json, photo_meta_json, likes, comments_json_url, created_at, last_upload_at, deleted_at, source, external_id
          FROM albums WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC",
     )
         .fetch_all(pool)
@@ -1884,6 +2558,8 @@ pub async fn list_deleted_albums(pool: &SqlitePool) -> Vec<AlbumSyncItem> {
                 created_at: r.created_at,
                 last_upload_at: r.last_upload_at,
                 deleted_at: r.deleted_at,
+                source: r.source,
+                external_id: r.external_id,
             }
         })
         .collect()
@@ -2103,7 +2779,8 @@ pub async fn delete_moment_by_id(pool: &SqlitePool, moment_id: i64) -> Result<()
 /// 查询某个目标的点赞用户列表（用于展示 "A、B、C 等N人赞了"）
 pub async fn list_like_users(pool: &SqlitePool, target_type: &str, target_id: i64) -> Vec<String> {
     let rows: Vec<(String,)> = sqlx::query_as(
-        "SELECT user_id FROM likes WHERE target_type = ?1 AND target_id = ?2 ORDER BY rowid ASC",
+        "SELECT CASE WHEN username != '' THEN username ELSE user_id END
+         FROM likes WHERE target_type = ?1 AND target_id = ?2 ORDER BY rowid ASC",
     )
         .bind(target_type)
         .bind(target_id)
@@ -2112,4 +2789,285 @@ pub async fn list_like_users(pool: &SqlitePool, target_type: &str, target_id: i6
         .unwrap_or_default();
 
     rows.into_iter().map(|(u,)| u).collect()
+}
+
+pub async fn has_user_liked(
+    pool: &SqlitePool,
+    user_id: &str,
+    target_type: &str,
+    target_id: i64,
+) -> bool {
+    let row: Option<(i64,)> = sqlx::query_as(
+        "SELECT 1 FROM likes WHERE user_id = ?1 AND target_type = ?2 AND target_id = ?3 LIMIT 1",
+    )
+        .bind(user_id)
+        .bind(target_type)
+        .bind(target_id)
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten();
+    row.is_some()
+}
+
+/// 用户修改昵称或头像后，同步更新内容库中绑定的评论与点赞记录
+pub async fn sync_user_profile(
+    pool: &SqlitePool,
+    user_id: &str,
+    old_username: &str,
+    new_username: &str,
+    new_avatar_url: &str,
+) {
+    sqlx::query("UPDATE comments SET username = ?1, avatar_url = ?2 WHERE user_id = ?3")
+        .bind(new_username)
+        .bind(new_avatar_url)
+        .bind(user_id)
+        .execute(pool)
+        .await
+        .ok();
+
+    if !old_username.is_empty() {
+        sqlx::query(
+            "UPDATE comments SET user_id = ?1, username = ?2, avatar_url = ?3
+             WHERE user_id = '' AND username = ?4",
+        )
+            .bind(user_id)
+            .bind(new_username)
+            .bind(new_avatar_url)
+            .bind(old_username)
+            .execute(pool)
+            .await
+            .ok();
+
+        if old_username != new_username {
+            sqlx::query("UPDATE comments SET reply_to = ?1 WHERE reply_to = ?2")
+                .bind(new_username)
+                .bind(old_username)
+                .execute(pool)
+                .await
+                .ok();
+
+            if old_username != user_id {
+                sqlx::query(
+                    "DELETE FROM likes WHERE user_id = ?1 AND EXISTS (
+                         SELECT 1 FROM likes l2 WHERE l2.user_id = ?2 AND l2.target_type = likes.target_type AND l2.target_id = likes.target_id
+                     )",
+                )
+                    .bind(old_username)
+                    .bind(user_id)
+                    .execute(pool)
+                    .await
+                    .ok();
+
+                sqlx::query("UPDATE likes SET user_id = ?1, username = ?2 WHERE user_id = ?3")
+                    .bind(user_id)
+                    .bind(new_username)
+                    .bind(old_username)
+                    .execute(pool)
+                    .await
+                    .ok();
+            }
+        }
+    }
+
+    sqlx::query("UPDATE likes SET username = ?1 WHERE user_id = ?2")
+        .bind(new_username)
+        .bind(user_id)
+        .execute(pool)
+        .await
+        .ok();
+}
+
+/// 启动时回填并对齐旧版评论/点赞与 user_id 的绑定关系
+pub async fn backfill_user_bindings(pool: &SqlitePool, users: &[crate::db::User]) {
+    for u in users {
+        sqlx::query(
+            "UPDATE comments SET user_id = ?1, avatar_url = ?2 WHERE user_id = '' AND username = ?3",
+        )
+            .bind(&u.id)
+            .bind(&u.avatar_url)
+            .bind(&u.username)
+            .execute(pool)
+            .await
+            .ok();
+
+        sqlx::query("UPDATE comments SET username = ?1, avatar_url = ?2 WHERE user_id = ?3")
+            .bind(&u.username)
+            .bind(&u.avatar_url)
+            .bind(&u.id)
+            .execute(pool)
+            .await
+            .ok();
+
+        if u.id != u.username {
+            sqlx::query(
+                "DELETE FROM likes WHERE user_id = ?1 AND EXISTS (
+                     SELECT 1 FROM likes l2 WHERE l2.user_id = ?2 AND l2.target_type = likes.target_type AND l2.target_id = likes.target_id
+                 )",
+            )
+                .bind(&u.username)
+                .bind(&u.id)
+                .execute(pool)
+                .await
+                .ok();
+
+            sqlx::query("UPDATE likes SET user_id = ?1, username = ?2 WHERE user_id = ?3")
+                .bind(&u.id)
+                .bind(&u.username)
+                .bind(&u.username)
+                .execute(pool)
+                .await
+                .ok();
+        }
+
+        sqlx::query("UPDATE likes SET username = ?1 WHERE user_id = ?2")
+            .bind(&u.username)
+            .bind(&u.id)
+            .execute(pool)
+            .await
+            .ok();
+    }
+
+    sqlx::query("UPDATE moments SET likes = (SELECT COUNT(*) FROM likes WHERE target_type = 'moment' AND target_id = moments.id)")
+        .execute(pool)
+        .await
+        .ok();
+    sqlx::query("UPDATE diaries SET likes = (SELECT COUNT(*) FROM likes WHERE target_type = 'diary' AND target_id = diaries.id)")
+        .execute(pool)
+        .await
+        .ok();
+    sqlx::query("UPDATE albums SET likes = (SELECT COUNT(*) FROM likes WHERE target_type = 'album' AND target_id = albums.id)")
+        .execute(pool)
+        .await
+        .ok();
+}
+
+pub async fn list_moment_views_map(pool: &SqlitePool) -> HashMap<i64, i64> {
+    let rows: Vec<(i64, i64)> = sqlx::query_as(
+        "SELECT target_id, COALESCE(MAX(views), 0) FROM activities WHERE target_type = 'moment' GROUP BY target_id",
+    )
+        .fetch_all(pool)
+        .await
+        .unwrap_or_default();
+    rows.into_iter().collect()
+}
+
+pub async fn create_ama_question(
+    pool: &SqlitePool,
+    user_id: &str,
+    question: &str,
+    card_style: &str,
+    avatar_bg: &str,
+) -> Result<i64, String> {
+    let q = question.trim();
+    if q.is_empty() {
+        return Err("提问内容不能为空".into());
+    }
+    if q.chars().count() > 500 {
+        return Err("提问字数不能超过 500 字".into());
+    }
+    let style = match card_style.trim() {
+        "stars" | "ocean" | "sunshine" | "snow" | "rain" | "sakura" | "meadow" => card_style.trim(),
+        _ => "default",
+    };
+    let res = sqlx::query(
+        "INSERT INTO ama_questions (user_id, question, answer, card_style, avatar_bg, views, likes, created_at, answered_at) VALUES (?1, ?2, '', ?3, ?4, 0, 0, ?5, 0)",
+    )
+        .bind(user_id)
+        .bind(q)
+        .bind(style)
+        .bind(avatar_bg)
+        .bind(now_secs())
+        .execute(pool)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(res.last_insert_rowid())
+}
+
+pub async fn list_ama_questions(pool: &SqlitePool) -> Vec<AmaRecord> {
+    sqlx::query_as::<_, AmaRecord>("SELECT id, user_id, question, answer, card_style, avatar_bg, views, likes, created_at, answered_at FROM ama_questions ORDER BY id DESC LIMIT 200")
+        .fetch_all(pool)
+        .await
+        .unwrap_or_default()
+}
+
+pub async fn inc_all_ama_views(pool: &SqlitePool) {
+    sqlx::query("UPDATE ama_questions SET views = views + 1")
+        .execute(pool)
+        .await
+        .ok();
+}
+
+pub async fn answer_ama_question(pool: &SqlitePool, id: i64, answer: &str) -> Result<(), String> {
+    let ans = answer.trim();
+    if ans.is_empty() {
+        return Err("回答内容不能为空".into());
+    }
+    if ans.chars().count() > 2000 {
+        return Err("回答字数不能超过 2000 字".into());
+    }
+    sqlx::query("UPDATE ama_questions SET answer = ?1, answered_at = ?2 WHERE id = ?3")
+        .bind(ans)
+        .bind(now_secs())
+        .bind(id)
+        .execute(pool)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub async fn delete_ama_question(pool: &SqlitePool, id: i64) -> Result<(), String> {
+    sqlx::query("DELETE FROM ama_questions WHERE id = ?1")
+        .bind(id)
+        .execute(pool)
+        .await
+        .map_err(|e| e.to_string())?;
+    sqlx::query("DELETE FROM comments WHERE target_type = 'ama' AND target_id = ?1")
+        .bind(id)
+        .execute(pool)
+        .await
+        .ok();
+    sqlx::query("DELETE FROM likes WHERE target_type = 'ama' AND target_id = ?1")
+        .bind(id)
+        .execute(pool)
+        .await
+        .ok();
+    Ok(())
+}
+
+pub async fn count_recent_user_content(pool: &SqlitePool, uid: &str, since_ts: i64) -> i64 {
+    let c_cnt: i64 = sqlx::query_as::<_, (i64,)>(
+        "SELECT COUNT(DISTINCT comment_uid) FROM comments WHERE user_id = ?1 AND created_at >= ?2",
+    )
+        .bind(uid)
+        .bind(since_ts)
+        .fetch_one(pool)
+        .await
+        .map(|r| r.0)
+        .unwrap_or(0);
+    let ama_cnt: i64 = sqlx::query_as::<_, (i64,)>(
+        "SELECT COUNT(*) FROM ama_questions WHERE user_id = ?1 AND created_at >= ?2",
+    )
+        .bind(uid)
+        .bind(since_ts)
+        .fetch_one(pool)
+        .await
+        .map(|r| r.0)
+        .unwrap_or(0);
+    c_cnt + ama_cnt
+}
+
+pub async fn delete_recent_user_content(pool: &SqlitePool, uid: &str, since_ts: i64) {
+    sqlx::query("DELETE FROM comments WHERE user_id = ?1 AND created_at >= ?2")
+        .bind(uid)
+        .bind(since_ts)
+        .execute(pool)
+        .await
+        .ok();
+    sqlx::query("DELETE FROM ama_questions WHERE user_id = ?1 AND created_at >= ?2")
+        .bind(uid)
+        .bind(since_ts)
+        .execute(pool)
+        .await
+        .ok();
 }
