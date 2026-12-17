@@ -888,10 +888,18 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {{
   object-fit: cover;
   cursor: zoom-in;
   display: block;
-  background: linear-gradient(110deg, var(--md-sys-color-surface-container-high) 8%, var(--md-sys-color-surface-container-highest) 18%, var(--md-sys-color-surface-container-high) 33%);
-  background-size: 220% 100%;
-  animation: m3MediaShimmer 1.35s linear infinite;
+  background: var(--md-sys-color-surface-container-high);
+  contain: layout paint;
+  -webkit-backface-visibility: hidden;
+  backface-visibility: hidden;
   transition: transform 0.2s ease, opacity 0.22s ease;
+}}
+@media (hover: hover) and (pointer: fine) {{
+  .qz-media-item:not(.is-loaded):not(.is-error) {{
+    background: linear-gradient(110deg, var(--md-sys-color-surface-container-high) 8%, var(--md-sys-color-surface-container-highest) 18%, var(--md-sys-color-surface-container-high) 33%);
+    background-size: 220% 100%;
+    animation: m3MediaShimmer 1.35s linear infinite;
+  }}
 }}
 .qz-media-item.is-loaded {{
   background: var(--md-sys-color-surface-container-high);
@@ -1933,16 +1941,25 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {{
     to {{ transform: rotate(360deg); }}
   }}
 
-  /* 动态媒体预览（视频仅显示播放三角形，无控制条；弱网下使用 M3 骨架屏占位） */
+  /* 动态媒体预览（视频仅显示播放三角形，无控制条；桌面端启用骨架屏动画，移动端使用静态占位避免反复重绘闪烁） */
   .m3-media-tile,
   .qz-media-tile {{
     position: relative;
     overflow: hidden;
     cursor: zoom-in;
     display: block;
-    background: linear-gradient(110deg, var(--md-sys-color-surface-container-high) 8%, var(--md-sys-color-surface-container-highest) 18%, var(--md-sys-color-surface-container-high) 33%);
-    background-size: 220% 100%;
-    animation: m3MediaShimmer 1.35s linear infinite;
+    background: var(--md-sys-color-surface-container-high);
+    contain: layout paint;
+    -webkit-backface-visibility: hidden;
+    backface-visibility: hidden;
+  }}
+  @media (hover: hover) and (pointer: fine) {{
+    .m3-media-tile:not(.is-loaded):not(.is-error),
+    .qz-media-tile:not(.is-loaded):not(.is-error) {{
+      background: linear-gradient(110deg, var(--md-sys-color-surface-container-high) 8%, var(--md-sys-color-surface-container-highest) 18%, var(--md-sys-color-surface-container-high) 33%);
+      background-size: 220% 100%;
+      animation: m3MediaShimmer 1.35s linear infinite;
+    }}
   }}
   .m3-media-tile.is-loaded,
   .qz-media-tile.is-loaded,
@@ -1954,7 +1971,24 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {{
   .m3-media-tile video,
   .qz-media-tile video {{
     opacity: 0;
-    transition: opacity 0.28s ease;
+    background: #000;
+    -webkit-backface-visibility: hidden;
+    backface-visibility: hidden;
+    transition: opacity 0.24s ease;
+  }}
+  @media (max-width: 720px), (hover: none) and (pointer: coarse) {{
+    .m3-media-tile.single,
+    .qz-media-grid.cols-1 .qz-media-tile {{
+      min-width: 0;
+      min-height: 120px;
+    }}
+    .m3-media-tile video,
+    .qz-media-tile video {{
+      transition: none;
+    }}
+    .qz-media-item {{
+      transition: none;
+    }}
   }}
   .m3-media-tile.is-loaded video,
   .qz-media-tile.is-loaded video {{
@@ -3974,15 +4008,16 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {{
             probe.decoding = 'async';
             probe.onload = () => {{ markLoaded(); }};
             probe.onerror = () => {{
+              if (v.dataset.posterFallbackDone === '1') return;
+              v.dataset.posterFallbackDone = '1';
               v.removeAttribute('poster');
               if (v.preload === 'none') {{
                 v.preload = 'metadata';
-                if (!String(v.src || '').includes('#t=')) {{
-                  try {{ v.src = v.getAttribute('src') + '#t=0.1'; }} catch (_) {{}}
-                }}
               }}
               attachVideoListeners();
-              try {{ v.load(); }} catch (_) {{}}
+              if (v.readyState === 0) {{
+                try {{ v.load(); }} catch (_) {{}}
+              }}
             }};
             probe.src = v.poster;
           }} else {{
@@ -3992,6 +4027,7 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {{
         scope.querySelectorAll('img.qz-media-item, .img-grid img').forEach((img) => {{
           if (img.dataset.m3ImgReady === '1') return;
           img.dataset.m3ImgReady = '1';
+          if (!img.getAttribute('decoding')) img.decoding = 'async';
           if (img.complete && img.naturalWidth > 0) {{
             img.classList.add('is-loaded');
           }} else {{

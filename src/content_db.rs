@@ -3069,3 +3069,150 @@ pub async fn delete_recent_user_content(pool: &SqlitePool, uid: &str, since_ts: 
         .await
         .ok();
 }
+
+/// 通用同步状态读取
+pub async fn get_sync_state(pool: &SqlitePool, key: &str) -> Option<String> {
+    sqlx::query_as::<_, (String,)>("SELECT value FROM sync_state WHERE key = ?1 LIMIT 1")
+        .bind(key)
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten()
+        .map(|(v,)| v)
+}
+
+/// 通用同步状态写入
+pub async fn set_sync_state(pool: &SqlitePool, key: &str, value: &str) -> Result<(), String> {
+    sqlx::query(
+        "INSERT INTO sync_state (key, value) VALUES (?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    )
+    .bind(key)
+    .bind(value)
+    .execute(pool)
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// 删除指定同步状态键
+pub async fn delete_sync_state(pool: &SqlitePool, key: &str) {
+    let _ = sqlx::query("DELETE FROM sync_state WHERE key = ?1")
+        .bind(key)
+        .execute(pool)
+        .await;
+}
+
+/// 列出本地已同步的全部 QQ 空间说说 (id, external_id, created_at)
+pub async fn list_qzone_moments_for_reconcile(pool: &SqlitePool) -> Vec<(i64, String, i64)> {
+    sqlx::query_as::<_, (i64, String, i64)>(
+        "SELECT id, external_id, created_at FROM moments WHERE source = 'qzone' AND external_id != ''",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default()
+}
+
+/// 列出本地已同步的全部 QQ 空间日志 (id, external_id, created_at)
+pub async fn list_qzone_diaries_for_reconcile(pool: &SqlitePool) -> Vec<(i64, String, i64)> {
+    sqlx::query_as::<_, (i64, String, i64)>(
+        "SELECT id, external_id, created_at FROM diaries WHERE source = 'qzone' AND external_id != ''",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default()
+}
+
+/// 列出本地已同步的全部未删除 QQ 空间相册 (id, external_id, created_at)
+pub async fn list_qzone_albums_for_reconcile(pool: &SqlitePool) -> Vec<(i64, String, i64)> {
+    sqlx::query_as::<_, (i64, String, i64)>(
+        "SELECT id, external_id, created_at FROM albums WHERE source = 'qzone' AND external_id != '' AND deleted_at IS NULL",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default()
+}
+
+/// 全量替换已有 QQ 空间相册的媒体列表（用于同步相册内照片新增/删除，并清理磁盘孤立旧文件）
+pub async fn replace_qzone_album_media(
+    pool: &SqlitePool,
+    external_id: &str,
+    album_name: &str,
+    description: &str,
+    new_image_urls: &[String],
+    created_at: i64,
+) -> Result<(usize, usize), String> {
+    let ext_id = external_id.trim();
+    let row: Option<(i64, String, String)> = sqlx::query_as(
+        "SELECT id, images_json, description FROM albums WHERE external_id = ?1 AND deleted_at IS NULL LIMIT 1",
+    )
+    .bind(ext_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| e.to_string())?;
+    let Some((existing_id, old_images_json, _old_desc)) = row else {
+        return Ok((0, 0));
+    };
+
+    let old_urls: Vec<String> = serde_json::from_str(&old_images_json).unwrap_or_default();
+    let old_len = old_urls.len();
+    let new_len = new_image_urls.len();
+    let new_set: std::collections::HashSet<&str> = new_image_urls.iter().map(|s| s.as_str()).collect();
+    for old_u in &old_urls {
+        if !new_set.contains(old_u.as_str()) {
+            if let Some(rel) = old_u.strip_prefix('/') {
+                let _ = fs::remove_file(PathBuf::from(rel)).await;
+            }
+        }
+    }
+
+    let new_images_json = serde_json::to_string(new_image_urls).unwrap_or_else(|_| "[]".into());
+    let mut meta_map: HashMap<String, PhotoMeta> = HashMap::new();
+    for u in new_image_urls {
+        meta_map.insert(
+            u.clone(),
+            PhotoMeta {
+                description: String::new(),
+                uploaded_at: created_at,
+            },
+        );
+    }
+    let photo_meta_json = serde_json::to_string(&meta_map).unwrap_or_else(|_| "{}".into());
+
+    let name_trimmed = if album_name.trim().is_empty() {
+        "QQ空间相册"
+    } else {
+        album_name.trim()
+    };
+    let desc_trimmed = description.trim();
+
+    sqlx::query(
+        "UPDATE albums SET album_name = ?1, description = ?2, image_count = ?3, images_json = ?4, photo_meta_json = ?5 WHERE id = ?6",
+    )
+    .bind(name_trimmed)
+    .bind(desc_trimmed)
+    .bind(new_len as i64)
+    .bind(&new_images_json)
+    .bind(&photo_meta_json)
+    .bind(existing_id)
+    .execute(pool)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let summary = if desc_trimmed.is_empty() {
+        format!("同步了QQ空间相册《{}》", name_trimmed)
+    } else {
+        desc_trimmed.to_string()
+    };
+    let _ = sqlx::query(
+        "UPDATE activities SET title = ?1, summary = ?2, images_json = ?3 WHERE target_type = 'album' AND target_id = ?4",
+    )
+    .bind(name_trimmed)
+    .bind(&summary)
+    .bind(&new_images_json)
+    .bind(existing_id)
+    .execute(pool)
+    .await;
+
+    Ok((old_len, new_len))
+}
