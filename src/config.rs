@@ -11,7 +11,7 @@ use tokio::fs;
 
 pub const ZONE_SOURCE_DIR: &str = "zone_source";
 pub const SERVER_HOST: &str = "0.0.0.0";
-pub const SERVER_PORT: u16 = 3000;
+pub const SERVER_PORT: u16 = 30087;
 /// 访客资源目录与主人专属资源目录
 pub const USER_SOURCE_DIR: &str = "user_source";
 pub const DATABASE_DIR: &str = "zone_source/database";

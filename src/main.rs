@@ -1515,19 +1515,15 @@ async fn api_owner_upload_media(
         return (StatusCode::FORBIDDEN, "无权限").into_response();
     }
 
-    let ts = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
+    let dir_uid = uuid::Uuid::new_v4().simple().to_string();
     let dir = std::path::PathBuf::from(config::ZONE_SOURCE_DIR)
         .join("media")
-        .join(ts.to_string());
+        .join(&dir_uid);
     if let Err(e) = tokio::fs::create_dir_all(&dir).await {
         return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
     }
 
     let mut urls = Vec::new();
-    let mut idx = 0usize;
 
     while let Ok(Some(field)) = multipart.next_field().await {
         let orig_name = field.file_name().unwrap_or("file.bin").to_string();
@@ -1547,7 +1543,7 @@ async fn api_owner_upload_media(
             Err(e) => return (StatusCode::BAD_REQUEST, format!("读取文件失败: {}", e)).into_response(),
         };
 
-        let filename = format!("{}.{}", idx, safe_ext);
+        let filename = format!("{}.{}", uuid::Uuid::new_v4().simple(), safe_ext);
         let saved_path = dir.join(&filename);
         if let Err(e) = tokio::fs::write(&saved_path, &bytes).await {
             return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
@@ -1557,8 +1553,7 @@ async fn api_owner_upload_media(
                 let _ = ensure_video_poster(saved_path).await;
             });
         }
-        urls.push(format!("/{}/media/{}/{}", config::ZONE_SOURCE_DIR, ts, filename));
-        idx += 1;
+        urls.push(format!("/{}/media/{}/{}", config::ZONE_SOURCE_DIR, dir_uid, filename));
     }
 
     Json(serde_json::json!({ "ok": true, "urls": urls })).into_response()

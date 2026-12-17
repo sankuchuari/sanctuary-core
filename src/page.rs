@@ -3335,6 +3335,7 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {{
         stage.innerHTML = '';
         const loadingEl = document.createElement('div');
         loadingEl.className = 'm3-lb-loading';
+        loadingEl.style.cssText = 'position:absolute;inset:0;z-index:5;background:rgba(17,17,17,0.72);pointer-events:none;';
         loadingEl.innerHTML = `<span class="m3-lb-spinner"></span><span>${{item.isVideo ? '正在缓冲视频预览…' : '正在加载图片…'}}</span>`;
         stage.appendChild(loadingEl);
         const showLbError = (msg) => {{
@@ -3357,9 +3358,8 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {{
           v.autoplay = true;
           v.playsInline = true;
           v.preload = 'metadata';
-          v.style.opacity = '0';
-          v.style.transition = 'opacity 0.24s ease';
-          const markReady = () => {{ loadingEl.remove(); v.style.opacity = '1'; }};
+          const markReady = () => {{ loadingEl.remove(); }};
+          v.addEventListener('loadedmetadata', markReady, {{ once: true }});
           v.addEventListener('loadeddata', markReady, {{ once: true }});
           v.addEventListener('canplay', markReady, {{ once: true }});
           v.addEventListener('error', () => showLbError('视频加载失败，可能是网络较慢或连接中断'), {{ once: true }});
@@ -3601,7 +3601,11 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {{
         wrap.className = 'm3-video-wrap is-paused';
         wrap.tabIndex = 0;
         const inlineStyle = video.getAttribute('style') || '';
-        if (inlineStyle) wrap.setAttribute('style', inlineStyle);
+        if (inlineStyle) {{
+          wrap.setAttribute('style', inlineStyle);
+          wrap.style.opacity = '';
+          wrap.style.transition = '';
+        }}
         video.style.width = '100%';
         video.style.height = '100%';
         video.style.maxWidth = '100%';
@@ -7511,6 +7515,34 @@ pub async fn album_detail_page(
             object-fit: contain;
             dynamic-range-limit: high;
           }}
+          .lb-stage-card .m3-video-wrap {{
+            max-width: min(86vw, 760px);
+            max-height: 82vh;
+            width: auto;
+            height: auto;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+          }}
+          .lb-stage-card .m3-video-wrap video {{
+            width: auto !important;
+            height: auto !important;
+            max-width: min(86vw, 760px) !important;
+            max-height: 82vh !important;
+            object-fit: contain;
+          }}
+          .lb-stage-card .m3-video-controls {{
+            opacity: 1;
+            transform: translateY(0);
+            z-index: 6;
+          }}
+          .lb-stage-card.is-video .lb-bottom-gradient {{
+            display: none;
+          }}
+          .lb-stage-card.is-video .lb-desc-zone,
+          .lb-stage-card.is-video .lb-time-label {{
+            bottom: 58px;
+          }}
           .lb-bottom-gradient {{
             position: absolute;
             left: 0;
@@ -7694,8 +7726,9 @@ pub async fn album_detail_page(
             const it = items[curIdx];
             isEditingDesc = false;
 
+            if (stageCard) stageCard.classList.toggle('is-video', !!it.isVideo);
             if (it.isVideo) {{
-              mediaSlot.innerHTML = `<video src="${{escHtml(it.url)}}" controls autoplay playsinline></video>`;
+              mediaSlot.innerHTML = `<video src="${{escHtml(it.url)}}" controls autoplay playsinline preload="metadata"></video>`;
               if (window.initSanctuaryVideoPlayers) window.initSanctuaryVideoPlayers(mediaSlot);
             }} else {{
               mediaSlot.innerHTML = `<img src="${{escHtml(it.url)}}" alt="">`;
