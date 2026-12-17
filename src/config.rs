@@ -60,6 +60,10 @@ pub struct AppSetting {
     pub qzone_since_date: String,
     #[serde(default)]
     pub qzone_media_album_name: String,
+    #[serde(default)]
+    pub tls_cert_path: String,
+    #[serde(default)]
+    pub tls_key_path: String,
 }
 
 fn default_x_max_results() -> i64 {
@@ -115,7 +119,9 @@ pub const DEFAULT_SETTING_JSON: &str = r#"{
   "qzone_diaries_max": -1,
   "qzone_albums_max": -1,
   "qzone_since_date": "19800101",
-  "qzone_media_album_name": "说说和日志相册"
+  "qzone_media_album_name": "说说和日志相册",
+  "tls_cert_path": "",
+  "tls_key_path": ""
 }
 "#;
 
@@ -323,6 +329,24 @@ pub fn x_username(zone: &ZoneSetting) -> Option<String> {
         return Some(from_cfg.to_string());
     }
     zone.owner_x_username()
+}
+
+pub fn tls_paths() -> Option<(PathBuf, PathBuf)> {
+    let s = load_app_setting_fresh();
+    let cert_raw = s.tls_cert_path.trim();
+    let key_raw = s.tls_key_path.trim();
+    if cert_raw.is_empty() || key_raw.is_empty() {
+        return None;
+    }
+    let resolve = |raw: &str| {
+        let p = PathBuf::from(raw);
+        if p.is_absolute() {
+            p
+        } else {
+            app_base_dir().join(p)
+        }
+    };
+    Some((resolve(cert_raw), resolve(key_raw)))
 }
 
 pub fn bind_addr() -> String {
