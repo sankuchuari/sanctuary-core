@@ -27,7 +27,8 @@ pub enum DeckPacket {
         bio: String,
         socials: Vec<SocialLink>,
         avatar_base64: Option<String>,
-        #[serde(default)] intro_md: String
+        #[serde(default)] intro_md: String,
+        #[serde(default)] moment_card_style: Option<String>,
     },
     SettingUpdated {
         ok: bool,
