@@ -1,4 +1,4 @@
-use crate::config::{OWNER_HEADER, OWNER_SECRET};
+use crate::config::{OWNER_HEADER, owner_secret};
 use axum::{
     extract::Request,
     http::StatusCode,
@@ -14,7 +14,7 @@ pub async fn require_owner(req: Request, next: Next) -> Result<Response, StatusC
         .and_then(|v| v.to_str().ok());
 
     match secret {
-        Some(s) if s == OWNER_SECRET => Ok(next.run(req).await),
+        Some(s) if !owner_secret().is_empty() && s == owner_secret() => Ok(next.run(req).await),
         _ => Err(StatusCode::UNAUTHORIZED),
     }
 }
