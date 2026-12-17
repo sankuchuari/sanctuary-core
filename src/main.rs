@@ -1,11 +1,15 @@
+mod admin;
 mod auth;
 mod config;
 mod content_db;
 mod db;
 mod live;
+mod logger;
+mod music;
 mod page;
 mod protocol;
-
+mod x_sync;
+mod qzone_sync;
 
 use auth::require_owner;
 use axum::{
@@ -31,10 +35,71 @@ use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use std::{
     path::PathBuf,
-    time::{SystemTime, UNIX_EPOCH},
+    sync::atomic::{AtomicBool, AtomicI64, Ordering},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use axum::routing::delete;
-use tokio::{fs, net::TcpListener};
+use tokio::{fs, net::{TcpListener, UdpSocket}};
+
+static TIME_OFFSET_MS: AtomicI64 = AtomicI64::new(0);
+static TIME_SYNCED: AtomicBool = AtomicBool::new(false);
+
+async fn query_ntp_offset_ms(host: &str) -> Option<i64> {
+    let addr = format!("{}:123", host);
+    let sock = UdpSocket::bind("0.0.0.0:0").await.ok()?;
+    sock.connect(&addr).await.ok()?;
+
+    let mut pkt = [0u8; 48];
+    pkt[0] = 0x1B;
+    let t1_ms = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_millis() as i64;
+    sock.send(&pkt).await.ok()?;
+
+    let mut buf = [0u8; 48];
+    let len = tokio::time::timeout(Duration::from_millis(1800), sock.recv(&mut buf))
+        .await
+        .ok()?
+        .ok()?;
+    let t4_ms = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_millis() as i64;
+    if len < 48 {
+        return None;
+    }
+    const NTP_EPOCH_DIFF_SECS: i64 = 2_208_988_800;
+    let to_unix_ms = |off: usize| -> i64 {
+        let secs = u32::from_be_bytes([buf[off], buf[off + 1], buf[off + 2], buf[off + 3]]) as i64;
+        let frac = u32::from_be_bytes([buf[off + 4], buf[off + 5], buf[off + 6], buf[off + 7]]) as u64;
+        let ms = ((frac * 1000) >> 32) as i64;
+        (secs - NTP_EPOCH_DIFF_SECS) * 1000 + ms
+    };
+    let t2_ms = to_unix_ms(32);
+    let t3_ms = to_unix_ms(40);
+    if t2_ms <= 0 || t3_ms <= 0 {
+        return None;
+    }
+    Some(((t2_ms - t1_ms) + (t3_ms - t4_ms)) / 2)
+}
+
+async fn sync_standard_time_once() {
+    for host in ["ntp.ntsc.ac.cn", "ntp.aliyun.com", "time.apple.com", "pool.ntp.org"] {
+        if let Some(offset) = query_ntp_offset_ms(host).await {
+            TIME_OFFSET_MS.store(offset, Ordering::Relaxed);
+            TIME_SYNCED.store(true, Ordering::Relaxed);
+            return;
+        }
+    }
+}
+
+async fn api_standard_time() -> impl IntoResponse {
+    let local_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64;
+    let offset = TIME_OFFSET_MS.load(Ordering::Relaxed);
+    let synced = TIME_SYNCED.load(Ordering::Relaxed);
+    Json(serde_json::json!({
+        "server_utc_ms": local_ms + offset,
+        "synced": synced
+    }))
+}
 
 #[derive(Clone)]
 pub struct AppState {
@@ -63,6 +128,10 @@ struct CommentReq {
     target_type: String,
     target_id: i64,
     content: String,
+    #[serde(default)]
+    parent_id: Option<String>,
+    #[serde(default)]
+    reply_to: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -70,61 +139,6 @@ struct LikeReq {
     target_type: String,
     target_id: i64,
 }
-
-#[derive(Deserialize)]
-struct FeedLikeReq {
-    target_type: String,
-    target_id: i64,
-}
-
-#[derive(Deserialize)]
-struct FeedCommentReq {
-    target_type: String,
-    target_id: i64,
-    content: String,
-}
-
-#[derive(Serialize)]
-struct FeedLikeResp {
-    ok: bool,
-    likes: i64,
-    liked: bool,
-}
-
-// 注册到主 Router 中：
-
-async fn api_feed_like(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(req): Json<FeedLikeReq>,
-) -> impl IntoResponse {
-    let cookie = headers
-        .get(axum::http::header::COOKIE)
-        .and_then(|v| v.to_str().ok());
-    // 把下面 `&state.db` 改成你 AppState 里实际的连接池字段名（如 `&state.pool` / `&state.auth_db`）
-    let user = db::get_user_by_cookie(&state.pool, cookie).await;
-    let _ = (user, req);
-    Json(FeedLikeResp {
-        ok: true,
-        likes: 0,
-        liked: false,
-    })
-}
-
-async fn api_feed_comment(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(req): Json<FeedCommentReq>,
-) -> impl IntoResponse {
-    let cookie = headers
-        .get(axum::http::header::COOKIE)
-        .and_then(|v| v.to_str().ok());
-    // 同样把 `&state.db` 改成你 AppState 里实际的连接池字段名
-    let user = db::get_user_by_cookie(&state.pool, cookie).await;
-    let _ = (user, req);
-    Json(serde_json::json!({ "ok": true }))
-}
-
 
 async fn api_toggle_like(
     State(state): State<AppState>,
@@ -134,7 +148,7 @@ async fn api_toggle_like(
     let Some(user) = current_user(&state, &headers).await else {
         return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({ "error": "请先登录" }))).into_response();
     };
-    match content_db::toggle_like(&state.content_pool, &user.username, &req.target_type, req.target_id).await {
+    match content_db::toggle_like(&state.content_pool, &user.id, &user.username, &req.target_type, req.target_id).await {
         Ok((likes, liked, liked_users)) => Json(serde_json::json!({
             "ok": true,
             "likes": likes,
@@ -143,6 +157,40 @@ async fn api_toggle_like(
         })).into_response(),
         Err(e) => (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": e }))).into_response(),
     }
+}
+
+fn format_hhmmss(secs: i64) -> String {
+    let s = secs.max(0);
+    let h = s / 3600;
+    let m = (s % 3600) / 60;
+    let sec = s % 60;
+    format!("{:02}:{:02}:{:02}", h, m, sec)
+}
+
+async fn check_user_mute(state: &AppState, uid: &str) -> Option<i64> {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
+    let until = db::get_user_mute_until(&state.pool, uid).await;
+    if until > now { Some(until) } else { None }
+}
+
+/// 检测 1 分钟超过 10 条 或 5 分钟超过 25 条：自动删除 1 分钟内发言并禁言 2 小时
+async fn enforce_anti_spam_after_post(state: &AppState, user: &db::User) -> Option<i64> {
+    if config::is_owner_username(&user.username) {
+        return None;
+    }
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
+    let c1 = db::count_recent_guestbook(&state.pool, &user.id, now - 60).await
+        + content_db::count_recent_user_content(&state.content_pool, &user.id, now - 60).await;
+    let c5 = db::count_recent_guestbook(&state.pool, &user.id, now - 300).await
+        + content_db::count_recent_user_content(&state.content_pool, &user.id, now - 300).await;
+    if c1 > 10 || c5 > 25 {
+        db::delete_recent_guestbook(&state.pool, &user.id, now - 60).await;
+        content_db::delete_recent_user_content(&state.content_pool, &user.id, now - 60).await;
+        let until = now + 7200;
+        db::set_user_mute_until(&state.pool, &user.id, until).await;
+        return Some(until);
+    }
+    None
 }
 
 async fn api_add_comment(
@@ -153,22 +201,56 @@ async fn api_add_comment(
     let Some(user) = current_user(&state, &headers).await else {
         return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({ "error": "请先登录" }))).into_response();
     };
+    if let Some(until) = check_user_mute(&state, &user.id).await {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
+        let msg = format!("您已被禁言 {}", format_hhmmss(until - now));
+        return (StatusCode::FORBIDDEN, Json(serde_json::json!({ "error": msg, "muted_until": until }))).into_response();
+    }
     match content_db::add_comment(
         &state.content_pool,
         &req.target_type,
         req.target_id,
+        &user.id,
         &user.username,
         &user.avatar_url,
         &req.content,
+        req.parent_id.as_deref(),
+        req.reply_to.as_deref(),
     ).await {
-        Ok(comment_uid) => Json(serde_json::json!({
-            "ok": true,
-            "comment_uid": comment_uid,
-            "username": user.username,
-            "avatar_url": user.avatar_url,
-            "content": req.content.trim()
-        })).into_response(),
+        Ok((comment_uid, created_at)) => {
+            if let Some(until) = enforce_anti_spam_after_post(&state, &user).await {
+                return (StatusCode::FORBIDDEN, Json(serde_json::json!({
+                    "error": "短时间内发布过多消息，已自动删除1分钟内发言并禁言2小时",
+                    "muted_until": until
+                }))).into_response();
+            }
+            Json(serde_json::json!({
+                "ok": true,
+                "comment_uid": comment_uid,
+                "username": user.username,
+                "avatar_url": user.avatar_url,
+                "content": req.content.trim(),
+                "parent_id": req.parent_id,
+                "reply_to": req.reply_to,
+                "created_at": created_at
+            })).into_response()
+        }
         Err(e) => (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": e }))).into_response(),
+    }
+}
+
+async fn api_delete_comment(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(comment_uid): Path<String>,
+) -> impl IntoResponse {
+    let Some(user) = current_user(&state, &headers).await else {
+        return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({ "error": "请先登录" }))).into_response();
+    };
+    let is_owner = config::is_owner_username(&user.username);
+    match content_db::delete_comment(&state.content_pool, &comment_uid, &user.id, &user.username, is_owner).await {
+        Ok(_) => Json(serde_json::json!({ "ok": true })).into_response(),
+        Err(e) => (StatusCode::FORBIDDEN, Json(serde_json::json!({ "error": e }))).into_response(),
     }
 }
 
@@ -178,10 +260,27 @@ async fn guestbook_submit(
     headers: HeaderMap,
     axum::Form(form): axum::Form<GuestbookForm>,
 ) -> Response {
+    let wants_json = headers
+        .get(header::ACCEPT)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.contains("application/json"))
+        .unwrap_or(false);
+
     let cookie = headers.get(header::COOKIE).and_then(|v| v.to_str().ok());
     let Some(user) = db::get_user_by_cookie(&state.pool, cookie).await else {
+        if wants_json {
+            return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({ "error": "请先登录后再留言" }))).into_response();
+        }
         return (StatusCode::UNAUTHORIZED, "请先登录后再留言").into_response();
     };
+    if let Some(until) = check_user_mute(&state, &user.id).await {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
+        let msg = format!("您已被禁言 {}", format_hhmmss(until - now));
+        if wants_json {
+            return (StatusCode::FORBIDDEN, Json(serde_json::json!({ "error": msg, "muted_until": until }))).into_response();
+        }
+        return (StatusCode::FORBIDDEN, msg).into_response();
+    }
 
     match db::add_guestbook_entry(
         &state.pool,
@@ -192,58 +291,40 @@ async fn guestbook_submit(
     )
         .await
     {
-        Ok(_) => Redirect::to("/guestbook").into_response(),
-        Err(msg) => (StatusCode::BAD_REQUEST, msg).into_response(),
+        Ok(_) => {
+            if let Some(until) = enforce_anti_spam_after_post(&state, &user).await {
+                let msg = "短时间内发布过多消息，已自动删除1分钟内发言并禁言2小时";
+                if wants_json {
+                    return (StatusCode::FORBIDDEN, Json(serde_json::json!({ "error": msg, "muted_until": until }))).into_response();
+                }
+                return (StatusCode::FORBIDDEN, msg).into_response();
+            }
+            if wants_json {
+                let ts = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs() as i64;
+                Json(serde_json::json!({
+                    "ok": true,
+                    "entry": {
+                        "username": user.username,
+                        "avatar_url": user.avatar_url,
+                        "content": form.content.trim(),
+                        "created_at": ts
+                    }
+                })).into_response()
+            } else {
+                Redirect::to("/guestbook").into_response()
+            }
+        }
+        Err(msg) => {
+            if wants_json {
+                (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": msg }))).into_response()
+            } else {
+                (StatusCode::BAD_REQUEST, msg).into_response()
+            }
+        }
     }
-}
-
-/// 访客对说说 / 日志 / 相册发表评论（写入 comments 表并同步更新对应目录的 comments.json）
-async fn submit_comment_api(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(req): Json<CommentReq>,
-) -> Response {
-    let Some(user) = current_user(&state, &headers).await else {
-        return (StatusCode::UNAUTHORIZED, "请先登录后再评论").into_response();
-    };
-
-    match content_db::add_comment(
-        &state.content_pool,
-        &req.target_type,
-        req.target_id,
-        &user.username,
-        &user.avatar_url,
-        &req.content,
-    )
-        .await
-    {
-        Ok(comment_uid) => Json(serde_json::json!({ "ok": true, "comment_uid": comment_uid })).into_response(),
-        Err(msg) => (StatusCode::BAD_REQUEST, msg).into_response(),
-    }
-}
-
-/// 对说说 / 日志 / 相册点赞
-async fn submit_like_api(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(req): Json<LikeReq>,
-) -> Response {
-    let cookie = headers.get(header::COOKIE).and_then(|v| v.to_str().ok());
-    let Some(user) = db::get_user_by_cookie(&state.pool, cookie).await else {
-        return (StatusCode::UNAUTHORIZED, "请先登录后再点赞").into_response();
-    };
-
-    match content_db::toggle_like(&state.content_pool, &user.username, &req.target_type, req.target_id).await {
-        Ok((likes, liked, liked_users)) => Json(serde_json::json!({
-            "ok": true,
-            "likes": likes,
-            "liked": liked,
-            "liked_users": liked_users
-        }))
-            .into_response(),
-        Err(e) => (StatusCode::BAD_REQUEST, e).into_response(),
-    }
-
 }
 
 #[derive(Deserialize)]
@@ -286,15 +367,31 @@ async fn web_delete_activity(
 
 #[tokio::main]
 async fn main() {
+    admin::init_uptime();
     fs::create_dir_all(USER_SOURCE_DIR).await.ok();
     fs::create_dir_all(OWNER_SOURCE_DIR).await.ok();
+    config::ensure_default_config_files();
+    generate_circular_favicon().await;
+    music::sync_music_list().await;
+    tokio::spawn(async {
+        loop {
+            sync_standard_time_once().await;
+            tokio::time::sleep(Duration::from_secs(900)).await;
+        }
+    });
 
     let pool = db::init_db().await;
     db::ensure_owner_account(&pool).await;
+    let content_pool = content_db::init_content_db().await;
+    let all_users = db::list_all_users_basic(&pool).await;
+    content_db::backfill_user_bindings(&content_pool, &all_users).await;
+
+    x_sync::spawn_x_sync_loop(content_pool.clone());
+    qzone_sync::spawn_qzone_sync_loop(content_pool.clone());
 
     let state = AppState {
         pool,
-        content_pool: content_db::init_content_db().await,
+        content_pool,
         live: LiveHub::new(),
     };
 
@@ -303,10 +400,17 @@ async fn main() {
         .route_layer(middleware::from_fn(require_owner));
 
     let app = Router::new()
-        .route("/api/feed/like", post(api_feed_like))
-        .route("/api/feed/comment", post(api_feed_comment))
+        .route("/api/time", get(api_standard_time))
+        .route("/api/owner/x/sync", post(x_sync::api_owner_x_sync))
+        .route("/api/owner/qzone/sync", post(qzone_sync::api_owner_qzone_sync))
+        .route("/api/music/list", get(music::api_music_list))
+        .route("/api/music/stream/:filename", get(music::api_music_stream))
+        .route("/api/music/cover/:filename", get(music::api_music_cover))
+        .route("/api/owner/music/upload", post(music::api_owner_music_upload))
+        .route("/api/owner/music/reorder", axum::routing::put(music::api_owner_music_reorder))
         .route("/api/like", post(api_toggle_like))
         .route("/api/comment", post(api_add_comment))
+        .route("/api/comment/:comment_uid", delete(api_delete_comment))
         .route("/log/:id", get(page::log_detail_page))
         .route(
             "/api/owner/album/:id/photo_desc",
@@ -356,24 +460,32 @@ async fn main() {
         .route("/moments", get(page::moments_page))
         .route("/logs", get(page::logs_page))
         .route("/albums", get(page::albums_page))
+        .route("/ama", get(page::ama_page))
+        .route("/api/ama", post(api_create_ama))
+        .route("/api/owner/ama/:id/answer", post(api_answer_ama).put(api_answer_ama))
+        .route("/api/owner/ama/:id", delete(api_delete_ama))
+        .route("/api/social_icon", get(api_social_icon))
         .route("/guestbook", get(page::guestbook_page).post(guestbook_submit))
         .route("/live", get(page::live_page))
         .route("/ws/live", get(live::viewer_ws_handler))
         .route("/login", get(page::login_page).post(login_submit))
+        .route("/api/auth/x", post(api_auth_x))
+        .route("/api/user/bind_x", post(api_bind_x))
         .route("/logout", get(logout_action))
         .route("/api/check_username", get(check_username_api))
-        // .route("/api/comment", post(submit_comment_api))
-        // .route("/api/like", post(submit_like_api))
-        .route("/user_sorce/:uid/:filename", get(serve_user_source))
+        .route("/favicon.ico", get(serve_favicon))
+        .route("/user_source/:uid/:filename", get(serve_user_source))
         .route("/owner_source/:filename", get(serve_owner_source))
         .route("/zone_source/:kind/:ts/:filename", get(serve_zone_source))
+        .merge(admin::router())
         .merge(deck_routes)
         .layer(DefaultBodyLimit::max(40960 * 1024 * 1024))
         .with_state(state);
 
     let addr = config::bind_addr();
     let listener = TcpListener::bind(&addr).await.unwrap();
-    println!("Sanctuary Core listening on http://{}", addr);
+    logger::info(format!("Sanctuary Core listening on http://{}", addr));
+    logger::info(format!("Admin GUI available at http://{}/admin", addr));
     axum::serve(listener, app).await.unwrap();
 }
 
@@ -389,25 +501,95 @@ async fn check_username_api(
     Json(CheckUserResp { exists })
 }
 
-async fn serve_user_source(Path((uid, filename)): Path<(String, String)>) -> Response {
+async fn serve_user_source(
+    Path((uid, filename)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Response {
     if uid.contains("..") || uid.contains('/') || filename.contains("..") || filename.contains('/') {
         return StatusCode::BAD_REQUEST.into_response();
     }
     let file_path = PathBuf::from(USER_SOURCE_DIR).join(&uid).join(&filename);
-    serve_static_file(file_path).await
+    serve_static_file(file_path, &headers).await
 }
 
-async fn serve_owner_source(Path(filename): Path<String>) -> Response {
+async fn generate_circular_favicon() {
+    let src_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join(OWNER_SOURCE_DIR)
+        .join("avatar.jpg");
+    let dst_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("favicon.ico");
+
+    let _ = tokio::task::spawn_blocking(move || {
+        let Ok(bytes) = std::fs::read(&src_path) else {
+            return;
+        };
+        let Ok(img) = image::load_from_memory(&bytes) else {
+            return;
+        };
+        let (w, h) = (img.width(), img.height());
+        let side = w.min(h);
+        if side == 0 {
+            return;
+        }
+        let cropped = img.crop_imm((w - side) / 2, (h - side) / 2, side, side);
+        let size = 64u32;
+        let mut rgba = cropped
+            .resize_exact(size, size, image::imageops::FilterType::Lanczos3)
+            .to_rgba8();
+
+        let center = (size as f32 - 1.0) / 2.0;
+        let radius = size as f32 / 2.0;
+        for (x, y, px) in rgba.enumerate_pixels_mut() {
+            let dx = x as f32 - center;
+            let dy = y as f32 - center;
+            let dist = (dx * dx + dy * dy).sqrt();
+            if dist >= radius {
+                px[3] = 0;
+            } else if dist > radius - 1.2 {
+                let alpha_factor = ((radius - dist) / 1.2).clamp(0.0, 1.0);
+                px[3] = (px[3] as f32 * alpha_factor).round() as u8;
+            }
+        }
+
+        let mut ico_buf = std::io::Cursor::new(Vec::new());
+        if image::DynamicImage::ImageRgba8(rgba)
+            .write_to(&mut ico_buf, image::ImageFormat::Ico)
+            .is_ok()
+        {
+            let _ = std::fs::write(&dst_path, ico_buf.into_inner());
+        }
+    })
+    .await;
+}
+
+async fn serve_favicon() -> Response {
+    let file_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("favicon.ico");
+    if !file_path.exists() {
+        generate_circular_favicon().await;
+    }
+    match fs::read(&file_path).await {
+        Ok(bytes) => Response::builder()
+            .header(header::CONTENT_TYPE, "image/x-icon")
+            .header(header::CACHE_CONTROL, "no-cache")
+            .body(Body::from(bytes))
+            .unwrap(),
+        Err(_) => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+async fn serve_owner_source(Path(filename): Path<String>, headers: HeaderMap) -> Response {
     if filename.contains("..") || filename.contains('/') || filename.ends_with(".toml") {
         return StatusCode::BAD_REQUEST.into_response();
     }
     let file_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join(OWNER_SOURCE_DIR)
         .join(&filename);
-    serve_static_file(file_path).await
+    serve_static_file(file_path, &headers).await
 }
 
-async fn serve_zone_source(Path((kind, ts, filename)): Path<(String, String, String)>) -> Response {
+async fn serve_zone_source(
+    Path((kind, ts, filename)): Path<(String, String, String)>,
+    headers: HeaderMap,
+) -> Response {
     if !matches!(kind.as_str(), "image" | "text" | "diary" | "comment" | "media")
         || ts.contains("..")
         || ts.contains('/')
@@ -420,36 +602,137 @@ async fn serve_zone_source(Path((kind, ts, filename)): Path<(String, String, Str
         .join(&kind)
         .join(&ts)
         .join(&filename);
-    serve_static_file(file_path).await
+    serve_static_file(file_path, &headers).await
 }
 
-async fn serve_static_file(file_path: PathBuf) -> Response {
-    match fs::read(&file_path).await {
-        Ok(bytes) => {
-            let mime = match file_path.extension().and_then(|s| s.to_str()) {
-                Some("png") => "image/png",
-                Some("jpg") | Some("jpeg") => "image/jpeg",
-                Some("webp") => "image/webp",
-                Some("gif") => "image/gif",
-                Some("mp4") | Some("m4v") => "video/mp4",
-                Some("webm") => "video/webm",
-                Some("mov") => "video/quicktime",
-                Some("json") => "application/json; charset=utf-8",
-                Some("md") => "text/markdown; charset=utf-8",
-                Some("txt") => "text/plain; charset=utf-8",
-                _ => "application/octet-stream",
-            };
-            Response::builder()
-                .header(header::CONTENT_TYPE, mime)
-                .header(header::CACHE_CONTROL, "no-cache")
-                .body(Body::from(bytes))
-                .unwrap()
-        }
-        Err(_) => StatusCode::NOT_FOUND.into_response(),
+/// 解析 HTTP Range 请求头（支持 bytes=start-end / bytes=start- / bytes=-suffix）
+fn parse_byte_range(range_header: &str, file_size: u64) -> Option<(u64, u64)> {
+    let s = range_header.trim().strip_prefix("bytes=")?;
+    let first = s.split(',').next()?.trim();
+    let (start_s, end_s) = first.split_once('-')?;
+    if file_size == 0 {
+        return None;
     }
+    if start_s.is_empty() {
+        let suffix: u64 = end_s.parse().ok()?;
+        if suffix == 0 {
+            return None;
+        }
+        let start = file_size.saturating_sub(suffix);
+        return Some((start, file_size - 1));
+    }
+    let start: u64 = start_s.parse().ok()?;
+    if start >= file_size {
+        return None;
+    }
+    // 对未指定结束字节的开放式 Range（如 bytes=0-），限制单次分片上限为 4MB，加速首帧加载与拖动跳转
+    const MAX_CHUNK: u64 = 4 * 1024 * 1024;
+    let end = if end_s.is_empty() {
+        (start.saturating_add(MAX_CHUNK - 1)).min(file_size - 1)
+    } else {
+        end_s.parse::<u64>().ok()?.min(file_size - 1)
+    };
+    if end < start {
+        return None;
+    }
+    Some((start, end))
 }
 
-async fn save_user_avatar(pool: &SqlitePool, uid: &str, bytes: &[u8]) -> Result<(), &'static str> {
+pub(crate) async fn serve_static_file_pub(file_path: PathBuf, headers: &HeaderMap) -> Response {
+    serve_static_file(file_path, headers).await
+}
+
+async fn serve_static_file(file_path: PathBuf, headers: &HeaderMap) -> Response {
+    use tokio::io::{AsyncReadExt, AsyncSeekExt};
+
+    let Ok(mut file) = fs::File::open(&file_path).await else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Ok(meta) = file.metadata().await else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    if !meta.is_file() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let file_size = meta.len();
+
+    let ext = file_path
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_lowercase());
+    let mime = match ext.as_deref() {
+        Some("png") => "image/png",
+        Some("jpg") | Some("jpeg") => "image/jpeg",
+        Some("webp") => "image/webp",
+        Some("gif") => "image/gif",
+        Some("avif") => "image/avif",
+        Some("heic") => "image/heic",
+        Some("heif") => "image/heif",
+        Some("jxl") => "image/jxl",
+        Some("mp4") | Some("m4v") => "video/mp4",
+        Some("webm") => "video/webm",
+        Some("mov") => "video/quicktime",
+        Some("mkv") => "video/x-matroska",
+        Some("json") => "application/json; charset=utf-8",
+        Some("md") => "text/markdown; charset=utf-8",
+        Some("txt") => "text/plain; charset=utf-8",
+        _ => "application/octet-stream",
+    };
+    let is_video = matches!(
+        ext.as_deref(),
+        Some("mp4") | Some("m4v") | Some("webm") | Some("mov") | Some("mkv")
+    );
+    let cache_ctrl = if is_video {
+        "private, max-age=3600"
+    } else {
+        "no-cache"
+    };
+
+    if let Some(range_val) = headers.get(header::RANGE).and_then(|v| v.to_str().ok()) {
+        let Some((start, end)) = parse_byte_range(range_val, file_size) else {
+            return Response::builder()
+                .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                .header(header::CONTENT_RANGE, format!("bytes */{}", file_size))
+                .header(header::ACCEPT_RANGES, "bytes")
+                .body(Body::empty())
+                .unwrap();
+        };
+        let chunk_len = end - start + 1;
+        if file.seek(std::io::SeekFrom::Start(start)).await.is_err() {
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+        let mut buf = vec![0u8; chunk_len as usize];
+        if file.read_exact(&mut buf).await.is_err() {
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+        return Response::builder()
+            .status(StatusCode::PARTIAL_CONTENT)
+            .header(header::CONTENT_TYPE, mime)
+            .header(header::ACCEPT_RANGES, "bytes")
+            .header(
+                header::CONTENT_RANGE,
+                format!("bytes {}-{}/{}", start, end, file_size),
+            )
+            .header(header::CONTENT_LENGTH, chunk_len.to_string())
+            .header(header::CACHE_CONTROL, cache_ctrl)
+            .body(Body::from(buf))
+            .unwrap();
+    }
+
+    let mut bytes = Vec::with_capacity(file_size.min(64 * 1024 * 1024) as usize);
+    if file.read_to_end(&mut bytes).await.is_err() {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
+    Response::builder()
+        .header(header::CONTENT_TYPE, mime)
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CONTENT_LENGTH, file_size.to_string())
+        .header(header::CACHE_CONTROL, cache_ctrl)
+        .body(Body::from(bytes))
+        .unwrap()
+}
+
+async fn save_user_avatar(pool: &SqlitePool, uid: &str, bytes: &[u8]) -> Result<String, &'static str> {
     let user_dir = PathBuf::from(USER_SOURCE_DIR).join(uid);
     fs::create_dir_all(&user_dir)
         .await
@@ -468,7 +751,7 @@ async fn save_user_avatar(pool: &SqlitePool, uid: &str, bytes: &[u8]) -> Result<
 
     let public_url = format!("/{}/{}/{}", USER_SOURCE_DIR, uid, filename);
     db::update_avatar(pool, uid, &public_url).await;
-    Ok(())
+    Ok(public_url)
 }
 
 async fn login_submit(
@@ -504,9 +787,18 @@ async fn login_submit(
     let cookie = headers.get(header::COOKIE).and_then(|v| v.to_str().ok());
 
     if let Some(user) = db::get_user_by_cookie(&state.pool, cookie).await {
+        let mut profile_changed = false;
+        let mut latest_username = user.username.clone();
+        let mut latest_avatar = user.avatar_url.clone();
+
         if !username.trim().is_empty() {
             if let Err(msg) = db::update_username(&state.pool, &user.id, &username).await {
                 return (StatusCode::BAD_REQUEST, msg).into_response();
+            }
+            let trimmed = username.trim().to_string();
+            if trimmed != latest_username {
+                latest_username = trimmed;
+                profile_changed = true;
             }
         }
         if !old_password.is_empty() || !new_password.is_empty() {
@@ -517,9 +809,23 @@ async fn login_submit(
             }
         }
         if let Some(bytes) = avatar_bytes {
-            if let Err(msg) = save_user_avatar(&state.pool, &user.id, &bytes).await {
-                return (StatusCode::INTERNAL_SERVER_ERROR, msg).into_response();
+            match save_user_avatar(&state.pool, &user.id, &bytes).await {
+                Ok(url) => {
+                    latest_avatar = url;
+                    profile_changed = true;
+                }
+                Err(msg) => return (StatusCode::INTERNAL_SERVER_ERROR, msg).into_response(),
             }
+        }
+        if profile_changed {
+            content_db::sync_user_profile(
+                &state.content_pool,
+                &user.id,
+                &user.username,
+                &latest_username,
+                &latest_avatar,
+            )
+            .await;
         }
         return StatusCode::OK.into_response();
     }
@@ -644,14 +950,22 @@ async fn handle_deck_socket(mut socket: WebSocket, state: AppState) {
                             socials,
                             avatar_base64,
                             intro_md,
+                            moment_card_style,
                         } => {
                             let mut setting = load_zone_setting().await;
                             setting.blog_name = blog_name;
                             setting.nickname = nickname;
                             setting.badge = badge;
                             setting.bio = bio;
-                            setting.socials = socials;
+                            setting.socials = socials.into_iter().map(|mut s| {
+                                let resolved = config::resolve_social_name_from_url(&s.url);
+                                if !resolved.is_empty() { s.name = resolved; }
+                                s
+                            }).collect();
                             setting.intro_md = intro_md;
+                            if let Some(style) = moment_card_style {
+                                setting.moment_card_style = style;
+                            }
 
                             if let Some(b64) = avatar_base64 {
                                 let clean = b64.split(',').last().unwrap_or(&b64).trim();
@@ -661,6 +975,7 @@ async fn handle_deck_socket(mut socket: WebSocket, state: AppState) {
                                         .join("avatar.jpg");
                                     if fs::write(&avatar_path, bytes).await.is_ok() {
                                         setting.avatar = "avatar.jpg".to_string();
+                                        generate_circular_favicon().await;
                                     }
                                 }
                             }
@@ -789,13 +1104,15 @@ struct WebZoneSettingReq {
     avatar_base64: Option<String>,
     #[serde(default)]
     intro_md: String,
+    #[serde(default)]
+    moment_card_style: Option<String>,
 }
 
 async fn verify_web_owner(state: &AppState, headers: &HeaderMap) -> bool {
     let cookie = headers.get(header::COOKIE).and_then(|v| v.to_str().ok());
     matches!(
         db::get_user_by_cookie(&state.pool, cookie).await,
-        Some(u) if u.username == "Sankuchuari"
+        Some(u) if config::is_owner_username(&u.username)
     )
 }
 
@@ -869,8 +1186,15 @@ async fn web_update_zone_setting(
     setting.nickname = req.nickname;
     setting.badge = req.badge;
     setting.bio = req.bio;
-    setting.socials = req.socials;
+    setting.socials = req.socials.into_iter().map(|mut s| {
+        let resolved = config::resolve_social_name_from_url(&s.url);
+        if !resolved.is_empty() { s.name = resolved; }
+        s
+    }).collect();
     setting.intro_md = req.intro_md;
+    if let Some(style) = req.moment_card_style {
+        setting.moment_card_style = style;
+    }
 
     if let Some(b64) = req.avatar_base64 {
         let clean = b64.split(',').last().unwrap_or(&b64).trim();
@@ -880,9 +1204,20 @@ async fn web_update_zone_setting(
                 .join("avatar.jpg");
             if fs::write(&avatar_path, bytes).await.is_ok() {
                 setting.avatar = "avatar.jpg".to_string();
-                let _ = sqlx::query("UPDATE users SET avatar_url = '/owner_source/avatar.jpg' WHERE username = 'Sankuchuari'")
+                generate_circular_favicon().await;
+                let _ = sqlx::query("UPDATE users SET avatar_url = '/owner_source/avatar.jpg' WHERE username = ?1").bind(config::owner_username())
                     .execute(&state.pool)
                     .await;
+                if let Some(owner) = current_user(&state, &headers).await {
+                    content_db::sync_user_profile(
+                        &state.content_pool,
+                        &owner.id,
+                        &owner.username,
+                        &owner.username,
+                        "/owner_source/avatar.jpg",
+                    )
+                    .await;
+                }
             }
         }
     }
@@ -901,7 +1236,7 @@ async fn api_owner_upload_media(
     let cookie = headers.get(header::COOKIE).and_then(|v| v.to_str().ok());
     let is_owner = matches!(
         db::get_user_by_cookie(&state.pool, cookie).await,
-        Some(u) if u.username == "Sankuchuari"
+        Some(u) if config::is_owner_username(&u.username)
     );
     if !is_owner {
         return (StatusCode::FORBIDDEN, "无权限").into_response();
@@ -929,7 +1264,8 @@ async fn api_owner_upload_media(
             .unwrap_or("bin")
             .to_lowercase();
         let safe_ext = match ext.as_str() {
-            "jpg" | "jpeg" | "png" | "gif" | "webp" | "mp4" | "webm" | "mov" | "m4v" => ext,
+            "jpg" | "jpeg" | "png" | "gif" | "webp" | "avif" | "heic" | "heif" | "jxl"
+            | "mp4" | "webm" | "mov" | "m4v" | "mkv" => ext,
             _ => "bin".to_string(),
         };
 
@@ -1153,9 +1489,417 @@ async fn web_append_album_activity_photos(
 }
 
 
+#[derive(Deserialize)]
+struct AmaCreateReq {
+    question: String,
+    #[serde(default)]
+    card_style: String,
+}
+
+#[derive(Deserialize)]
+struct AmaAnswerReq {
+    answer: String,
+}
+
+#[derive(Deserialize)]
+struct SocialIconQuery {
+    url: String,
+}
+
+async fn api_create_ama(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<AmaCreateReq>,
+) -> Response {
+    let Some(user) = current_user(&state, &headers).await else {
+        return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({ "error": "请先登录后再提问" }))).into_response();
+    };
+    if let Some(until) = check_user_mute(&state, &user.id).await {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
+        let msg = format!("您已被禁言 {}", format_hhmmss(until - now));
+        return (StatusCode::FORBIDDEN, Json(serde_json::json!({ "error": msg, "muted_until": until }))).into_response();
+    }
+
+    const PALETTE: &[&str] = &[
+        "#F28B82", "#FBBC04", "#81C995", "#78D9EC", "#A8C7FA",
+        "#C58AF9", "#F48FB1", "#FFAB91", "#80CBC4", "#9FA8DA",
+    ];
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().subsec_nanos() as usize;
+    let bg = PALETTE[nanos % PALETTE.len()];
+
+    match content_db::create_ama_question(&state.content_pool, &user.id, &req.question, &req.card_style, bg).await {
+        Ok(id) => {
+            if let Some(until) = enforce_anti_spam_after_post(&state, &user).await {
+                return (StatusCode::FORBIDDEN, Json(serde_json::json!({
+                    "error": "短时间内发布过多消息，已自动删除1分钟内发言并禁言2小时",
+                    "muted_until": until
+                }))).into_response();
+            }
+            let style_slug = config::ZoneSetting::normalize_card_style(&req.card_style);
+            Json(serde_json::json!({
+                "ok": true,
+                "id": id,
+                "question": req.question.trim(),
+                "card_style": style_slug,
+                "avatar_bg": bg,
+                "views": 1
+            })).into_response()
+        }
+        Err(e) => (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": e }))).into_response(),
+    }
+}
+
+async fn api_answer_ama(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+    Json(req): Json<AmaAnswerReq>,
+) -> Response {
+    if !verify_web_owner(&state, &headers).await {
+        return (StatusCode::FORBIDDEN, "仅博主本人可回答").into_response();
+    }
+    match content_db::answer_ama_question(&state.content_pool, id, &req.answer).await {
+        Ok(_) => Json(serde_json::json!({ "ok": true })).into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": e }))).into_response(),
+    }
+}
+
+async fn api_delete_ama(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+) -> Response {
+    if !verify_web_owner(&state, &headers).await {
+        return (StatusCode::FORBIDDEN, "仅博主本人可删除").into_response();
+    }
+    match content_db::delete_ama_question(&state.content_pool, id).await {
+        Ok(_) => Json(serde_json::json!({ "ok": true })).into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, e).into_response(),
+    }
+}
+
+async fn api_social_icon(Query(q): Query<SocialIconQuery>) -> Response {
+    use std::hash::{Hash, Hasher};
+    let raw = q.url.trim().to_string();
+    if raw.is_empty() || raw.to_lowercase().starts_with("mailto:") {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let without_scheme = raw.split_once("://").map(|(_, r)| r).unwrap_or(&raw);
+    let host_port = without_scheme.split('/').next().unwrap_or("").trim().to_string();
+    if host_port.is_empty() || host_port.contains("..") || host_port.contains(' ') {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let scheme = raw.split_once("://").map(|(s, _)| s).unwrap_or("https").to_string();
+    let origin = format!("{}://{}", scheme, host_port);
+
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    origin.hash(&mut hasher);
+    let key = format!("{:016x}", hasher.finish());
+
+    let cache_dir = PathBuf::from(ZONE_SOURCE_DIR).join("social_icons");
+    let _ = fs::create_dir_all(&cache_dir).await;
+    let png_path = cache_dir.join(format!("{}.png", key));
+    let fail_path = cache_dir.join(format!("{}.fail", key));
+
+    if let Ok(bytes) = fs::read(&png_path).await {
+        if !bytes.is_empty() {
+            return Response::builder()
+                .header(header::CONTENT_TYPE, "image/png")
+                .header(header::CACHE_CONTROL, "public, max-age=86400")
+                .body(Body::from(bytes))
+                .unwrap();
+        }
+    }
+    if fail_path.exists() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+
+    let png_bytes = tokio::task::spawn_blocking(move || -> Option<Vec<u8>> {
+        let try_fetch = |target: &str| -> Option<Vec<u8>> {
+            let out = std::process::Command::new("curl")
+                .args(["-sL", "--max-time", "3", "--max-filesize", "524288", "-A", "Mozilla/5.0", target])
+                .output()
+                .ok()?;
+            if out.status.success() && !out.stdout.is_empty() {
+                Some(out.stdout)
+            } else {
+                None
+            }
+        };
+
+        let to_m3_png = |raw_img: &[u8]| -> Option<Vec<u8>> {
+            let img = image::load_from_memory(raw_img).ok()?;
+            let mut rgba = img.resize_exact(32, 32, image::imageops::FilterType::Lanczos3).to_rgba8();
+            let has_alpha = rgba.pixels().any(|p| p[3] < 245);
+            for p in rgba.pixels_mut() {
+                let a = p[3];
+                if has_alpha {
+                    p[0] = 255;
+                    p[1] = 255;
+                    p[2] = 255;
+                    p[3] = a;
+                } else {
+                    let luma = (0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32) as u8;
+                    if luma > 235 {
+                        p[3] = 0;
+                    } else {
+                        p[0] = 255;
+                        p[1] = 255;
+                        p[2] = 255;
+                        p[3] = 255u8.saturating_sub((luma as f32 * 0.35) as u8);
+                    }
+                }
+            }
+            let mut buf = std::io::Cursor::new(Vec::new());
+            image::DynamicImage::ImageRgba8(rgba).write_to(&mut buf, image::ImageFormat::Png).ok()?;
+            Some(buf.into_inner())
+        };
+
+        let fav_url = format!("{}/favicon.ico", origin);
+        if let Some(bytes) = try_fetch(&fav_url).and_then(|b| to_m3_png(&b)) {
+            return Some(bytes);
+        }
+
+        if let Some(html_bytes) = try_fetch(&origin) {
+            let html = String::from_utf8_lossy(&html_bytes);
+            for tag in html.split('<').filter(|s| s.to_lowercase().starts_with("link")) {
+                let low = tag.to_lowercase();
+                if low.contains("icon") {
+                    if let Some(pos) = low.find("href=") {
+                        let rest = &tag[pos + 5..];
+                        let quote = rest.chars().next().unwrap_or('"');
+                        let href = if quote == '"' || quote == '\'' {
+                            rest[1..].split(quote).next().unwrap_or("")
+                        } else {
+                            rest.split_whitespace().next().unwrap_or("")
+                        };
+                        if !href.is_empty() {
+                            let icon_url = if href.starts_with("//") {
+                                format!("{}:{}", scheme, href)
+                            } else if href.contains("://") {
+                                href.to_string()
+                            } else if href.starts_with('/') {
+                                format!("{}{}", origin, href)
+                            } else {
+                                format!("{}/{}", origin, href)
+                            };
+                            if let Some(bytes) = try_fetch(&icon_url).and_then(|b| to_m3_png(&b)) {
+                                return Some(bytes);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        None
+    })
+    .await
+    .ok()
+    .flatten();
+
+    match png_bytes {
+        Some(bytes) => {
+            let _ = fs::write(&png_path, &bytes).await;
+            Response::builder()
+                .header(header::CONTENT_TYPE, "image/png")
+                .header(header::CACHE_CONTROL, "public, max-age=86400")
+                .body(Body::from(bytes))
+                .unwrap()
+        }
+        None => {
+            let _ = fs::write(&fail_path, b"1").await;
+            StatusCode::NOT_FOUND.into_response()
+        }
+    }
+}
+
 async fn current_user(state: &AppState, headers: &HeaderMap) -> Option<db::User> {
     let cookie = headers.get(header::COOKIE).and_then(|v| v.to_str().ok());
     db::get_user_by_cookie(&state.pool, cookie).await
 }
+#[derive(Deserialize)]
+struct SupabaseXAuthReq {
+    access_token: String,
+}
 
+async fn verify_supabase_x_token(
+    access_token: &str,
+) -> Result<(String, String, String, String), String> {
+    let token = access_token.trim().to_string();
+    if token.is_empty() {
+        return Err("缺少认证令牌".into());
+    }
 
+    tokio::task::spawn_blocking(move || -> Result<(String, String, String, String), String> {
+        let base_url = config::supabase_url();
+        let api_key = config::supabase_publishable_key();
+        if base_url.is_empty() || api_key.is_empty() {
+            return Err("未在 setting.json 中配置 supabase_url 或 supabase_publishable_key".into());
+        }
+        let endpoint = format!("{}/auth/v1/user", base_url);
+        let auth_header = format!("Authorization: Bearer {}", token);
+        let apikey_header = format!("apikey: {}", api_key);
+        let out = std::process::Command::new("curl")
+            .args([
+                "-sS",
+                "--max-time",
+                "8",
+                "-H",
+                &apikey_header,
+                "-H",
+                &auth_header,
+                &endpoint,
+            ])
+            .output()
+            .map_err(|e| format!("网络校验失败: {}", e))?;
+
+        if !out.status.success() {
+            return Err("无法连接到 Supabase 认证服务".into());
+        }
+        let val: serde_json::Value =
+            serde_json::from_slice(&out.stdout).map_err(|_| "认证响应解析失败".to_string())?;
+        if let Some(err_msg) = val.get("msg").or_else(|| val.get("error_description")).or_else(|| val.get("message")).and_then(|v| v.as_str()) {
+            if val.get("id").is_none() {
+                return Err(format!("认证失败: {}", err_msg));
+            }
+        }
+
+        let supa_uid = val.get("id").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+        let meta = val.get("user_metadata").cloned().unwrap_or(serde_json::Value::Null);
+
+        let mut x_uid = String::new();
+        let mut screen_name = meta
+            .get("user_name")
+            .or_else(|| meta.get("preferred_username"))
+            .or_else(|| meta.get("screen_name"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .trim_start_matches('@')
+            .to_string();
+        let mut display_name = meta
+            .get("full_name")
+            .or_else(|| meta.get("name"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let mut photo_url = meta
+            .get("avatar_url")
+            .or_else(|| meta.get("picture"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+
+        if let Some(identities) = val.get("identities").and_then(|v| v.as_array()) {
+            for ident in identities {
+                let provider = ident.get("provider").and_then(|v| v.as_str()).unwrap_or("");
+                if provider == "x" || provider == "twitter" {
+                    let id_data = ident.get("identity_data").cloned().unwrap_or(serde_json::Value::Null);
+                    let pid = ident
+                        .get("id")
+                        .and_then(|v| v.as_str())
+                        .or_else(|| id_data.get("provider_id").and_then(|v| v.as_str()))
+                        .or_else(|| id_data.get("sub").and_then(|v| v.as_str()))
+                        .unwrap_or("")
+                        .trim();
+                    if !pid.is_empty() {
+                        x_uid = pid.to_string();
+                    }
+                    if screen_name.is_empty() {
+                        if let Some(sn) = id_data
+                            .get("user_name")
+                            .or_else(|| id_data.get("preferred_username"))
+                            .or_else(|| id_data.get("screen_name"))
+                            .and_then(|v| v.as_str())
+                        {
+                            screen_name = sn.trim().trim_start_matches('@').to_string();
+                        }
+                    }
+                    if display_name.is_empty() {
+                        if let Some(dn) = id_data
+                            .get("full_name")
+                            .or_else(|| id_data.get("name"))
+                            .and_then(|v| v.as_str())
+                        {
+                            display_name = dn.trim().to_string();
+                        }
+                    }
+                    if photo_url.is_empty() {
+                        if let Some(pu) = id_data
+                            .get("avatar_url")
+                            .or_else(|| id_data.get("picture"))
+                            .and_then(|v| v.as_str())
+                        {
+                            photo_url = pu.trim().to_string();
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+
+        if x_uid.is_empty() {
+            x_uid = supa_uid;
+        }
+        if x_uid.is_empty() {
+            return Err("未获取到有效的 X 账号 ID".into());
+        }
+        if screen_name.is_empty() {
+            screen_name = display_name.clone();
+        }
+        Ok((x_uid, screen_name, display_name, photo_url))
+    })
+    .await
+    .map_err(|_| "校验任务异常".to_string())?
+}
+
+async fn api_auth_x(
+    State(state): State<AppState>,
+    Json(req): Json<SupabaseXAuthReq>,
+) -> Response {
+    let (x_uid, x_handle, display_name, avatar_url) =
+        match verify_supabase_x_token(&req.access_token).await {
+            Ok(v) => v,
+            Err(e) => return (StatusCode::BAD_REQUEST, e).into_response(),
+        };
+
+    match db::login_or_register_with_x(&state.pool, &x_uid, &x_handle, &display_name, &avatar_url).await {
+        Ok((_uid, token, _is_new)) => {
+            let mut res = Json(serde_json::json!({ "ok": true, "x_handle": x_handle })).into_response();
+            let cookie_val = format!("sanctuary_session={}; Path=/; HttpOnly; SameSite=Lax", token);
+            res.headers_mut()
+                .insert(header::SET_COOKIE, HeaderValue::from_str(&cookie_val).unwrap());
+            res
+        }
+        Err(msg) => (StatusCode::BAD_REQUEST, msg).into_response(),
+    }
+}
+
+async fn api_bind_x(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<SupabaseXAuthReq>,
+) -> Response {
+    let Some(user) = current_user(&state, &headers).await else {
+        return (StatusCode::UNAUTHORIZED, "请先登录").into_response();
+    };
+
+    let (x_uid, x_handle, display_name, _avatar_url) =
+        match verify_supabase_x_token(&req.access_token).await {
+            Ok(v) => v,
+            Err(e) => return (StatusCode::BAD_REQUEST, e).into_response(),
+        };
+
+    let final_handle = if !x_handle.is_empty() {
+        x_handle
+    } else {
+        display_name
+    };
+
+    match db::bind_x_to_user(&state.pool, &user.id, &x_uid, &final_handle).await {
+        Ok(_) => Json(serde_json::json!({ "ok": true, "x_handle": final_handle })).into_response(),
+        Err(msg) => (StatusCode::BAD_REQUEST, msg).into_response(),
+    }
+}
