@@ -767,7 +767,7 @@ fn is_probably_video_url(url: &str) -> bool {
         || lower.contains("v.qq.com")
 }
 
-fn find_ffmpeg() -> Option<PathBuf> {
+pub(crate) fn find_ffmpeg() -> Option<PathBuf> {
     let candidates = [
         "/opt/homebrew/bin/ffmpeg",
         "/usr/local/bin/ffmpeg",
