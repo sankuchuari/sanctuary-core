@@ -4924,6 +4924,40 @@ fn escape_html(raw: &str) -> String {
         .replace('"', "&quot;")
 }
 
+fn render_text_with_qzone_em(raw: &str) -> String {
+    let escaped = escape_html(raw);
+    if !escaped.contains("[em]") {
+        return escaped;
+    }
+    let mut out = String::with_capacity(escaped.len());
+    let mut rest = escaped.as_str();
+    while let Some(start) = rest.find("[em]") {
+        out.push_str(&rest[..start]);
+        let after_open = &rest[start + 4..];
+        if let Some(end) = after_open.find("[/em]") {
+            let code = &after_open[..end];
+            if !code.is_empty()
+                && code.len() <= 16
+                && code.chars().all(|c| c.is_ascii_alphanumeric())
+            {
+                out.push_str(&format!(
+                    r#"<img class="qz-emoji" src="https://qzonestyle.gtimg.cn/qzone/em/{code}.gif" alt="[{code}]" loading="lazy" referrerpolicy="no-referrer" style="width:1.35em;height:1.35em;vertical-align:-0.25em;display:inline-block;margin:0 1px;" onerror="this.replaceWith(document.createTextNode(this.alt))">"#
+                ));
+            } else {
+                out.push_str("[em]");
+                out.push_str(code);
+                out.push_str("[/em]");
+            }
+            rest = &after_open[end + 5..];
+        } else {
+            out.push_str(&rest[start..]);
+            rest = "";
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 /// 将字符串安全嵌入 `<script type="application/json">` 中，避免 `</script>` 闭合注入
 fn safe_json_script_tag(raw: &str) -> String {
     let json = serde_json::to_string(raw)
@@ -5361,7 +5395,7 @@ fn render_quoted_tweet_node(q: &content_db::QuotedTweet, depth: usize, is_qzone:
 
     let cleaned_text = if is_qzone { q.text.trim().to_string() } else { strip_tco_links(&q.text) };
     let text_html = if !cleaned_text.is_empty() {
-        format!(r#"<div class="x-quote-text">{}</div>"#, escape_html(&cleaned_text))
+        format!(r#"<div class="x-quote-text">{}</div>"#, if is_qzone { render_text_with_qzone_em(&cleaned_text) } else { escape_html(&cleaned_text) })
     } else {
         String::new()
     };
@@ -5730,7 +5764,7 @@ fn render_moment_card(
         time_label = escape_html(&time_label),
         owner_menu = owner_menu,
         x_origin_btn = x_origin_btn,
-        body = escape_html(&moment_body_text),
+        body = render_text_with_qzone_em(&moment_body_text),
         media_html = media_html,
         quoted_html = quoted_html,
         comment_cnt = comments.len(),
@@ -5896,7 +5930,7 @@ fn render_activity_card(
                 <div style="font-size:15px;line-height:1.65;white-space:pre-wrap;word-break:break-word;">{}</div>
                 {imgs_html}
                 "#,
-                escape_html(&item.summary)
+                render_text_with_qzone_em(&item.summary)
             ),
             "",
         ),
@@ -7751,7 +7785,7 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
                             owner_name = escape_html(owner_name),
                             x_badge = moment_source_badge_html(&m.source),
                             time_str = escape_html(&time_str),
-                            body_text = escape_html(&moment_body_text),
+                            body_text = render_text_with_qzone_em(&moment_body_text),
                             imgs_html = imgs_html,
                             quoted_html = quoted_html,
                             comments_html = comments_html,

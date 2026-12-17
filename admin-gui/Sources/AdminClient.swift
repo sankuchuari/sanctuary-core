@@ -4,7 +4,7 @@ import Combine
 
 @MainActor
 final class AdminClient: ObservableObject {
-    @Published var serverURL: String = UserDefaults.standard.string(forKey: "sanctuary_admin_url") ?? ("http" + "://127.0.0.1:3000")
+    @Published var serverURL: String = UserDefaults.standard.string(forKey: "sanctuary_admin_url") ?? ("https" + "://127.0.0.1:3000")
     @Published var ownerSecret: String = ""
     @Published var isAuthenticated: Bool = false
     @Published var isConnecting: Bool = false
@@ -69,7 +69,7 @@ final class AdminClient: ObservableObject {
         var s = serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
         while s.hasSuffix("/") { s.removeLast() }
         if !s.contains("://") {
-            s = "http" + "://" + s
+            s = "https" + "://" + s
         }
         return s
     }
