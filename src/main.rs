@@ -474,6 +474,7 @@ async fn main() {
         .route("/logout", get(logout_action))
         .route("/api/check_username", get(check_username_api))
         .route("/favicon.ico", get(serve_favicon))
+        .route("/api/video_poster", get(api_video_poster))
         .route("/user_source/:uid/:filename", get(serve_user_source))
         .route("/owner_source/:filename", get(serve_owner_source))
         .route("/zone_source/:kind/:ts/:filename", get(serve_zone_source))
@@ -482,11 +483,41 @@ async fn main() {
         .layer(DefaultBodyLimit::max(40960 * 1024 * 1024))
         .with_state(state);
 
-    let addr = config::bind_addr();
-    let listener = TcpListener::bind(&addr).await.unwrap();
-    logger::info(format!("Sanctuary Core listening on http://{}", addr));
-    logger::info(format!("Admin GUI available at http://{}/admin", addr));
-    axum::serve(listener, app).await.unwrap();
+    let port = config::SERVER_PORT;
+    let v6_addr = format!("[::]:{}", port);
+    let v4_addr = config::bind_addr();
+    match TcpListener::bind(&v6_addr).await {
+        Ok(v6_listener) => {
+            logger::info(format!("Sanctuary Core listening on http://[::1]:{} (IPv6)", port));
+            match TcpListener::bind(&v4_addr).await {
+                Ok(v4_listener) => {
+                    logger::info(format!("Sanctuary Core listening on http://{} (IPv4)", v4_addr));
+                    logger::info(format!("Admin GUI available at http://localhost:{}/admin", port));
+                    let app_v4 = app.clone();
+                    tokio::select! {
+                        r = axum::serve(v6_listener, app) => { r.unwrap(); }
+                        r = axum::serve(v4_listener, app_v4) => { r.unwrap(); }
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
+                    logger::info(format!("Sanctuary Core dual-stack listening on http://{} (IPv4 + IPv6)", v6_addr));
+                    logger::info(format!("Admin GUI available at http://localhost:{}/admin", port));
+                    axum::serve(v6_listener, app).await.unwrap();
+                }
+                Err(e) => {
+                    logger::warn(format!("IPv4 绑定失败 ({}), 仅使用 IPv6: {}", e, v6_addr));
+                    axum::serve(v6_listener, app).await.unwrap();
+                }
+            }
+        }
+        Err(e) => {
+            logger::warn(format!("IPv6 绑定不可用 ({}), 回退到 IPv4: {}", e, v4_addr));
+            let listener = TcpListener::bind(&v4_addr).await.unwrap();
+            logger::info(format!("Sanctuary Core listening on http://{}", v4_addr));
+            logger::info(format!("Admin GUI available at http://{}/admin", v4_addr));
+            axum::serve(listener, app).await.unwrap();
+        }
+    }
 }
 
 async fn check_username_api(
@@ -625,8 +656,8 @@ fn parse_byte_range(range_header: &str, file_size: u64) -> Option<(u64, u64)> {
     if start >= file_size {
         return None;
     }
-    // 对未指定结束字节的开放式 Range（如 bytes=0-），限制单次分片上限为 4MB，加速首帧加载与拖动跳转
-    const MAX_CHUNK: u64 = 4 * 1024 * 1024;
+    // 对未指定结束字节的开放式 Range（如 bytes=0-），限制单次分片上限为 2MB，减少首帧与拖动等待
+    const MAX_CHUNK: u64 = 2 * 1024 * 1024;
     let end = if end_s.is_empty() {
         (start.saturating_add(MAX_CHUNK - 1)).min(file_size - 1)
     } else {
@@ -638,11 +669,174 @@ fn parse_byte_range(range_header: &str, file_size: u64) -> Option<(u64, u64)> {
     Some((start, end))
 }
 
+#[derive(Deserialize)]
+struct VideoPosterQuery {
+    src: String,
+}
+
+static POSTER_SEM: std::sync::OnceLock<tokio::sync::Semaphore> = std::sync::OnceLock::new();
+
+fn poster_semaphore() -> &'static tokio::sync::Semaphore {
+    POSTER_SEM.get_or_init(|| tokio::sync::Semaphore::new(2))
+}
+
+fn is_local_video_ext(ext: &str) -> bool {
+    matches!(ext, "mp4" | "m4v" | "webm" | "mov" | "mkv")
+}
+
+fn resolve_safe_zone_video(src: &str) -> Option<PathBuf> {
+    let clean = src.split('#').next().unwrap_or(src).split('?').next().unwrap_or(src).trim();
+    let rel = clean.strip_prefix(&format!("/{}/", ZONE_SOURCE_DIR))?;
+    let mut parts = rel.split('/');
+    let kind = parts.next()?;
+    let ts = parts.next()?;
+    let filename = parts.next()?;
+    if parts.next().is_some()
+        || !matches!(kind, "image" | "text" | "diary" | "comment" | "media")
+        || ts.is_empty() || filename.is_empty()
+        || ts.contains("..") || ts.contains('\\')
+        || filename.contains("..") || filename.contains('\\')
+    {
+        return None;
+    }
+    let ext = filename.rsplit('.').next()?.to_lowercase();
+    if !is_local_video_ext(&ext) {
+        return None;
+    }
+    Some(PathBuf::from(ZONE_SOURCE_DIR).join(kind).join(ts).join(filename))
+}
+
+fn poster_cache_path_for(video_path: &std::path::Path) -> PathBuf {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    video_path.to_string_lossy().hash(&mut hasher);
+    PathBuf::from(ZONE_SOURCE_DIR)
+        .join(".posters")
+        .join(format!("{:016x}.jpg", hasher.finish()))
+}
+
+async fn ensure_video_poster(video_path: PathBuf) -> Option<PathBuf> {
+    let v_meta = fs::metadata(&video_path).await.ok()?;
+    if !v_meta.is_file() {
+        return None;
+    }
+    let v_mtime = v_meta.modified().unwrap_or(UNIX_EPOCH);
+    let poster_path = poster_cache_path_for(&video_path);
+
+    if let Ok(p_meta) = fs::metadata(&poster_path).await {
+        let p_mtime = p_meta.modified().unwrap_or(UNIX_EPOCH);
+        if p_meta.len() > 256 && p_mtime >= v_mtime {
+            return Some(poster_path);
+        }
+    }
+
+    let _permit = poster_semaphore().acquire().await.ok()?;
+    if let Ok(p_meta) = fs::metadata(&poster_path).await {
+        let p_mtime = p_meta.modified().unwrap_or(UNIX_EPOCH);
+        if p_meta.len() > 256 && p_mtime >= v_mtime {
+            return Some(poster_path);
+        }
+    }
+
+    let ffmpeg = qzone_sync::find_ffmpeg()?;
+    if let Some(parent) = poster_path.parent() {
+        let _ = fs::create_dir_all(parent).await;
+    }
+    let tmp_path = poster_path.with_extension("tmp.jpg");
+    let v_owned = video_path.clone();
+    let p_owned = poster_path.clone();
+    let t_owned = tmp_path.clone();
+
+    let ok = tokio::task::spawn_blocking(move || {
+        for seek in ["0.5", "0"] {
+            let _ = std::fs::remove_file(&t_owned);
+            let status = std::process::Command::new(&ffmpeg)
+                .args([
+                    "-y",
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-ss",
+                    seek,
+                    "-i",
+                    &v_owned.to_string_lossy(),
+                    "-frames:v",
+                    "1",
+                    "-vf",
+                    "scale='min(960,iw)':-2",
+                    "-q:v",
+                    "4",
+                    &t_owned.to_string_lossy(),
+                ])
+                .status();
+            if status.map(|s| s.success()).unwrap_or(false)
+                && std::fs::metadata(&t_owned).map(|m| m.len() > 256).unwrap_or(false)
+            {
+                if std::fs::rename(&t_owned, &p_owned).is_ok() {
+                    return true;
+                }
+            }
+        }
+        let _ = std::fs::remove_file(&t_owned);
+        false
+    })
+    .await
+    .unwrap_or(false);
+
+    if ok { Some(poster_path) } else { None }
+}
+
+async fn api_video_poster(Query(q): Query<VideoPosterQuery>, headers: HeaderMap) -> Response {
+    let Some(video_path) = resolve_safe_zone_video(&q.src) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let Some(poster_path) = ensure_video_poster(video_path).await else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    serve_static_file_with_cache(poster_path, &headers, "private, max-age=604800, immutable").await
+}
+
+fn build_etag(file_size: u64, mtime: SystemTime) -> String {
+    let nanos = mtime
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    format!("\"{:x}-{:x}\"", file_size, nanos)
+}
+
 pub(crate) async fn serve_static_file_pub(file_path: PathBuf, headers: &HeaderMap) -> Response {
     serve_static_file(file_path, headers).await
 }
 
 async fn serve_static_file(file_path: PathBuf, headers: &HeaderMap) -> Response {
+    let ext = file_path
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_lowercase());
+    let is_owner_asset = file_path
+        .to_string_lossy()
+        .contains(OWNER_SOURCE_DIR);
+    let is_media = matches!(
+        ext.as_deref(),
+        Some("png") | Some("jpg") | Some("jpeg") | Some("webp") | Some("gif")
+        | Some("avif") | Some("heic") | Some("heif") | Some("jxl")
+        | Some("mp4") | Some("m4v") | Some("webm") | Some("mov") | Some("mkv")
+    );
+    let cache_ctrl = if is_owner_asset {
+        "private, max-age=60"
+    } else if is_media {
+        "private, max-age=86400"
+    } else {
+        "no-cache"
+    };
+    serve_static_file_with_cache(file_path, headers, cache_ctrl).await
+}
+
+async fn serve_static_file_with_cache(
+    file_path: PathBuf,
+    headers: &HeaderMap,
+    cache_ctrl: &'static str,
+) -> Response {
     use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
     let Ok(mut file) = fs::File::open(&file_path).await else {
@@ -655,6 +849,19 @@ async fn serve_static_file(file_path: PathBuf, headers: &HeaderMap) -> Response 
         return StatusCode::NOT_FOUND.into_response();
     }
     let file_size = meta.len();
+    let mtime = meta.modified().unwrap_or(UNIX_EPOCH);
+    let etag = build_etag(file_size, mtime);
+
+    if let Some(inm) = headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()) {
+        if inm.trim() == "*" || inm.split(',').any(|t| t.trim() == etag) {
+            return Response::builder()
+                .status(StatusCode::NOT_MODIFIED)
+                .header(header::ETAG, &etag)
+                .header(header::CACHE_CONTROL, cache_ctrl)
+                .body(Body::empty())
+                .unwrap();
+        }
+    }
 
     let ext = file_path
         .extension()
@@ -677,15 +884,6 @@ async fn serve_static_file(file_path: PathBuf, headers: &HeaderMap) -> Response 
         Some("md") => "text/markdown; charset=utf-8",
         Some("txt") => "text/plain; charset=utf-8",
         _ => "application/octet-stream",
-    };
-    let is_video = matches!(
-        ext.as_deref(),
-        Some("mp4") | Some("m4v") | Some("webm") | Some("mov") | Some("mkv")
-    );
-    let cache_ctrl = if is_video {
-        "private, max-age=3600"
-    } else {
-        "no-cache"
     };
 
     if let Some(range_val) = headers.get(header::RANGE).and_then(|v| v.to_str().ok()) {
@@ -714,6 +912,7 @@ async fn serve_static_file(file_path: PathBuf, headers: &HeaderMap) -> Response 
                 format!("bytes {}-{}/{}", start, end, file_size),
             )
             .header(header::CONTENT_LENGTH, chunk_len.to_string())
+            .header(header::ETAG, &etag)
             .header(header::CACHE_CONTROL, cache_ctrl)
             .body(Body::from(buf))
             .unwrap();
@@ -727,6 +926,7 @@ async fn serve_static_file(file_path: PathBuf, headers: &HeaderMap) -> Response 
         .header(header::CONTENT_TYPE, mime)
         .header(header::ACCEPT_RANGES, "bytes")
         .header(header::CONTENT_LENGTH, file_size.to_string())
+        .header(header::ETAG, &etag)
         .header(header::CACHE_CONTROL, cache_ctrl)
         .body(Body::from(bytes))
         .unwrap()
@@ -1275,8 +1475,14 @@ async fn api_owner_upload_media(
         };
 
         let filename = format!("{}.{}", idx, safe_ext);
-        if let Err(e) = tokio::fs::write(dir.join(&filename), &bytes).await {
+        let saved_path = dir.join(&filename);
+        if let Err(e) = tokio::fs::write(&saved_path, &bytes).await {
             return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
+        }
+        if is_local_video_ext(&safe_ext) {
+            tokio::spawn(async move {
+                let _ = ensure_video_poster(saved_path).await;
+            });
         }
         urls.push(format!("/{}/media/{}/{}", config::ZONE_SOURCE_DIR, ts, filename));
         idx += 1;

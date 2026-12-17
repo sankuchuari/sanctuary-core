@@ -888,11 +888,23 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {{
   object-fit: cover;
   cursor: zoom-in;
   display: block;
+  background: linear-gradient(110deg, var(--md-sys-color-surface-container-high) 8%, var(--md-sys-color-surface-container-highest) 18%, var(--md-sys-color-surface-container-high) 33%);
+  background-size: 220% 100%;
+  animation: m3MediaShimmer 1.35s linear infinite;
+  transition: transform 0.2s ease, opacity 0.22s ease;
+}}
+.qz-media-item.is-loaded {{
   background: var(--md-sys-color-surface-container-high);
-  transition: transform 0.2s ease, opacity 0.2s ease;
+  animation: none;
+}}
+.qz-media-item.is-error {{
+  background: var(--md-sys-color-surface-container-high);
+  animation: none;
+  opacity: 0.5;
 }}
 .qz-media-grid.cols-1 .qz-media-item {{
   aspect-ratio: auto;
+  min-height: 120px;
   max-height: 380px;
   border-radius: 12px;
 }}
@@ -1913,14 +1925,40 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {{
     }}
   }}
 
-  /* 动态媒体预览（视频仅显示播放三角形，无控制条） */
+  @keyframes m3MediaShimmer {{
+    0% {{ background-position: 100% 0; }}
+    100% {{ background-position: -120% 0; }}
+  }}
+  @keyframes m3Spin {{
+    to {{ transform: rotate(360deg); }}
+  }}
+
+  /* 动态媒体预览（视频仅显示播放三角形，无控制条；弱网下使用 M3 骨架屏占位） */
   .m3-media-tile,
   .qz-media-tile {{
     position: relative;
     overflow: hidden;
     cursor: zoom-in;
     display: block;
-    background: #000;
+    background: linear-gradient(110deg, var(--md-sys-color-surface-container-high) 8%, var(--md-sys-color-surface-container-highest) 18%, var(--md-sys-color-surface-container-high) 33%);
+    background-size: 220% 100%;
+    animation: m3MediaShimmer 1.35s linear infinite;
+  }}
+  .m3-media-tile.is-loaded,
+  .qz-media-tile.is-loaded,
+  .m3-media-tile.is-error,
+  .qz-media-tile.is-error {{
+    background: var(--md-sys-color-surface-container-high);
+    animation: none;
+  }}
+  .m3-media-tile video,
+  .qz-media-tile video {{
+    opacity: 0;
+    transition: opacity 0.28s ease;
+  }}
+  .m3-media-tile.is-loaded video,
+  .qz-media-tile.is-loaded video {{
+    opacity: 1;
   }}
   .m3-media-tile {{
     border-radius: 14px;
@@ -1928,9 +1966,15 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {{
   }}
   .m3-media-tile.single {{
     display: inline-block;
+    min-width: 240px;
+    min-height: 150px;
     max-width: 100%;
     max-height: 480px;
     border-radius: 16px;
+  }}
+  .m3-media-tile.single.is-loaded {{
+    min-width: 0;
+    min-height: 0;
   }}
   .m3-media-tile.single video,
   .m3-media-tile.single img {{
@@ -1959,10 +2003,16 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {{
   .qz-media-grid.cols-1 .qz-media-tile {{
     aspect-ratio: auto;
     width: auto;
+    min-width: 240px;
+    min-height: 150px;
     max-width: 100%;
     max-height: 480px;
     border-radius: 12px;
     display: inline-block;
+  }}
+  .qz-media-grid.cols-1 .qz-media-tile.is-loaded {{
+    min-width: 0;
+    min-height: 0;
   }}
   .qz-media-grid.cols-1 .qz-media-tile video {{
     width: auto;
@@ -1971,6 +2021,71 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {{
     max-height: 480px;
     object-fit: contain;
     display: block;
+  }}
+  .m3-media-slow-hint {{
+    position: absolute;
+    left: 50%;
+    bottom: 10px;
+    transform: translateX(-50%);
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: rgba(18, 20, 26, 0.56);
+    color: #fff;
+    font-size: 11px;
+    white-space: nowrap;
+    pointer-events: none;
+    backdrop-filter: blur(4px);
+    z-index: 2;
+  }}
+  .m3-media-error {{
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 12px;
+    background: var(--md-sys-color-surface-container-high);
+    color: var(--md-sys-color-on-surface-variant);
+    font-size: 12px;
+    text-align: center;
+    z-index: 3;
+  }}
+  .m3-media-retry-btn {{
+    border: 1px solid var(--md-sys-color-outline-variant);
+    background: var(--md-sys-color-surface);
+    color: var(--md-sys-color-on-surface);
+    border-radius: 999px;
+    padding: 4px 12px;
+    font-size: 12px;
+    cursor: pointer;
+  }}
+  .m3-media-retry-btn:hover {{
+    background: var(--md-sys-color-primary-container);
+    color: var(--md-sys-color-on-primary-container);
+  }}
+  .m3-lb-loading,
+  .m3-lb-error {{
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    color: rgba(255, 255, 255, 0.88);
+    font-size: 13.5px;
+    min-width: 220px;
+    min-height: 160px;
+    padding: 20px;
+    text-align: center;
+  }}
+  .m3-lb-spinner {{
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    border: 2.5px solid rgba(255, 255, 255, 0.25);
+    border-top-color: #fff;
+    animation: m3Spin 0.8s linear infinite;
   }}
   .m3-video-play-badge {{
     position: absolute;
@@ -1991,6 +2106,7 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {{
     pointer-events: none;
     box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
     transition: transform 0.18s ease, background 0.18s ease;
+    z-index: 2;
   }}
   .m3-media-tile:hover .m3-video-play-badge,
   .qz-media-tile:hover .m3-video-play-badge {{
@@ -3216,11 +3332,50 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {{
         if (!stage || !lbItems.length) return;
         const item = lbItems[lbIdx];
         stage.querySelectorAll('video').forEach((v) => {{ try {{ v.pause(); }} catch (_) {{}} }});
+        stage.innerHTML = '';
+        const loadingEl = document.createElement('div');
+        loadingEl.className = 'm3-lb-loading';
+        loadingEl.innerHTML = `<span class="m3-lb-spinner"></span><span>${{item.isVideo ? '正在缓冲视频预览…' : '正在加载图片…'}}</span>`;
+        stage.appendChild(loadingEl);
+        const showLbError = (msg) => {{
+          loadingEl.remove();
+          const errEl = document.createElement('div');
+          errEl.className = 'm3-lb-error';
+          errEl.innerHTML = `<span>${{msg}}</span>`;
+          const retryBtn = document.createElement('button');
+          retryBtn.type = 'button';
+          retryBtn.className = 'm3-media-retry-btn';
+          retryBtn.textContent = '重新加载';
+          retryBtn.onclick = (ev) => {{ ev.stopPropagation(); renderGalleryLightboxItem(); }};
+          errEl.appendChild(retryBtn);
+          stage.appendChild(errEl);
+        }};
         if (item.isVideo) {{
-          stage.innerHTML = `<video src="${{escHtml(item.url)}}" controls autoplay playsinline preload="metadata"></video>`;
+          const v = document.createElement('video');
+          v.src = item.url;
+          v.controls = true;
+          v.autoplay = true;
+          v.playsInline = true;
+          v.preload = 'metadata';
+          v.style.opacity = '0';
+          v.style.transition = 'opacity 0.24s ease';
+          const markReady = () => {{ loadingEl.remove(); v.style.opacity = '1'; }};
+          v.addEventListener('loadeddata', markReady, {{ once: true }});
+          v.addEventListener('canplay', markReady, {{ once: true }});
+          v.addEventListener('error', () => showLbError('视频加载失败，可能是网络较慢或连接中断'), {{ once: true }});
+          stage.appendChild(v);
           if (window.initSanctuaryVideoPlayers) window.initSanctuaryVideoPlayers(stage);
         }} else {{
-          stage.innerHTML = `<img src="${{escHtml(item.url)}}" alt="">`;
+          const img = document.createElement('img');
+          img.alt = '';
+          img.decoding = 'async';
+          img.style.opacity = '0';
+          img.style.transition = 'opacity 0.22s ease';
+          img.onload = () => {{ loadingEl.remove(); img.style.opacity = '1'; }};
+          img.onerror = () => {{ img.remove(); showLbError('图片加载失败，请检查网络后重试'); }};
+          img.src = item.url;
+          stage.appendChild(img);
+          if (img.complete && img.naturalWidth > 0) {{ loadingEl.remove(); img.style.opacity = '1'; }}
         }}
         const multi = lbItems.length > 1;
         if (prevBtn) prevBtn.style.display = multi ? 'flex' : 'none';
@@ -3745,7 +3900,110 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {{
         }}
       }});
 
+      window.initSanctuaryMediaPreviews = (root = document) => {{
+        const scope = root || document;
+        scope.querySelectorAll('.m3-media-tile, .qz-media-tile').forEach((tile) => {{
+          if (tile.dataset.m3PreviewReady === '1') return;
+          tile.dataset.m3PreviewReady = '1';
+          const v = tile.querySelector('video');
+          if (!v) return;
+          let slowTimer = null;
+          const clearHints = () => {{
+            if (slowTimer) {{ clearTimeout(slowTimer); slowTimer = null; }}
+            const hint = tile.querySelector('.m3-media-slow-hint');
+            if (hint) hint.remove();
+            const err = tile.querySelector('.m3-media-error');
+            if (err) err.remove();
+          }};
+          const markLoaded = () => {{
+            clearHints();
+            tile.classList.remove('is-error');
+            tile.classList.add('is-loaded');
+          }};
+          const markError = () => {{
+            clearHints();
+            tile.classList.remove('is-loaded');
+            tile.classList.add('is-error');
+            const err = document.createElement('div');
+            err.className = 'm3-media-error';
+            err.innerHTML = '<span>视频预览加载失败</span>';
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'm3-media-retry-btn';
+            btn.textContent = '重试';
+            btn.onclick = (ev) => {{
+              ev.stopPropagation();
+              tile.classList.remove('is-error');
+              clearHints();
+              startSlowTimer();
+              try {{ v.load(); }} catch (_) {{}}
+            }};
+            err.appendChild(btn);
+            tile.appendChild(err);
+          }};
+          const startSlowTimer = () => {{
+            if (slowTimer) clearTimeout(slowTimer);
+            slowTimer = setTimeout(() => {{
+              if (tile.classList.contains('is-loaded') || tile.classList.contains('is-error')) return;
+              if (!tile.querySelector('.m3-media-slow-hint')) {{
+                const hint = document.createElement('span');
+                hint.className = 'm3-media-slow-hint';
+                hint.textContent = '网络较慢，正在加载预览…';
+                tile.appendChild(hint);
+              }}
+            }}, 3200);
+          }};
+          const attachVideoListeners = () => {{
+            startSlowTimer();
+            v.addEventListener('loadeddata', markLoaded);
+            v.addEventListener('canplay', markLoaded);
+            v.addEventListener('loadedmetadata', () => {{
+              if (v.videoWidth > 0) markLoaded();
+            }});
+            v.addEventListener('error', markError);
+          }};
+          if (v.readyState >= 2 || (v.videoWidth > 0 && v.readyState >= 1)) {{
+            markLoaded();
+          }} else if (v.poster) {{
+            startSlowTimer();
+            const probe = new Image();
+            probe.decoding = 'async';
+            probe.onload = () => {{ markLoaded(); }};
+            probe.onerror = () => {{
+              v.removeAttribute('poster');
+              if (v.preload === 'none') {{
+                v.preload = 'metadata';
+                if (!String(v.src || '').includes('#t=')) {{
+                  try {{ v.src = v.getAttribute('src') + '#t=0.1'; }} catch (_) {{}}
+                }}
+              }}
+              attachVideoListeners();
+              try {{ v.load(); }} catch (_) {{}}
+            }};
+            probe.src = v.poster;
+          }} else {{
+            attachVideoListeners();
+          }}
+        }});
+        scope.querySelectorAll('img.qz-media-item, .img-grid img').forEach((img) => {{
+          if (img.dataset.m3ImgReady === '1') return;
+          img.dataset.m3ImgReady = '1';
+          if (img.complete && img.naturalWidth > 0) {{
+            img.classList.add('is-loaded');
+          }} else {{
+            img.addEventListener('load', () => {{
+              img.classList.remove('is-error');
+              img.classList.add('is-loaded');
+            }});
+            img.addEventListener('error', () => {{
+              img.classList.remove('is-loaded');
+              img.classList.add('is-error');
+            }});
+          }}
+        }});
+      }};
       window.initSanctuaryVideoPlayers(document);
+      window.initSanctuaryMediaPreviews(document);
       syncThemeIcons();
       const initialHue = localStorage.getItem('sanctuary_hue') || '95';
       applyHue(initialHue);
@@ -4917,6 +5175,21 @@ fn is_video_url(url: &str) -> bool {
         || lower.ends_with(".mkv")
 }
 
+fn video_poster_url(url: &str) -> Option<String> {
+    let clean = url.split('#').next().unwrap_or(url).split('?').next().unwrap_or(url).trim();
+    if !clean.starts_with("/zone_source/") {
+        return None;
+    }
+    let mut enc = String::with_capacity(clean.len() + 16);
+    for b in clean.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => enc.push(b as char),
+            _ => enc.push_str(&format!("%{:02X}", b)),
+        }
+    }
+    Some(format!("/api/video_poster?src={}", enc))
+}
+
 fn escape_html(raw: &str) -> String {
     raw.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -5247,13 +5520,20 @@ fn render_media_grid(urls: &[String]) -> String {
         let esc = escape_html(url);
         let is_video = is_video_url(url);
         let inner = if is_video {
+            let (vsrc, preload, poster_attr) = match video_poster_url(url) {
+                Some(p) => (esc.clone(), "none", format!(r#" poster="{}""#, p)),
+                None => (format!("{}#t=0.1", esc), "metadata", String::new()),
+            };
             format!(
-                r#"<div class="m3-media-tile single" data-lb-src="{u}" data-lb-video="1" onclick="openFeedLightbox(this)"><video src="{u}#t=0.1" muted playsinline preload="metadata" style="max-width:100%;max-height:480px;width:auto;height:auto;background:#000;display:block;"></video><span class="m3-video-play-badge" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 20 12 7 20 7 4"/></svg></span></div>"#,
-                u = esc
+                r#"<div class="m3-media-tile single" data-lb-src="{u}" data-lb-video="1" onclick="openFeedLightbox(this)"><video src="{vsrc}"{poster_attr} muted playsinline preload="{preload}" style="max-width:100%;max-height:480px;width:auto;height:auto;display:block;"></video><span class="m3-video-play-badge" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 20 12 7 20 7 4"/></svg></span></div>"#,
+                u = esc,
+                vsrc = vsrc,
+                poster_attr = poster_attr,
+                preload = preload
             )
         } else {
             format!(
-                r#"<img src="{u}" data-lb-src="{u}" data-lb-video="0" alt="" onclick="openFeedLightbox(this)" style="max-width:100%;max-height:480px;width:auto;height:auto;border-radius:16px;border:1px solid var(--md-sys-color-outline-variant);display:block;cursor:zoom-in;">"#,
+                r#"<img src="{u}" data-lb-src="{u}" data-lb-video="0" loading="lazy" decoding="async" alt="" onclick="openFeedLightbox(this)" style="max-width:100%;max-height:480px;width:auto;height:auto;border-radius:16px;border:1px solid var(--md-sys-color-outline-variant);display:block;cursor:zoom-in;background:var(--md-sys-color-surface-container-high);">"#,
                 u = esc
             )
         };
@@ -5265,12 +5545,19 @@ fn render_media_grid(urls: &[String]) -> String {
         .map(|url| {
             let esc = escape_html(url);
             if is_video_url(url) {
+                let (vsrc, preload, poster_attr) = match video_poster_url(url) {
+                    Some(p) => (esc.clone(), "none", format!(r#" poster="{}""#, p)),
+                    None => (format!("{}#t=0.1", esc), "metadata", String::new()),
+                };
                 format!(
-                    r#"<div class="m3-media-tile grid-item" data-lb-src="{u}" data-lb-video="1" onclick="openFeedLightbox(this)"><video src="{u}#t=0.1" muted playsinline preload="metadata" style="width:100%;height:100%;object-fit:cover;background:#000;display:block;"></video><span class="m3-video-play-badge" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 20 12 7 20 7 4"/></svg></span></div>"#,
-                    u = esc
+                    r#"<div class="m3-media-tile grid-item" data-lb-src="{u}" data-lb-video="1" onclick="openFeedLightbox(this)"><video src="{vsrc}"{poster_attr} muted playsinline preload="{preload}" style="width:100%;height:100%;object-fit:cover;display:block;"></video><span class="m3-video-play-badge" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 20 12 7 20 7 4"/></svg></span></div>"#,
+                    u = esc,
+                    vsrc = vsrc,
+                    poster_attr = poster_attr,
+                    preload = preload
                 )
             } else {
-                format!(r#"<img src="{u}" data-lb-src="{u}" data-lb-video="0" alt="" onclick="openFeedLightbox(this)" style="cursor:zoom-in;">"#, u = esc)
+                format!(r#"<img src="{u}" data-lb-src="{u}" data-lb-video="0" loading="lazy" decoding="async" alt="" onclick="openFeedLightbox(this)" style="cursor:zoom-in;background:var(--md-sys-color-surface-container-high);">"#, u = esc)
             }
         })
         .collect();
@@ -5484,18 +5771,25 @@ fn render_moment_card(
                 let esc = escape_html(url);
                 if is_video_url(url) {
                     let vstyle = if m.images.len() == 1 {
-                        "max-width:100%;max-height:480px;width:auto;height:auto;object-fit:contain;background:#000;display:block;"
+                        "max-width:100%;max-height:480px;width:auto;height:auto;object-fit:contain;display:block;"
                     } else {
-                        "width:100%;height:100%;object-fit:cover;background:#000;display:block;"
+                        "width:100%;height:100%;object-fit:cover;display:block;"
+                    };
+                    let (vsrc, preload, poster_attr) = match video_poster_url(url) {
+                        Some(p) => (esc.clone(), "none", format!(r#" poster="{}""#, p)),
+                        None => (format!("{}#t=0.1", esc), "metadata", String::new()),
                     };
                     format!(
-                        r#"<div class="qz-media-tile" data-lb-src="{u}" data-lb-video="1" onclick="openFeedLightbox(this)"><video src="{u}#t=0.1" muted playsinline preload="metadata" style="{vstyle}"></video><span class="m3-video-play-badge" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 20 12 7 20 7 4"/></svg></span></div>"#,
+                        r#"<div class="qz-media-tile" data-lb-src="{u}" data-lb-video="1" onclick="openFeedLightbox(this)"><video src="{vsrc}"{poster_attr} muted playsinline preload="{preload}" style="{vstyle}"></video><span class="m3-video-play-badge" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 20 12 7 20 7 4"/></svg></span></div>"#,
                         u = esc,
+                        vsrc = vsrc,
+                        poster_attr = poster_attr,
+                        preload = preload,
                         vstyle = vstyle
                     )
                 } else {
                     format!(
-                        r#"<img src="{u}" data-lb-src="{u}" data-lb-video="0" class="qz-media-item" loading="lazy" onclick="openFeedLightbox(this)" alt="说说配图">"#,
+                        r#"<img src="{u}" data-lb-src="{u}" data-lb-video="0" class="qz-media-item" loading="lazy" decoding="async" onclick="openFeedLightbox(this)" alt="说说配图">"#,
                         u = esc
                     )
                 }
@@ -8202,8 +8496,8 @@ pub async fn moments_page(State(state): State<AppState>, headers: HeaderMap) -> 
                     const lower = u.toLowerCase();
                     const isV = lower.endsWith('.mp4') || lower.endsWith('.webm') || lower.endsWith('.mov') || lower.endsWith('.m4v') || lower.endsWith('.mkv');
                     return isV
-                      ? `<div class="qz-media-tile" data-lb-src="${escHtml(u)}" data-lb-video="1" onclick="openFeedLightbox(this)"><video src="${escHtml(u)}#t=0.1" muted playsinline preload="metadata" style="${images.length === 1 ? 'max-width:100%;max-height:480px;width:auto;height:auto;object-fit:contain;background:#000;display:block;' : 'width:100%;height:100%;object-fit:cover;background:#000;display:block;'}"></video><span class="m3-video-play-badge" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 20 12 7 20 7 4"/></svg></span></div>`
-                      : `<img src="${escHtml(u)}" data-lb-src="${escHtml(u)}" data-lb-video="0" class="qz-media-item" loading="lazy" onclick="openFeedLightbox(this)" alt="说说配图">`;
+                      ? (() => { const isLocalV = u.startsWith('/zone_source/'); const pAttr = isLocalV ? ` poster="/api/video_poster?src=${encodeURIComponent(u)}"` : ''; const vSrc = isLocalV ? escHtml(u) : `${escHtml(u)}#t=0.1`; const pLoad = isLocalV ? 'none' : 'metadata'; return `<div class="qz-media-tile" data-lb-src="${escHtml(u)}" data-lb-video="1" onclick="openFeedLightbox(this)"><video src="${vSrc}"${pAttr} muted playsinline preload="${pLoad}" style="${images.length === 1 ? 'max-width:100%;max-height:480px;width:auto;height:auto;object-fit:contain;display:block;' : 'width:100%;height:100%;object-fit:cover;display:block;'}"></video><span class="m3-video-play-badge" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 20 12 7 20 7 4"/></svg></span></div>`; })()
+                      : `<img src="${escHtml(u)}" data-lb-src="${escHtml(u)}" data-lb-video="0" class="qz-media-item" loading="lazy" decoding="async" onclick="openFeedLightbox(this)" alt="说说配图">`;
                   }).join('')}</div>`
                 : '';
               const card = document.createElement('article');
@@ -8252,6 +8546,7 @@ pub async fn moments_page(State(state): State<AppState>, headers: HeaderMap) -> 
                 </div>`;
               pubCard.insertAdjacentElement('afterend', card);
               if (window.initSanctuaryVideoPlayers) window.initSanctuaryVideoPlayers(card);
+              if (window.initSanctuaryMediaPreviews) window.initSanctuaryMediaPreviews(card);
             }
             textEl.value = '';
             if (filesEl) filesEl.value = '';
