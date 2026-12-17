@@ -486,6 +486,79 @@ async fn main() {
     let port = config::SERVER_PORT;
     let v6_addr = format!("[::]:{}", port);
     let v4_addr = config::bind_addr();
+
+    let tls_config: Option<axum_server::tls_rustls::RustlsConfig> = match config::tls_paths() {
+        Some((cert_path, key_path)) => {
+            if !cert_path.exists() || !key_path.exists() {
+                logger::error(format!(
+                    "[TLS] 证书或私钥文件不存在: cert={:?}, key={:?}，回退为 HTTP 模式",
+                    cert_path, key_path
+                ));
+                None
+            } else {
+                match axum_server::tls_rustls::RustlsConfig::from_pem_file(&cert_path, &key_path).await {
+                    Ok(c) => {
+                        logger::info(format!("[TLS] 已加载 rustls 证书: cert={:?}", cert_path));
+                        Some(c)
+                    }
+                    Err(e) => {
+                        logger::error(format!("[TLS] 加载 rustls 证书失败: {}，回退为 HTTP 模式", e));
+                        None
+                    }
+                }
+            }
+        }
+        None => None,
+    };
+
+    if let Some(tls_cfg) = tls_config {
+        match std::net::TcpListener::bind(&v6_addr) {
+            Ok(v6_std) => {
+                logger::info(format!("Sanctuary Core HTTPS listening on https://[::1]:{} (IPv6)", port));
+                match std::net::TcpListener::bind(&v4_addr) {
+                    Ok(v4_std) => {
+                        logger::info(format!("Sanctuary Core HTTPS listening on https://{} (IPv4)", v4_addr));
+                        logger::info(format!("Admin GUI available at https://localhost:{}/admin", port));
+                        let v6_fut = axum_server::from_tcp_rustls(v6_std, tls_cfg.clone())
+                            .serve(app.clone().into_make_service());
+                        let v4_fut = axum_server::from_tcp_rustls(v4_std, tls_cfg)
+                            .serve(app.into_make_service());
+                        tokio::select! {
+                            r = v6_fut => { r.unwrap(); }
+                            r = v4_fut => { r.unwrap(); }
+                        }
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
+                        logger::info(format!("Sanctuary Core HTTPS dual-stack listening on https://{} (IPv4 + IPv6)", v6_addr));
+                        logger::info(format!("Admin GUI available at https://localhost:{}/admin", port));
+                        axum_server::from_tcp_rustls(v6_std, tls_cfg)
+                            .serve(app.into_make_service())
+                            .await
+                            .unwrap();
+                    }
+                    Err(e) => {
+                        logger::warn(format!("IPv4 HTTPS 绑定失败 ({}), 仅使用 IPv6: {}", e, v6_addr));
+                        axum_server::from_tcp_rustls(v6_std, tls_cfg)
+                            .serve(app.into_make_service())
+                            .await
+                            .unwrap();
+                    }
+                }
+            }
+            Err(e) => {
+                logger::warn(format!("IPv6 HTTPS 绑定不可用 ({}), 回退到 IPv4: {}", e, v4_addr));
+                let v4_std = std::net::TcpListener::bind(&v4_addr).unwrap();
+                logger::info(format!("Sanctuary Core HTTPS listening on https://{}", v4_addr));
+                logger::info(format!("Admin GUI available at https://{}/admin", v4_addr));
+                axum_server::from_tcp_rustls(v4_std, tls_cfg)
+                    .serve(app.into_make_service())
+                    .await
+                    .unwrap();
+            }
+        }
+        return;
+    }
+
     match TcpListener::bind(&v6_addr).await {
         Ok(v6_listener) => {
             logger::info(format!("Sanctuary Core listening on http://[::1]:{} (IPv6)", port));
