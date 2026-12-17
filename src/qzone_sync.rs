@@ -3064,6 +3064,13 @@ async fn dedup_video_preview_thumbnails(local_media: &mut Vec<String>) {
     *local_media = new_media;
 }
 
+fn canonical_media_key(raw_url: &str) -> String {
+    let trimmed = raw_url.trim();
+    let without_frag = trimmed.split('#').next().unwrap_or(trimmed);
+    let without_query = without_frag.split('?').next().unwrap_or(without_frag);
+    without_query.to_string()
+}
+
 pub async fn sync_qzone_content(pool: &SqlitePool) -> Result<(usize, usize, usize), String> {
     if !config::qzone_sync_enabled() {
         return Ok((0, 0, 0));
@@ -3122,6 +3129,10 @@ pub async fn sync_qzone_content(pool: &SqlitePool) -> Result<(usize, usize, usiz
         .await
         {
             Ok(Ok(moments)) => {
+                let remote_count = moments.len();
+                let mut remote_tids: std::collections::HashSet<String> = std::collections::HashSet::new();
+                let mut min_remote_ts: i64 = i64::MAX;
+                let existing_moments = content_db::list_qzone_moments_for_reconcile(pool).await;
                 for m in moments {
                     let tid = m.get("tid").and_then(|v| v.as_str()).unwrap_or("").trim();
                     let text = m.get("content").and_then(|v| v.as_str()).unwrap_or("").trim();
@@ -3131,7 +3142,11 @@ pub async fn sync_qzone_content(pool: &SqlitePool) -> Result<(usize, usize, usiz
                         eprintln!("[QZone Sync] 跳过空说说 tid='{}' text_len={} has_media={}", tid, text.len(), has_media);
                         continue;
                     }
+                    remote_tids.insert(tid.to_string());
                     let parsed_ts = m.get("created_at").and_then(|v| v.as_i64()).unwrap_or(0);
+                    if parsed_ts > 0 && parsed_ts < min_remote_ts {
+                        min_remote_ts = parsed_ts;
+                    }
                     if let Some(min_ts) = since_ts {
                         if parsed_ts > 0 && parsed_ts < min_ts {
                             eprintln!("[QZone Sync] 跳过早于时间限制的说说 tid='{}' ts={} min_ts={}", tid, parsed_ts, min_ts);
@@ -3276,6 +3291,33 @@ pub async fn sync_qzone_content(pool: &SqlitePool) -> Result<(usize, usize, usiz
                         Err(e) => eprintln!("[QZone Sync] 保存说说 {} 失败: {}", tid, e),
                     }
                 }
+                // 同步删除：仅在远端返回非空列表时对账，避免因 Cookie 失效或网络抖动误删
+                if !remote_tids.is_empty() {
+                    let full_scan = moments_max == 0 || (moments_max > 0 && remote_count < moments_max as usize);
+                    let mut del_m = 0usize;
+                    for (local_id, ext_id, created_at) in existing_moments {
+                        if let Some(min_ts) = since_ts {
+                            if created_at < min_ts {
+                                continue;
+                            }
+                        }
+                        if remote_tids.contains(&ext_id) {
+                            continue;
+                        }
+                        let covered = full_scan || (min_remote_ts < i64::MAX && created_at > min_remote_ts);
+                        if covered {
+                            if let Err(e) = content_db::delete_moment_by_id(pool, local_id).await {
+                                eprintln!("[QZone Sync] 同步删除说说 {} 失败: {}", ext_id, e);
+                            } else {
+                                del_m += 1;
+                                println!("[QZone Sync] 检测到说说 {} 已在 QQ 空间删除，已同步移除本地记录", ext_id);
+                            }
+                        }
+                    }
+                    if del_m > 0 {
+                        println!("[QZone Sync] 本次同步删除说说 {} 条", del_m);
+                    }
+                }
             }
             Ok(Err(e)) => eprintln!("[QZone Sync] 抓取说说失败（继续同步日志/相册）: {}", e),
             Err(_) => eprintln!("[QZone Sync] 抓取说说超时（继续同步日志/相册）"),
@@ -3291,12 +3333,20 @@ pub async fn sync_qzone_content(pool: &SqlitePool) -> Result<(usize, usize, usiz
         .await
         {
             Ok(Ok(diaries)) => {
+                let remote_count = diaries.len();
+                let mut remote_bids: std::collections::HashSet<String> = std::collections::HashSet::new();
+                let mut min_remote_ts: i64 = i64::MAX;
+                let existing_diaries = content_db::list_qzone_diaries_for_reconcile(pool).await;
                 for d in diaries {
                     let bid = d.get("id").and_then(|v| v.as_str()).unwrap_or("").trim();
                     let title = d.get("title").and_then(|v| v.as_str()).unwrap_or("无题日志").trim();
                     let raw_html = d.get("html").and_then(|v| v.as_str()).unwrap_or("");
                     if bid.is_empty() { continue; }
+                    remote_bids.insert(bid.to_string());
                     let parsed_ts = d.get("created_at").and_then(|v| v.as_i64()).unwrap_or(0);
+                    if parsed_ts > 0 && parsed_ts < min_remote_ts {
+                        min_remote_ts = parsed_ts;
+                    }
                     if let Some(min_ts) = since_ts {
                         if parsed_ts > 0 && parsed_ts < min_ts { continue; }
                     }
@@ -3318,6 +3368,32 @@ pub async fn sync_qzone_content(pool: &SqlitePool) -> Result<(usize, usize, usiz
                         Err(e) => eprintln!("[QZone Sync] 保存日志 {} 失败: {}", bid, e),
                     }
                 }
+                if !remote_bids.is_empty() {
+                    let full_scan = diaries_max == 0 || (diaries_max > 0 && remote_count < diaries_max as usize);
+                    let mut del_d = 0usize;
+                    for (local_id, ext_id, created_at) in existing_diaries {
+                        if let Some(min_ts) = since_ts {
+                            if created_at < min_ts {
+                                continue;
+                            }
+                        }
+                        if remote_bids.contains(&ext_id) {
+                            continue;
+                        }
+                        let covered = full_scan || (min_remote_ts < i64::MAX && created_at > min_remote_ts);
+                        if covered {
+                            if let Err(e) = content_db::delete_diary_by_id(pool, local_id).await {
+                                eprintln!("[QZone Sync] 同步删除日志 {} 失败: {}", ext_id, e);
+                            } else {
+                                del_d += 1;
+                                println!("[QZone Sync] 检测到日志 {} 已在 QQ 空间删除，已同步移除本地记录", ext_id);
+                            }
+                        }
+                    }
+                    if del_d > 0 {
+                        println!("[QZone Sync] 本次同步删除日志 {} 篇", del_d);
+                    }
+                }
             }
             Ok(Err(e)) => eprintln!("[QZone Sync] 抓取日志失败（继续同步相册）: {}", e),
             Err(_) => eprintln!("[QZone Sync] 抓取日志超时（继续同步相册）"),
@@ -3333,22 +3409,55 @@ pub async fn sync_qzone_content(pool: &SqlitePool) -> Result<(usize, usize, usiz
         .await
         {
             Ok(Ok(albums)) => {
+                let remote_count = albums.len();
+                let mut remote_aids: std::collections::HashSet<String> = std::collections::HashSet::new();
+                let mut min_remote_ts: i64 = i64::MAX;
+                let existing_albums = content_db::list_qzone_albums_for_reconcile(pool).await;
+                let existing_album_ids: std::collections::HashSet<String> =
+                    existing_albums.iter().map(|(_, eid, _)| eid.clone()).collect();
                 for a in albums {
                     let aid = a.get("id").and_then(|v| v.as_str()).unwrap_or("").trim();
                     let name = a.get("name").and_then(|v| v.as_str()).unwrap_or("QQ空间相册").trim();
                     let desc = a.get("desc").and_then(|v| v.as_str()).unwrap_or("").trim();
                     if aid.is_empty() { continue; }
+                    remote_aids.insert(aid.to_string());
                     let parsed_ts = a.get("created_at").and_then(|v| v.as_i64()).unwrap_or(0);
+                    if parsed_ts > 0 && parsed_ts < min_remote_ts {
+                        min_remote_ts = parsed_ts;
+                    }
                     if let Some(min_ts) = since_ts {
                         if parsed_ts > 0 && parsed_ts < min_ts { continue; }
                     }
                     let ts = if parsed_ts > 0 { parsed_ts } else { now };
+                    let media_arr = a.get("media").and_then(|v| v.as_array());
+                    let mut remote_keys: Vec<String> = media_arr
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(|e| e.get("url").and_then(|v| v.as_str()))
+                                .filter(|u| !u.is_empty())
+                                .map(canonical_media_key)
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    remote_keys.sort();
+                    let sig_key = format!("qzone_album_media_sig:{}", aid);
+                    let new_sig = serde_json::to_string(&remote_keys).unwrap_or_default();
+                    let already_exists = existing_album_ids.contains(aid);
+
+                    if already_exists {
+                        if let Some(prev_sig) = content_db::get_sync_state(pool, &sig_key).await {
+                            if prev_sig == new_sig {
+                                continue;
+                            }
+                        }
+                    }
+
                     let ts_dir = uuid::Uuid::new_v4().simple().to_string();
                     let dest_dir = PathBuf::from(config::ZONE_SOURCE_DIR).join("image").join(&ts_dir);
                     let url_prefix = format!("/{}/image/{}", config::ZONE_SOURCE_DIR, ts_dir);
 
                     let mut local_media = Vec::new();
-                    if let Some(arr) = a.get("media").and_then(|v| v.as_array()) {
+                    if let Some(arr) = media_arr {
                         for entry in arr.iter() {
                             let raw_u = entry.get("url").and_then(|v| v.as_str()).unwrap_or("");
                             let is_vid = entry.get("is_video").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -3369,11 +3478,61 @@ pub async fn sync_qzone_content(pool: &SqlitePool) -> Result<(usize, usize, usiz
                             }
                         }
                     }
-                    println!("[QZone Sync] 相册「{}」保存 {} 个媒体文件（描述长度 {}）", name, local_media.len(), desc.chars().count());
-                    match content_db::create_qzone_album(pool, aid, name, desc, &local_media, ts).await {
-                        Ok(Some(_)) => a_cnt += 1,
-                        Ok(None) => {}
-                        Err(e) => eprintln!("[QZone Sync] 保存相册 {} 失败: {}", aid, e),
+
+                    if already_exists {
+                        let remote_expected = remote_keys.len();
+                        let download_ok = (remote_expected == 0) || !local_media.is_empty();
+                        if download_ok {
+                            match content_db::replace_qzone_album_media(pool, aid, name, desc, &local_media, ts).await {
+                                Ok((old_len, new_len)) => {
+                                    let _ = content_db::set_sync_state(pool, &sig_key, &new_sig).await;
+                                    if old_len != new_len {
+                                        println!(
+                                            "[QZone Sync] 相册「{}」照片变更已同步：{} -> {} 项",
+                                            name, old_len, new_len
+                                        );
+                                    }
+                                }
+                                Err(e) => eprintln!("[QZone Sync] 更新相册 {} 失败: {}", aid, e),
+                            }
+                        }
+                    } else {
+                        println!("[QZone Sync] 相册「{}」保存 {} 个媒体文件（描述长度 {}）", name, local_media.len(), desc.chars().count());
+                        match content_db::create_qzone_album(pool, aid, name, desc, &local_media, ts).await {
+                            Ok(Some(_)) => {
+                                a_cnt += 1;
+                                let _ = content_db::set_sync_state(pool, &sig_key, &new_sig).await;
+                            }
+                            Ok(None) => {}
+                            Err(e) => eprintln!("[QZone Sync] 保存相册 {} 失败: {}", aid, e),
+                        }
+                    }
+                }
+                if !remote_aids.is_empty() {
+                    let full_scan = albums_max == 0 || (albums_max > 0 && remote_count < albums_max as usize);
+                    let mut del_a = 0usize;
+                    for (local_id, ext_id, created_at) in existing_albums {
+                        if let Some(min_ts) = since_ts {
+                            if created_at < min_ts {
+                                continue;
+                            }
+                        }
+                        if remote_aids.contains(&ext_id) {
+                            continue;
+                        }
+                        let covered = full_scan || (min_remote_ts < i64::MAX && created_at > min_remote_ts);
+                        if covered {
+                            if let Err(e) = content_db::permanently_delete_album(pool, local_id).await {
+                                eprintln!("[QZone Sync] 同步删除相册 {} 失败: {}", ext_id, e);
+                            } else {
+                                content_db::delete_sync_state(pool, &format!("qzone_album_media_sig:{}", ext_id)).await;
+                                del_a += 1;
+                                println!("[QZone Sync] 检测到相册 {} 已在 QQ 空间删除，已同步移除本地记录", ext_id);
+                            }
+                        }
+                    }
+                    if del_a > 0 {
+                        println!("[QZone Sync] 本次同步删除相册 {} 个", del_a);
                     }
                 }
             }
@@ -3388,6 +3547,7 @@ pub async fn sync_qzone_content(pool: &SqlitePool) -> Result<(usize, usize, usiz
 
 pub fn spawn_qzone_sync_loop(pool: SqlitePool) {
     tokio::spawn(async move {
+        // 服务器启动 8 秒后首次检测，随后作为后台常驻监听每 5 分钟检查一次新增与删除
         tokio::time::sleep(Duration::from_secs(8)).await;
         loop {
             if config::qzone_sync_enabled() {
@@ -3395,7 +3555,7 @@ pub fn spawn_qzone_sync_loop(pool: SqlitePool) {
                     eprintln!("[QZone Sync] 同步失败: {}", e);
                 }
             }
-            tokio::time::sleep(Duration::from_secs(60 * 60)).await;
+            tokio::time::sleep(Duration::from_secs(5 * 60)).await;
         }
     });
 }

@@ -1068,13 +1068,13 @@ pub async fn sync_owner_x_tweets(pool: &SqlitePool) -> Result<usize, String> {
 
 pub fn spawn_x_sync_loop(pool: SqlitePool) {
     tokio::spawn(async move {
-        // 服务器启动 3 秒后执行首次检测，随后每 1 小时检测一次新推文
+        // 服务器启动 3 秒后执行首次检测，随后作为后台常驻监听每 3 分钟检查一次新推文（不同步删除）
         tokio::time::sleep(Duration::from_secs(3)).await;
         loop {
             if let Err(e) = sync_owner_x_tweets(&pool).await {
                 eprintln!("[X Sync] 同步失败: {}", e);
             }
-            tokio::time::sleep(Duration::from_secs(60 * 60)).await;
+            tokio::time::sleep(Duration::from_secs(3 * 60)).await;
         }
     });
 }
