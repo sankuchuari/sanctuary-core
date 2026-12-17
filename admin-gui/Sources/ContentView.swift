@@ -116,7 +116,7 @@ struct ConnectView: View {
                         Text("服务端地址")
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(p.onSurfaceVariant)
-                        TextField("127.0.0.1:3000", text: $client.serverURL)
+                        TextField("127.0.0.1:30087", text: $client.serverURL)
                             .textFieldStyle(M3TextFieldStyle())
                     }
 

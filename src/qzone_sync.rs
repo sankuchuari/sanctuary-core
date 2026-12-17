@@ -1045,14 +1045,12 @@ async fn localize_diary_html_images(
     private_album_items: &[MediaAlbumItem],
     used_album_indices: &mut std::collections::HashSet<usize>,
 ) -> String {
-    let safe_dir = bid.replace(['/', '\\', ':', ' '], "_");
-    let ts_dir = format!("qz_{}", safe_dir);
+    let ts_dir = uuid::Uuid::new_v4().simple().to_string();
     let dest_dir = PathBuf::from(config::ZONE_SOURCE_DIR).join("diary").join(&ts_dir);
     let url_prefix = format!("/{}/diary/{}", config::ZONE_SOURCE_DIR, ts_dir);
 
     let mut out = String::with_capacity(html.len());
     let mut rest = html;
-    let mut img_idx = 0usize;
 
     while let Some(pos) = rest.find("src=\"") {
         let before = &rest[..pos + 5];
@@ -1068,7 +1066,7 @@ async fn localize_diary_html_images(
                 || src_val.contains("photo.store.qq.com")
                 || src_val.contains("qzone.qq.com"))
         {
-            let stem = format!("img_{}", img_idx);
+            let stem = uuid::Uuid::new_v4().simple().to_string();
             if let Some(local) = download_qzone_media(
                 src_val,
                 &dest_dir,
@@ -1080,7 +1078,6 @@ async fn localize_diary_html_images(
             )
             .await
             {
-                img_idx += 1;
                 out.push_str(&local);
             } else if let Some(cand_idx) = pick_best_album_item(
                 private_album_items,
@@ -1103,7 +1100,6 @@ async fn localize_diary_html_images(
                 {
                     used_album_indices.insert(cand_idx);
                     println!("[QZone Sync] 日志 {} 缺失图片已从私密相册补齐", bid);
-                    img_idx += 1;
                     out.push_str(&local);
                 } else {
                     out.push_str(src_val);
@@ -1135,10 +1131,9 @@ async fn localize_diary_html_images(
             max_window,
             8,
         );
-        let mut vid_idx = 0usize;
         for cand_idx in vid_candidates {
             let cand = &private_album_items[cand_idx];
-            let stem = format!("vid_{}", vid_idx);
+            let stem = uuid::Uuid::new_v4().simple().to_string();
             if let Some(local) = download_qzone_media(
                 &cand.url,
                 &dest_dir,
@@ -1151,7 +1146,6 @@ async fn localize_diary_html_images(
             .await
             {
                 used_album_indices.insert(cand_idx);
-                vid_idx += 1;
                 out.push_str(&format!(
                     "\n<p><video controls preload=\"metadata\" style=\"max-width:100%;border-radius:10px;\" src=\"{}\"></video></p>",
                     local
@@ -3145,8 +3139,7 @@ pub async fn sync_qzone_content(pool: &SqlitePool) -> Result<(usize, usize, usiz
                         }
                     }
                     let ts = if parsed_ts > 0 { parsed_ts } else { now };
-                    let safe_dir = tid.replace(['/', '\\', ':', ' '], "_");
-                    let ts_dir = format!("qz_{}", safe_dir);
+                    let ts_dir = uuid::Uuid::new_v4().simple().to_string();
                     let dest_dir = PathBuf::from(config::ZONE_SOURCE_DIR).join("text").join(&ts_dir);
                     let url_prefix = format!("/{}/text/{}", config::ZONE_SOURCE_DIR, ts_dir);
 
@@ -3156,12 +3149,13 @@ pub async fn sync_qzone_content(pool: &SqlitePool) -> Result<(usize, usize, usiz
                         for (idx, entry) in arr.iter().enumerate() {
                             let raw_u = entry.get("url").and_then(|v| v.as_str()).unwrap_or("");
                             let is_vid = entry.get("is_video").and_then(|v| v.as_bool()).unwrap_or(false);
+                            let stem = uuid::Uuid::new_v4().simple().to_string();
                             let mut saved: Option<String> = None;
                             if !raw_u.is_empty() {
                                 saved = download_qzone_media(
                                     raw_u,
                                     &dest_dir,
-                                    &idx.to_string(),
+                                    &stem,
                                     &url_prefix,
                                     &base_url,
                                     &cookie_header,
@@ -3182,7 +3176,7 @@ pub async fn sync_qzone_content(pool: &SqlitePool) -> Result<(usize, usize, usiz
                                     if let Some(local) = download_qzone_media(
                                         &cand.url,
                                         &dest_dir,
-                                        &idx.to_string(),
+                                        &stem,
                                         &url_prefix,
                                         &base_url,
                                         &cookie_header,
@@ -3228,7 +3222,7 @@ pub async fn sync_qzone_content(pool: &SqlitePool) -> Result<(usize, usize, usiz
                         );
                         for cand_idx in vid_cands {
                             let cand = &private_media_album_items[cand_idx];
-                            let stem = format!("vid_{}", local_media.len());
+                            let stem = uuid::Uuid::new_v4().simple().to_string();
                             if let Some(local) = download_qzone_media(
                                 &cand.url,
                                 &dest_dir,
@@ -3349,21 +3343,21 @@ pub async fn sync_qzone_content(pool: &SqlitePool) -> Result<(usize, usize, usiz
                         if parsed_ts > 0 && parsed_ts < min_ts { continue; }
                     }
                     let ts = if parsed_ts > 0 { parsed_ts } else { now };
-                    let safe_dir = aid.replace(['/', '\\', ':', ' '], "_");
-                    let ts_dir = format!("qz_{}", safe_dir);
+                    let ts_dir = uuid::Uuid::new_v4().simple().to_string();
                     let dest_dir = PathBuf::from(config::ZONE_SOURCE_DIR).join("image").join(&ts_dir);
                     let url_prefix = format!("/{}/image/{}", config::ZONE_SOURCE_DIR, ts_dir);
 
                     let mut local_media = Vec::new();
                     if let Some(arr) = a.get("media").and_then(|v| v.as_array()) {
-                        for (idx, entry) in arr.iter().enumerate() {
+                        for entry in arr.iter() {
                             let raw_u = entry.get("url").and_then(|v| v.as_str()).unwrap_or("");
                             let is_vid = entry.get("is_video").and_then(|v| v.as_bool()).unwrap_or(false);
                             if raw_u.is_empty() { continue; }
+                            let stem = uuid::Uuid::new_v4().simple().to_string();
                             if let Some(local) = download_qzone_media(
                                 raw_u,
                                 &dest_dir,
-                                &idx.to_string(),
+                                &stem,
                                 &url_prefix,
                                 &base_url,
                                 &cookie_header,

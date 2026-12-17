@@ -4,7 +4,7 @@ import Combine
 
 @MainActor
 final class AdminClient: ObservableObject {
-    @Published var serverURL: String = UserDefaults.standard.string(forKey: "sanctuary_admin_url") ?? ("https" + "://127.0.0.1:3000")
+    @Published var serverURL: String = UserDefaults.standard.string(forKey: "sanctuary_admin_url") ?? ("https" + "://127.0.0.1:30087")
     @Published var ownerSecret: String = ""
     @Published var isAuthenticated: Bool = false
     @Published var isConnecting: Bool = false

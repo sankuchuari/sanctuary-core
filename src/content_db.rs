@@ -238,6 +238,10 @@ fn now_secs() -> i64 {
         .as_secs() as i64
 }
 
+fn new_uid() -> String {
+    uuid::Uuid::new_v4().simple().to_string()
+}
+
 fn generate_comment_uid() -> String {
     const CHARSET: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
     let nanos = SystemTime::now()
@@ -593,7 +597,7 @@ async fn save_base64_images(dir: &Path, url_prefix: &str, images_b64: &[String])
         let bytes = BASE64
             .decode(clean)
             .map_err(|e| format!("第 {} 张图片 Base64 解码失败: {}", idx + 1, e))?;
-        let filename = format!("{}.jpg", idx);
+        let filename = format!("{}.jpg", new_uid());
         fs::write(dir.join(&filename), bytes)
             .await
             .map_err(|e| e.to_string())?;
@@ -609,7 +613,7 @@ pub async fn create_moment(
     images_b64: &[String],
 ) -> Result<i64, String> {
     let ts = now_secs();
-    let ts_dir = ts.to_string();
+    let ts_dir = new_uid();
     let dir = PathBuf::from(ZONE_SOURCE_DIR).join("text").join(&ts_dir);
     fs::create_dir_all(&dir).await.map_err(|e| e.to_string())?;
 
@@ -665,7 +669,7 @@ pub async fn create_x_moment(
         return Ok(None);
     }
 
-    let ts_dir = format!("x_{}", ext_id);
+    let ts_dir = new_uid();
     let dir = PathBuf::from(ZONE_SOURCE_DIR).join("text").join(&ts_dir);
     fs::create_dir_all(&dir).await.map_err(|e| e.to_string())?;
     fs::write(dir.join("content.txt"), text)
@@ -840,8 +844,7 @@ pub async fn create_qzone_moment(
         return Ok(None);
     }
 
-    let safe_dir = ext_id.replace(['/', '\\', ':', ' '], "_");
-    let ts_dir = format!("qz_{}", safe_dir);
+    let ts_dir = new_uid();
     let dir = PathBuf::from(ZONE_SOURCE_DIR).join("text").join(&ts_dir);
     fs::create_dir_all(&dir).await.map_err(|e| e.to_string())?;
     fs::write(dir.join("content.txt"), text)
@@ -888,15 +891,13 @@ pub async fn create_qzone_diary(
     if ext_id.is_empty() {
         return Ok(None);
     }
-    let safe_dir = ext_id.replace(['/', '\\', ':', ' '], "_");
-    let ts_dir = format!("qz_{}", safe_dir);
-    let exists: Option<(i64, String, i64)> =
-        sqlx::query_as("SELECT id, markdown, created_at FROM diaries WHERE external_id = ?1 LIMIT 1")
+    let exists: Option<(i64, String, i64, String)> =
+        sqlx::query_as("SELECT id, markdown, created_at, ts_dir FROM diaries WHERE external_id = ?1 LIMIT 1")
             .bind(ext_id)
             .fetch_optional(pool)
             .await
             .map_err(|e| e.to_string())?;
-    if let Some((existing_id, old_md, old_created_at)) = exists {
+    if let Some((existing_id, old_md, old_created_at, ts_dir)) = exists {
         let old_empty = old_md.trim().len() < 40;
         let has_hotlink = old_md.contains("qpic.cn") || old_md.contains("photo.store.qq.com");
         let new_has_more = markdown.trim().len() > old_md.trim().len();
@@ -947,8 +948,7 @@ pub async fn create_qzone_diary(
         return Ok(None);
     }
 
-    let safe_dir = ext_id.replace(['/', '\\', ':', ' '], "_");
-    let ts_dir = format!("qz_{}", safe_dir);
+    let ts_dir = new_uid();
     let dir = PathBuf::from(ZONE_SOURCE_DIR).join("diary").join(&ts_dir);
     fs::create_dir_all(&dir).await.map_err(|e| e.to_string())?;
     fs::write(dir.join("content.md"), markdown)
@@ -1061,8 +1061,7 @@ pub async fn create_qzone_album(
     } else {
         album_name.trim()
     };
-    let safe_dir = ext_id.replace(['/', '\\', ':', ' '], "_");
-    let ts_dir = format!("qz_{}", safe_dir);
+    let ts_dir = new_uid();
     let dir = PathBuf::from(ZONE_SOURCE_DIR).join("image").join(&ts_dir);
     fs::create_dir_all(&dir).await.map_err(|e| e.to_string())?;
     write_empty_comments_json(&dir).await?;
@@ -1165,7 +1164,7 @@ pub async fn set_x_last_tweet_id(pool: &SqlitePool, tweet_id: &str) -> Result<()
 /// 创建日志：自动在 zone_source/diary/{ts} 创建目录、article.md、配图及 comments.json
 pub async fn create_diary(pool: &SqlitePool, markdown: &str) -> Result<i64, String> {
     let ts = now_secs();
-    let ts_dir = ts.to_string();
+    let ts_dir = new_uid();
     let dir = PathBuf::from(ZONE_SOURCE_DIR).join("diary").join(&ts_dir);
     fs::create_dir_all(&dir).await.map_err(|e| e.to_string())?;
 
@@ -1209,7 +1208,7 @@ pub async fn create_album(
         return Err("相册名称不能为空".into());
     }
     let ts = now_secs();
-    let ts_dir = ts.to_string();
+    let ts_dir = new_uid();
     let dir = PathBuf::from(ZONE_SOURCE_DIR).join("image").join(&ts_dir);
     fs::create_dir_all(&dir).await.map_err(|e| e.to_string())?;
     write_empty_comments_json(&dir).await?;
@@ -1995,7 +1994,6 @@ pub async fn append_album_images(
     let mut existing_urls: Vec<String> = serde_json::from_str(&row.images_json).unwrap_or_default();
     let mut meta_map: HashMap<String, PhotoMeta> =
         serde_json::from_str(&row.photo_meta_json).unwrap_or_default();
-    let start_idx = existing_urls.len();
     let mut added_urls = Vec::new();
     let now = now_secs();
 
@@ -2007,7 +2005,7 @@ pub async fn append_album_images(
             let bytes = BASE64
                 .decode(clean)
                 .map_err(|e| format!("第 {} 张图片解码失败: {}", offset + 1, e))?;
-            let filename = format!("{}.jpg", start_idx + offset);
+            let filename = format!("{}.jpg", new_uid());
             fs::write(dir.join(&filename), bytes)
                 .await
                 .map_err(|e| e.to_string())?;

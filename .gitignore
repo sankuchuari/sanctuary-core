@@ -9,3 +9,5 @@
 /zone_source/database/sanctuary.db-shm
 /zone_source/database/sanctuary.db
 /setting.json
+/privkey.pem
+/fullchain.pem
