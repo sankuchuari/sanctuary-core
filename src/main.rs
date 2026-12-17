@@ -513,10 +513,10 @@ async fn serve_user_source(
 }
 
 async fn generate_circular_favicon() {
-    let src_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+    let src_path = config::app_base_dir()
         .join(OWNER_SOURCE_DIR)
         .join("avatar.jpg");
-    let dst_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("favicon.ico");
+    let dst_path = config::app_base_dir().join("favicon.ico");
 
     let _ = tokio::task::spawn_blocking(move || {
         let Ok(bytes) = std::fs::read(&src_path) else {
@@ -562,7 +562,7 @@ async fn generate_circular_favicon() {
 }
 
 async fn serve_favicon() -> Response {
-    let file_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("favicon.ico");
+    let file_path = config::app_base_dir().join("favicon.ico");
     if !file_path.exists() {
         generate_circular_favicon().await;
     }
@@ -580,7 +580,7 @@ async fn serve_owner_source(Path(filename): Path<String>, headers: HeaderMap) ->
     if filename.contains("..") || filename.contains('/') || filename.ends_with(".toml") {
         return StatusCode::BAD_REQUEST.into_response();
     }
-    let file_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+    let file_path = config::app_base_dir()
         .join(OWNER_SOURCE_DIR)
         .join(&filename);
     serve_static_file(file_path, &headers).await
@@ -870,7 +870,7 @@ async fn build_full_sync_packet(state: &AppState) -> DeckPacket {
     let avatar_base64 = if zone_setting.avatar.trim().is_empty() {
         None
     } else {
-        let avatar_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        let avatar_path = config::app_base_dir()
             .join(OWNER_SOURCE_DIR)
             .join(zone_setting.avatar.trim());
         fs::read(avatar_path).await.ok().map(|b| BASE64.encode(b))
@@ -970,7 +970,7 @@ async fn handle_deck_socket(mut socket: WebSocket, state: AppState) {
                             if let Some(b64) = avatar_base64 {
                                 let clean = b64.split(',').last().unwrap_or(&b64).trim();
                                 if let Ok(bytes) = BASE64.decode(clean) {
-                                    let avatar_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                                    let avatar_path = config::app_base_dir()
                                         .join(OWNER_SOURCE_DIR)
                                         .join("avatar.jpg");
                                     if fs::write(&avatar_path, bytes).await.is_ok() {
@@ -1199,7 +1199,7 @@ async fn web_update_zone_setting(
     if let Some(b64) = req.avatar_base64 {
         let clean = b64.split(',').last().unwrap_or(&b64).trim();
         if let Ok(bytes) = BASE64.decode(clean) {
-            let avatar_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            let avatar_path = config::app_base_dir()
                 .join(OWNER_SOURCE_DIR)
                 .join("avatar.jpg");
             if fs::write(&avatar_path, bytes).await.is_ok() {

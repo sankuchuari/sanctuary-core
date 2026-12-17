@@ -68,8 +68,33 @@ fn default_x_max_results() -> i64 {
 
 static APP_SETTING_CACHE: std::sync::OnceLock<AppSetting> = std::sync::OnceLock::new();
 
+/// 解析运行期数据根目录：
+/// - 独立运行（如移动后的 exe / 可执行文件）时使用可执行文件所在目录；
+/// - 通过 `cargo run` 在 `target/{debug,release}` 下运行时使用当前工作目录（项目根目录）。
+pub fn app_base_dir() -> PathBuf {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let in_cargo_target = dir
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(|n| n == "debug" || n == "release")
+                .unwrap_or(false)
+                && dir
+                    .parent()
+                    .and_then(|p| p.file_name())
+                    .and_then(|n| n.to_str())
+                    .map(|n| n == "target")
+                    .unwrap_or(false);
+            if !in_cargo_target {
+                return dir.to_path_buf();
+            }
+        }
+    }
+    std::env::current_dir().unwrap_or_else(|_| PathBuf::from(env!("CARGO_MANIFEST_DIR")))
+}
+
 pub fn setting_json_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(SETTING_JSON_FILE)
+    app_base_dir().join(SETTING_JSON_FILE)
 }
 
 pub const DEFAULT_SETTING_JSON: &str = r#"{
@@ -541,7 +566,7 @@ impl ZoneSetting {
 }
 
 pub fn zone_setting_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+    app_base_dir()
         .join(OWNER_SOURCE_DIR)
         .join(ZONE_SETTING_FILE)
 }
@@ -566,7 +591,8 @@ pub async fn load_zone_setting() -> ZoneSetting {
 
 /// 将配置写回 owner_source/zone_setting.toml
 pub async fn save_zone_setting(setting: &ZoneSetting) -> Result<(), String> {
-    fs::create_dir_all(OWNER_SOURCE_DIR)
+    let owner_dir = app_base_dir().join(OWNER_SOURCE_DIR);
+    fs::create_dir_all(&owner_dir)
         .await
         .map_err(|e| e.to_string())?;
     let text = toml::to_string_pretty(setting).map_err(|e| e.to_string())?;

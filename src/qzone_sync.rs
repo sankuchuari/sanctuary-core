@@ -29,7 +29,7 @@ pub const QZONE_TAB_MOMENT: &str = "311";
 static QZONE_SYNC_RUNNING: AtomicBool = AtomicBool::new(false);
 
 fn chromium_base_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".chromium")
+    config::app_base_dir().join(".chromium")
 }
 
 fn chromium_profile_dir() -> PathBuf {
@@ -44,7 +44,7 @@ fn find_file_recursive(dir: &Path, targets: &[&str], max_depth: usize) -> Option
     for entry in entries.flatten() {
         let path = entry.path();
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        if path.is_file() && targets.iter().any(|t| *t == name) {
+        if path.is_file() && targets.iter().any(|t| t.eq_ignore_ascii_case(name)) {
             return Some(path);
         }
         if path.is_dir() {
@@ -68,14 +68,56 @@ fn find_existing_chromium() -> Option<PathBuf> {
     if local_dir.is_dir() {
         if let Some(found) = find_file_recursive(
             &local_dir,
-            &["Google Chrome for Testing", "Chromium", "chrome", "chrome.exe"],
+            &["Google Chrome for Testing", "Chromium", "chrome", "chrome.exe", "msedge.exe"],
             7,
         ) {
-            if !found.to_string_lossy().contains("/profile/") {
+            let s = found.to_string_lossy();
+            if !s.contains("/profile/") && !s.contains("\\profile\\") {
                 return Some(found);
             }
         }
     }
+
+    // Windows 常见安装路径 + 环境变量探测
+    #[cfg(target_os = "windows")]
+    {
+        let mut win_candidates: Vec<PathBuf> = Vec::new();
+        for env_key in ["ProgramFiles", "ProgramFiles(x86)", "LocalAppData"] {
+            if let Ok(base) = std::env::var(env_key) {
+                let b = PathBuf::from(base);
+                win_candidates.push(b.join(r"Google\Chrome\Application\chrome.exe"));
+                win_candidates.push(b.join(r"Microsoft\Edge\Application\msedge.exe"));
+                win_candidates.push(b.join(r"Chromium\Application\chrome.exe"));
+                win_candidates.push(b.join(r"BraveSoftware\Brave-Browser\Application\brave.exe"));
+            }
+        }
+        for fixed in [
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+            r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+            r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+            r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+        ] {
+            win_candidates.push(PathBuf::from(fixed));
+        }
+        for p in win_candidates {
+            if p.exists() {
+                return Some(p);
+            }
+        }
+        for bin in ["chrome.exe", "msedge.exe", "chromium.exe"] {
+            if let Ok(out) = Command::new("where").arg(bin).output() {
+                if out.status.success() {
+                    if let Some(line) = String::from_utf8_lossy(&out.stdout).lines().next() {
+                        let p = PathBuf::from(line.trim());
+                        if p.exists() {
+                            return Some(p);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     let candidates = [
         "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
         "/Applications/Chromium.app/Contents/MacOS/Chromium",
@@ -737,13 +779,29 @@ fn find_ffmpeg() -> Option<PathBuf> {
             return Some(p);
         }
     }
-    if let Ok(out) = Command::new("which").arg("ffmpeg").output() {
-        if out.status.success() {
-            let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            if !s.is_empty() {
-                let p = PathBuf::from(s);
-                if p.exists() {
-                    return Some(p);
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(out) = Command::new("where").arg("ffmpeg").output() {
+            if out.status.success() {
+                if let Some(line) = String::from_utf8_lossy(&out.stdout).lines().next() {
+                    let p = PathBuf::from(line.trim());
+                    if p.exists() {
+                        return Some(p);
+                    }
+                }
+            }
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        if let Ok(out) = Command::new("which").arg("ffmpeg").output() {
+            if out.status.success() {
+                let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                if !s.is_empty() {
+                    let p = PathBuf::from(s);
+                    if p.exists() {
+                        return Some(p);
+                    }
                 }
             }
         }
