@@ -476,6 +476,8 @@ async fn main() {
         .route("/logout", get(logout_action))
         .route("/api/check_username", get(check_username_api))
         .route("/favicon.ico", get(serve_favicon))
+        .route("/sitemap.xml", get(serve_sitemap_xml))
+        .route("/robots.txt", get(serve_robots_txt))
         .route("/api/video_poster", get(api_video_poster))
         .route("/api/thumb", get(api_thumb))
         .route("/api/home_feed", get(page::api_home_feed))
@@ -766,6 +768,142 @@ async fn generate_circular_favicon() {
         }
     })
     .await;
+}
+
+fn xml_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+fn site_origin_from_headers(headers: &HeaderMap) -> String {
+    if let Some(h) = headers.get(header::HOST).and_then(|v| v.to_str().ok()) {
+        let host = h.trim();
+        let valid = !host.is_empty()
+            && host.len() <= 253
+            && host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-' || b == b':');
+        if valid && host.contains("sankuchuari.com") {
+            return format!("https://{}", host);
+        }
+    }
+    "https://www.sankuchuari.com".to_string()
+}
+
+fn format_lastmod(ts: i64) -> Option<String> {
+    if ts <= 0 {
+        return None;
+    }
+    let secs = if ts > 1_000_000_000_000 { ts / 1000 } else { ts };
+    chrono::DateTime::from_timestamp(secs, 0).map(|dt| dt.format("%Y-%m-%d").to_string())
+}
+
+async fn serve_sitemap_xml(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let origin = site_origin_from_headers(&headers);
+    let mut xml = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+         <urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n",
+    );
+
+    let static_pages = [
+        ("/", "daily", "1.0"),
+        ("/moments", "daily", "0.9"),
+        ("/logs", "weekly", "0.9"),
+        ("/albums", "weekly", "0.8"),
+        ("/ama", "weekly", "0.6"),
+        ("/guestbook", "weekly", "0.6"),
+    ];
+    for (path, freq, prio) in static_pages {
+        xml.push_str(&format!(
+            "  <url><loc>{}{}</loc><changefreq>{}</changefreq><priority>{}</priority></url>\n",
+            xml_escape(&origin),
+            path,
+            freq,
+            prio
+        ));
+    }
+
+    let diaries: Vec<(i64, i64, i64)> = sqlx::query_as(
+        "SELECT id, created_at, updated_at FROM diaries ORDER BY id DESC LIMIT 1000",
+    )
+        .fetch_all(&state.content_pool)
+        .await
+        .unwrap_or_default();
+
+    for (id, created_at, updated_at) in diaries {
+        let ts = if updated_at > 0 { updated_at } else { created_at };
+        let lastmod_tag = format_lastmod(ts)
+            .map(|d| format!("<lastmod>{}</lastmod>", d))
+            .unwrap_or_default();
+        xml.push_str(&format!(
+            "  <url><loc>{}/log/{}</loc>{}<changefreq>monthly</changefreq><priority>0.7</priority></url>\n",
+            xml_escape(&origin),
+            id,
+            lastmod_tag
+        ));
+    }
+
+    let albums: Vec<(i64, i64, i64)> = sqlx::query_as(
+        "SELECT id, created_at, last_upload_at FROM albums WHERE deleted_at IS NULL ORDER BY id DESC LIMIT 1000",
+    )
+        .fetch_all(&state.content_pool)
+        .await
+        .unwrap_or_default();
+
+    for (id, created_at, last_upload_at) in albums {
+        let ts = if last_upload_at > 0 { last_upload_at } else { created_at };
+        let lastmod_tag = format_lastmod(ts)
+            .map(|d| format!("<lastmod>{}</lastmod>", d))
+            .unwrap_or_default();
+        xml.push_str(&format!(
+            "  <url><loc>{}/album/{}</loc>{}<changefreq>monthly</changefreq><priority>0.6</priority></url>\n",
+            xml_escape(&origin),
+            id,
+            lastmod_tag
+        ));
+    }
+
+    xml.push_str("</urlset>\n");
+
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "application/xml; charset=utf-8")
+        .header(header::CACHE_CONTROL, "public, max-age=3600")
+        .body(Body::from(xml))
+        .unwrap()
+}
+
+async fn serve_robots_txt(headers: HeaderMap) -> Response {
+    let origin = site_origin_from_headers(&headers);
+    let body = format!(
+        "User-agent: *\n\
+         Allow: /\n\
+         Disallow: /admin\n\
+         Disallow: /api/\n\
+         Disallow: /edit/\n\
+         Disallow: /settings\n\
+         Disallow: /login\n\
+         Disallow: /logout\n\
+         \n\
+         Sitemap: {}/sitemap.xml\n",
+        origin
+    );
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
+        .header(header::CACHE_CONTROL, "public, max-age=86400")
+        .body(Body::from(body))
+        .unwrap()
 }
 
 async fn serve_favicon() -> Response {
