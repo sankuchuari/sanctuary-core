@@ -9,7 +9,8 @@ use axum::{
     http::{HeaderMap, header},
     response::Html,
 };
-use axum::extract::Path;
+use axum::extract::{Path, Query};
+use axum::Json;
 use axum::response::{IntoResponse, Redirect, Response};
 
 fn format_photo_ts(ts: i64) -> String {
@@ -7947,8 +7948,399 @@ pub async fn album_detail_page(
     ))
 }
 
-/// 1. 访客主页 `/`（展示全站动态流：说说、日志、新建相册、相册更新照片 + 聚合评论）
-/// 1. 空间主页 `/`
+const FEED_PAGE_SIZE: i64 = 20;
+
+#[derive(serde::Deserialize)]
+pub struct FeedPageQuery {
+    pub offset: Option<i64>,
+    pub limit: Option<i64>,
+    pub ym: Option<String>,
+}
+
+fn utc8_ym_end_ts(ym: &str) -> Option<i64> {
+    let parts: Vec<&str> = ym.split('-').collect();
+    if parts.len() != 2 {
+        return None;
+    }
+    let year: i32 = parts[0].parse().ok()?;
+    let month: u32 = parts[1].parse().ok()?;
+    if !(1..=12).contains(&month) {
+        return None;
+    }
+    let (next_y, next_m) = if month == 12 { (year + 1, 1) } else { (year, month + 1) };
+    let naive = chrono::NaiveDate::from_ymd_opt(next_y, next_m, 1)?.and_hms_opt(0, 0, 0)?;
+    // UTC+8 -> UTC
+    Some(naive.and_utc().timestamp() - 8 * 3600)
+}
+
+async fn render_home_feed_cards(
+    state: &AppState,
+    keys: &[content_db::HomeFeedKey],
+    owner_name: &str,
+    avatar_src: &str,
+    owner_x_handle: Option<&str>,
+    current_user: Option<&db::User>,
+    is_owner: bool,
+) -> String {
+    let current_username = current_user.map(|u| u.username.as_str());
+    let current_user_id = current_user.map(|u| u.id.as_str());
+    let can_comment = current_user.is_some();
+
+    let mut cards = Vec::with_capacity(keys.len());
+    for key in keys {
+        let card_html = match key {
+            content_db::HomeFeedKey::Diary(id) => {
+                let Some(d) = content_db::get_diary_by_id(&state.content_pool, *id).await else {
+                    continue;
+                };
+                let card = render_diary_preview_card(&d, owner_name, false, is_owner);
+                let liked = if let Some(u) = current_user {
+                    content_db::has_user_liked(&state.content_pool, &u.id, "diary", d.id).await
+                } else {
+                    false
+                };
+                let like_btn = render_like_pill_btn("diary", d.id, d.likes, liked);
+                let comments = content_db::list_comments_with_activity(&state.content_pool, "diary", d.id).await;
+                let comments_html = render_comments_section("diary", d.id, &comments, can_comment, current_username, current_user_id, is_owner);
+                let interaction = format!(
+                    r#"<div style="display:flex;align-items:center;justify-content:flex-end;margin-top:10px;">{like_btn}</div>{comments_html}"#
+                );
+                card.replacen("</article>", &format!("{}</article>", interaction), 1)
+            }
+            content_db::HomeFeedKey::Moment(id) => {
+                let Some(m) = content_db::get_moment_by_id(&state.content_pool, *id).await else {
+                    continue;
+                };
+                let time_str = format_cn_full_date(m.created_at);
+                let imgs_html = render_media_grid(&m.images);
+
+                let liked = if let Some(u) = current_user {
+                    content_db::has_user_liked(&state.content_pool, &u.id, "moment", m.id).await
+                } else {
+                    false
+                };
+                let like_btn = render_like_pill_btn("moment", m.id, m.likes, liked);
+                let comments = content_db::list_comments_with_activity(&state.content_pool, "moment", m.id).await;
+                let comments_html = render_comments_section("moment", m.id, &comments, can_comment, current_username, current_user_id, is_owner);
+
+                let x_origin_btn = if m.source == "qzone" {
+                    qzone_origin_btn_html(&m.source, &m.external_id)
+                } else {
+                    x_origin_btn_html(&m.source, &m.external_id, owner_x_handle)
+                };
+                let moment_body_text = if m.source == "x" {
+                    strip_tco_links(&m.text)
+                } else {
+                    m.text.clone()
+                };
+                let quoted_html = if m.source == "x" || m.source == "qzone" {
+                    render_quoted_tweet_html(&m.quoted_json, &m.source)
+                } else {
+                    String::new()
+                };
+                let owner_btns = if is_owner {
+                    format!(
+                        r#"<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:14px;padding-top:10px;border-top:1px solid var(--md-sys-color-outline-variant);flex-wrap:wrap;">
+                        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                          <a href="/moments#moment-{id}" class="back-link">查看说说 →</a>
+                          {x_origin_btn}
+                          <a href="/edit/moments?id={id}" class="like-pill-btn" style="text-decoration:none;">修改</a>
+                          <button type="button" class="like-pill-btn" style="color:var(--md-sys-color-error);border-color:var(--md-sys-color-error);" onclick="deleteHomeActivity('moment', {id}, 0)">删除</button>
+                        </div>
+                        {like_btn}
+                      </div>"#,
+                        id = m.id,
+                        x_origin_btn = x_origin_btn,
+                        like_btn = like_btn,
+                    )
+                } else {
+                    format!(
+                        r#"<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:14px;padding-top:10px;border-top:1px solid var(--md-sys-color-outline-variant);flex-wrap:wrap;">
+                        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                          <a href="/moments#moment-{id}" class="back-link">查看说说 →</a>
+                          {x_origin_btn}
+                        </div>
+                        {like_btn}
+                      </div>"#,
+                        id = m.id,
+                        x_origin_btn = x_origin_btn,
+                        like_btn = like_btn,
+                    )
+                };
+
+                format!(
+                    r#"
+                <article class="m3-card" id="home-moment-{id}">
+                  <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
+                    <div style="display:flex;align-items:center;gap:8px;">
+                      <img class="avatar-sm" src="{avatar_src}" onerror="this.style.display='none'" alt="">
+                      <span style="font-size:14px;font-weight:600;">{owner_name}</span>
+                      <span class="activity-tag">随记</span>
+                      {x_badge}
+                    </div>
+                    <span style="font-size:12px;color:var(--md-sys-color-on-surface-variant);">{time_str}</span>
+                  </div>
+                  <div style="font-size:15px;line-height:1.65;white-space:pre-wrap;word-break:break-word;">{body_text}</div>
+                  {imgs_html}
+                  {quoted_html}
+                  {owner_btns}
+                  {comments_html}
+                </article>
+                "#,
+                    id = m.id,
+                    avatar_src = escape_html(avatar_src),
+                    owner_name = escape_html(owner_name),
+                    x_badge = moment_source_badge_html(&m.source),
+                    time_str = escape_html(&time_str),
+                    body_text = render_text_with_qzone_em(&moment_body_text),
+                    imgs_html = imgs_html,
+                    quoted_html = quoted_html,
+                    comments_html = comments_html,
+                    owner_btns = owner_btns,
+                )
+            }
+            content_db::HomeFeedKey::AlbumActivity(id) => {
+                let Some(act) = content_db::get_activity_by_id(&state.content_pool, *id).await else {
+                    continue;
+                };
+                let time_str = format_cn_full_date(act.created_at);
+                let view_imgs_html = render_media_grid(&act.preview_images);
+
+                let edit_panel_html = if is_owner {
+                    let mut edit_items = String::new();
+                    for (idx, url) in act.preview_images.iter().enumerate() {
+                        let esc_url = escape_html(url);
+                        let thumb_media = if is_video_url(url) {
+                            format!(r#"<video src="{esc_url}#t=0.1" muted playsinline preload="metadata" style="width:100%;height:100%;object-fit:cover;display:block;background:#000;"></video>"#)
+                        } else {
+                            format!(r#"<img src="{esc_url}" style="width:100%;height:100%;object-fit:cover;display:block;">"#)
+                        };
+                        edit_items.push_str(&format!(
+                            r#"
+                        <div id="act-{aid}-photo-{idx}" style="position:relative;width:116px;height:116px;border-radius:14px;overflow:hidden;border:1px solid var(--md-sys-color-outline-variant);">
+                          {thumb_media}
+                          <button type="button" title="移除此媒体" onclick="confirmRemoveActivityPhoto({tid}, {aid}, '{esc_url}', 'act-{aid}-photo-{idx}')" style="position:absolute;top:6px;right:6px;width:24px;height:24px;border-radius:50%;border:1.5px solid #fff;background:rgba(20,18,24,0.78);color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0;">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="6" y1="12" x2="18" y2="12"/></svg>
+                          </button>
+                        </div>
+                        "#,
+                            aid = act.id,
+                            tid = act.target_id,
+                            idx = idx,
+                            esc_url = esc_url,
+                            thumb_media = thumb_media,
+                        ));
+                    }
+
+                    format!(
+                        r#"
+                    <div id="album-edit-panel-{aid}" style="display:none;margin-top:12px;">
+                      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+                        {edit_items}
+                        <label style="width:116px;height:116px;border-radius:14px;border:1.5px dashed var(--md-sys-color-outline);background:var(--md-sys-color-surface-container-low);display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:pointer;color:var(--md-sys-color-on-surface-variant);">
+                          <input type="file" multiple accept="image/*,video/*,.heic,.heif,.avif,.jxl,.mkv" style="display:none;" onchange="appendPhotosToAlbumActivity({tid}, {aid}, this)">
+                          <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                          <span style="font-size:11px;margin-top:4px;">添加相片</span>
+                        </label>
+                      </div>
+                      <div style="margin-top:10px;">
+                        <button type="button" class="like-pill-btn" onclick="toggleAlbumActivityEdit({aid}, false)">完成修改</button>
+                      </div>
+                    </div>
+                    "#,
+                        aid = act.id,
+                        tid = act.target_id,
+                        edit_items = edit_items,
+                    )
+                } else {
+                    String::new()
+                };
+
+                let liked = if let Some(u) = current_user {
+                    content_db::has_user_liked(&state.content_pool, &u.id, "activity", act.id).await
+                } else {
+                    false
+                };
+                let like_btn = render_like_pill_btn("activity", act.id, act.likes, liked);
+                let interaction_html = render_comments_section("activity", act.id, &act.comments, can_comment, current_username, current_user_id, is_owner);
+
+                let owner_btns = if is_owner {
+                    format!(
+                        r#"<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:14px;padding-top:10px;border-top:1px solid var(--md-sys-color-outline-variant);flex-wrap:wrap;">
+                        <div style="display:flex;align-items:center;gap:8px;">
+                          <a href="/album/{tid}" class="back-link">进入相册 →</a>
+                          <button type="button" class="like-pill-btn" onclick="toggleAlbumActivityEdit({aid}, true)">修改</button>
+                          <button type="button" class="like-pill-btn" style="color:var(--md-sys-color-error);border-color:var(--md-sys-color-error);" onclick="deleteHomeActivity('album', {tid}, {aid})">删除</button>
+                        </div>
+                        {like_btn}
+                      </div>"#,
+                        tid = act.target_id,
+                        aid = act.id,
+                        like_btn = like_btn,
+                    )
+                } else {
+                    format!(
+                        r#"<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:14px;padding-top:10px;border-top:1px solid var(--md-sys-color-outline-variant);flex-wrap:wrap;">
+                        <a href="/album/{tid}" class="back-link">进入相册 →</a>
+                        {like_btn}
+                      </div>"#,
+                        tid = act.target_id,
+                        like_btn = like_btn,
+                    )
+                };
+
+                format!(
+                    r#"
+                <article class="m3-card" id="activity-{aid}">
+                  <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
+                    <div style="display:flex;align-items:center;gap:8px;">
+                      <img class="avatar-sm" src="{avatar_src}" onerror="this.style.display='none'" alt="">
+                      <span style="font-size:14px;font-weight:600;">{owner_name}</span>
+                      <span class="activity-tag">相册</span>
+                    </div>
+                    <span style="font-size:12px;color:var(--md-sys-color-on-surface-variant);">{time_str}</span>
+                  </div>
+                  <div style="font-size:14px;line-height:1.7;">{summary}</div>
+                  <div id="album-view-panel-{aid}">{view_imgs_html}</div>
+                  {edit_panel_html}
+                  {interaction_html}
+                  {owner_btns}
+                </article>
+                "#,
+                    aid = act.id,
+                    avatar_src = escape_html(avatar_src),
+                    owner_name = escape_html(owner_name),
+                    time_str = escape_html(&time_str),
+                    summary = escape_html(&act.summary),
+                    view_imgs_html = view_imgs_html,
+                    edit_panel_html = edit_panel_html,
+                    interaction_html = interaction_html,
+                    owner_btns = owner_btns,
+                )
+            }
+        };
+        cards.push(card_html);
+    }
+    cards.join("")
+}
+
+/// 分页获取主页动态流 API：`GET /api/home_feed?offset=20&limit=20`
+pub async fn api_home_feed(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<FeedPageQuery>,
+) -> Json<serde_json::Value> {
+    let zone = load_zone_setting().await;
+    let owner_name = zone.display_owner_name();
+    let owner_x_handle = crate::config::x_username(&zone);
+    let is_owner = is_owner_logged_in(&state, &headers).await;
+    let cookie = headers.get(header::COOKIE).and_then(|v| v.to_str().ok());
+    let current_user = db::get_user_by_cookie(&state.pool, cookie).await;
+    let raw_avatar = zone.avatar.trim();
+    let avatar_src = if raw_avatar.is_empty() {
+        "/owner_source/avatar.jpg".to_string()
+    } else if raw_avatar.starts_with('/') || raw_avatar.starts_with("http") {
+        raw_avatar.to_string()
+    } else {
+        format!("/owner_source/{}", raw_avatar)
+    };
+
+    let limit = q.limit.unwrap_or(FEED_PAGE_SIZE).clamp(1, 100);
+    let offset = q.offset.unwrap_or(0).max(0);
+    let total = content_db::count_home_feed(&state.content_pool).await;
+    let keys = content_db::list_home_feed_keys(&state.content_pool, limit, offset).await;
+    let count = keys.len() as i64;
+    let html = render_home_feed_cards(
+        &state,
+        &keys,
+        owner_name,
+        &avatar_src,
+        owner_x_handle.as_deref(),
+        current_user.as_ref(),
+        is_owner,
+    )
+    .await;
+    let next_offset = offset + count;
+    Json(serde_json::json!({
+        "html": html,
+        "count": count,
+        "offset": next_offset,
+        "total": total,
+        "has_more": next_offset < total,
+    }))
+}
+
+/// 分页获取说说列表 API：`GET /api/moments?offset=20&limit=20&ym=YYYY-MM`
+pub async fn api_moments_page(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<FeedPageQuery>,
+) -> Json<serde_json::Value> {
+    let zone = load_zone_setting().await;
+    let owner_name = zone.display_owner_name();
+    let is_owner = is_owner_logged_in(&state, &headers).await;
+    let cookie = headers.get(header::COOKIE).and_then(|v| v.to_str().ok());
+    let current_user = db::get_user_by_cookie(&state.pool, cookie).await;
+    let can_comment = current_user.is_some();
+    let raw_avatar = zone.avatar.trim();
+    let avatar_src = if raw_avatar.is_empty() {
+        "/owner_source/avatar.jpg".to_string()
+    } else if raw_avatar.starts_with('/') || raw_avatar.starts_with("http") {
+        raw_avatar.to_string()
+    } else {
+        format!("/owner_source/{}", raw_avatar)
+    };
+    let card_style = zone.normalized_moment_card_style();
+    let zone_x_handle = crate::config::x_username(&zone);
+
+    let offset = q.offset.unwrap_or(0).max(0);
+    let mut limit = q.limit.unwrap_or(FEED_PAGE_SIZE).clamp(1, 200);
+    if let Some(ym) = q.ym.as_deref() {
+        if let Some(ym_end_ts) = utc8_ym_end_ts(ym) {
+            let needed = content_db::count_moments_after_ts(&state.content_pool, ym_end_ts - 1).await;
+            let want = (needed + FEED_PAGE_SIZE - offset).clamp(FEED_PAGE_SIZE, 5000);
+            limit = limit.max(want);
+        }
+    }
+
+    let total = content_db::count_moments(&state.content_pool).await;
+    let moments = content_db::list_moments_page(&state.content_pool, limit, offset).await;
+    let views_map = content_db::list_moment_views_map(&state.content_pool).await;
+    let mut html = String::new();
+    for m in &moments {
+        let comments = content_db::list_comments_with_activity(&state.content_pool, "moment", m.id).await;
+        let liked = if let Some(u) = &current_user {
+            content_db::has_user_liked(&state.content_pool, &u.id, "moment", m.id).await
+        } else {
+            false
+        };
+        let views = views_map.get(&m.id).copied().unwrap_or(0);
+        html.push_str(&render_moment_card(
+            m,
+            &comments,
+            can_comment,
+            is_owner,
+            owner_name,
+            &avatar_src,
+            current_user.as_ref(),
+            liked,
+            views,
+            card_style,
+            zone_x_handle.as_deref(),
+        ));
+    }
+    let count = moments.len() as i64;
+    let next_offset = offset + count;
+    Json(serde_json::json!({
+        "html": html,
+        "count": count,
+        "offset": next_offset,
+        "total": total,
+        "has_more": next_offset < total,
+    }))
+}
+
+/// 1. 空间主页 `/`（首屏仅加载 20 条动态，支持“加载更多”按需加载）
 pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Html<String> {
     let zone = load_zone_setting().await;
     let blog_title = zone.display_blog_name();
@@ -7959,15 +8351,12 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
     let is_owner = is_owner_logged_in(&state, &headers).await;
     let cookie = headers.get(header::COOKIE).and_then(|v| v.to_str().ok());
     let current_user = db::get_user_by_cookie(&state.pool, cookie).await;
-    let current_username = current_user.as_ref().map(|u| u.username.as_str());
-    let current_user_id = current_user.as_ref().map(|u| u.id.as_str());
-    let can_comment = current_user.is_some();
-
 
     let entries = db::list_guestbook_entries(&state.pool).await;
-    let diaries = content_db::list_all_diaries(&state.content_pool).await;
-    let moments = content_db::list_all_moments(&state.content_pool).await;
-    let activities = content_db::list_all_activities(&state.content_pool).await;
+    let total_feed = content_db::count_home_feed(&state.content_pool).await;
+    let feed_keys = content_db::list_home_feed_keys(&state.content_pool, FEED_PAGE_SIZE, 0).await;
+    let loaded_feed = feed_keys.len() as i64;
+    let has_more_feed = loaded_feed < total_feed;
 
     let badge_html = if zone.badge.trim().is_empty() {
         String::new()
@@ -8023,262 +8412,77 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
         )
     };
 
-    // 合并动态（Moments）、日志（Diaries）与相册动态（Album Activities），按创建时间倒序排列
-    enum FeedItem<'a> {
-        Diary(&'a content_db::DiaryRecord),
-        Moment(&'a content_db::MomentSyncItem),
-        AlbumActivity(&'a content_db::ActivityFeedItem),
-    }
-
-    let mut feed: Vec<(i64, FeedItem)> = Vec::new();
-    for d in &diaries {
-        feed.push((d.created_at, FeedItem::Diary(d)));
-    }
-    for m in &moments {
-        feed.push((m.created_at, FeedItem::Moment(m)));
-    }
-    for act in &activities {
-        if act.target_type == "album" {
-            feed.push((act.created_at, FeedItem::AlbumActivity(act)));
-        }
-    }
-    feed.sort_by(|a, b| b.0.cmp(&a.0));
-
-
-    let feed_html = if feed.is_empty() {
+    let feed_html = if feed_keys.is_empty() {
         r#"<section class="m3-card empty-meteor">这里还没有动态，去逛逛留言板吧～✨</section>"#.to_string()
     } else {
-            let mut cards = Vec::with_capacity(feed.len());
-            for (_, item) in feed {
-                let card_html = match item {
-                    FeedItem::Diary(d) => {
-                        let card = render_diary_preview_card(d, owner_name, false, is_owner);
-                        let liked = if let Some(u) = &current_user {
-                            content_db::has_user_liked(&state.content_pool, &u.id, "diary", d.id).await
-                        } else {
-                            false
-                        };
-                        let like_btn = render_like_pill_btn("diary", d.id, d.likes, liked);
-                        let comments = content_db::list_comments_with_activity(&state.content_pool, "diary", d.id).await;
-                        let comments_html = render_comments_section("diary", d.id, &comments, can_comment, current_username, current_user_id, is_owner);
-                        let interaction = format!(
-                            r#"<div style="display:flex;align-items:center;justify-content:flex-end;margin-top:10px;">{like_btn}</div>{comments_html}"#
-                        );
-                        card.replacen("</article>", &format!("{}</article>", interaction), 1)
-                    }
-                    FeedItem::Moment(m) => {
-                        let time_str = format_cn_full_date(m.created_at);
-                        let imgs_html = render_media_grid(&m.images);
+        render_home_feed_cards(
+            &state,
+            &feed_keys,
+            owner_name,
+            &avatar_src,
+            owner_x_handle.as_deref(),
+            current_user.as_ref(),
+            is_owner,
+        )
+        .await
+    };
 
-                        let liked = if let Some(u) = &current_user {
-                            content_db::has_user_liked(&state.content_pool, &u.id, "moment", m.id).await
-                        } else {
-                            false
-                        };
-                        let like_btn = render_like_pill_btn("moment", m.id, m.likes, liked);
-                        let comments = content_db::list_comments_with_activity(&state.content_pool, "moment", m.id).await;
-                        let comments_html = render_comments_section("moment", m.id, &comments, can_comment, current_username, current_user_id, is_owner);
+    let load_more_html = if has_more_feed {
+        let remaining = (total_feed - loaded_feed).max(0);
+        format!(
+            r#"<div id="home-load-more-wrap" style="display:flex;justify-content:center;margin:18px 0 10px;">
+              <button type="button" id="home-load-more-btn" class="m3-btn m3-btn-tonal" style="border-radius:999px;padding:0 24px;height:40px;font-size:14px;" data-offset="{loaded_feed}" data-total="{total_feed}" onclick="loadMoreHomeFeed(this)">加载更多动态（剩余 {remaining} 条）</button>
+            </div>"#,
+            loaded_feed = loaded_feed,
+            total_feed = total_feed,
+            remaining = remaining,
+        )
+    } else {
+        String::new()
+    };
 
-                        let x_origin_btn = if m.source == "qzone" {
-                            qzone_origin_btn_html(&m.source, &m.external_id)
-                        } else {
-                            x_origin_btn_html(&m.source, &m.external_id, owner_x_handle.as_deref())
-                        };
-                        let moment_body_text = if m.source == "x" {
-                            strip_tco_links(&m.text)
-                        } else {
-                            m.text.clone()
-                        };
-                        let quoted_html = if m.source == "x" || m.source == "qzone" {
-                            render_quoted_tweet_html(&m.quoted_json, &m.source)
-                        } else {
-                            String::new()
-                        };
-                        let owner_btns = if is_owner {
-                            format!(
-                                r#"<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:14px;padding-top:10px;border-top:1px solid var(--md-sys-color-outline-variant);flex-wrap:wrap;">
-                        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                          <a href="/moments#moment-{id}" class="back-link">查看说说 →</a>
-                          {x_origin_btn}
-                          <a href="/edit/moments?id={id}" class="like-pill-btn" style="text-decoration:none;">修改</a>
-                          <button type="button" class="like-pill-btn" style="color:var(--md-sys-color-error);border-color:var(--md-sys-color-error);" onclick="deleteHomeActivity('moment', {id}, 0)">删除</button>
-                        </div>
-                        {like_btn}
-                      </div>"#,
-                                id = m.id,
-                                x_origin_btn = x_origin_btn,
-                                like_btn = like_btn,
-                            )
-                        } else {
-                            format!(
-                                r#"<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:14px;padding-top:10px;border-top:1px solid var(--md-sys-color-outline-variant);flex-wrap:wrap;">
-                        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                          <a href="/moments#moment-{id}" class="back-link">查看说说 →</a>
-                          {x_origin_btn}
-                        </div>
-                        {like_btn}
-                      </div>"#,
-                                id = m.id,
-                                x_origin_btn = x_origin_btn,
-                                like_btn = like_btn,
-                            )
-                        };
+    let load_more_script = r#"
+    <script>
+      window.loadMoreHomeFeed = async (btn) => {
+        if (!btn || btn.disabled) return;
+        const offset = parseInt(btn.dataset.offset || '0', 10);
+        const origText = btn.textContent;
+        btn.disabled = true;
+        btn.textContent = '加载中...';
+        try {
+          const res = await fetch('/api/home_feed?limit=20&offset=' + offset);
+          if (!res.ok) throw new Error('请求失败');
+          const data = await res.json();
+          const container = document.getElementById('home-feed-container');
+          if (container && data.html) {
+            const tpl = document.createElement('div');
+            tpl.innerHTML = data.html;
+            const added = Array.from(tpl.children);
+            added.forEach((el) => container.appendChild(el));
+            if (window.initSanctuaryVideoPlayers) window.initSanctuaryVideoPlayers(container);
+            if (window.initSanctuaryMediaPreviews) window.initSanctuaryMediaPreviews(container);
+            if (window.renderAllMarkdownRich) window.renderAllMarkdownRich(container);
+          }
+          if (data.has_more) {
+            const rem = Math.max(0, (data.total || 0) - (data.offset || 0));
+            btn.dataset.offset = String(data.offset || (offset + (data.count || 0)));
+            btn.dataset.total = String(data.total || 0);
+            btn.textContent = '加载更多动态（剩余 ' + rem + ' 条）';
+            btn.disabled = false;
+          } else {
+            const wrap = document.getElementById('home-load-more-wrap');
+            if (wrap) wrap.remove();
+          }
+        } catch (e) {
+          btn.textContent = origText;
+          btn.disabled = false;
+          alert('加载更多失败：' + (e && e.message ? e.message : String(e)));
+        }
+      };
+    </script>
+    "#;
 
-                        format!(
-                            r#"
-                <article class="m3-card" id="home-moment-{id}">
-                  <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
-                    <div style="display:flex;align-items:center;gap:8px;">
-                      <img class="avatar-sm" src="{avatar_src}" onerror="this.style.display='none'" alt="">
-                      <span style="font-size:14px;font-weight:600;">{owner_name}</span>
-                      <span class="activity-tag">随记</span>
-                      {x_badge}
-                    </div>
-                    <span style="font-size:12px;color:var(--md-sys-color-on-surface-variant);">{time_str}</span>
-                  </div>
-                  <div style="font-size:15px;line-height:1.65;white-space:pre-wrap;word-break:break-word;">{body_text}</div>
-                  {imgs_html}
-                  {quoted_html}
-                  {owner_btns}
-                  {comments_html}
-                </article>
-                "#,
-                            id = m.id,
-                            avatar_src = escape_html(&avatar_src),
-                            owner_name = escape_html(owner_name),
-                            x_badge = moment_source_badge_html(&m.source),
-                            time_str = escape_html(&time_str),
-                            body_text = render_text_with_qzone_em(&moment_body_text),
-                            imgs_html = imgs_html,
-                            quoted_html = quoted_html,
-                            comments_html = comments_html,
-                            owner_btns = owner_btns,
-                        )
-                    }
-                    FeedItem::AlbumActivity(act) => {
-                        let time_str = format_cn_full_date(act.created_at);
-                        let view_imgs_html = render_media_grid(&act.preview_images);
-
-                        let edit_panel_html = if is_owner {
-                            let mut edit_items = String::new();
-                            for (idx, url) in act.preview_images.iter().enumerate() {
-                                let esc_url = escape_html(url);
-                                let thumb_media = if is_video_url(url) {
-                                    format!(r#"<video src="{esc_url}#t=0.1" muted playsinline preload="metadata" style="width:100%;height:100%;object-fit:cover;display:block;background:#000;"></video>"#)
-                                } else {
-                                    format!(r#"<img src="{esc_url}" style="width:100%;height:100%;object-fit:cover;display:block;">"#)
-                                };
-                                edit_items.push_str(&format!(
-                                    r#"
-                        <div id="act-{aid}-photo-{idx}" style="position:relative;width:116px;height:116px;border-radius:14px;overflow:hidden;border:1px solid var(--md-sys-color-outline-variant);">
-                          {thumb_media}
-                          <button type="button" title="移除此媒体" onclick="confirmRemoveActivityPhoto({tid}, {aid}, '{esc_url}', 'act-{aid}-photo-{idx}')" style="position:absolute;top:6px;right:6px;width:24px;height:24px;border-radius:50%;border:1.5px solid #fff;background:rgba(20,18,24,0.78);color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0;">
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="6" y1="12" x2="18" y2="12"/></svg>
-                          </button>
-                        </div>
-                        "#,
-                                    aid = act.id,
-                                    tid = act.target_id,
-                                    idx = idx,
-                                    esc_url = esc_url,
-                                    thumb_media = thumb_media,
-                                ));
-                            }
-
-                            format!(
-                                r#"
-                    <div id="album-edit-panel-{aid}" style="display:none;margin-top:12px;">
-                      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
-                        {edit_items}
-                        <label style="width:116px;height:116px;border-radius:14px;border:1.5px dashed var(--md-sys-color-outline);background:var(--md-sys-color-surface-container-low);display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:pointer;color:var(--md-sys-color-on-surface-variant);">
-                          <input type="file" multiple accept="image/*,video/*,.heic,.heif,.avif,.jxl,.mkv" style="display:none;" onchange="appendPhotosToAlbumActivity({tid}, {aid}, this)">
-                          <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-                          <span style="font-size:11px;margin-top:4px;">添加相片</span>
-                        </label>
-                      </div>
-                      <div style="margin-top:10px;">
-                        <button type="button" class="like-pill-btn" onclick="toggleAlbumActivityEdit({aid}, false)">完成修改</button>
-                      </div>
-                    </div>
-                    "#,
-                                aid = act.id,
-                                tid = act.target_id,
-                                edit_items = edit_items,
-                            )
-                        } else {
-                            String::new()
-                        };
-
-                        let liked = if let Some(u) = &current_user {
-                            content_db::has_user_liked(&state.content_pool, &u.id, "activity", act.id).await
-                        } else {
-                            false
-                        };
-                        let like_btn = render_like_pill_btn("activity", act.id, act.likes, liked);
-                        let interaction_html = render_comments_section("activity", act.id, &act.comments, can_comment, current_username, current_user_id, is_owner);
-
-                        let owner_btns = if is_owner {
-                            format!(
-                                r#"<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:14px;padding-top:10px;border-top:1px solid var(--md-sys-color-outline-variant);flex-wrap:wrap;">
-                        <div style="display:flex;align-items:center;gap:8px;">
-                          <a href="/album/{tid}" class="back-link">进入相册 →</a>
-                          <button type="button" class="like-pill-btn" onclick="toggleAlbumActivityEdit({aid}, true)">修改</button>
-                          <button type="button" class="like-pill-btn" style="color:var(--md-sys-color-error);border-color:var(--md-sys-color-error);" onclick="deleteHomeActivity('album', {tid}, {aid})">删除</button>
-                        </div>
-                        {like_btn}
-                      </div>"#,
-                                tid = act.target_id,
-                                aid = act.id,
-                                like_btn = like_btn,
-                            )
-                        } else {
-                            format!(
-                                r#"<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:14px;padding-top:10px;border-top:1px solid var(--md-sys-color-outline-variant);flex-wrap:wrap;">
-                        <a href="/album/{tid}" class="back-link">进入相册 →</a>
-                        {like_btn}
-                      </div>"#,
-                                tid = act.target_id,
-                                like_btn = like_btn,
-                            )
-                        };
-
-                        format!(
-                            r#"
-                <article class="m3-card" id="activity-{aid}">
-                  <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
-                    <div style="display:flex;align-items:center;gap:8px;">
-                      <img class="avatar-sm" src="{avatar_src}" onerror="this.style.display='none'" alt="">
-                      <span style="font-size:14px;font-weight:600;">{owner_name}</span>
-                      <span class="activity-tag">相册</span>
-                    </div>
-                    <span style="font-size:12px;color:var(--md-sys-color-on-surface-variant);">{time_str}</span>
-                  </div>
-                  <div style="font-size:14px;line-height:1.7;">{summary}</div>
-                  <div id="album-view-panel-{aid}">{view_imgs_html}</div>
-                  {edit_panel_html}
-                  {interaction_html}
-                  {owner_btns}
-                </article>
-                "#,
-                            aid = act.id,
-                            avatar_src = escape_html(&avatar_src),
-                            owner_name = escape_html(owner_name),
-                            time_str = escape_html(&time_str),
-                            summary = escape_html(&act.summary),
-                            view_imgs_html = view_imgs_html,
-                            edit_panel_html = edit_panel_html,
-                            interaction_html = interaction_html,
-                            owner_btns = owner_btns,
-                        )
-                    }
-                };
-                cards.push(card_html);
-            }
-            cards.join("")
-        };
-
-
-        let modal_html = if is_owner {
+    let modal_html = if is_owner {
         global_confirm_modal_html()
     } else {
         String::new()
@@ -8317,7 +8521,9 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
           {marquee}
         </section>
 
-        {feed_html}
+        <div id="home-feed-container">{feed_html}</div>
+        {load_more_html}
+        {load_more_script}
         {modal_html}
         {owner_script}
         {fab}
@@ -8331,6 +8537,8 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
         nav = nav_grid_html("home"),
         marquee = render_marquee_wall(&entries, owner_name),
         feed_html = feed_html,
+        load_more_html = load_more_html,
+        load_more_script = load_more_script,
         modal_html = modal_html,
         owner_script = owner_script,
         fab = fab,
@@ -8447,15 +8655,19 @@ pub async fn moments_page(State(state): State<AppState>, headers: HeaderMap) -> 
         String::new()
     };
 
-    let moments = content_db::list_all_moments(&state.content_pool).await;
+    let total_moments = content_db::count_moments(&state.content_pool).await;
+    let all_ts = content_db::list_moment_timestamps(&state.content_pool).await;
+    let moments = content_db::list_moments_page(&state.content_pool, FEED_PAGE_SIZE, 0).await;
+    let loaded_moments = moments.len() as i64;
+    let has_more_moments = loaded_moments < total_moments;
     let views_map = content_db::list_moment_views_map(&state.content_pool).await;
     let card_style = zone.normalized_moment_card_style();
     let zone_x_handle = crate::config::x_username(&zone);
     let mut cards_html = String::new();
     let mut ym_groups: Vec<(i64, Vec<u64>)> = Vec::new();
 
-    for m in &moments {
-        let (ym_y, ym_m) = utc8_year_month(m.created_at);
+    for ts in &all_ts {
+        let (ym_y, ym_m) = utc8_year_month(*ts);
         if let Some(last) = ym_groups.last_mut().filter(|(y, _)| *y == ym_y) {
             if !last.1.contains(&ym_m) {
                 last.1.push(ym_m);
@@ -8463,6 +8675,9 @@ pub async fn moments_page(State(state): State<AppState>, headers: HeaderMap) -> 
         } else {
             ym_groups.push((ym_y, vec![ym_m]));
         }
+    }
+
+    for m in &moments {
         let comments = content_db::list_comments_with_activity(&state.content_pool, "moment", m.id).await;
         let liked = if let Some(u) = &current_user {
             content_db::has_user_liked(&state.content_pool, &u.id, "moment", m.id).await
@@ -8485,7 +8700,21 @@ pub async fn moments_page(State(state): State<AppState>, headers: HeaderMap) -> 
         ));
     }
 
-    let has_moments = !moments.is_empty();
+    let load_more_moments_html = if has_more_moments {
+        let remaining = (total_moments - loaded_moments).max(0);
+        format!(
+            r#"<div id="moments-load-more-wrap" style="display:flex;justify-content:center;margin:18px 0 10px;">
+              <button type="button" id="moments-load-more-btn" class="m3-btn m3-btn-tonal" style="border-radius:999px;padding:0 24px;height:40px;font-size:14px;" data-offset="{loaded_moments}" data-total="{total_moments}" onclick="loadMoreMoments(this)">加载更多说说（剩余 {remaining} 条）</button>
+            </div>"#,
+            loaded_moments = loaded_moments,
+            total_moments = total_moments,
+            remaining = remaining,
+        )
+    } else {
+        String::new()
+    };
+
+    let has_moments = !all_ts.is_empty();
     let mut timeline_html = String::new();
     for (y_idx, (year, months)) in ym_groups.iter().enumerate() {
         let year_active_cls = if y_idx == 0 { " active" } else { "" };
@@ -8666,13 +8895,15 @@ pub async fn moments_page(State(state): State<AppState>, headers: HeaderMap) -> 
               </aside>
               <div class="moments-cards-col">
                 {publisher_html}
-                {cards_html}
+                <div id="moments-cards-list">{cards_html}</div>
+                {load_more_moments_html}
               </div>
             </div>
             "#,
             timeline_html = timeline_html,
             publisher_html = publisher_html,
             cards_html = cards_html,
+            load_more_moments_html = load_more_moments_html,
         )
     } else {
         format!(
@@ -8708,8 +8939,17 @@ pub async fn moments_page(State(state): State<AppState>, headers: HeaderMap) -> 
           }}
           .moments-timeline-aside {{
             position: sticky;
-            top: 24px;
-            padding: 6px 0;
+            top: 20px;
+            max-height: calc(100vh - 40px);
+            overflow-y: auto;
+            overflow-x: hidden;
+            overscroll-behavior: contain;
+            scrollbar-width: none;
+            -ms-overflow-style: none;
+            padding: 6px 0 18px;
+          }}
+          .moments-timeline-aside::-webkit-scrollbar {{
+            display: none;
           }}
           .moments-tl-nav {{
             display: flex;
@@ -8778,24 +9018,127 @@ pub async fn moments_page(State(state): State<AppState>, headers: HeaderMap) -> 
         {owner_script}
         <script>
         (() => {{
-          window.scrollToMomentYm = (ym, btn) => {{
-            const target = document.querySelector(`.qz-moment-card[data-ym="${{ym}}"]`);
-            if (target) target.scrollIntoView({{ behavior: 'smooth', block: 'start' }});
-            if (btn) setActiveYm(ym);
+          const asideEl = document.querySelector('.moments-timeline-aside');
+          let isHoveringTimeline = false;
+          let lastActiveYm = null;
+          let isLoadingMoments = false;
+
+          if (asideEl) {{
+            asideEl.addEventListener('pointerenter', () => {{ isHoveringTimeline = true; }});
+            asideEl.addEventListener('pointerleave', () => {{ isHoveringTimeline = false; }});
+          }}
+
+          function syncTimelineScroll(activeEl, force) {{
+            if (!asideEl || !activeEl) return;
+            if (!force && isHoveringTimeline) return;
+            const maxScroll = asideEl.scrollHeight - asideEl.clientHeight;
+            if (maxScroll <= 0) return;
+            const months = Array.from(asideEl.querySelectorAll('.moments-tl-month'));
+            const idx = months.indexOf(activeEl);
+            let targetTop;
+            if (idx <= 0) {{
+              targetTop = 0;
+            }} else if (idx >= months.length - 1) {{
+              targetTop = maxScroll;
+            }} else {{
+              const elTop = activeEl.offsetTop;
+              const elHeight = activeEl.offsetHeight;
+              targetTop = elTop - (asideEl.clientHeight - elHeight) / 2;
+              targetTop = Math.max(0, Math.min(maxScroll, targetTop));
+            }}
+            if (Math.abs(asideEl.scrollTop - targetTop) > 2) {{
+              asideEl.scrollTo({{ top: targetTop, behavior: 'smooth' }});
+            }}
+          }}
+
+          function appendMomentsHtml(html) {{
+            const list = document.getElementById('moments-cards-list');
+            if (!list || !html) return;
+            const tpl = document.createElement('div');
+            tpl.innerHTML = html;
+            Array.from(tpl.children).forEach((el) => list.appendChild(el));
+            if (window.initSanctuaryVideoPlayers) window.initSanctuaryVideoPlayers(list);
+            if (window.initSanctuaryMediaPreviews) window.initSanctuaryMediaPreviews(list);
+          }}
+
+          function updateMomentsLoadMoreBtn(data) {{
+            const btn = document.getElementById('moments-load-more-btn');
+            const wrap = document.getElementById('moments-load-more-wrap');
+            if (data.has_more && btn) {{
+              const rem = Math.max(0, (data.total || 0) - (data.offset || 0));
+              btn.dataset.offset = String(data.offset || 0);
+              btn.dataset.total = String(data.total || 0);
+              btn.textContent = '加载更多说说（剩余 ' + rem + ' 条）';
+              btn.disabled = false;
+            }} else if (!data.has_more && wrap) {{
+              wrap.remove();
+            }}
+          }}
+
+          window.loadMoreMoments = async (btn, ymTarget) => {{
+            if (isLoadingMoments) return null;
+            const el = btn || document.getElementById('moments-load-more-btn');
+            if (!el) return null;
+            const offset = parseInt(el.dataset.offset || '0', 10);
+            const origText = el.textContent;
+            isLoadingMoments = true;
+            el.disabled = true;
+            el.textContent = ymTarget ? '正在定位月份...' : '加载中...';
+            try {{
+              let url = '/api/moments?limit=20&offset=' + offset;
+              if (ymTarget) url += '&ym=' + encodeURIComponent(ymTarget);
+              const res = await fetch(url);
+              if (!res.ok) throw new Error('请求失败');
+              const data = await res.json();
+              appendMomentsHtml(data.html);
+              updateMomentsLoadMoreBtn(data);
+              return data;
+            }} catch (e) {{
+              if (el) {{
+                el.textContent = origText;
+                el.disabled = false;
+              }}
+              alert('加载更多说说失败：' + (e && e.message ? e.message : String(e)));
+              return null;
+            }} finally {{
+              isLoadingMoments = false;
+            }}
           }};
-          function setActiveYm(ym) {{
+
+          window.scrollToMomentYm = async (ym, btn) => {{
+            if (btn) setActiveYm(ym, true);
+            let target = document.querySelector(`.qz-moment-card[data-ym="${{ym}}"]`);
+            if (!target && document.getElementById('moments-load-more-btn')) {{
+              await window.loadMoreMoments(null, ym);
+              target = document.querySelector(`.qz-moment-card[data-ym="${{ym}}"]`);
+            }}
+            if (target) target.scrollIntoView({{ behavior: 'smooth', block: 'start' }});
+          }};
+
+          function setActiveYm(ym, forceScroll) {{
+            if (!ym) return;
+            const changed = ym !== lastActiveYm;
+            lastActiveYm = ym;
             let activeYear = null;
+            let activeBtn = null;
             document.querySelectorAll('.moments-tl-month').forEach((el) => {{
               const hit = el.dataset.ym === ym;
               el.classList.toggle('active', hit);
-              if (hit) activeYear = el.dataset.year;
+              if (hit) {{
+                activeYear = el.dataset.year;
+                activeBtn = el;
+              }}
             }});
             if (activeYear) {{
               document.querySelectorAll('.moments-tl-year').forEach((el) => {{
                 el.classList.toggle('active', el.dataset.year === activeYear);
               }});
             }}
+            if (activeBtn && (changed || forceScroll)) {{
+              syncTimelineScroll(activeBtn, !!forceScroll);
+            }}
           }}
+
           let ticking = false;
           window.addEventListener('scroll', () => {{
             if (ticking) return;
@@ -8813,7 +9156,7 @@ pub async fn moments_page(State(state): State<AppState>, headers: HeaderMap) -> 
                   bestYm = c.dataset.ym;
                 }}
               }});
-              if (bestYm) setActiveYm(bestYm);
+              if (bestYm) setActiveYm(bestYm, false);
             }});
           }}, {{ passive: true }});
         }})();
