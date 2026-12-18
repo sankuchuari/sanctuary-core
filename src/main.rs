@@ -476,6 +476,7 @@ async fn main() {
         .route("/logout", get(logout_action))
         .route("/api/check_username", get(check_username_api))
         .route("/favicon.ico", get(serve_favicon))
+        .route("/favicon-96.png", get(serve_favicon_png))
         .route("/sitemap.xml", get(serve_sitemap_xml))
         .route("/robots.txt", get(serve_robots_txt))
         .route("/api/video_poster", get(api_video_poster))
@@ -725,9 +726,25 @@ async fn generate_circular_favicon() {
     let src_path = config::app_base_dir()
         .join(OWNER_SOURCE_DIR)
         .join("avatar.jpg");
-    let dst_path = config::app_base_dir().join("favicon.ico");
+    let dst_ico = config::app_base_dir().join("favicon.ico");
+    let dst_png = config::app_base_dir().join("favicon-96.png");
 
     let _ = tokio::task::spawn_blocking(move || {
+        let Ok(src_meta) = std::fs::metadata(&src_path) else {
+            return;
+        };
+        let src_mtime = src_meta.modified().unwrap_or(UNIX_EPOCH);
+        let ico_fresh = std::fs::metadata(&dst_ico)
+            .and_then(|m| m.modified())
+            .map(|t| t >= src_mtime)
+            .unwrap_or(false);
+        let png_fresh = std::fs::metadata(&dst_png)
+            .and_then(|m| m.modified())
+            .map(|t| t >= src_mtime)
+            .unwrap_or(false);
+        if ico_fresh && png_fresh {
+            return;
+        }
         let Ok(bytes) = std::fs::read(&src_path) else {
             return;
         };
@@ -740,31 +757,41 @@ async fn generate_circular_favicon() {
             return;
         }
         let cropped = img.crop_imm((w - side) / 2, (h - side) / 2, side, side);
-        let size = 64u32;
-        let mut rgba = cropped
-            .resize_exact(size, size, image::imageops::FilterType::Lanczos3)
-            .to_rgba8();
 
-        let center = (size as f32 - 1.0) / 2.0;
-        let radius = size as f32 / 2.0;
-        for (x, y, px) in rgba.enumerate_pixels_mut() {
-            let dx = x as f32 - center;
-            let dy = y as f32 - center;
-            let dist = (dx * dx + dy * dy).sqrt();
-            if dist >= radius {
-                px[3] = 0;
-            } else if dist > radius - 1.2 {
-                let alpha_factor = ((radius - dist) / 1.2).clamp(0.0, 1.0);
-                px[3] = (px[3] as f32 * alpha_factor).round() as u8;
+        let make_circle = |size: u32| {
+            let mut rgba = cropped
+                .resize_exact(size, size, image::imageops::FilterType::Lanczos3)
+                .to_rgba8();
+            let center = (size as f32 - 1.0) / 2.0;
+            let radius = size as f32 / 2.0;
+            for (x, y, px) in rgba.enumerate_pixels_mut() {
+                let dx = x as f32 - center;
+                let dy = y as f32 - center;
+                let dist = (dx * dx + dy * dy).sqrt();
+                if dist >= radius {
+                    px[3] = 0;
+                } else if dist > radius - 1.2 {
+                    let alpha_factor = ((radius - dist) / 1.2).clamp(0.0, 1.0);
+                    px[3] = (px[3] as f32 * alpha_factor).round() as u8;
+                }
             }
-        }
+            image::DynamicImage::ImageRgba8(rgba)
+        };
 
         let mut ico_buf = std::io::Cursor::new(Vec::new());
-        if image::DynamicImage::ImageRgba8(rgba)
+        if make_circle(48)
             .write_to(&mut ico_buf, image::ImageFormat::Ico)
             .is_ok()
         {
-            let _ = std::fs::write(&dst_path, ico_buf.into_inner());
+            let _ = std::fs::write(&dst_ico, ico_buf.into_inner());
+        }
+
+        let mut png_buf = std::io::Cursor::new(Vec::new());
+        if make_circle(96)
+            .write_to(&mut png_buf, image::ImageFormat::Png)
+            .is_ok()
+        {
+            let _ = std::fs::write(&dst_png, png_buf.into_inner());
         }
     })
     .await;
@@ -914,7 +941,22 @@ async fn serve_favicon() -> Response {
     match fs::read(&file_path).await {
         Ok(bytes) => Response::builder()
             .header(header::CONTENT_TYPE, "image/x-icon")
-            .header(header::CACHE_CONTROL, "no-cache")
+            .header(header::CACHE_CONTROL, "public, max-age=86400")
+            .body(Body::from(bytes))
+            .unwrap(),
+        Err(_) => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+async fn serve_favicon_png() -> Response {
+    let file_path = config::app_base_dir().join("favicon-96.png");
+    if !file_path.exists() {
+        generate_circular_favicon().await;
+    }
+    match fs::read(&file_path).await {
+        Ok(bytes) => Response::builder()
+            .header(header::CONTENT_TYPE, "image/png")
+            .header(header::CACHE_CONTROL, "public, max-age=86400")
             .body(Body::from(bytes))
             .unwrap(),
         Err(_) => StatusCode::NOT_FOUND.into_response(),

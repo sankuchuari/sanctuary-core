@@ -336,12 +336,6 @@ fn home_activity_script() -> &'static str {
 /// 统一的 Material 3 样式表 + 顶栏（含日/夜间切换、自定义色调控制器与通用 Markdown/评论引擎）
 
 fn m3_shell(page_title: &str, blog_title: &str, right_action_html: &str, body_html: &str) -> String {
-    let fav_ver = std::fs::metadata("favicon.ico")
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|d| d.as_secs())
-        .unwrap_or(1);
     let zone = crate::config::load_zone_setting_sync();
     let seo_title_raw = if page_title.trim().is_empty() || page_title.trim() == "Sanctuary" {
         if !zone.blog_name.trim().is_empty() && !zone.nickname.trim().is_empty() {
@@ -383,7 +377,7 @@ fn m3_shell(page_title: &str, blog_title: &str, right_action_html: &str, body_ht
     let seo_title = escape_html(&seo_title_raw);
     let seo_desc = escape_html(&seo_desc_raw);
     let seo_site = escape_html(blog_title.trim());
-    let seo_img = escape_html(&format!("{}/owner_source/avatar.jpg?v={}", site_origin, fav_ver));
+    let seo_img = escape_html(&format!("{}/owner_source/avatar.jpg", site_origin));
     let schema_ctx = ["https", "://schema.org"].join("");
     let schema_json = serde_json::json!({
         "@context": schema_ctx,
@@ -395,7 +389,7 @@ fn m3_shell(page_title: &str, blog_title: &str, right_action_html: &str, body_ht
             "@type": "Person",
             "name": owner_label,
             "url": site_origin,
-            "image": format!("{}/owner_source/avatar.jpg?v={}", site_origin, fav_ver)
+            "image": format!("{}/owner_source/avatar.jpg", site_origin)
         }
     }).to_string().replace("</", r"<\/");
     format!(
@@ -406,9 +400,10 @@ fn m3_shell(page_title: &str, blog_title: &str, right_action_html: &str, body_ht
   <script src="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/lib/common.min.js"></script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content">
-<link rel="icon" href="/favicon.ico?v={fav_ver}" sizes="any" type="image/x-icon">
-<link rel="shortcut icon" href="/favicon.ico?v={fav_ver}" type="image/x-icon">
-<link rel="apple-touch-icon" href="/owner_source/avatar.jpg?v={fav_ver}">
+<link rel="icon" href="/favicon.ico" sizes="48x48" type="image/x-icon">
+<link rel="icon" href="/favicon-96.png" sizes="96x96" type="image/png">
+<link rel="shortcut icon" href="/favicon.ico" type="image/x-icon">
+<link rel="apple-touch-icon" href="/owner_source/avatar.jpg">
 <link rel="canonical" href="{seo_url}">
 <title>{seo_title}</title>
 <meta name="description" content="{seo_desc}">
