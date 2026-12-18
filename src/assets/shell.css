@@ -1065,6 +1065,12 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {
     height: 15px;
     width: auto;
     display: block;
+    filter: brightness(0);
+    opacity: 0.88;
+  }
+  html[data-theme="dark"] .social-logo-acfun {
+    filter: brightness(0) invert(1);
+    opacity: 0.92;
   }
   .wall-header {
     display: flex;
