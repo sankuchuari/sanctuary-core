@@ -2320,7 +2320,7 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {{
 
   /* 自定义光标（白点 + 半透明外环） */
   @media (hover: hover) and (pointer: fine) {{
-    /* 已恢复系统原生硬件光标以保证零延迟跟手 */
+    /* 保留系统原生硬件光标（零延迟），圆点与外环作为视觉跟随装饰 */
     #sanctuaryCursorDot {{
       position: fixed;
       top: 0;
@@ -3547,7 +3547,8 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {{
   </div>
   <canvas id="sanctuarySplashCanvas" aria-hidden="true"></canvas>
   <canvas id="bgTrianglesCanvas" aria-hidden="true"></canvas>
-
+  <div id="sanctuaryCursorDot" aria-hidden="true"></div>
+  <div id="sanctuaryCursorRing" aria-hidden="true"></div>
   <div class="container">
     <header class="top-bar">
       <div class="top-left-group">
@@ -4335,7 +4336,59 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {{
     }});
 
     // =========================================================================
-    // 已恢复系统原生硬件光标（移除自定义 JS 光标与 rAF 拖尾循环）
+    // 自定义视觉跟随光标（保留系统原生光标，圆点 1:1 即时跟手 + 半透明外环平滑缓冲）
+    // =========================================================================
+    (() => {{
+      if (!window.matchMedia || !window.matchMedia('(hover: hover) and (pointer: fine)').matches) return;
+      const dot = document.getElementById('sanctuaryCursorDot');
+      const ring = document.getElementById('sanctuaryCursorRing');
+      if (!dot || !ring) return;
+
+      let mx = -100, my = -100;
+      let rx = -100, ry = -100;
+      let visible = false;
+      const HOVER_SEL = 'a, button, [role="button"], input, textarea, select, label, .m3-media-tile, .qz-media-tile, .mp-track-row, .m3-lb-dot, .album-card, .photo-tile';
+
+      document.addEventListener('mousemove', (e) => {{
+        mx = e.clientX;
+        my = e.clientY;
+        dot.style.transform = `translate3d(${{mx}}px, ${{my}}px, 0) translate(-50%, -50%)`;
+        if (!visible) {{
+          rx = mx;
+          ry = my;
+          visible = true;
+          dot.style.opacity = '1';
+          ring.style.opacity = '1';
+        }}
+        const hit = e.target && e.target.closest ? e.target.closest(HOVER_SEL) : null;
+        ring.classList.toggle('hovering', !!hit);
+      }}, {{ passive: true }});
+
+      document.addEventListener('mouseleave', () => {{
+        visible = false;
+        dot.style.opacity = '0';
+        ring.style.opacity = '0';
+      }});
+
+      document.addEventListener('mousedown', () => {{
+        ring.classList.add('pressing');
+        dot.style.transform = `translate3d(${{mx}}px, ${{my}}px, 0) translate(-50%, -50%) scale(0.8)`;
+      }});
+      document.addEventListener('mouseup', () => {{
+        ring.classList.remove('pressing');
+        dot.style.transform = `translate3d(${{mx}}px, ${{my}}px, 0) translate(-50%, -50%)`;
+      }});
+
+      function tickCursor() {{
+        if (visible) {{
+          rx += (mx - rx) * 0.25;
+          ry += (my - ry) * 0.25;
+          ring.style.transform = `translate3d(${{rx.toFixed(2)}}px, ${{ry.toFixed(2)}}px, 0) translate(-50%, -50%)`;
+        }}
+        requestAnimationFrame(tickCursor);
+      }}
+      requestAnimationFrame(tickCursor);
+    }})();
 
     // =========================================================================
     // 顶端左侧：访问者本地时区 + 标准授时中心时间校准 (HH:MM:SS)
