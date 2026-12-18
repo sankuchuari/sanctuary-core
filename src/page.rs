@@ -683,7 +683,7 @@ fn render_text_with_qzone_em(raw: &str) -> String {
                 && code.chars().all(|c| c.is_ascii_alphanumeric())
             {
                 out.push_str(&format!(
-                    r#"<img class="qz-emoji" src="https://qzonestyle.gtimg.cn/qzone/em/{code}.gif" alt="[{code}]" width="22" height="22" loading="lazy" decoding="async" referrerpolicy="no-referrer" style="width:1.35em;height:1.35em;vertical-align:-0.25em;display:inline-block;margin:0 1px;" onerror="this.replaceWith(document.createTextNode(this.alt))">"#
+                    r#"<img class="qz-emoji" src="https://qzonestyle.gtimg.cn/qzone/em/{code}.gif" alt="" aria-hidden="true" width="22" height="22" loading="lazy" decoding="async" referrerpolicy="no-referrer" style="width:1.35em;height:1.35em;vertical-align:-0.25em;display:inline-block;margin:0 1px;" onerror="this.remove()">"#
                 ));
             } else {
                 out.push_str("[em]");
