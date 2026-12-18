@@ -1122,6 +1122,13 @@
         } catch (_) {}
       });
 
+      if (window.hljs) {
+        document.querySelectorAll('.md-rich-body pre code').forEach((el) => {
+          if (el.classList.contains('hljs') || el.querySelector('[class^="hljs-"]')) return;
+          try { window.hljs.highlightElement(el); } catch (_) {}
+        });
+      }
+
       document.querySelectorAll('textarea').forEach((ta) => {
         autoGrowTextarea(ta);
         if (!ta.dataset.autogrowReady) {
