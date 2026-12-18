@@ -485,17 +485,29 @@ fn m3_shell_with_seo(
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
-<link rel="stylesheet" href="/static/shell-css/{shell_css_hash}.css">
+<style>
+:root{{--brand-hue:95;--md-sys-color-background:hsl(var(--brand-hue),20%,96%);--md-sys-color-primary:hsl(var(--brand-hue),22%,34%);--md-sys-color-on-surface-variant:hsl(var(--brand-hue),10%,28%)}}
+[data-theme="dark"]{{--md-sys-color-background:hsl(var(--brand-hue),14%,8%);--md-sys-color-primary:hsl(var(--brand-hue),38%,74%);--md-sys-color-on-surface-variant:hsl(var(--brand-hue),12%,74%)}}
+body{{margin:0;background:var(--md-sys-color-background);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}}
+#sanctuarySplash{{position:fixed;inset:0;z-index:9999;display:none;align-items:center;justify-content:center;background:var(--md-sys-color-background);will-change:clip-path}}
+html.sanctuary-splash-active #sanctuarySplash{{display:flex}}
+.splash-center{{display:flex;flex-direction:column;align-items:center;text-align:center;gap:26px;padding:24px;user-select:none}}
+.splash-welcome{{display:flex;flex-direction:column;align-items:center;gap:4px;font-size:clamp(28px,5vw,44px);font-weight:800;line-height:1.24;letter-spacing:.04em;color:var(--md-sys-color-primary);animation:splashHuePulse 1.15s ease-in-out infinite}}
+.splash-blog-name{{color:hsl(var(--brand-hue,260),82%,68%);text-shadow:0 0 22px hsla(var(--brand-hue,260),90%,64%,.45)}}
+@keyframes splashHuePulse{{0%,100%{{opacity:.58;filter:drop-shadow(0 0 8px hsla(var(--brand-hue,260),85%,60%,.25));transform:scale(.992)}}50%{{opacity:1;filter:drop-shadow(0 0 22px hsla(var(--brand-hue,260),92%,65%,.65));transform:scale(1.01)}}}}
+.splash-loading-row{{display:inline-flex;align-items:center;gap:10px;color:var(--md-sys-color-on-surface-variant);font-size:13px;letter-spacing:.14em;text-transform:lowercase}}
+.splash-ring{{width:16px;height:16px;border-radius:50%;border:2px solid hsla(var(--brand-hue,260),60%,60%,.22);border-top-color:var(--md-sys-color-primary);animation:mpSpin .85s linear infinite}}
+@keyframes mpSpin{{to{{transform:rotate(360deg)}}}}
+#sanctuarySplashCanvas{{position:fixed;inset:0;z-index:10000;pointer-events:none}}
+</style>
+<link id="shellCssLink" rel="preload" href="/static/shell-css/{shell_css_hash}.css" as="style" onload="this.onload=null;this.rel='stylesheet';window.__SHELL_CSS_READY__=true">
+<noscript><link rel="stylesheet" href="/static/shell-css/{shell_css_hash}.css"></noscript>
 <link rel="preload" href="/static/shell-js/{shell_js_hash}.js" as="script">
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/atom-one-dark.min.css" media="print" onload="this.media='all'">
-<noscript><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/atom-one-dark.min.css"></noscript>
-<script defer src="https://cdn.jsdelivr.net/npm/@highlightjs/cdn-assets@11.11.1/highlight.min.js"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content">
 <link rel="icon" href="/favicon.ico" sizes="48x48" type="image/x-icon">
 <link rel="icon" href="/favicon-96.png" sizes="96x96" type="image/png">
 <link rel="shortcut icon" href="/favicon.ico" type="image/x-icon">
 <link rel="apple-touch-icon" href="/owner_source/avatar.jpg">
-<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="dns-prefetch" href="https://pbs.twimg.com">
 <link rel="canonical" href="{seo_url}">
 <title>{seo_title}</title>
@@ -515,15 +527,15 @@ fn m3_shell_with_seo(
 <script>
   (() => {{
     const savedTheme = localStorage.getItem('sanctuary_theme');
+    const savedHue = localStorage.getItem('sanctuary_hue');
     const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+    const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (savedTheme === 'dark' || (!savedTheme && prefersDark)) {{
       document.documentElement.setAttribute('data-theme', 'dark');
     }}
-    const savedHue = localStorage.getItem('sanctuary_hue');
     if (savedHue) {{
       document.documentElement.style.setProperty('--brand-hue', savedHue);
     }}
-    const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (!reducedMotion) {{
       document.documentElement.classList.add('sanctuary-splash-active');
     }}
@@ -980,6 +992,17 @@ fn render_comments_section(
     };
 
     format!("{}{}", items_html, input_html)
+}
+
+fn owner_avatar_thumb_url(filename: &str) -> String {
+    let mut enc = String::with_capacity(filename.len() + 16);
+    for b in filename.trim().bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => enc.push(b as char),
+            _ => enc.push_str(&format!("%{:02X}", b)),
+        }
+    }
+    format!("/api/thumb?src=%2Fowner_source%2F{}&w=168", enc)
 }
 
 fn feed_image_thumb_url(url: &str) -> String {
@@ -3708,7 +3731,7 @@ pub async fn api_home_feed(
     } else if raw_avatar.starts_with('/') || raw_avatar.starts_with("http") {
         raw_avatar.to_string()
     } else {
-        format!("/owner_source/{}", raw_avatar)
+        owner_avatar_thumb_url(raw_avatar)
     };
 
     let limit = q.limit.unwrap_or(FEED_PAGE_SIZE).clamp(1, 100);
@@ -3756,7 +3779,7 @@ pub async fn api_moments_page(
     } else if raw_avatar.starts_with('/') || raw_avatar.starts_with("http") {
         raw_avatar.to_string()
     } else {
-        format!("/owner_source/{}", raw_avatar)
+        owner_avatar_thumb_url(raw_avatar)
     };
     let card_style = zone.normalized_moment_card_style();
     let zone_x_handle = crate::config::x_username(&zone);
@@ -3872,7 +3895,7 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
     } else if raw_avatar.starts_with('/') || raw_avatar.starts_with("http") {
         raw_avatar.to_string()
     } else {
-        format!("/owner_source/{}", raw_avatar)
+        owner_avatar_thumb_url(raw_avatar)
     };
 
     let intro_block = if zone.intro_md.trim().is_empty() {
@@ -4096,7 +4119,7 @@ pub async fn moments_page(State(state): State<AppState>, headers: HeaderMap) -> 
     } else if raw_avatar.starts_with('/') || raw_avatar.starts_with("http") {
         raw_avatar.to_string()
     } else {
-        format!("/owner_source/{}", raw_avatar)
+        owner_avatar_thumb_url(raw_avatar)
     };
     let action_btn = user_action_btn(&state, &headers).await;
     let fab = owner_fab_html(&state, &headers, 0).await;
