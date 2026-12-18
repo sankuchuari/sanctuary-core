@@ -533,6 +533,7 @@ impl ZoneSetting {
         Self::normalize_card_style(&self.moment_card_style)
     }
 
+    #[allow(dead_code)]
     pub fn is_unconfigured(&self) -> bool {
         self.nickname.trim().is_empty()
             && self.bio.trim().is_empty()

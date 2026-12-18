@@ -5343,6 +5343,7 @@ fn safe_json_script_tag(raw: &str) -> String {
     )
 }
 
+#[allow(dead_code)]
 async fn is_logged_in(state: &AppState, headers: &HeaderMap) -> bool {
     let cookie = headers.get(header::COOKIE).and_then(|v| v.to_str().ok());
     db::get_user_by_cookie(&state.pool, cookie).await.is_some()
@@ -13933,6 +13934,7 @@ pub async fn edit_albums_page(State(state): State<AppState>, headers: HeaderMap)
 
 
 
+#[allow(dead_code)]
 fn calc_reading_stats(markdown_body: &str) -> (usize, usize) {
     let words = markdown_body.chars().filter(|c| !c.is_whitespace()).count();
     let minutes = (words / 350).max(1);
@@ -14015,7 +14017,6 @@ pub async fn ama_page(State(state): State<AppState>, headers: HeaderMap) -> Html
     let is_owner = is_owner_logged_in(&state, &headers).await;
     let cookie = headers.get(header::COOKIE).and_then(|v| v.to_str().ok());
     let current_user = db::get_user_by_cookie(&state.pool, cookie).await;
-    let current_username = current_user.as_ref().map(|u| u.username.as_str()).unwrap_or("");
     let fab = owner_fab_html(&state, &headers, 64).await;
 
     content_db::inc_all_ama_views(&state.content_pool).await;
