@@ -477,6 +477,8 @@ async fn main() {
         .route("/api/check_username", get(check_username_api))
         .route("/favicon.ico", get(serve_favicon))
         .route("/favicon-96.png", get(serve_favicon_png))
+        .route("/static/shell-:hash.css", get(serve_shell_css))
+        .route("/static/shell-:hash.js", get(serve_shell_js))
         .route("/sitemap.xml", get(serve_sitemap_xml))
         .route("/robots.txt", get(serve_robots_txt))
         .route("/api/video_poster", get(api_video_poster))
@@ -649,6 +651,23 @@ async fn security_and_minify_middleware(
     req: axum::extract::Request,
     next: middleware::Next,
 ) -> Response {
+    if let Some(host_val) = req.headers().get(header::HOST).and_then(|v| v.to_str().ok()) {
+        let host_only = host_val.trim().split(':').next().unwrap_or("");
+        if host_only.eq_ignore_ascii_case("sankuchuari.com") {
+            let pq = req
+                .uri()
+                .path_and_query()
+                .map(|x| x.as_str())
+                .unwrap_or("/");
+            let target = format!("https://www.sankuchuari.com{}", pq);
+            return Response::builder()
+                .status(StatusCode::MOVED_PERMANENTLY)
+                .header(header::LOCATION, target)
+                .header(header::CACHE_CONTROL, "public, max-age=3600")
+                .body(Body::empty())
+                .unwrap();
+        }
+    }
     let mut res = next.run(req).await;
     let headers = res.headers_mut();
     headers.insert(
@@ -963,6 +982,108 @@ async fn serve_favicon_png() -> Response {
     }
 }
 
+async fn serve_shell_css(Path(req_hash): Path<String>, headers: HeaderMap) -> Response {
+    let (hash, css) = page::shell_css_asset();
+    let etag = format!("\"css-{}\"", hash);
+    if let Some(inm) = headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()) {
+        if inm.trim() == "*" || inm.split(',').any(|t| t.trim() == etag) {
+            return Response::builder()
+                .status(StatusCode::NOT_MODIFIED)
+                .header(header::ETAG, &etag)
+                .header(header::CACHE_CONTROL, "public, max-age=31536000, immutable")
+                .body(Body::empty())
+                .unwrap();
+        }
+    }
+    let cache_ctrl = if req_hash == hash {
+        "public, max-age=31536000, immutable"
+    } else {
+        "public, max-age=300"
+    };
+    Response::builder()
+        .header(header::CONTENT_TYPE, "text/css; charset=utf-8")
+        .header(header::ETAG, &etag)
+        .header(header::CACHE_CONTROL, cache_ctrl)
+        .body(Body::from(css))
+        .unwrap()
+}
+
+async fn serve_shell_js(Path(req_hash): Path<String>, headers: HeaderMap) -> Response {
+    let (hash, js) = page::shell_js_asset();
+    let etag = format!("\"js-{}\"", hash);
+    if let Some(inm) = headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()) {
+        if inm.trim() == "*" || inm.split(',').any(|t| t.trim() == etag) {
+            return Response::builder()
+                .status(StatusCode::NOT_MODIFIED)
+                .header(header::ETAG, &etag)
+                .header(header::CACHE_CONTROL, "public, max-age=31536000, immutable")
+                .body(Body::empty())
+                .unwrap();
+        }
+    }
+    let cache_ctrl = if req_hash == hash {
+        "public, max-age=31536000, immutable"
+    } else {
+        "public, max-age=300"
+    };
+    Response::builder()
+        .header(header::CONTENT_TYPE, "application/javascript; charset=utf-8")
+        .header(header::ETAG, &etag)
+        .header(header::CACHE_CONTROL, cache_ctrl)
+        .body(Body::from(js))
+        .unwrap()
+}
+
+async fn ensure_optimized_owner_avatar(src_path: PathBuf) -> PathBuf {
+    let Ok(src_meta) = fs::metadata(&src_path).await else {
+        return src_path;
+    };
+    if src_meta.len() <= 45 * 1024 {
+        return src_path;
+    }
+    let src_mtime = src_meta.modified().unwrap_or(UNIX_EPOCH);
+    let opt_path = src_path
+        .parent()
+        .unwrap_or_else(|| std::path::Path::new("."))
+        .join(".avatar_400.jpg");
+    if let Ok(opt_meta) = fs::metadata(&opt_path).await {
+        if opt_meta.len() > 256 && opt_meta.modified().unwrap_or(UNIX_EPOCH) >= src_mtime {
+            return opt_path;
+        }
+    }
+    let src_clone = src_path.clone();
+    let opt_clone = opt_path.clone();
+    let ok = tokio::task::spawn_blocking(move || {
+        let Ok(bytes) = std::fs::read(&src_clone) else {
+            return false;
+        };
+        let Ok(img) = image::load_from_memory(&bytes) else {
+            return false;
+        };
+        let resized = if img.width() > 400 || img.height() > 400 {
+            img.resize(400, 400, image::imageops::FilterType::Lanczos3)
+        } else {
+            img
+        };
+        let rgb = resized.to_rgb8();
+        let tmp_path = opt_clone.with_extension("tmp.jpg");
+        if let Ok(mut f) = std::fs::File::create(&tmp_path) {
+            let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut f, 84);
+            if enc.encode_image(&rgb).is_ok() {
+                drop(f);
+                if std::fs::rename(&tmp_path, &opt_clone).is_ok() {
+                    return true;
+                }
+            }
+        }
+        let _ = std::fs::remove_file(&tmp_path);
+        false
+    })
+    .await
+    .unwrap_or(false);
+    if ok { opt_path } else { src_path }
+}
+
 async fn serve_owner_source(Path(filename): Path<String>, headers: HeaderMap) -> Response {
     if !is_safe_path_segment(&filename) || filename.to_ascii_lowercase().ends_with(".toml") {
         return StatusCode::BAD_REQUEST.into_response();
@@ -972,7 +1093,12 @@ async fn serve_owner_source(Path(filename): Path<String>, headers: HeaderMap) ->
     if !ensure_within_dir(&base_dir, &file_path) {
         return StatusCode::NOT_FOUND.into_response();
     }
-    serve_static_file(file_path, &headers).await
+    let serve_path = if filename.eq_ignore_ascii_case("avatar.jpg") {
+        ensure_optimized_owner_avatar(file_path).await
+    } else {
+        file_path
+    };
+    serve_static_file_with_cache(serve_path, &headers, "public, max-age=86400").await
 }
 
 async fn serve_zone_source(
@@ -1150,7 +1276,7 @@ async fn api_video_poster(Query(q): Query<VideoPosterQuery>, headers: HeaderMap)
     let Some(poster_path) = ensure_video_poster(video_path).await else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    serve_static_file_with_cache(poster_path, &headers, "private, max-age=604800, immutable").await
+    serve_static_file_with_cache(poster_path, &headers, "public, max-age=604800, immutable").await
 }
 
 #[derive(serde::Deserialize)]
@@ -1338,9 +1464,9 @@ async fn serve_static_file(file_path: PathBuf, headers: &HeaderMap) -> Response 
         | Some("mp4") | Some("m4v") | Some("webm") | Some("mov") | Some("mkv")
     );
     let cache_ctrl = if is_owner_asset {
-        "private, max-age=60"
+        "public, max-age=86400"
     } else if is_media {
-        "private, max-age=86400"
+        "public, max-age=604800"
     } else {
         "no-cache"
     };

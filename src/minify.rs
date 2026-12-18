@@ -172,7 +172,7 @@ fn should_minify_script(open_tag: &str) -> bool {
 }
 
 /// 压缩 CSS：去除 `/* ... */` 注释与多余空白（保护引号字符串）
-fn minify_css(input: &str) -> String {
+pub fn minify_css(input: &str) -> String {
     let bytes = input.as_bytes();
     let len = bytes.len();
     let mut out = String::with_capacity(len);
@@ -240,7 +240,7 @@ fn minify_css(input: &str) -> String {
 /// - 移除单行 `//` 与多行 `/* */` 注释
 /// - 保护 `'...'`、`\"...\"`、`` `...` `` 模板字符串与简单正则字面量
 /// - 去除空行与每行首尾缩进（保留换行符以完全避免 ASI 分号插入问题）
-fn minify_js_safe(input: &str) -> String {
+pub fn minify_js_safe(input: &str) -> String {
     let bytes = input.as_bytes();
     let len = bytes.len();
     let mut out = String::with_capacity(len);
