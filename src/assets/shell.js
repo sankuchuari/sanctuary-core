@@ -1004,11 +1004,11 @@
         const isTouchMobile = false;
         const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
         const useStaticBg = reduced;
-        let cachedHue = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--brand-hue')) || 95;
+        let cachedHue = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--brand-hue')) || 32;
         let cachedDark = document.documentElement.getAttribute('data-theme') === 'dark';
 
         const syncBgThemeCache = () => {
-          cachedHue = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--brand-hue')) || 95;
+          cachedHue = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--brand-hue')) || 32;
           cachedDark = document.documentElement.getAttribute('data-theme') === 'dark';
         };
 
@@ -1291,7 +1291,7 @@
       window.initSanctuaryVideoPlayers(document);
       window.initSanctuaryMediaPreviews(document);
       syncThemeIcons();
-      const initialHue = localStorage.getItem('sanctuary_hue') || '95';
+      const initialHue = localStorage.getItem('sanctuary_hue') || '32';
       applyHue(initialHue);
 
       const sysDarkMq = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)');
@@ -2542,8 +2542,8 @@
           splashCanvas.height = Math.floor(h * dpr);
           if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-          const hueStr = getComputedStyle(document.documentElement).getPropertyValue('--brand-hue').trim() || '260';
-          const hue = parseFloat(hueStr) || 260;
+          const hueStr = getComputedStyle(document.documentElement).getPropertyValue('--brand-hue').trim() || '32';
+          const hue = parseFloat(hueStr) || 32;
           const particles = [];
           const duration = 500;
           const startTime = performance.now();
