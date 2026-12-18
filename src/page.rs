@@ -1674,6 +1674,8 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {{
     color: var(--md-sys-color-on-secondary-container);
     font-size: 11px;
     font-weight: 600;
+    white-space: nowrap;
+    flex-shrink: 0;
   }}
   /* 登录与表单样式 */
   .m3-segmented-track {{
@@ -8221,14 +8223,14 @@ async fn render_home_feed_cards(
                 format!(
                     r#"
                 <article class="m3-card" id="home-moment-{id}">
-                  <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
-                    <div style="display:flex;align-items:center;gap:8px;">
+                  <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 10px;margin-bottom:10px;">
+                    <div style="display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px;min-width:0;">
                       <img class="avatar-sm" src="{avatar_src}" onerror="this.style.display='none'" alt="">
-                      <span style="font-size:14px;font-weight:600;">{owner_name}</span>
+                      <span style="font-size:14px;font-weight:600;white-space:nowrap;">{owner_name}</span>
                       <span class="activity-tag">随记</span>
                       {x_badge}
                     </div>
-                    <span style="font-size:12px;color:var(--md-sys-color-on-surface-variant);">{time_str}</span>
+                    <span style="font-size:12px;color:var(--md-sys-color-on-surface-variant);white-space:nowrap;flex-shrink:0;">{time_str}</span>
                   </div>
                   <div style="font-size:15px;line-height:1.65;white-space:pre-wrap;word-break:break-word;">{body_text}</div>
                   {imgs_html}
