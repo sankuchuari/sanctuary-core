@@ -1785,7 +1785,7 @@
       }
 
       function coverUrl(track) {
-        return '/api/music/cover/' + encodeURIComponent(track.filename);
+        return '/api/music/cover/' + encodeURIComponent(track.filename) + '?v=2';
       }
 
       function streamUrl(track) {
@@ -2531,6 +2531,8 @@
       function triggerDisintegrate() {
         if (started) return;
         started = true;
+        const elapsed = typeof window.__SPLASH_T0__ === 'number' ? Math.max(0, performance.now() - window.__SPLASH_T0__) : 0;
+        const remain = Math.max(0, Math.round(650 - elapsed));
         setTimeout(() => {
           const ctx = splashCanvas.getContext('2d');
           const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -2606,23 +2608,14 @@
             }
           }
           requestAnimationFrame(frame);
-        }, 650);
+        }, remain);
       }
 
-      function whenReadyToDisintegrate() {
-        const cssLink = document.getElementById('shellCssLink');
-        if (!cssLink || window.__SHELL_CSS_READY__ || cssLink.rel === 'stylesheet') {
-          triggerDisintegrate();
-          return;
-        }
-        cssLink.addEventListener('load', triggerDisintegrate, { once: true });
-        setTimeout(triggerDisintegrate, 1500);
-      }
       if (document.readyState !== 'loading') {
-        whenReadyToDisintegrate();
+        triggerDisintegrate();
       } else {
-        document.addEventListener('DOMContentLoaded', whenReadyToDisintegrate, { once: true });
-        setTimeout(triggerDisintegrate, 1800);
+        document.addEventListener('DOMContentLoaded', triggerDisintegrate, { once: true });
+        setTimeout(triggerDisintegrate, 1500);
       }
     })();
   })();
