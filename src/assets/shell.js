@@ -1144,6 +1144,7 @@
 
     function initShellDynamicParts() {
       document.querySelectorAll('.md-rich-target').forEach((box) => {
+        if (box.dataset.ssrRendered === '1' && box.innerHTML.trim()) return;
         const srcEl = box.previousElementSibling;
         if (!srcEl || !srcEl.classList.contains('md-json-source')) return;
         try {
@@ -1862,7 +1863,7 @@
         }
         let html = tracks.map((t, i) => {
           const thumbHtml = t.has_cover
-            ? `<img class="mp-cover-img" src="${escHtml(coverUrl(t))}" draggable="false" style="width:100%;height:100%;object-fit:cover;display:block;pointer-events:none;">`
+            ? `<img class="mp-cover-img" src="${escHtml(coverUrl(t))}" alt="" draggable="false" style="width:100%;height:100%;object-fit:cover;display:block;pointer-events:none;">`
             : NOTE_SVG;
           const durStr = fmtSec(t.duration_sec || 0);
           const ownerCls = isOwner ? ' is-owner-drag' : '';
@@ -1976,7 +1977,7 @@
               ghost = document.createElement('div');
               ghost.className = 'mp-drag-ghost';
               const gThumb = track.has_cover
-                ? `<img src="${coverUrl(track)}" style="width:100%;height:100%;object-fit:cover;display:block;">`
+                ? `<img src="${coverUrl(track)}" alt="" style="width:100%;height:100%;object-fit:cover;display:block;">`
                 : NOTE_SVG;
               const gSub = track.artist ? escHtml(track.artist) : fmtSec(track.duration_sec || 0);
               ghost.innerHTML = `
@@ -2339,6 +2340,7 @@
         sw.id = 'iosHapticSwitch';
         sw.type = 'checkbox';
         sw.setAttribute('switch', '');
+        sw.tabIndex = -1;
         sw.style.margin = '0';
         lbl.appendChild(sw);
         document.body.appendChild(lbl);
