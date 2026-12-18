@@ -485,23 +485,7 @@ fn m3_shell_with_seo(
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
-<style>
-:root{{--brand-hue:95;--md-sys-color-background:hsl(var(--brand-hue),20%,96%);--md-sys-color-primary:hsl(var(--brand-hue),22%,34%);--md-sys-color-on-surface-variant:hsl(var(--brand-hue),10%,28%)}}
-[data-theme="dark"]{{--md-sys-color-background:hsl(var(--brand-hue),14%,8%);--md-sys-color-primary:hsl(var(--brand-hue),38%,74%);--md-sys-color-on-surface-variant:hsl(var(--brand-hue),12%,74%)}}
-body{{margin:0;background:var(--md-sys-color-background);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}}
-#sanctuarySplash{{position:fixed;inset:0;z-index:9999;display:none;align-items:center;justify-content:center;background:var(--md-sys-color-background);will-change:clip-path}}
-html.sanctuary-splash-active #sanctuarySplash{{display:flex}}
-.splash-center{{display:flex;flex-direction:column;align-items:center;text-align:center;gap:26px;padding:24px;user-select:none}}
-.splash-welcome{{display:flex;flex-direction:column;align-items:center;gap:4px;font-size:clamp(28px,5vw,44px);font-weight:800;line-height:1.24;letter-spacing:.04em;color:var(--md-sys-color-primary);animation:splashHuePulse 1.15s ease-in-out infinite}}
-.splash-blog-name{{color:hsl(var(--brand-hue,260),82%,68%);text-shadow:0 0 22px hsla(var(--brand-hue,260),90%,64%,.45)}}
-@keyframes splashHuePulse{{0%,100%{{opacity:.58;filter:drop-shadow(0 0 8px hsla(var(--brand-hue,260),85%,60%,.25));transform:scale(.992)}}50%{{opacity:1;filter:drop-shadow(0 0 22px hsla(var(--brand-hue,260),92%,65%,.65));transform:scale(1.01)}}}}
-.splash-loading-row{{display:inline-flex;align-items:center;gap:10px;color:var(--md-sys-color-on-surface-variant);font-size:13px;letter-spacing:.14em;text-transform:lowercase}}
-.splash-ring{{width:16px;height:16px;border-radius:50%;border:2px solid hsla(var(--brand-hue,260),60%,60%,.22);border-top-color:var(--md-sys-color-primary);animation:mpSpin .85s linear infinite}}
-@keyframes mpSpin{{to{{transform:rotate(360deg)}}}}
-#sanctuarySplashCanvas{{position:fixed;inset:0;z-index:10000;pointer-events:none}}
-</style>
-<link id="shellCssLink" rel="preload" href="/static/shell-css/{shell_css_hash}.css" as="style" onload="this.onload=null;this.rel='stylesheet';window.__SHELL_CSS_READY__=true">
-<noscript><link rel="stylesheet" href="/static/shell-css/{shell_css_hash}.css"></noscript>
+<link rel="stylesheet" href="/static/shell-css/{shell_css_hash}.css">
 <link rel="preload" href="/static/shell-js/{shell_js_hash}.js" as="script">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content">
 <link rel="icon" href="/favicon.ico" sizes="48x48" type="image/x-icon">
@@ -537,6 +521,7 @@ html.sanctuary-splash-active #sanctuarySplash{{display:flex}}
       document.documentElement.style.setProperty('--brand-hue', savedHue);
     }}
     if (!reducedMotion) {{
+      window.__SPLASH_T0__ = performance.now();
       document.documentElement.classList.add('sanctuary-splash-active');
     }}
   }})();
@@ -1029,7 +1014,7 @@ fn feed_image_thumb_url(url: &str) -> String {
             _ => enc.push_str(&format!("%{:02X}", b)),
         }
     }
-    format!("/api/thumb?src={}", enc)
+    format!("/api/thumb?src={}&v=3", enc)
 }
 
 fn render_media_grid(urls: &[String]) -> String {
@@ -7859,7 +7844,9 @@ fn render_marquee_wall(entries: &[db::GuestbookEntry], owner_name: &str) -> Stri
               return pool.splice(idx, 1)[0];
             }}
 
-            let stageW = stage.clientWidth || 600;
+            let stageW = 600;
+            const pillWidthMap = new WeakMap();
+            let pillRo = null;
             if (typeof ResizeObserver !== 'undefined') {{
               new ResizeObserver((entries) => {{
                 for (const entry of entries) {{
@@ -7868,7 +7855,17 @@ fn render_marquee_wall(entries: &[db::GuestbookEntry], owner_name: &str) -> Stri
                   }}
                 }}
               }}).observe(stage);
+              pillRo = new ResizeObserver((entries) => {{
+                for (const entry of entries) {{
+                  const obj = pillWidthMap.get(entry.target);
+                  if (obj && entry.contentRect && entry.contentRect.width > 0) {{
+                    obj.w = entry.contentRect.width + 24;
+                  }}
+                  pillRo.unobserve(entry.target);
+                }}
+              }});
             }} else {{
+              stageW = stage.clientWidth || 600;
               window.addEventListener('resize', () => {{
                 stageW = stage.clientWidth || 600;
               }}, {{ passive: true }});
@@ -7898,9 +7895,14 @@ fn render_marquee_wall(entries: &[db::GuestbookEntry], owner_name: &str) -> Stri
               txt.textContent = item.text;
               pill.appendChild(txt);
 
-              const obj = {{ id: item.id, el: pill, x: stageW, w: 160, measured: false }};
+              const estW = Math.max(96, (item.text || '').length * 14 + 48);
+              const obj = {{ id: item.id, el: pill, x: stageW, w: estW }};
               pill.style.transform = `translate3d(${{obj.x}}px, 0, 0)`;
               stage.appendChild(pill);
+              if (pillRo) {{
+                pillWidthMap.set(pill, obj);
+                pillRo.observe(pill);
+              }}
 
               activeIds.add(item.id);
               rowItems[rowIdx].push(obj);
@@ -7912,18 +7914,6 @@ fn render_marquee_wall(entries: &[db::GuestbookEntry], owner_name: &str) -> Stri
             function tick(now) {{
               const dt = Math.min(0.05, (now - lastTime) / 1000);
               lastTime = now;
-
-              // 帧首集中读取未测量元素的宽度，避免写入 transform 后触发强制同步重排
-              for (let r = 0; r < ROW_COUNT; r++) {{
-                const list = rowItems[r];
-                for (let i = 0; i < list.length; i++) {{
-                  const it = list[i];
-                  if (!it.measured) {{
-                    it.w = it.el.offsetWidth || 160;
-                    it.measured = true;
-                  }}
-                }}
-              }}
 
               for (let r = 0; r < ROW_COUNT; r++) {{
                 const list = rowItems[r];
