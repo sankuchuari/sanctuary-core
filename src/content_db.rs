@@ -3216,3 +3216,186 @@ pub async fn replace_qzone_album_media(
 
     Ok((old_len, new_len))
 }
+
+
+/// 说说总数
+pub async fn count_moments(pool: &SqlitePool) -> i64 {
+    sqlx::query_as::<_, (i64,)>("SELECT COUNT(*) FROM moments")
+        .fetch_one(pool)
+        .await
+        .map(|r| r.0)
+        .unwrap_or(0)
+}
+
+/// 分页查询说说（按时间倒序）
+pub async fn list_moments_page(pool: &SqlitePool, limit: i64, offset: i64) -> Vec<MomentSyncItem> {
+    let lim = limit.clamp(1, 100);
+    let off = offset.max(0);
+    let rows = sqlx::query_as::<_, MomentRecord>(
+        "SELECT id, ts_dir, txt_url, images_json, likes, comments_json_url, created_at, updated_at, source, external_id, quoted_json
+         FROM moments ORDER BY created_at DESC, id DESC LIMIT ?1 OFFSET ?2",
+    )
+    .bind(lim)
+    .bind(off)
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+
+    let mut out = Vec::with_capacity(rows.len());
+    for r in rows {
+        let disk_txt = PathBuf::from(ZONE_SOURCE_DIR)
+            .join("text")
+            .join(&r.ts_dir)
+            .join("content.txt");
+        let text = fs::read_to_string(disk_txt).await.unwrap_or_default();
+        let images: Vec<String> = serde_json::from_str(&r.images_json).unwrap_or_default();
+        let liked_users = list_like_users(pool, "moment", r.id).await;
+        out.push(MomentSyncItem {
+            id: r.id,
+            text,
+            txt_url: r.txt_url,
+            images,
+            likes: r.likes,
+            liked_users,
+            comments_json_url: r.comments_json_url,
+            created_at: r.created_at,
+            updated_at: r.updated_at,
+            source: r.source,
+            external_id: r.external_id,
+            quoted_json: r.quoted_json,
+        });
+    }
+    out
+}
+
+/// 轻量获取所有说说的创建时间（用于侧边时间轴，不读取磁盘正文）
+pub async fn list_moment_timestamps(pool: &SqlitePool) -> Vec<i64> {
+    sqlx::query_as::<_, (i64,)>(
+        "SELECT created_at FROM moments ORDER BY created_at DESC, id DESC",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default()
+    .into_iter()
+    .map(|r| r.0)
+    .collect()
+}
+
+/// 计算晚于指定时间戳的说说数量（用于时间轴点击跳转到未加载月份）
+pub async fn count_moments_after_ts(pool: &SqlitePool, ts: i64) -> i64 {
+    sqlx::query_as::<_, (i64,)>("SELECT COUNT(*) FROM moments WHERE created_at > ?1")
+        .bind(ts)
+        .fetch_one(pool)
+        .await
+        .map(|r| r.0)
+        .unwrap_or(0)
+}
+
+/// 主页混合动态流轻量索引项
+#[derive(Debug, Clone)]
+pub enum HomeFeedKey {
+    Diary(i64),
+    Moment(i64),
+    AlbumActivity(i64),
+}
+
+/// 主页混合动态流总数（日志 + 说说 + 相册动态）
+pub async fn count_home_feed(pool: &SqlitePool) -> i64 {
+    sqlx::query_as::<_, (i64,)>(
+        "SELECT
+            (SELECT COUNT(*) FROM diaries) +
+            (SELECT COUNT(*) FROM moments) +
+            (SELECT COUNT(*) FROM activities WHERE target_type = 'album')",
+    )
+    .fetch_one(pool)
+    .await
+    .map(|r| r.0)
+    .unwrap_or(0)
+}
+
+/// 分页获取主页混合动态流的轻量主键列表（按时间倒序）
+pub async fn list_home_feed_keys(pool: &SqlitePool, limit: i64, offset: i64) -> Vec<HomeFeedKey> {
+    let lim = limit.clamp(1, 100);
+    let off = offset.max(0);
+    let rows = sqlx::query_as::<_, (String, i64, i64)>(
+        "SELECT 'diary' AS kind, id, created_at FROM diaries
+         UNION ALL
+         SELECT 'moment' AS kind, id, created_at FROM moments
+         UNION ALL
+         SELECT 'album_activity' AS kind, id, created_at FROM activities WHERE target_type = 'album'
+         ORDER BY created_at DESC, id DESC
+         LIMIT ?1 OFFSET ?2",
+    )
+    .bind(lim)
+    .bind(off)
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+
+    rows.into_iter()
+        .filter_map(|(kind, id, _)| match kind.as_str() {
+            "diary" => Some(HomeFeedKey::Diary(id)),
+            "moment" => Some(HomeFeedKey::Moment(id)),
+            "album_activity" => Some(HomeFeedKey::AlbumActivity(id)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// 根据 ID 获取单条动态（不自增浏览量，供主页分页渲染使用）
+pub async fn get_activity_by_id(pool: &SqlitePool, id: i64) -> Option<ActivityFeedItem> {
+    let r = sqlx::query_as::<_, ActivityRecord>(
+        "SELECT id, kind, target_type, target_id, title, summary, images_json, created_at, updated_at, views
+         FROM activities WHERE id = ?1 LIMIT 1",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten()?;
+
+    let images: Vec<String> = serde_json::from_str(&r.images_json).unwrap_or_default();
+    let comments = match r.target_type.as_str() {
+        "moment" | "diary" => list_comments_with_activity(pool, &r.target_type, r.target_id).await,
+        _ => list_comments_for(pool, "activity", r.id).await,
+    };
+    let likes: i64 = match r.target_type.as_str() {
+        "moment" => sqlx::query_as::<_, (i64,)>("SELECT likes FROM moments WHERE id = ?1")
+            .bind(r.target_id)
+            .fetch_one(pool)
+            .await
+            .map(|x| x.0)
+            .unwrap_or(0),
+        "diary" => sqlx::query_as::<_, (i64,)>("SELECT likes FROM diaries WHERE id = ?1")
+            .bind(r.target_id)
+            .fetch_one(pool)
+            .await
+            .map(|x| x.0)
+            .unwrap_or(0),
+        _ => sqlx::query_as::<_, (i64,)>(
+            "SELECT COUNT(*) FROM likes WHERE target_type = 'activity' AND target_id = ?1",
+        )
+        .bind(r.id)
+        .fetch_one(pool)
+        .await
+        .map(|x| x.0)
+        .unwrap_or(0),
+    };
+
+    Some(ActivityFeedItem {
+        id: r.id,
+        kind: r.kind,
+        target_type: r.target_type,
+        target_id: r.target_id,
+        title: r.title,
+        summary: r.summary,
+        preview_images: images.clone(),
+        images,
+        likes,
+        comments,
+        created_at: r.created_at,
+        updated_at: r.updated_at,
+        views: r.views,
+        tags: vec![],
+    })
+}

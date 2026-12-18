@@ -3071,6 +3071,52 @@ fn canonical_media_key(raw_url: &str) -> String {
     without_query.to_string()
 }
 
+fn fnv1a_hex(data: &str) -> String {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for b in data.as_bytes() {
+        hash ^= *b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("{:016x}:{}", hash, data.len())
+}
+
+fn moment_remote_sig(m: &Value, text: &str, parsed_ts: i64, is_repost: bool) -> String {
+    let mut media_keys: Vec<String> = m
+        .get("media")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|e| e.get("url").and_then(|v| v.as_str()))
+                .filter(|u| !u.is_empty())
+                .map(canonical_media_key)
+                .collect()
+        })
+        .unwrap_or_default();
+    media_keys.sort();
+    let rt_text = m.get("rt_text").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let rt_author = m.get("rt_author").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let rt_uin = m.get("rt_uin").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let rt_tid = m.get("rt_tid").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let rt_ts = m.get("rt_created_at").and_then(|v| v.as_i64()).unwrap_or(0);
+    let payload = serde_json::json!({
+        "t": text,
+        "ts": parsed_ts,
+        "r": is_repost,
+        "rt": [rt_tid, rt_uin, rt_author, rt_text, rt_ts],
+        "m": media_keys,
+    });
+    fnv1a_hex(&payload.to_string())
+}
+
+fn diary_remote_sig(title: &str, raw_html: &str, parsed_ts: i64) -> String {
+    let payload = serde_json::json!({
+        "title": title,
+        "ts": parsed_ts,
+        "html": raw_html,
+    });
+    fnv1a_hex(&payload.to_string())
+}
+
 pub async fn sync_qzone_content(pool: &SqlitePool) -> Result<(usize, usize, usize), String> {
     if !config::qzone_sync_enabled() {
         return Ok((0, 0, 0));
@@ -3133,6 +3179,8 @@ pub async fn sync_qzone_content(pool: &SqlitePool) -> Result<(usize, usize, usiz
                 let mut remote_tids: std::collections::HashSet<String> = std::collections::HashSet::new();
                 let mut min_remote_ts: i64 = i64::MAX;
                 let existing_moments = content_db::list_qzone_moments_for_reconcile(pool).await;
+                let existing_moment_ids: std::collections::HashSet<String> =
+                    existing_moments.iter().map(|(_, eid, _)| eid.clone()).collect();
                 for m in moments {
                     let tid = m.get("tid").and_then(|v| v.as_str()).unwrap_or("").trim();
                     let text = m.get("content").and_then(|v| v.as_str()).unwrap_or("").trim();
@@ -3151,6 +3199,15 @@ pub async fn sync_qzone_content(pool: &SqlitePool) -> Result<(usize, usize, usiz
                         if parsed_ts > 0 && parsed_ts < min_ts {
                             eprintln!("[QZone Sync] 跳过早于时间限制的说说 tid='{}' ts={} min_ts={}", tid, parsed_ts, min_ts);
                             continue;
+                        }
+                    }
+                    let sig_key = format!("qzone_moment_sig:{}", tid);
+                    let new_sig = moment_remote_sig(&m, text, parsed_ts, is_repost);
+                    if existing_moment_ids.contains(tid) {
+                        if let Some(prev_sig) = content_db::get_sync_state(pool, &sig_key).await {
+                            if prev_sig == new_sig {
+                                continue;
+                            }
                         }
                     }
                     let ts = if parsed_ts > 0 { parsed_ts } else { now };
@@ -3286,8 +3343,13 @@ pub async fn sync_qzone_content(pool: &SqlitePool) -> Result<(usize, usize, usiz
 
                     println!("[QZone Sync] 说说 {} 抓取到 {} 个本地媒体文件{}", tid, local_media.len(), if is_repost { "（转发）" } else { "" });
                     match content_db::create_qzone_moment(pool, tid, text, &save_media, ts, &quoted_json).await {
-                        Ok(Some(_)) => m_cnt += 1,
-                        Ok(None) => {}
+                        Ok(Some(_)) => {
+                            m_cnt += 1;
+                            let _ = content_db::set_sync_state(pool, &sig_key, &new_sig).await;
+                        }
+                        Ok(None) => {
+                            let _ = content_db::set_sync_state(pool, &sig_key, &new_sig).await;
+                        }
                         Err(e) => eprintln!("[QZone Sync] 保存说说 {} 失败: {}", tid, e),
                     }
                 }
@@ -3309,6 +3371,7 @@ pub async fn sync_qzone_content(pool: &SqlitePool) -> Result<(usize, usize, usiz
                             if let Err(e) = content_db::delete_moment_by_id(pool, local_id).await {
                                 eprintln!("[QZone Sync] 同步删除说说 {} 失败: {}", ext_id, e);
                             } else {
+                                content_db::delete_sync_state(pool, &format!("qzone_moment_sig:{}", ext_id)).await;
                                 del_m += 1;
                                 println!("[QZone Sync] 检测到说说 {} 已在 QQ 空间删除，已同步移除本地记录", ext_id);
                             }
@@ -3337,6 +3400,8 @@ pub async fn sync_qzone_content(pool: &SqlitePool) -> Result<(usize, usize, usiz
                 let mut remote_bids: std::collections::HashSet<String> = std::collections::HashSet::new();
                 let mut min_remote_ts: i64 = i64::MAX;
                 let existing_diaries = content_db::list_qzone_diaries_for_reconcile(pool).await;
+                let existing_diary_ids: std::collections::HashSet<String> =
+                    existing_diaries.iter().map(|(_, eid, _)| eid.clone()).collect();
                 for d in diaries {
                     let bid = d.get("id").and_then(|v| v.as_str()).unwrap_or("").trim();
                     let title = d.get("title").and_then(|v| v.as_str()).unwrap_or("无题日志").trim();
@@ -3349,6 +3414,15 @@ pub async fn sync_qzone_content(pool: &SqlitePool) -> Result<(usize, usize, usiz
                     }
                     if let Some(min_ts) = since_ts {
                         if parsed_ts > 0 && parsed_ts < min_ts { continue; }
+                    }
+                    let sig_key = format!("qzone_diary_sig:{}", bid);
+                    let new_sig = diary_remote_sig(title, raw_html, parsed_ts);
+                    if existing_diary_ids.contains(bid) {
+                        if let Some(prev_sig) = content_db::get_sync_state(pool, &sig_key).await {
+                            if prev_sig == new_sig {
+                                continue;
+                            }
+                        }
                     }
                     let ts = if parsed_ts > 0 { parsed_ts } else { now };
                     let local_html = localize_diary_html_images(
@@ -3363,8 +3437,13 @@ pub async fn sync_qzone_content(pool: &SqlitePool) -> Result<(usize, usize, usiz
                     .await;
                     let md = format!("---\ntitle: \"{}\"\n---\n\n{}", title.replace('"', "\\\""), local_html);
                     match content_db::create_qzone_diary(pool, bid, &md, ts).await {
-                        Ok(Some(_)) => d_cnt += 1,
-                        Ok(None) => {}
+                        Ok(Some(_)) => {
+                            d_cnt += 1;
+                            let _ = content_db::set_sync_state(pool, &sig_key, &new_sig).await;
+                        }
+                        Ok(None) => {
+                            let _ = content_db::set_sync_state(pool, &sig_key, &new_sig).await;
+                        }
                         Err(e) => eprintln!("[QZone Sync] 保存日志 {} 失败: {}", bid, e),
                     }
                 }
@@ -3385,6 +3464,7 @@ pub async fn sync_qzone_content(pool: &SqlitePool) -> Result<(usize, usize, usiz
                             if let Err(e) = content_db::delete_diary_by_id(pool, local_id).await {
                                 eprintln!("[QZone Sync] 同步删除日志 {} 失败: {}", ext_id, e);
                             } else {
+                                content_db::delete_sync_state(pool, &format!("qzone_diary_sig:{}", ext_id)).await;
                                 del_d += 1;
                                 println!("[QZone Sync] 检测到日志 {} 已在 QQ 空间删除，已同步移除本地记录", ext_id);
                             }

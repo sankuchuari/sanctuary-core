@@ -475,6 +475,8 @@ async fn main() {
         .route("/api/check_username", get(check_username_api))
         .route("/favicon.ico", get(serve_favicon))
         .route("/api/video_poster", get(api_video_poster))
+        .route("/api/home_feed", get(page::api_home_feed))
+        .route("/api/moments", get(page::api_moments_page))
         .route("/user_source/:uid/:filename", get(serve_user_source))
         .route("/owner_source/:filename", get(serve_owner_source))
         .route("/zone_source/:kind/:ts/:filename", get(serve_zone_source))
