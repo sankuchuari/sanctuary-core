@@ -1331,6 +1331,7 @@ async fn enrich_moments_time_from_main(
     }
 }
 
+#[allow(dead_code)]
 const QZONE_API_HELPERS_JS: &str = r#"
 function getQzoneCookie(name) {
   const m = document.cookie.match(new RegExp('(?:^|;\\s*)' + name + '=([^;]*)'));
