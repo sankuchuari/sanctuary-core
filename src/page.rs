@@ -368,7 +368,7 @@ fn m3_shell(page_title: &str, blog_title: &str, right_action_html: &str, body_ht
         ("/logs", format!("{} 的技术笔记、随笔与长文日志，涵盖开发实践与日常思考。", owner_label))
     } else if pt_trim.contains("相册") {
         ("/albums", format!("{} 的个人相册与影像记录，收集生活中的照片与视频回忆。", owner_label))
-    } else if pt_trim.contains("问答") || pt_trim.contains("留言") {
+    } else if pt_trim.contains("匿问") || pt_trim.contains("问答") || pt_trim.contains("留言") || pt_trim.contains("提问") {
         ("/ama", format!("向 {} 匿名提问或上墙留言，欢迎交流技术、生活与有趣的想法。", owner_label))
     } else {
         ("/", format!("{} 的个人空间：记录动态说说、长文日志、相册与问答。", blog_title.trim()))
@@ -8270,6 +8270,7 @@ pub struct FeedPageQuery {
     pub offset: Option<i64>,
     pub limit: Option<i64>,
     pub ym: Option<String>,
+    pub jump: Option<u8>,
 }
 
 fn utc8_ym_end_ts(ym: &str) -> Option<i64> {
@@ -8608,13 +8609,20 @@ pub async fn api_moments_page(
     let card_style = zone.normalized_moment_card_style();
     let zone_x_handle = crate::config::x_username(&zone);
 
-    let offset = q.offset.unwrap_or(0).max(0);
+    let mut offset = q.offset.unwrap_or(0).max(0);
     let mut limit = q.limit.unwrap_or(FEED_PAGE_SIZE).clamp(1, 200);
+    let mut jumped = false;
     if let Some(ym) = q.ym.as_deref() {
         if let Some(ym_end_ts) = utc8_ym_end_ts(ym) {
-            let needed = content_db::count_moments_after_ts(&state.content_pool, ym_end_ts - 1).await;
-            let want = (needed + FEED_PAGE_SIZE - offset).clamp(FEED_PAGE_SIZE, 5000);
-            limit = limit.max(want);
+            let after_cnt = content_db::count_moments_after_ts(&state.content_pool, ym_end_ts - 1).await;
+            if q.jump == Some(1) {
+                offset = after_cnt.max(0);
+                limit = q.limit.unwrap_or(FEED_PAGE_SIZE).clamp(1, 50);
+                jumped = true;
+            } else {
+                let want = (after_cnt + FEED_PAGE_SIZE - offset).clamp(FEED_PAGE_SIZE, 5000);
+                limit = limit.max(want);
+            }
         }
     }
 
@@ -8650,8 +8658,10 @@ pub async fn api_moments_page(
         "html": html,
         "count": count,
         "offset": next_offset,
+        "start_offset": offset,
         "total": total,
         "has_more": next_offset < total,
+        "jumped": jumped,
     }))
 }
 
@@ -9366,9 +9376,50 @@ pub async fn moments_page(State(state): State<AppState>, headers: HeaderMap) -> 
             }}
           }}
 
-          function appendMomentsHtml(html) {{
+          let ymJumpAbortCtrl = null;
+
+          function ensureMomentsLoadMoreWrap() {{
+            let wrap = document.getElementById('moments-load-more-wrap');
+            if (!wrap) {{
+              const list = document.getElementById('moments-cards-list');
+              if (!list || !list.parentElement) return null;
+              wrap = document.createElement('div');
+              wrap.id = 'moments-load-more-wrap';
+              wrap.style.cssText = 'text-align:center;margin:20px 0 8px;';
+              wrap.innerHTML = '<button type="button" id="moments-load-more-btn" class="m3-btn m3-btn-tonal" style="border-radius:999px;padding:0 24px;height:40px;font-size:14px;" data-offset="0" data-total="0" onclick="loadMoreMoments(this)">加载更多说说</button>';
+              list.insertAdjacentElement('afterend', wrap);
+            }}
+            return wrap;
+          }}
+
+          function setYmJumpBanner(ym, loading) {{
             const list = document.getElementById('moments-cards-list');
-            if (!list || !html) return;
+            if (!list) return null;
+            let banner = document.getElementById('moments-ym-jump-banner');
+            if (!ym) {{
+              if (banner) banner.remove();
+              return null;
+            }}
+            if (!banner) {{
+              banner = document.createElement('div');
+              banner.id = 'moments-ym-jump-banner';
+              banner.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 16px;margin-bottom:14px;border-radius:14px;background:color-mix(in srgb,var(--md-sys-color-surface-container-high) 85%,transparent);border:1px solid var(--md-sys-color-outline-variant);font-size:13px;';
+              list.insertAdjacentElement('beforebegin', banner);
+            }}
+            const label = ym.replace('-', '年') + '月';
+            if (loading) {{
+              banner.innerHTML = `<span>正在直达 <strong>${{label}}</strong> 的说说...</span>`;
+            }} else {{
+              banner.innerHTML = `<span>已直达 <strong>${{label}}</strong> 的说说</span><button type="button" class="m3-btn m3-btn-tonal" style="height:30px;padding:0 12px;font-size:12px;border-radius:999px;" onclick="resetMomentsToLatest()">返回最新说说 ↑</button>`;
+            }}
+            return banner;
+          }}
+
+          function appendMomentsHtml(html, replaceAll) {{
+            const list = document.getElementById('moments-cards-list');
+            if (!list) return;
+            if (replaceAll) list.innerHTML = '';
+            if (!html) return;
             const tpl = document.createElement('div');
             tpl.innerHTML = html;
             Array.from(tpl.children).forEach((el) => list.appendChild(el));
@@ -9377,18 +9428,43 @@ pub async fn moments_page(State(state): State<AppState>, headers: HeaderMap) -> 
           }}
 
           function updateMomentsLoadMoreBtn(data) {{
-            const btn = document.getElementById('moments-load-more-btn');
-            const wrap = document.getElementById('moments-load-more-wrap');
-            if (data.has_more && btn) {{
-              const rem = Math.max(0, (data.total || 0) - (data.offset || 0));
-              btn.dataset.offset = String(data.offset || 0);
-              btn.dataset.total = String(data.total || 0);
-              btn.textContent = '加载更多说说（剩余 ' + rem + ' 条）';
-              btn.disabled = false;
-            }} else if (!data.has_more && wrap) {{
+            let wrap = document.getElementById('moments-load-more-wrap');
+            if (data.has_more) {{
+              wrap = ensureMomentsLoadMoreWrap();
+              const btn = document.getElementById('moments-load-more-btn');
+              if (btn) {{
+                const rem = Math.max(0, (data.total || 0) - (data.offset || 0));
+                btn.dataset.offset = String(data.offset || 0);
+                btn.dataset.total = String(data.total || 0);
+                btn.textContent = '加载更多说说（剩余 ' + rem + ' 条）';
+                btn.disabled = false;
+              }}
+            }} else if (wrap) {{
               wrap.remove();
             }}
           }}
+
+          window.resetMomentsToLatest = async () => {{
+            if (ymJumpAbortCtrl) ymJumpAbortCtrl.abort();
+            ymJumpAbortCtrl = new AbortController();
+            if (typeof pjaxSetBar === 'function') pjaxSetBar(35, true);
+            try {{
+              const res = await fetch('/api/moments?limit=20&offset=0', {{ signal: ymJumpAbortCtrl.signal }});
+              if (!res.ok) throw new Error('请求失败');
+              const data = await res.json();
+              setYmJumpBanner(null, false);
+              appendMomentsHtml(data.html, true);
+              updateMomentsLoadMoreBtn(data);
+              const firstCard = document.querySelector('.qz-moment-card[data-ym]');
+              if (firstCard) setActiveYm(firstCard.dataset.ym, true);
+              window.scrollTo({{ top: 0, behavior: 'smooth' }});
+            }} catch (e) {{
+              if (e && e.name === 'AbortError') return;
+              alert('返回最新说说失败：' + (e && e.message ? e.message : String(e)));
+            }} finally {{
+              if (typeof pjaxSetBar === 'function') pjaxSetBar(100, false);
+            }}
+          }};
 
           window.loadMoreMoments = async (btn, ymTarget) => {{
             if (isLoadingMoments) return null;
@@ -9405,7 +9481,7 @@ pub async fn moments_page(State(state): State<AppState>, headers: HeaderMap) -> 
               const res = await fetch(url);
               if (!res.ok) throw new Error('请求失败');
               const data = await res.json();
-              appendMomentsHtml(data.html);
+              appendMomentsHtml(data.html, false);
               updateMomentsLoadMoreBtn(data);
               return data;
             }} catch (e) {{
@@ -9423,11 +9499,39 @@ pub async fn moments_page(State(state): State<AppState>, headers: HeaderMap) -> 
           window.scrollToMomentYm = async (ym, btn) => {{
             if (btn) setActiveYm(ym, true);
             let target = document.querySelector(`.qz-moment-card[data-ym="${{ym}}"]`);
-            if (!target && document.getElementById('moments-load-more-btn')) {{
-              await window.loadMoreMoments(null, ym);
-              target = document.querySelector(`.qz-moment-card[data-ym="${{ym}}"]`);
+            if (target) {{
+              target.scrollIntoView({{ behavior: 'smooth', block: 'start' }});
+              return;
             }}
-            if (target) target.scrollIntoView({{ behavior: 'smooth', block: 'start' }});
+            if (ymJumpAbortCtrl) ymJumpAbortCtrl.abort();
+            ymJumpAbortCtrl = new AbortController();
+            const signal = ymJumpAbortCtrl.signal;
+            const banner = setYmJumpBanner(ym, true);
+            if (typeof pjaxSetBar === 'function') pjaxSetBar(35, true);
+            if (banner) banner.scrollIntoView({{ behavior: 'smooth', block: 'nearest' }});
+            try {{
+              const url = '/api/moments?jump=1&limit=20&ym=' + encodeURIComponent(ym);
+              const res = await fetch(url, {{ signal }});
+              if (!res.ok) throw new Error('请求失败');
+              const data = await res.json();
+              if (signal.aborted) return;
+              appendMomentsHtml(data.html, true);
+              updateMomentsLoadMoreBtn(data);
+              if ((data.start_offset || 0) === 0) {{
+                setYmJumpBanner(null, false);
+              }} else {{
+                setYmJumpBanner(ym, false);
+              }}
+              target = document.querySelector(`.qz-moment-card[data-ym="${{ym}}"]`) || document.querySelector('.qz-moment-card[data-ym]');
+              const anchor = document.getElementById('moments-ym-jump-banner') || target;
+              if (anchor) anchor.scrollIntoView({{ behavior: 'smooth', block: 'start' }});
+            }} catch (e) {{
+              if (e && e.name === 'AbortError') return;
+              setYmJumpBanner(null, false);
+              alert('跳转月份失败：' + (e && e.message ? e.message : String(e)));
+            }} finally {{
+              if (typeof pjaxSetBar === 'function') pjaxSetBar(100, false);
+            }}
           }};
 
           function setActiveYm(ym, forceScroll) {{
