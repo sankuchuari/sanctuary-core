@@ -603,11 +603,34 @@ pub async fn api_music_cover(Path(filename): Path<String>) -> Response {
     };
 
     match cover {
-        Some((mime, img_bytes)) => Response::builder()
-            .header(header::CONTENT_TYPE, mime)
-            .header(header::CACHE_CONTROL, "public, max-age=3600")
-            .body(Body::from(img_bytes))
-            .unwrap(),
+        Some((mime, img_bytes)) => {
+            let (out_mime, out_bytes) = tokio::task::spawn_blocking(move || {
+                if let Ok(img) = image::load_from_memory(&img_bytes) {
+                    let resized = if img.width() > 160 || img.height() > 160 {
+                        img.resize(160, 160, image::imageops::FilterType::Triangle)
+                    } else {
+                        img
+                    };
+                    let rgb = resized.to_rgb8();
+                    let mut buf = Vec::new();
+                    let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, 76);
+                    if enc.encode_image(&rgb).is_ok() && !buf.is_empty() && buf.len() < img_bytes.len() {
+                        return ("image/jpeg".to_string(), buf);
+                    }
+                }
+                (mime.to_string(), img_bytes)
+            })
+            .await
+            .unwrap_or_else(|_| ("application/octet-stream".to_string(), Vec::new()));
+            if out_bytes.is_empty() {
+                return StatusCode::NOT_FOUND.into_response();
+            }
+            Response::builder()
+                .header(header::CONTENT_TYPE, out_mime)
+                .header(header::CACHE_CONTROL, "public, max-age=2592000")
+                .body(Body::from(out_bytes))
+                .unwrap()
+        }
         None => StatusCode::NOT_FOUND.into_response(),
     }
 }

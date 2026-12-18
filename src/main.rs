@@ -1278,16 +1278,39 @@ async fn api_video_poster(Query(q): Query<VideoPosterQuery>, headers: HeaderMap)
     let Some(poster_path) = ensure_video_poster(video_path).await else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    serve_static_file_with_cache(poster_path, &headers, "public, max-age=604800, immutable").await
+    serve_static_file_with_cache(poster_path, &headers, "public, max-age=31536000, immutable").await
 }
 
 #[derive(serde::Deserialize)]
 struct ThumbQuery {
     src: String,
+    w: Option<u32>,
 }
 
 fn resolve_safe_zone_image(raw_src: &str) -> Option<PathBuf> {
     let trimmed = raw_src.trim();
+    let is_safe_img = |name: &str| {
+        let lower = name.to_lowercase();
+        lower.ends_with(".jpg")
+            || lower.ends_with(".jpeg")
+            || lower.ends_with(".png")
+            || lower.ends_with(".webp")
+            || lower.ends_with(".heic")
+            || lower.ends_with(".heif")
+            || lower.ends_with(".avif")
+    };
+    if let Some(filename) = trimmed.strip_prefix("/owner_source/") {
+        if filename.is_empty()
+            || filename.contains('/')
+            || filename.contains("..")
+            || filename.contains('\\')
+            || filename.contains('\0')
+            || !is_safe_img(filename)
+        {
+            return None;
+        }
+        return Some(PathBuf::from(OWNER_SOURCE_DIR).join(filename));
+    }
     let rel = trimmed.strip_prefix("/zone_source/")?;
     let mut parts = rel.split('/');
     let kind = parts.next()?;
@@ -1305,15 +1328,7 @@ fn resolve_safe_zone_image(raw_src: &str) -> Option<PathBuf> {
     {
         return None;
     }
-    let lower = filename.to_lowercase();
-    let is_img = lower.ends_with(".jpg")
-        || lower.ends_with(".jpeg")
-        || lower.ends_with(".png")
-        || lower.ends_with(".webp")
-        || lower.ends_with(".heic")
-        || lower.ends_with(".heif")
-        || lower.ends_with(".avif");
-    if !is_img {
+    if !is_safe_img(filename) {
         return None;
     }
     Some(PathBuf::from(ZONE_SOURCE_DIR).join(kind).join(ts).join(filename))
@@ -1324,30 +1339,36 @@ fn thumb_semaphore() -> &'static tokio::sync::Semaphore {
     SEM.get_or_init(|| tokio::sync::Semaphore::new(4))
 }
 
-fn thumb_cache_path_for(img_path: &std::path::Path) -> PathBuf {
+fn thumb_cache_path_for(img_path: &std::path::Path, max_w: u32, webp: bool) -> PathBuf {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     img_path.to_string_lossy().hash(&mut hasher);
+    let ext = if webp { "webp" } else { "jpg" };
     PathBuf::from(ZONE_SOURCE_DIR)
         .join(".thumbs")
-        .join(format!("{:016x}_v2.jpg", hasher.finish()))
+        .join(format!("{:016x}_w{}_v3.{}", hasher.finish(), max_w, ext))
 }
 
-async fn ensure_image_thumb(img_path: PathBuf) -> Option<PathBuf> {
+async fn ensure_image_thumb(img_path: PathBuf, req_w: Option<u32>, wants_webp: bool) -> Option<PathBuf> {
     let i_meta = fs::metadata(&img_path).await.ok()?;
     if !i_meta.is_file() {
         return None;
     }
-    // 小图（<= 90KB）直接返回原图，避免无谓缩放开销
-    if i_meta.len() <= 90 * 1024 {
+    let max_w = req_w.unwrap_or(560).clamp(64, 960);
+    let max_h = ((max_w as f64) * 1.35).round() as u32;
+    let orig_len = i_meta.len();
+    // 极小图且无需显式缩放或 WebP 转换时直接返回原图
+    if orig_len <= 15 * 1024 && req_w.is_none() && !wants_webp {
         return Some(img_path);
     }
     let i_mtime = i_meta.modified().unwrap_or(UNIX_EPOCH);
-    let thumb_path = thumb_cache_path_for(&img_path);
+    let ffmpeg_opt = qzone_sync::find_ffmpeg();
+    let use_webp = wants_webp && ffmpeg_opt.is_some();
+    let thumb_path = thumb_cache_path_for(&img_path, max_w, use_webp);
 
     if let Ok(t_meta) = fs::metadata(&thumb_path).await {
         let t_mtime = t_meta.modified().unwrap_or(UNIX_EPOCH);
-        if t_meta.len() > 256 && t_mtime >= i_mtime {
+        if t_meta.len() > 128 && t_mtime >= i_mtime {
             return Some(thumb_path);
         }
     }
@@ -1355,7 +1376,7 @@ async fn ensure_image_thumb(img_path: PathBuf) -> Option<PathBuf> {
     let _permit = thumb_semaphore().acquire().await.ok()?;
     if let Ok(t_meta) = fs::metadata(&thumb_path).await {
         let t_mtime = t_meta.modified().unwrap_or(UNIX_EPOCH);
-        if t_meta.len() > 256 && t_mtime >= i_mtime {
+        if t_meta.len() > 128 && t_mtime >= i_mtime {
             return Some(thumb_path);
         }
     }
@@ -1363,22 +1384,60 @@ async fn ensure_image_thumb(img_path: PathBuf) -> Option<PathBuf> {
     if let Some(parent) = thumb_path.parent() {
         let _ = fs::create_dir_all(parent).await;
     }
-    let tmp_path = thumb_path.with_extension("tmp.jpg");
+    let tmp_path = thumb_path.with_extension(if use_webp { "tmp.webp" } else { "tmp.jpg" });
     let i_owned = img_path.clone();
     let t_owned = thumb_path.clone();
     let tmp_owned = tmp_path.clone();
-    let ffmpeg_opt = qzone_sync::find_ffmpeg();
 
     let ok = tokio::task::spawn_blocking(move || {
-        // 优先使用 Rust image crate 快速解码缩放 JPEG/PNG，无子进程开销
+        let vf = format!(
+            "scale='min({max_w},iw)':'min({max_h},ih)':force_original_aspect_ratio=decrease"
+        );
+        // 浏览器支持 WebP 时优先用 ffmpeg 输出 WebP
+        if use_webp {
+            if let Some(ref ffmpeg) = ffmpeg_opt {
+                let _ = std::fs::remove_file(&tmp_owned);
+                let status = std::process::Command::new(ffmpeg)
+                    .args([
+                        "-y",
+                        "-hide_banner",
+                        "-loglevel",
+                        "error",
+                        "-i",
+                        &i_owned.to_string_lossy(),
+                        "-frames:v",
+                        "1",
+                        "-vf",
+                        &vf,
+                        "-c:v",
+                        "libwebp",
+                        "-quality",
+                        "75",
+                        "-compression_level",
+                        "4",
+                        &tmp_owned.to_string_lossy(),
+                    ])
+                    .status();
+                if status.map(|s| s.success()).unwrap_or(false)
+                    && std::fs::metadata(&tmp_owned).map(|m| m.len() > 128).unwrap_or(false)
+                    && std::fs::rename(&tmp_owned, &t_owned).is_ok()
+                {
+                    return true;
+                }
+                let _ = std::fs::remove_file(&tmp_owned);
+            }
+            return false;
+        }
+        // JPEG 路径：优先使用 Rust image crate 快速解码缩放 JPEG/PNG
         let lower = i_owned.to_string_lossy().to_lowercase();
         if lower.ends_with(".jpg") || lower.ends_with(".jpeg") || lower.ends_with(".png") {
             if let Ok(img) = image::open(&i_owned) {
                 let (w, h) = (img.width(), img.height());
-                if w <= 720 && h <= 960 {
-                    return false; // 尺寸已不大，回退原图
-                }
-                let resized = img.resize(720, 960, image::imageops::FilterType::Triangle);
+                let resized = if w > max_w || h > max_h {
+                    img.resize(max_w, max_h, image::imageops::FilterType::Triangle)
+                } else {
+                    img
+                };
                 let rgb = resized.to_rgb8();
                 let mut out = std::fs::File::create(&tmp_owned).ok();
                 if let Some(ref mut f) = out {
@@ -1393,7 +1452,7 @@ async fn ensure_image_thumb(img_path: PathBuf) -> Option<PathBuf> {
                 let _ = std::fs::remove_file(&tmp_owned);
             }
         }
-        // WebP/HEIC/AVIF 等格式走 ffmpeg 兜底
+        // WebP/HEIC/AVIF 等格式走 ffmpeg 兜底转 JPEG
         if let Some(ffmpeg) = ffmpeg_opt {
             let _ = std::fs::remove_file(&tmp_owned);
             let status = std::process::Command::new(&ffmpeg)
@@ -1407,14 +1466,14 @@ async fn ensure_image_thumb(img_path: PathBuf) -> Option<PathBuf> {
                     "-frames:v",
                     "1",
                     "-vf",
-                    "scale='min(960,iw)':-2",
+                    &vf,
                     "-q:v",
                     "4",
                     &tmp_owned.to_string_lossy(),
                 ])
                 .status();
             if status.map(|s| s.success()).unwrap_or(false)
-                && std::fs::metadata(&tmp_owned).map(|m| m.len() > 256).unwrap_or(false)
+                && std::fs::metadata(&tmp_owned).map(|m| m.len() > 128).unwrap_or(false)
                 && std::fs::rename(&tmp_owned, &t_owned).is_ok()
             {
                 return true;
@@ -1433,10 +1492,23 @@ async fn api_thumb(Query(q): Query<ThumbQuery>, headers: HeaderMap) -> Response 
     let Some(img_path) = resolve_safe_zone_image(&q.src) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
-    let Some(serve_path) = ensure_image_thumb(img_path).await else {
+    let wants_webp = headers
+        .get(header::ACCEPT)
+        .and_then(|v| v.to_str().ok())
+        .map(|a| a.contains("image/webp"))
+        .unwrap_or(false);
+    let Some(serve_path) = ensure_image_thumb(img_path, q.w, wants_webp).await else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    serve_static_file_with_cache(serve_path, &headers, "public, max-age=604800, immutable").await
+    let mut resp = serve_static_file_with_cache(
+        serve_path,
+        &headers,
+        "public, max-age=31536000, immutable",
+    )
+    .await;
+    resp.headers_mut()
+        .insert(header::VARY, HeaderValue::from_static("Accept"));
+    resp
 }
 
 fn build_etag(file_size: u64, mtime: SystemTime) -> String {
@@ -1466,9 +1538,9 @@ async fn serve_static_file(file_path: PathBuf, headers: &HeaderMap) -> Response 
         | Some("mp4") | Some("m4v") | Some("webm") | Some("mov") | Some("mkv")
     );
     let cache_ctrl = if is_owner_asset {
-        "public, max-age=86400"
+        "public, max-age=2592000"
     } else if is_media {
-        "public, max-age=604800"
+        "public, max-age=2592000"
     } else {
         "no-cache"
     };
