@@ -5488,8 +5488,59 @@ fn strip_qzone_hidden_placeholders(raw: &str) -> String {
     out
 }
 
+fn strip_trailing_nbsp_html(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let len = bytes.len();
+    let mut out = String::with_capacity(len);
+    let mut pos = 0usize;
+
+    let trim_out_nbsp = |buf: &mut String| {
+        let orig_len = buf.len();
+        let mut cut = orig_len;
+        let mut saw_nbsp = false;
+        loop {
+            let prefix = &buf[..cut];
+            if prefix.len() >= 6 && prefix[prefix.len() - 6..].eq_ignore_ascii_case("&nbsp;") {
+                cut -= 6;
+                saw_nbsp = true;
+            } else if prefix.len() >= 6 && prefix[prefix.len() - 6..].eq_ignore_ascii_case("&#160;") {
+                cut -= 6;
+                saw_nbsp = true;
+            } else if prefix.ends_with(' ') || prefix.ends_with('\t') {
+                cut -= 1;
+            } else {
+                break;
+            }
+        }
+        if saw_nbsp && cut > 0 && !buf[..cut].ends_with('>') {
+            buf.truncate(cut);
+        }
+    };
+
+    while pos < len {
+        if bytes[pos] == b'<' {
+            let rem = &raw[pos..];
+            let is_boundary = rem.len() >= 6 && rem[..6].eq_ignore_ascii_case("</div>")
+                || rem.len() >= 4 && rem[..4].eq_ignore_ascii_case("</p>")
+                || rem.len() >= 7 && rem[..7].eq_ignore_ascii_case("</span>")
+                || rem.len() >= 5 && rem[..5].eq_ignore_ascii_case("</li>")
+                || (rem.len() >= 3 && rem[..3].eq_ignore_ascii_case("<br") && (rem.len() == 3 || matches!(rem.as_bytes()[3], b' ' | b'/' | b'>')));
+            if is_boundary {
+                trim_out_nbsp(&mut out);
+            }
+        } else if bytes[pos] == b'\n' {
+            trim_out_nbsp(&mut out);
+        }
+        let ch = raw[pos..].chars().next().unwrap();
+        out.push(ch);
+        pos += ch.len_utf8();
+    }
+    trim_out_nbsp(&mut out);
+    out
+}
+
 fn sanitize_embed_html_ssr(raw: &str) -> String {
-    let mut s = strip_qzone_hidden_placeholders(raw);
+    let mut s = strip_trailing_nbsp_html(&strip_qzone_hidden_placeholders(raw));
     for tag in ["script", "object", "embed", "applet", "base", "meta", "link", "form"] {
         let open_pat = format!("<{} ", tag);
         let open_pat2 = format!("<{}>", tag);
@@ -5815,7 +5866,7 @@ fn render_markdown_ssr(md: &str) -> String {
             if ln.trim().is_empty() {
                 return Some(ln.to_string());
             }
-            let cleaned = strip_qzone_hidden_placeholders(ln);
+            let cleaned = strip_trailing_nbsp_html(&strip_qzone_hidden_placeholders(ln));
             if cleaned.trim().is_empty() {
                 None
             } else {

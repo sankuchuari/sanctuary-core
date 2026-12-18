@@ -230,6 +230,7 @@
     const map = localImageMap || {};
     let s = String(htmlStr || '');
     s = s.replace(/<div\b[^>]*(?:sx-ct-s|sx-ct-e|sx-pr-s|sx-pr-e)[^>]*>\s*<\/div>/gi, '');
+    s = s.replace(/([^>\s])(?:[ \t]*(?:&nbsp;|&#160;)[ \t]*)+(?=<\/(?:div|p|span|li|h[1-6])>|<br\b|\n|$)/gi, '$1');
     s = s.replace(/<(script|object|embed|applet|base|meta|link|form)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
     s = s.replace(/<\/?(script|object|embed|applet|base|meta|link|form)\b[^>]*>/gi, '');
     s = s.replace(/\s(on[a-z]+|formaction)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '');
@@ -304,7 +305,9 @@
         acc.push(ln);
         return acc;
       }
-      const cleaned = ln.replace(QZONE_PLACEHOLDER_RE, '');
+      const cleaned = ln
+        .replace(QZONE_PLACEHOLDER_RE, '')
+        .replace(/([^>\s])(?:[ \t]*(?:&nbsp;|&#160;)[ \t]*)+(?=<\/(?:div|p|span|li|h[1-6])>|<br\b|$)/gi, '$1');
       if (cleaned.trim()) acc.push(cleaned);
       return acc;
     }, []);
