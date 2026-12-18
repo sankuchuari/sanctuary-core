@@ -242,9 +242,9 @@ pub async fn start_manual_chromium(target_url: Option<String>) -> Result<u16, St
         return Ok(existing_port);
     }
     let exe = tokio::task::spawn_blocking(ensure_chromium).await.map_err(|e| e.to_string())??;
-    let guard = launch_chromium(&exe, true)?;
+    let mut guard = launch_chromium(&exe, true)?;
     let port = guard.port;
-    let ws = wait_for_cdp_ws_url(port).await?;
+    let ws = wait_for_cdp_ws_url(&mut guard).await?;
     let mut cdp = CdpClient::connect(port, &ws).await?;
     let _ = cdp.call("Page.enable", json!({})).await;
     let default_url = {
@@ -297,9 +297,14 @@ fn launch_chromium(exe: &Path, _headless: bool) -> Result<BrowserGuard, String> 
     let port = find_free_port()?;
     let profile_dir = chromium_profile_dir();
     std::fs::create_dir_all(&profile_dir).map_err(|e| e.to_string())?;
+    for lock_name in ["SingletonLock", "SingletonSocket", "SingletonCookie", "lockfile"] {
+        let _ = std::fs::remove_file(profile_dir.join(lock_name));
+    }
     let mut cmd = Command::new(exe);
     cmd.arg(format!("--remote-debugging-port={}", port))
         .arg(format!("--user-data-dir={}", profile_dir.to_string_lossy()))
+        .arg("--remote-allow-origins=*")
+        .arg("--disable-dev-shm-usage")
         .arg("--no-first-run")
         .arg("--no-default-browser-check")
         .arg("--disable-popup-blocking")
@@ -574,25 +579,61 @@ impl CdpClient {
     }
 }
 
-async fn wait_for_cdp_ws_url(port: u16) -> Result<String, String> {
-    let url = format!("http://127.0.0.1:{}/json/list", port);
-    for _ in 0..40 {
-        if let Ok(o) = Command::new("curl").args(["-fsS", "--max-time", "2", &url]).output() {
-            if o.status.success() {
-                if let Ok(list) = serde_json::from_slice::<Value>(&o.stdout) {
-                    if let Some(ws) = list
-                        .as_array()
-                        .and_then(|arr| arr.iter().find(|t| t.get("type").and_then(|v| v.as_str()) == Some("page")))
-                        .and_then(|t| t.get("webSocketDebuggerUrl").and_then(|v| v.as_str()))
-                    {
-                        return Ok(ws.to_string());
-                    }
+async fn fetch_cdp_json_list(port: u16) -> Option<Vec<u8>> {
+    let mut stream = tokio::time::timeout(
+        Duration::from_secs(2),
+        TcpStream::connect(("127.0.0.1", port)),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    let req = format!(
+        "GET /json/list HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n\r\n",
+        port
+    );
+    stream.write_all(req.as_bytes()).await.ok()?;
+    let mut resp = Vec::new();
+    tokio::time::timeout(Duration::from_secs(2), stream.read_to_end(&mut resp))
+        .await
+        .ok()?
+        .ok()?;
+    let header_end = resp.windows(4).position(|w| w == b"\r\n\r\n")?;
+    let head = &resp[..header_end];
+    if !head.starts_with(b"HTTP/1.1 200") && !head.starts_with(b"HTTP/1.0 200") {
+        return None;
+    }
+    Some(resp[header_end + 4..].to_vec())
+}
+
+async fn wait_for_cdp_ws_url(guard: &mut BrowserGuard) -> Result<String, String> {
+    let port = guard.port;
+    for _ in 0..80 {
+        if let Ok(Some(status)) = guard.child.try_wait() {
+            return Err(format!(
+                "Chrome 启动后立即退出（状态: {}），请检查是否已有残留 Chrome 进程占用配置目录",
+                status
+            ));
+        }
+        if let Some(body) = fetch_cdp_json_list(port).await {
+            if let Ok(list) = serde_json::from_slice::<Value>(&body) {
+                if let Some(ws) = list
+                    .as_array()
+                    .and_then(|arr| {
+                        arr.iter()
+                            .find(|t| t.get("type").and_then(|v| v.as_str()) == Some("page"))
+                    })
+                    .and_then(|t| t.get("webSocketDebuggerUrl").and_then(|v| v.as_str()))
+                {
+                    return Ok(ws.to_string());
                 }
             }
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
-    Err("等待 Chrome 调试端口超时".to_string())
+    Err(format!(
+        "等待 Chrome 调试端口 {} 超时（20s）",
+        port
+    ))
 }
 
 async fn try_autofill_login(cdp: &mut CdpClient, qq: &str, pwd: &str) -> String {
@@ -637,8 +678,8 @@ async fn ensure_logged_in_cdp(exe: &Path, base_url: &str, qq: &str, pwd: &str) -
     let home_url = format!("{}/{}", base_url, qq);
     set_chromium_status("无头启动中（正在检查登录状态）");
     set_chromium_url(&home_url);
-    let guard = launch_chromium(exe, true)?;
-    let ws = wait_for_cdp_ws_url(guard.port).await?;
+    let mut guard = launch_chromium(exe, true)?;
+    let ws = wait_for_cdp_ws_url(&mut guard).await?;
     let mut cdp = CdpClient::connect(guard.port, &ws).await?;
     let _ = cdp.call("Page.enable", json!({})).await;
     let _ = cdp.call("Network.enable", json!({})).await;
