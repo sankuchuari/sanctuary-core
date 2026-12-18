@@ -435,8 +435,8 @@ fn m3_shell(page_title: &str, blog_title: &str, right_action_html: &str, body_ht
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
-<link rel="stylesheet" href="/static/shell-{shell_css_hash}.css">
-<link rel="preload" href="/static/shell-{shell_js_hash}.js" as="script">
+<link rel="stylesheet" href="/static/shell-css/{shell_css_hash}.css">
+<link rel="preload" href="/static/shell-js/{shell_js_hash}.js" as="script">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/atom-one-dark.min.css" media="print" onload="this.media='all'">
 <noscript><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/atom-one-dark.min.css"></noscript>
 <script defer src="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/lib/common.min.js"></script>
@@ -573,7 +573,7 @@ fn m3_shell(page_title: &str, blog_title: &str, right_action_html: &str, body_ht
     <main id="pjaxMain">{body_html}</main>
   </div>
 
-  <script defer src="/static/shell-{shell_js_hash}.js"></script>
+  <script defer src="/static/shell-js/{shell_js_hash}.js"></script>
 </body>
 </html>"#
     )
