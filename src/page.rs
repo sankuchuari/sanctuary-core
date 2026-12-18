@@ -890,9 +890,6 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {{
   cursor: zoom-in;
   display: block;
   background: var(--md-sys-color-surface-container-high);
-  contain: layout paint;
-  -webkit-backface-visibility: hidden;
-  backface-visibility: hidden;
   transition: transform 0.2s ease, opacity 0.22s ease;
 }}
 @media (hover: hover) and (pointer: fine) {{
@@ -1953,9 +1950,6 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {{
     cursor: zoom-in;
     display: block;
     background: var(--md-sys-color-surface-container-high);
-    contain: layout paint;
-    -webkit-backface-visibility: hidden;
-    backface-visibility: hidden;
   }}
   @media (hover: hover) and (pointer: fine) {{
     .m3-media-tile:not(.is-loaded):not(.is-error),
@@ -1976,8 +1970,6 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {{
   .qz-media-tile video {{
     opacity: 0;
     background: #000;
-    -webkit-backface-visibility: hidden;
-    backface-visibility: hidden;
     transition: opacity 0.24s ease;
   }}
   @media (max-width: 720px), (hover: none) and (pointer: coarse) {{
@@ -2027,7 +2019,9 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {{
     aspect-ratio: 1 / 1;
   }}
   .m3-media-tile.grid-item video,
-  .qz-media-tile video {{
+  .m3-media-tile.grid-item img,
+  .qz-media-tile video,
+  .qz-media-tile img {{
     width: 100%;
     height: 100%;
     object-fit: cover;
@@ -3985,7 +3979,23 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {{
           if (tile.dataset.m3PreviewReady === '1') return;
           tile.dataset.m3PreviewReady = '1';
           const v = tile.querySelector('video');
-          if (!v) return;
+          if (!v) {{
+            const posterImg = tile.querySelector('img.m3-video-poster-img');
+            if (!posterImg) return;
+            if (posterImg.complete && posterImg.naturalWidth > 0) {{
+              tile.classList.add('is-loaded');
+              return;
+            }}
+            posterImg.addEventListener('load', () => {{
+              tile.classList.remove('is-error');
+              tile.classList.add('is-loaded');
+            }}, {{ once: true }});
+            posterImg.addEventListener('error', () => {{
+              tile.classList.remove('is-loaded');
+              tile.classList.add('is-error');
+            }}, {{ once: true }});
+            return;
+          }}
           let slowTimer = null;
           const clearHints = () => {{
             if (slowTimer) {{ clearTimeout(slowTimer); slowTimer = null; }}
@@ -5601,17 +5611,17 @@ fn render_media_grid(urls: &[String]) -> String {
         let esc = escape_html(url);
         let is_video = is_video_url(url);
         let inner = if is_video {
-            let (vsrc, preload, poster_attr) = match video_poster_url(url) {
-                Some(p) => (esc.clone(), "none", format!(r#" poster="{}""#, p)),
-                None => (format!("{}#t=0.1", esc), "metadata", String::new()),
-            };
-            format!(
-                r#"<div class="m3-media-tile single" data-lb-src="{u}" data-lb-video="1" onclick="openFeedLightbox(this)"><video src="{vsrc}"{poster_attr} muted playsinline preload="{preload}" style="max-width:100%;max-height:480px;width:auto;height:auto;display:block;"></video><span class="m3-video-play-badge" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 20 12 7 20 7 4"/></svg></span></div>"#,
-                u = esc,
-                vsrc = vsrc,
-                poster_attr = poster_attr,
-                preload = preload
-            )
+            match video_poster_url(url) {
+                Some(p) => format!(
+                    r#"<div class="m3-media-tile single" data-lb-src="{u}" data-lb-video="1" onclick="openFeedLightbox(this)"><img src="{p}" loading="lazy" decoding="async" alt="" class="m3-video-poster-img" style="max-width:100%;max-height:480px;width:auto;height:auto;display:block;"><span class="m3-video-play-badge" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 20 12 7 20 7 4"/></svg></span></div>"#,
+                    u = esc,
+                    p = p,
+                ),
+                None => format!(
+                    r#"<div class="m3-media-tile single" data-lb-src="{u}" data-lb-video="1" onclick="openFeedLightbox(this)"><video src="{u}#t=0.1" muted playsinline preload="metadata" style="max-width:100%;max-height:480px;width:auto;height:auto;display:block;"></video><span class="m3-video-play-badge" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 20 12 7 20 7 4"/></svg></span></div>"#,
+                    u = esc,
+                ),
+            }
         } else {
             format!(
                 r#"<img src="{u}" data-lb-src="{u}" data-lb-video="0" loading="lazy" decoding="async" alt="" onclick="openFeedLightbox(this)" style="max-width:100%;max-height:480px;width:auto;height:auto;border-radius:16px;border:1px solid var(--md-sys-color-outline-variant);display:block;cursor:zoom-in;background:var(--md-sys-color-surface-container-high);">"#,
@@ -5626,17 +5636,17 @@ fn render_media_grid(urls: &[String]) -> String {
         .map(|url| {
             let esc = escape_html(url);
             if is_video_url(url) {
-                let (vsrc, preload, poster_attr) = match video_poster_url(url) {
-                    Some(p) => (esc.clone(), "none", format!(r#" poster="{}""#, p)),
-                    None => (format!("{}#t=0.1", esc), "metadata", String::new()),
-                };
-                format!(
-                    r#"<div class="m3-media-tile grid-item" data-lb-src="{u}" data-lb-video="1" onclick="openFeedLightbox(this)"><video src="{vsrc}"{poster_attr} muted playsinline preload="{preload}" style="width:100%;height:100%;object-fit:cover;display:block;"></video><span class="m3-video-play-badge" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 20 12 7 20 7 4"/></svg></span></div>"#,
-                    u = esc,
-                    vsrc = vsrc,
-                    poster_attr = poster_attr,
-                    preload = preload
-                )
+                match video_poster_url(url) {
+                    Some(p) => format!(
+                        r#"<div class="m3-media-tile grid-item" data-lb-src="{u}" data-lb-video="1" onclick="openFeedLightbox(this)"><img src="{p}" loading="lazy" decoding="async" alt="" class="m3-video-poster-img" style="width:100%;height:100%;object-fit:cover;display:block;"><span class="m3-video-play-badge" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 20 12 7 20 7 4"/></svg></span></div>"#,
+                        u = esc,
+                        p = p,
+                    ),
+                    None => format!(
+                        r#"<div class="m3-media-tile grid-item" data-lb-src="{u}" data-lb-video="1" onclick="openFeedLightbox(this)"><video src="{u}#t=0.1" muted playsinline preload="metadata" style="width:100%;height:100%;object-fit:cover;display:block;"></video><span class="m3-video-play-badge" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 20 12 7 20 7 4"/></svg></span></div>"#,
+                        u = esc,
+                    ),
+                }
             } else {
                 format!(r#"<img src="{u}" data-lb-src="{u}" data-lb-video="0" loading="lazy" decoding="async" alt="" onclick="openFeedLightbox(this)" style="cursor:zoom-in;background:var(--md-sys-color-surface-container-high);">"#, u = esc)
             }
@@ -5856,18 +5866,19 @@ fn render_moment_card(
                     } else {
                         "width:100%;height:100%;object-fit:cover;display:block;"
                     };
-                    let (vsrc, preload, poster_attr) = match video_poster_url(url) {
-                        Some(p) => (esc.clone(), "none", format!(r#" poster="{}""#, p)),
-                        None => (format!("{}#t=0.1", esc), "metadata", String::new()),
-                    };
-                    format!(
-                        r#"<div class="qz-media-tile" data-lb-src="{u}" data-lb-video="1" onclick="openFeedLightbox(this)"><video src="{vsrc}"{poster_attr} muted playsinline preload="{preload}" style="{vstyle}"></video><span class="m3-video-play-badge" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 20 12 7 20 7 4"/></svg></span></div>"#,
-                        u = esc,
-                        vsrc = vsrc,
-                        poster_attr = poster_attr,
-                        preload = preload,
-                        vstyle = vstyle
-                    )
+                    match video_poster_url(url) {
+                        Some(p) => format!(
+                            r#"<div class="qz-media-tile" data-lb-src="{u}" data-lb-video="1" onclick="openFeedLightbox(this)"><img src="{p}" loading="lazy" decoding="async" alt="" class="m3-video-poster-img" style="{vstyle}"><span class="m3-video-play-badge" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 20 12 7 20 7 4"/></svg></span></div>"#,
+                            u = esc,
+                            p = p,
+                            vstyle = vstyle
+                        ),
+                        None => format!(
+                            r#"<div class="qz-media-tile" data-lb-src="{u}" data-lb-video="1" onclick="openFeedLightbox(this)"><video src="{u}#t=0.1" muted playsinline preload="metadata" style="{vstyle}"></video><span class="m3-video-play-badge" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 20 12 7 20 7 4"/></svg></span></div>"#,
+                            u = esc,
+                            vstyle = vstyle
+                        ),
+                    }
                 } else {
                     format!(
                         r#"<img src="{u}" data-lb-src="{u}" data-lb-video="0" class="qz-media-item" loading="lazy" decoding="async" onclick="openFeedLightbox(this)" alt="说说配图">"#,
