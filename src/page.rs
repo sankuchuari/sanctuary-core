@@ -1170,9 +1170,12 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {{
     inset: 0;
     width: 100vw;
     height: 100vh;
+    height: 100lvh;
     z-index: 0;
     pointer-events: none;
     display: block;
+    transform: translateZ(0);
+    -webkit-transform: translateZ(0);
   }}
   ::view-transition-old(root),
   ::view-transition-new(root) {{
@@ -2142,6 +2145,14 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {{
     box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
     transition: transform 0.18s ease, background 0.18s ease;
     z-index: 2;
+  }}
+  @media (max-width: 720px), (hover: none) and (pointer: coarse) {{
+    .m3-video-play-badge {{
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+      background: rgba(18, 20, 26, 0.72);
+      transition: none;
+    }}
   }}
   .m3-media-tile:hover .m3-video-play-badge,
   .qz-media-tile:hover .m3-video-play-badge {{
@@ -3826,10 +3837,27 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {{
         let w = 0, h = 0, cols = 0, rows = 0, pts = [];
         const mouse = {{ x: -9999, y: -9999, active: false }};
         const cell = 128;
-        const buildMesh = () => {{
-          w = window.innerWidth;
-          h = window.innerHeight;
-          const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const isTouchMobile = window.matchMedia && window.matchMedia('(hover: none) and (pointer: coarse)').matches;
+        const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const useStaticBg = isTouchMobile || reduced;
+        let cachedHue = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--brand-hue')) || 95;
+        let cachedDark = document.documentElement.getAttribute('data-theme') === 'dark';
+
+        const syncBgThemeCache = () => {{
+          cachedHue = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--brand-hue')) || 95;
+          cachedDark = document.documentElement.getAttribute('data-theme') === 'dark';
+        }};
+
+        const buildMesh = (force) => {{
+          const newW = window.innerWidth;
+          const newH = isTouchMobile ? Math.max(window.innerHeight, window.screen ? window.screen.height : 0) : window.innerHeight;
+          // 移动端上下滑动时地址栏伸缩只会触发高度微变 resize；忽略此类变化避免清空画布导致整屏闪烁
+          if (!force && isTouchMobile && w > 0 && Math.abs(newW - w) < 2) {{
+            return;
+          }}
+          w = newW;
+          h = newH;
+          const dpr = Math.min(window.devicePixelRatio || 1, isTouchMobile ? 1.5 : 2);
           canvas.width = w * dpr;
           canvas.height = h * dpr;
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -3851,24 +3879,19 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {{
             }}
           }}
         }};
-        buildMesh();
-        window.addEventListener('resize', buildMesh);
-        window.addEventListener('pointermove', (e) => {{ mouse.x = e.clientX; mouse.y = e.clientY; mouse.active = true; }});
-        window.addEventListener('pointerleave', () => {{ mouse.active = false; }});
 
-        const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
         const renderFrame = (t) => {{
-          const sec = t * 0.001;
+          const sec = (t || 0) * 0.001;
           ctx.clearRect(0, 0, w, h);
-          const hue = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--brand-hue')) || 95;
-          const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+          const hue = cachedHue;
+          const isDark = cachedDark;
           const radius = 260;
 
           for (let i = 0; i < pts.length; i++) {{
             const p = pts[i];
             let nx = p.bx + Math.sin(sec * p.sx + p.px) * p.amp;
             let ny = p.by + Math.cos(sec * p.sy + p.py) * p.amp;
-            if (mouse.active) {{
+            if (!useStaticBg && mouse.active) {{
               const dx = mouse.x - nx;
               const dy = mouse.y - ny;
               const dist = Math.hypot(dx, dy);
@@ -3891,10 +3914,10 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {{
               const tris = (r + c) % 2 === 0 ? [[p0, p1, p3], [p0, p3, p2]] : [[p0, p1, p2], [p1, p3, p2]];
               for (let k = 0; k < 2; k++) {{
                 const [a, b, d] = tris[k];
-                const cx = (a.x + b.x + d.x) / 3;
-                const cy = (a.y + b.y + d.y) / 3;
                 let glow = 0;
-                if (mouse.active) {{
+                if (!useStaticBg && mouse.active) {{
+                  const cx = (a.x + b.x + d.x) / 3;
+                  const cy = (a.y + b.y + d.y) / 3;
                   const dist = Math.hypot(mouse.x - cx, mouse.y - cy);
                   if (dist < radius) glow = Math.pow(1 - dist / radius, 1.6);
                 }}
@@ -3915,8 +3938,25 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {{
               }}
             }}
           }}
-          if (!reduced) requestAnimationFrame(renderFrame);
+          if (!useStaticBg) requestAnimationFrame(renderFrame);
         }};
+
+        buildMesh(true);
+        window.addEventListener('resize', () => {{
+          buildMesh(false);
+          if (useStaticBg) renderFrame(0);
+        }}, {{ passive: true }});
+        if (!useStaticBg) {{
+          window.addEventListener('pointermove', (e) => {{ mouse.x = e.clientX; mouse.y = e.clientY; mouse.active = true; }});
+          window.addEventListener('pointerleave', () => {{ mouse.active = false; }});
+        }}
+        if (window.MutationObserver) {{
+          const mo = new MutationObserver(() => {{
+            syncBgThemeCache();
+            if (useStaticBg) renderFrame(0);
+          }});
+          mo.observe(document.documentElement, {{ attributes: true, attributeFilter: ['data-theme', 'style'] }});
+        }}
         requestAnimationFrame(renderFrame);
       }}
     }}
