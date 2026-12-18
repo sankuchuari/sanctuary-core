@@ -477,8 +477,8 @@ async fn main() {
         .route("/api/check_username", get(check_username_api))
         .route("/favicon.ico", get(serve_favicon))
         .route("/favicon-96.png", get(serve_favicon_png))
-        .route("/static/shell-:hash.css", get(serve_shell_css))
-        .route("/static/shell-:hash.js", get(serve_shell_js))
+        .route("/static/shell-css/:file", get(serve_shell_css))
+        .route("/static/shell-js/:file", get(serve_shell_js))
         .route("/sitemap.xml", get(serve_sitemap_xml))
         .route("/robots.txt", get(serve_robots_txt))
         .route("/api/video_poster", get(api_video_poster))
@@ -995,7 +995,8 @@ async fn serve_shell_css(Path(req_hash): Path<String>, headers: HeaderMap) -> Re
                 .unwrap();
         }
     }
-    let cache_ctrl = if req_hash == hash {
+    let clean_hash = req_hash.strip_suffix(".css").unwrap_or(&req_hash);
+    let cache_ctrl = if clean_hash == hash {
         "public, max-age=31536000, immutable"
     } else {
         "public, max-age=300"
@@ -1021,7 +1022,8 @@ async fn serve_shell_js(Path(req_hash): Path<String>, headers: HeaderMap) -> Res
                 .unwrap();
         }
     }
-    let cache_ctrl = if req_hash == hash {
+    let clean_hash = req_hash.strip_suffix(".js").unwrap_or(&req_hash);
+    let cache_ctrl = if clean_hash == hash {
         "public, max-age=31536000, immutable"
     } else {
         "public, max-age=300"
