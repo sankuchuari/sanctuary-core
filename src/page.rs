@@ -348,7 +348,6 @@ fn m3_shell(page_title: &str, blog_title: &str, right_action_html: &str, body_ht
 <head>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/atom-one-dark.min.css">
   <script src="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/lib/common.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/markdownlint@0.35.0/demo/markdownlint-browser.min.js"></script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content">
 <link rel="icon" href="/favicon.ico?v={fav_ver}" type="image/x-icon">
