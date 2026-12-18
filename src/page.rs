@@ -520,8 +520,13 @@ fn m3_shell_with_seo(
     if (savedHue) {{
       document.documentElement.style.setProperty('--brand-hue', savedHue);
     }}
+    const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (!reducedMotion) {{
+      document.documentElement.classList.add('sanctuary-splash-active');
+    }}
   }})();
 </script>
+<noscript><style>#sanctuarySplash,#sanctuarySplashCanvas{{display:none!important;}}</style></noscript>
 </head>
 <body>
   <div id="sanctuarySplash" aria-hidden="true">
@@ -5444,8 +5449,47 @@ fn is_safe_url_ssr(url: &str) -> bool {
         && !lower.starts_with("data:text/html")
 }
 
+fn strip_qzone_hidden_placeholders(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let len = bytes.len();
+    let mut out = String::with_capacity(len);
+    let mut pos = 0usize;
+    while pos < len {
+        if bytes[pos] == b'<'
+            && pos + 4 <= len
+            && bytes[pos..pos + 4].eq_ignore_ascii_case(b"<div")
+            && (pos + 4 == len
+                || bytes[pos + 4].is_ascii_whitespace()
+                || bytes[pos + 4] == b'>')
+        {
+            if let Some(gt_rel) = raw[pos..].find('>') {
+                let open_end = pos + gt_rel + 1;
+                let open_tag_lower = raw[pos..open_end].to_ascii_lowercase();
+                if open_tag_lower.contains("sx-ct-s")
+                    || open_tag_lower.contains("sx-ct-e")
+                    || open_tag_lower.contains("sx-pr-s")
+                    || open_tag_lower.contains("sx-pr-e")
+                {
+                    let mut k = open_end;
+                    while k < len && bytes[k].is_ascii_whitespace() {
+                        k += 1;
+                    }
+                    if k + 6 <= len && bytes[k..k + 6].eq_ignore_ascii_case(b"</div>") {
+                        pos = k + 6;
+                        continue;
+                    }
+                }
+            }
+        }
+        let ch = raw[pos..].chars().next().unwrap();
+        out.push(ch);
+        pos += ch.len_utf8();
+    }
+    out
+}
+
 fn sanitize_embed_html_ssr(raw: &str) -> String {
-    let mut s = raw.to_string();
+    let mut s = strip_qzone_hidden_placeholders(raw);
     for tag in ["script", "object", "embed", "applet", "base", "meta", "link", "form"] {
         let open_pat = format!("<{} ", tag);
         let open_pat2 = format!("<{}>", tag);
@@ -5765,7 +5809,21 @@ fn parse_ordered_list_item(line: &str) -> Option<&str> {
 
 fn render_markdown_ssr(md: &str) -> String {
     let normalized = md.replace("\r\n", "\n");
-    let lines: Vec<&str> = normalized.split('\n').collect();
+    let owned_lines: Vec<String> = normalized
+        .split('\n')
+        .filter_map(|ln| {
+            if ln.trim().is_empty() {
+                return Some(ln.to_string());
+            }
+            let cleaned = strip_qzone_hidden_placeholders(ln);
+            if cleaned.trim().is_empty() {
+                None
+            } else {
+                Some(cleaned)
+            }
+        })
+        .collect();
+    let lines: Vec<&str> = owned_lines.iter().map(|s| s.as_str()).collect();
     let mut out = String::with_capacity(normalized.len() + 256);
     let mut i = 0usize;
     let mut heading_idx = 0usize;
@@ -5958,7 +6016,10 @@ fn render_markdown_ssr(md: &str) -> String {
             continue;
         }
 
-        out.push_str(&format!("<p>{}</p>", render_inline_markdown_ssr(raw)));
+        let inline_html = render_inline_markdown_ssr(raw);
+        if !inline_html.trim().is_empty() {
+            out.push_str(&format!("<p>{}</p>", inline_html));
+        }
         i += 1;
     }
 
