@@ -580,7 +580,7 @@ fn m3_shell_with_seo(
               </div>
               <div class="mp-prog-row">
                 <span id="mpTimeText" class="mp-time">0:00/0:00</span>
-                <input id="mpSeekBar" class="mp-seek" type="range" min="0" max="1000" value="0">
+                <input id="mpSeekBar" class="mp-seek" type="range" min="0" max="1000" value="0" aria-label="播放进度">
               </div>
             </div>
             <button type="button" id="mpListBtn" class="mp-list-btn" title="播放列表">
@@ -622,7 +622,7 @@ fn m3_shell_with_seo(
           <span>自由色相调节</span>
           <span id="hueValueLabel">95°</span>
         </div>
-        <input id="hueRangeInput" class="hue-slider" type="range" min="0" max="360" value="95">
+        <input id="hueRangeInput" class="hue-slider" type="range" min="0" max="360" value="95" aria-label="主题色相">
       </div>
     </header>
 
@@ -3873,14 +3873,16 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
     } else {
         let intro_json =
             serde_json::to_string(zone.intro_md.trim()).unwrap_or_else(|_| "\"\"".to_string());
+        let intro_ssr = render_markdown_ssr(zone.intro_md.trim());
         format!(
             r#"
             <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--md-sys-color-outline-variant);">
               <script type="application/json" class="md-json-source">{intro_json}</script>
-              <div class="md-rich-body md-rich-target"></div>
+              <div class="md-rich-body md-rich-target" data-ssr-rendered="1">{intro_ssr}</div>
             </div>
             "#,
-            intro_json = intro_json
+            intro_json = intro_json,
+            intro_ssr = intro_ssr
         )
     };
 
