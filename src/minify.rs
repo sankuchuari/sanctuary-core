@@ -142,12 +142,13 @@ fn match_open_tag(input: &str, start: usize) -> Option<(String, usize)> {
 fn find_close_tag(input: &str, from: usize, tag_name: &str) -> Option<usize> {
     let bytes = input.as_bytes();
     let needle = format!("</{}", tag_name);
-    let nlen = needle.len();
+    let nbytes = needle.as_bytes();
+    let nlen = nbytes.len();
     let mut i = from;
     while i + nlen <= bytes.len() {
         if bytes[i] == b'<'
             && bytes[i + 1] == b'/'
-            && input[i..i + nlen].eq_ignore_ascii_case(&needle)
+            && bytes[i..i + nlen].eq_ignore_ascii_case(nbytes)
         {
             let after = bytes.get(i + nlen).copied().unwrap_or(0);
             if after == b'>' || after.is_ascii_whitespace() {
