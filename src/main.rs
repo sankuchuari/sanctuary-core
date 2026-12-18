@@ -3,8 +3,10 @@ mod auth;
 mod config;
 mod content_db;
 mod db;
+mod ddos;
 mod live;
 mod logger;
+mod minify;
 mod music;
 mod page;
 mod protocol;
@@ -406,7 +408,7 @@ async fn main() {
         .route("/api/music/list", get(music::api_music_list))
         .route("/api/music/stream/:filename", get(music::api_music_stream))
         .route("/api/music/cover/:filename", get(music::api_music_cover))
-        .route("/api/owner/music/upload", post(music::api_owner_music_upload))
+        .route("/api/owner/music/upload", post(music::api_owner_music_upload).layer(DefaultBodyLimit::max(512 * 1024 * 1024)))
         .route("/api/owner/music/reorder", axum::routing::put(music::api_owner_music_reorder))
         .route("/api/like", post(api_toggle_like))
         .route("/api/comment", post(api_add_comment))
@@ -455,7 +457,7 @@ async fn main() {
         .route("/api/owner/album", post(web_create_album))
         .route("/api/owner/album/append", post(web_append_album))
         .route("/api/owner/zone_setting", post(web_update_zone_setting))
-        .route("/api/owner/upload_media", post(api_owner_upload_media))
+        .route("/api/owner/upload_media", post(api_owner_upload_media).layer(DefaultBodyLimit::max(512 * 1024 * 1024)))
         .route("/", get(page::index_page))
         .route("/moments", get(page::moments_page))
         .route("/logs", get(page::logs_page))
@@ -483,8 +485,14 @@ async fn main() {
         .route("/zone_source/:kind/:ts/:filename", get(serve_zone_source))
         .merge(admin::router())
         .merge(deck_routes)
-        .layer(DefaultBodyLimit::max(40960 * 1024 * 1024))
+        .layer(middleware::from_fn(security_and_minify_middleware))
+        .layer(middleware::from_fn(ddos::anti_ddos_middleware))
+        .layer(DefaultBodyLimit::max(10 * 1024 * 1024))
         .with_state(state);
+
+    if config::owner_secret() == "owner-local-dev-secret" {
+        logger::warn("[Security] 检测到 owner_secret 仍为默认占位密钥，请尽快在 setting.json 中更换为高熵随机密钥");
+    }
 
     let port = config::SERVER_PORT;
     let v6_addr = format!("[::]:{}", port);
@@ -523,9 +531,9 @@ async fn main() {
                         logger::info(format!("Sanctuary Core HTTPS listening on https://{} (IPv4)", v4_addr));
                         logger::info(format!("Admin GUI available at https://localhost:{}/admin", port));
                         let v6_fut = axum_server::from_tcp_rustls(v6_std, tls_cfg.clone())
-                            .serve(app.clone().into_make_service());
+                            .serve(app.clone().into_make_service_with_connect_info::<std::net::SocketAddr>());
                         let v4_fut = axum_server::from_tcp_rustls(v4_std, tls_cfg)
-                            .serve(app.into_make_service());
+                            .serve(app.into_make_service_with_connect_info::<std::net::SocketAddr>());
                         tokio::select! {
                             r = v6_fut => { r.unwrap(); }
                             r = v4_fut => { r.unwrap(); }
@@ -535,14 +543,14 @@ async fn main() {
                         logger::info(format!("Sanctuary Core HTTPS dual-stack listening on https://{} (IPv4 + IPv6)", v6_addr));
                         logger::info(format!("Admin GUI available at https://localhost:{}/admin", port));
                         axum_server::from_tcp_rustls(v6_std, tls_cfg)
-                            .serve(app.into_make_service())
+                            .serve(app.into_make_service_with_connect_info::<std::net::SocketAddr>())
                             .await
                             .unwrap();
                     }
                     Err(e) => {
                         logger::warn(format!("IPv4 HTTPS 绑定失败 ({}), 仅使用 IPv6: {}", e, v6_addr));
                         axum_server::from_tcp_rustls(v6_std, tls_cfg)
-                            .serve(app.into_make_service())
+                            .serve(app.into_make_service_with_connect_info::<std::net::SocketAddr>())
                             .await
                             .unwrap();
                     }
@@ -554,7 +562,7 @@ async fn main() {
                 logger::info(format!("Sanctuary Core HTTPS listening on https://{}", v4_addr));
                 logger::info(format!("Admin GUI available at https://{}/admin", v4_addr));
                 axum_server::from_tcp_rustls(v4_std, tls_cfg)
-                    .serve(app.into_make_service())
+                    .serve(app.into_make_service_with_connect_info::<std::net::SocketAddr>())
                     .await
                     .unwrap();
             }
@@ -571,18 +579,18 @@ async fn main() {
                     logger::info(format!("Admin GUI available at http://localhost:{}/admin", port));
                     let app_v4 = app.clone();
                     tokio::select! {
-                        r = axum::serve(v6_listener, app) => { r.unwrap(); }
-                        r = axum::serve(v4_listener, app_v4) => { r.unwrap(); }
+                        r = axum::serve(v6_listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()) => { r.unwrap(); }
+                        r = axum::serve(v4_listener, app_v4.into_make_service_with_connect_info::<std::net::SocketAddr>()) => { r.unwrap(); }
                     }
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
                     logger::info(format!("Sanctuary Core dual-stack listening on http://{} (IPv4 + IPv6)", v6_addr));
                     logger::info(format!("Admin GUI available at http://localhost:{}/admin", port));
-                    axum::serve(v6_listener, app).await.unwrap();
+                    axum::serve(v6_listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).await.unwrap();
                 }
                 Err(e) => {
                     logger::warn(format!("IPv4 绑定失败 ({}), 仅使用 IPv6: {}", e, v6_addr));
-                    axum::serve(v6_listener, app).await.unwrap();
+                    axum::serve(v6_listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).await.unwrap();
                 }
             }
         }
@@ -591,7 +599,7 @@ async fn main() {
             let listener = TcpListener::bind(&v4_addr).await.unwrap();
             logger::info(format!("Sanctuary Core listening on http://{}", v4_addr));
             logger::info(format!("Admin GUI available at http://{}/admin", v4_addr));
-            axum::serve(listener, app).await.unwrap();
+            axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).await.unwrap();
         }
     }
 }
@@ -608,14 +616,100 @@ async fn check_username_api(
     Json(CheckUserResp { exists })
 }
 
+pub(crate) fn cookie_secure_attr() -> &'static str {
+    if config::tls_paths().is_some() {
+        "; Secure"
+    } else {
+        ""
+    }
+}
+
+fn is_safe_path_segment(s: &str) -> bool {
+    !s.is_empty()
+        && !s.contains("..")
+        && !s.contains('/')
+        && !s.contains('\\')
+        && !s.contains('\0')
+}
+
+fn ensure_within_dir(base: &std::path::Path, candidate: &std::path::Path) -> bool {
+    let Ok(base_canon) = base.canonicalize() else {
+        return false;
+    };
+    let Ok(cand_canon) = candidate.canonicalize() else {
+        return false;
+    };
+    cand_canon.starts_with(&base_canon)
+}
+
+async fn security_and_minify_middleware(
+    req: axum::extract::Request,
+    next: middleware::Next,
+) -> Response {
+    let mut res = next.run(req).await;
+    let headers = res.headers_mut();
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        header::X_FRAME_OPTIONS,
+        HeaderValue::from_static("SAMEORIGIN"),
+    );
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("strict-origin-when-cross-origin"),
+    );
+    headers.insert(
+        axum::http::HeaderName::from_static("permissions-policy"),
+        HeaderValue::from_static("geolocation=(), microphone=(), camera=()"),
+    );
+    headers.insert(
+        axum::http::HeaderName::from_static("x-xss-protection"),
+        HeaderValue::from_static("0"),
+    );
+    if config::tls_paths().is_some() {
+        headers.insert(
+            header::STRICT_TRANSPORT_SECURITY,
+            HeaderValue::from_static("max-age=31536000; includeSubDomains"),
+        );
+    }
+
+    let is_html = res
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(|ct| ct.to_ascii_lowercase().starts_with("text/html"))
+        .unwrap_or(false);
+
+    if is_html {
+        let (mut parts, body) = res.into_parts();
+        if let Ok(bytes) = axum::body::to_bytes(body, 8 * 1024 * 1024).await {
+            if let Ok(html) = std::str::from_utf8(&bytes) {
+                let minified = minify::minify_html(html);
+                parts.headers.remove(header::CONTENT_LENGTH);
+                return Response::from_parts(parts, Body::from(minified));
+            }
+            return Response::from_parts(parts, Body::from(bytes));
+        }
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
+
+    res
+}
+
 async fn serve_user_source(
     Path((uid, filename)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> Response {
-    if uid.contains("..") || uid.contains('/') || filename.contains("..") || filename.contains('/') {
+    if !is_safe_path_segment(&uid) || !is_safe_path_segment(&filename) {
         return StatusCode::BAD_REQUEST.into_response();
     }
-    let file_path = PathBuf::from(USER_SOURCE_DIR).join(&uid).join(&filename);
+    let base_dir = PathBuf::from(USER_SOURCE_DIR);
+    let file_path = base_dir.join(&uid).join(&filename);
+    if !ensure_within_dir(&base_dir, &file_path) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
     serve_static_file(file_path, &headers).await
 }
 
@@ -684,12 +778,14 @@ async fn serve_favicon() -> Response {
 }
 
 async fn serve_owner_source(Path(filename): Path<String>, headers: HeaderMap) -> Response {
-    if filename.contains("..") || filename.contains('/') || filename.ends_with(".toml") {
+    if !is_safe_path_segment(&filename) || filename.to_ascii_lowercase().ends_with(".toml") {
         return StatusCode::BAD_REQUEST.into_response();
     }
-    let file_path = config::app_base_dir()
-        .join(OWNER_SOURCE_DIR)
-        .join(&filename);
+    let base_dir = config::app_base_dir().join(OWNER_SOURCE_DIR);
+    let file_path = base_dir.join(&filename);
+    if !ensure_within_dir(&base_dir, &file_path) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
     serve_static_file(file_path, &headers).await
 }
 
@@ -698,17 +794,16 @@ async fn serve_zone_source(
     headers: HeaderMap,
 ) -> Response {
     if !matches!(kind.as_str(), "image" | "text" | "diary" | "comment" | "media")
-        || ts.contains("..")
-        || ts.contains('/')
-        || filename.contains("..")
-        || filename.contains('/')
+        || !is_safe_path_segment(&ts)
+        || !is_safe_path_segment(&filename)
     {
         return StatusCode::BAD_REQUEST.into_response();
     }
-    let file_path = PathBuf::from(ZONE_SOURCE_DIR)
-        .join(&kind)
-        .join(&ts)
-        .join(&filename);
+    let base_dir = PathBuf::from(ZONE_SOURCE_DIR);
+    let file_path = base_dir.join(&kind).join(&ts).join(&filename);
+    if !ensure_within_dir(&base_dir, &file_path) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
     serve_static_file(file_path, &headers).await
 }
 
@@ -1275,7 +1370,11 @@ async fn login_submit(
                 }
             }
             let mut res = StatusCode::OK.into_response();
-            let cookie_val = format!("sanctuary_session={}; Path=/; HttpOnly; SameSite=Lax", token);
+            let cookie_val = format!(
+                "sanctuary_session={}; Path=/; HttpOnly; SameSite=Lax{}",
+                token,
+                cookie_secure_attr()
+            );
             res.headers_mut()
                 .insert(header::SET_COOKIE, HeaderValue::from_str(&cookie_val).unwrap());
             res
@@ -1286,10 +1385,12 @@ async fn login_submit(
 
 async fn logout_action() -> Response {
     let mut res = Redirect::to("/").into_response();
-    res.headers_mut().insert(
-        header::SET_COOKIE,
-        HeaderValue::from_static("sanctuary_session=; Path=/; Max-Age=0"),
+    let cookie_val = format!(
+        "sanctuary_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0{}",
+        cookie_secure_attr()
     );
+    res.headers_mut()
+        .insert(header::SET_COOKIE, HeaderValue::from_str(&cookie_val).unwrap());
     res
 }
 
@@ -2008,6 +2109,84 @@ async fn api_delete_ama(
     }
 }
 
+fn is_disallowed_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_multicast()
+                || v4.is_broadcast()
+                || v4.octets()[0] == 0
+                || (v4.octets()[0] == 100 && (64..=127).contains(&v4.octets()[1]))
+        }
+        std::net::IpAddr::V6(v6) => {
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (v6.segments()[0] & 0xfe00) == 0xfc00
+                || (v6.segments()[0] & 0xffc0) == 0xfe80
+        }
+    }
+}
+
+fn is_safe_public_url(target: &str) -> bool {
+    use std::net::ToSocketAddrs;
+    let Some((scheme, rest)) = target.split_once("://") else {
+        return false;
+    };
+    let scheme_low = scheme.to_ascii_lowercase();
+    if scheme_low != "http" && scheme_low != "https" {
+        return false;
+    }
+    let authority = rest.split('/').next().unwrap_or("").trim();
+    if authority.is_empty()
+        || authority.contains('@')
+        || authority.contains(' ')
+        || authority.contains("..")
+        || authority.chars().any(|c| c.is_control())
+    {
+        return false;
+    }
+    let (host, port) = if authority.starts_with('[') {
+        let Some(end_bracket) = authority.find(']') else {
+            return false;
+        };
+        let h = &authority[1..end_bracket];
+        let after = &authority[end_bracket + 1..];
+        let p = if let Some(ps) = after.strip_prefix(':') {
+            ps.parse::<u16>().ok()
+        } else {
+            Some(if scheme_low == "https" { 443 } else { 80 })
+        };
+        let Some(port) = p else { return false };
+        (h, port)
+    } else if let Some((h, ps)) = authority.rsplit_once(':') {
+        let Ok(port) = ps.parse::<u16>() else { return false };
+        (h, port)
+    } else {
+        (authority, if scheme_low == "https" { 443 } else { 80 })
+    };
+    if host.is_empty() || host.eq_ignore_ascii_case("localhost") {
+        return false;
+    }
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        return !is_disallowed_ip(ip);
+    }
+    let Ok(addrs) = (host, port).to_socket_addrs() else {
+        return false;
+    };
+    let mut found_any = false;
+    for addr in addrs {
+        found_any = true;
+        if is_disallowed_ip(addr.ip()) {
+            return false;
+        }
+    }
+    found_any
+}
+
 async fn api_social_icon(Query(q): Query<SocialIconQuery>) -> Response {
     use std::hash::{Hash, Hasher};
     let raw = q.url.trim().to_string();
@@ -2016,10 +2195,16 @@ async fn api_social_icon(Query(q): Query<SocialIconQuery>) -> Response {
     }
     let without_scheme = raw.split_once("://").map(|(_, r)| r).unwrap_or(&raw);
     let host_port = without_scheme.split('/').next().unwrap_or("").trim().to_string();
-    if host_port.is_empty() || host_port.contains("..") || host_port.contains(' ') {
+    if host_port.is_empty() || host_port.contains("..") || host_port.contains(' ') || host_port.contains('@') {
         return StatusCode::NOT_FOUND.into_response();
     }
-    let scheme = raw.split_once("://").map(|(s, _)| s).unwrap_or("https").to_string();
+    let scheme = raw
+        .split_once("://")
+        .map(|(s, _)| s.to_ascii_lowercase())
+        .unwrap_or_else(|| "https".to_string());
+    if scheme != "http" && scheme != "https" {
+        return StatusCode::NOT_FOUND.into_response();
+    }
     let origin = format!("{}://{}", scheme, host_port);
 
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -2045,9 +2230,23 @@ async fn api_social_icon(Query(q): Query<SocialIconQuery>) -> Response {
     }
 
     let png_bytes = tokio::task::spawn_blocking(move || -> Option<Vec<u8>> {
+        if !is_safe_public_url(&origin) {
+            return None;
+        }
         let try_fetch = |target: &str| -> Option<Vec<u8>> {
+            if !is_safe_public_url(target) {
+                return None;
+            }
             let out = std::process::Command::new("curl")
-                .args(["-sL", "--max-time", "3", "--max-filesize", "524288", "-A", "Mozilla/5.0", target])
+                .args([
+                    "-s",
+                    "--proto", "=http,https",
+                    "--connect-timeout", "2",
+                    "--max-time", "3",
+                    "--max-filesize", "524288",
+                    "-A", "Mozilla/5.0",
+                    target,
+                ])
                 .output()
                 .ok()?;
             if out.status.success() && !out.stdout.is_empty() {
@@ -2298,7 +2497,11 @@ async fn api_auth_x(
     match db::login_or_register_with_x(&state.pool, &x_uid, &x_handle, &display_name, &avatar_url).await {
         Ok((_uid, token, _is_new)) => {
             let mut res = Json(serde_json::json!({ "ok": true, "x_handle": x_handle })).into_response();
-            let cookie_val = format!("sanctuary_session={}; Path=/; HttpOnly; SameSite=Lax", token);
+            let cookie_val = format!(
+                "sanctuary_session={}; Path=/; HttpOnly; SameSite=Lax{}",
+                token,
+                cookie_secure_attr()
+            );
             res.headers_mut()
                 .insert(header::SET_COOKIE, HeaderValue::from_str(&cookie_val).unwrap());
             res

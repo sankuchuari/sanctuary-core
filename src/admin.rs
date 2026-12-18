@@ -54,7 +54,11 @@ pub fn router() -> Router<AppState> {
         .route("/api/admin/files/raw", get(api_admin_files_raw))
         .route("/api/admin/files/mkdir", post(api_admin_files_mkdir))
         .route("/api/admin/files/rename", post(api_admin_files_rename))
-        .route("/api/admin/files/upload", post(api_admin_files_upload))
+        .route(
+            "/api/admin/files/upload",
+            post(api_admin_files_upload)
+                .layer(axum::extract::DefaultBodyLimit::max(512 * 1024 * 1024)),
+        )
         .route("/api/admin/chromium/status", get(api_admin_chromium_status))
         .route("/api/admin/chromium/start", post(api_admin_chromium_start))
         .route("/api/admin/chromium/stop", post(api_admin_chromium_stop))
@@ -71,18 +75,74 @@ fn extract_cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
         .filter(|v| !v.is_empty())
 }
 
+fn ct_eq(a: &str, b: &str) -> bool {
+    let ab = a.as_bytes();
+    let bb = b.as_bytes();
+    if ab.len() != bb.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in ab.iter().zip(bb.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+const ADMIN_SESSION_TTL: Duration = Duration::from_secs(30 * 24 * 3600);
+const MAX_ADMIN_SESSIONS: usize = 64;
+
+fn admin_sessions() -> &'static std::sync::Mutex<std::collections::HashMap<String, Instant>> {
+    static SESSIONS: OnceLock<std::sync::Mutex<std::collections::HashMap<String, Instant>>> =
+        OnceLock::new();
+    SESSIONS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+fn issue_admin_session() -> String {
+    let token = format!(
+        "{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    );
+    let now = Instant::now();
+    let mut map = admin_sessions().lock().unwrap_or_else(|e| e.into_inner());
+    map.retain(|_, exp| *exp > now);
+    if map.len() >= MAX_ADMIN_SESSIONS {
+        if let Some(oldest_k) = map
+            .iter()
+            .min_by_key(|(_, exp)| **exp)
+            .map(|(k, _)| k.clone())
+        {
+            map.remove(&oldest_k);
+        }
+    }
+    map.insert(token.clone(), now + ADMIN_SESSION_TTL);
+    token
+}
+
+fn verify_admin_session(token: &str) -> bool {
+    let now = Instant::now();
+    let mut map = admin_sessions().lock().unwrap_or_else(|e| e.into_inner());
+    map.retain(|_, exp| *exp > now);
+    map.keys().any(|k| ct_eq(k, token))
+}
+
+fn revoke_admin_session(token: &str) {
+    let mut map = admin_sessions().lock().unwrap_or_else(|e| e.into_inner());
+    map.retain(|k, _| !ct_eq(k, token));
+}
+
 async fn verify_admin(state: &AppState, headers: &HeaderMap) -> bool {
     let secret = config::owner_secret();
     if !secret.is_empty() {
         if let Some(h) = headers.get(config::OWNER_HEADER).and_then(|v| v.to_str().ok()) {
-            if h.trim() == secret {
+            if ct_eq(h.trim(), secret) {
                 return true;
             }
         }
-        if let Some(c) = extract_cookie(headers, ADMIN_COOKIE_NAME) {
-            if c == secret {
-                return true;
-            }
+    }
+    if let Some(c) = extract_cookie(headers, ADMIN_COOKIE_NAME) {
+        if verify_admin_session(c) {
+            return true;
         }
     }
     let cookie = headers.get(header::COOKIE).and_then(|v| v.to_str().ok());
@@ -107,17 +167,20 @@ struct AdminAuthReq {
 
 async fn api_admin_auth(Json(req): Json<AdminAuthReq>) -> Response {
     let expected = config::owner_secret();
-    if expected.is_empty() || req.secret.trim() != expected {
+    if expected.is_empty() || !ct_eq(req.secret.trim(), expected) {
         return (
             StatusCode::FORBIDDEN,
             Json(json!({ "ok": false, "error": "管理密钥（owner_secret）不正确" })),
         )
             .into_response();
     }
+    let token = issue_admin_session();
     let mut res = Json(json!({ "ok": true })).into_response();
     let val = format!(
-        "{}={}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000",
-        ADMIN_COOKIE_NAME, expected
+        "{}={}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000{}",
+        ADMIN_COOKIE_NAME,
+        token,
+        crate::cookie_secure_attr()
     );
     if let Ok(hv) = HeaderValue::from_str(&val) {
         res.headers_mut().insert(header::SET_COOKIE, hv);
@@ -126,13 +189,19 @@ async fn api_admin_auth(Json(req): Json<AdminAuthReq>) -> Response {
     res
 }
 
-async fn api_admin_logout() -> Response {
+async fn api_admin_logout(headers: HeaderMap) -> Response {
+    if let Some(c) = extract_cookie(&headers, ADMIN_COOKIE_NAME) {
+        revoke_admin_session(c);
+    }
     let mut res = Json(json!({ "ok": true })).into_response();
-    res.headers_mut().insert(
-        header::SET_COOKIE,
-        HeaderValue::from_str(&format!("{}=; Path=/; HttpOnly; Max-Age=0", ADMIN_COOKIE_NAME))
-            .unwrap(),
+    let val = format!(
+        "{}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0{}",
+        ADMIN_COOKIE_NAME,
+        crate::cookie_secure_attr()
     );
+    if let Ok(hv) = HeaderValue::from_str(&val) {
+        res.headers_mut().insert(header::SET_COOKIE, hv);
+    }
     res
 }
 

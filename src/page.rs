@@ -2977,10 +2977,10 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {{
   function sanitizeEmbedHtml(htmlStr, localImageMap) {{
     const map = localImageMap || {{}};
     let s = String(htmlStr || '');
-    s = s.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
-    s = s.replace(/<\/?script\b[^>]*>/gi, '');
-    s = s.replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '');
-    s = s.replace(/\s(href|src)\s*=\s*(["'])\s*javascript:[^"']*\2/gi, '');
+    s = s.replace(/<(script|object|embed|applet|base|meta|link|form)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
+    s = s.replace(/<\/?(script|object|embed|applet|base|meta|link|form)\b[^>]*>/gi, '');
+    s = s.replace(/\s(on[a-z]+|formaction)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+    s = s.replace(/\s(href|src|xlink:href)\s*=\s*(["'])\s*(?:javascript|vbscript|data\s*:\s*text\/html):[^"']*\2/gi, '');
     s = s.replace(/\bsrc=(["'])([^"']+)\1/gi, (m, q, fname) => `src=${{q}}${{map[fname] || fname}}${{q}}`);
     return s;
   }}
@@ -4514,7 +4514,7 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {{
         }}
         let html = tracks.map((t, i) => {{
           const thumbHtml = t.has_cover
-            ? `<img src="${{coverUrl(t)}}" draggable="false" style="width:100%;height:100%;object-fit:cover;display:block;pointer-events:none;" onerror="this.parentElement.innerHTML='${{NOTE_SVG.replace(/'/g, "\'")}}'">`
+            ? `<img class="mp-cover-img" src="${{escHtml(coverUrl(t))}}" draggable="false" style="width:100%;height:100%;object-fit:cover;display:block;pointer-events:none;">`
             : NOTE_SVG;
           const durStr = fmtSec(t.duration_sec || 0);
           const ownerCls = isOwner ? ' is-owner-drag' : '';
@@ -4538,6 +4538,11 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {{
           `;
         }}
         playlistPop.innerHTML = html;
+        playlistPop.querySelectorAll('.mp-cover-img').forEach((img) => {{
+          img.addEventListener('error', () => {{
+            if (img.parentElement) img.parentElement.innerHTML = NOTE_SVG;
+          }}, {{ once: true }});
+        }});
 
         // 绑定点击播放 & 博主悬浮卡片拖拽排序（桌面端按住拖动即触发，移动端短按180ms触发）
         const rows = Array.from(playlistPop.querySelectorAll('.mp-track-row'));

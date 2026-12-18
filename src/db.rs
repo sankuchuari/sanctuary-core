@@ -144,12 +144,91 @@ fn generate_token(uid: &str) -> String {
     format!("{:016x}{:016x}", hasher.finish(), now_nanos())
 }
 
-/// 密码加盐哈希（轻量零外部依赖实现）
-fn hash_password(raw: &str) -> String {
+/// 旧版密码哈希（仅用于兼容老账号首次登录双验证，验证通过后自动升级为 PBKDF2）
+fn legacy_hash_password(raw: &str) -> String {
     let mut hasher = DefaultHasher::new();
     "sanctuary_salt_v1".hash(&mut hasher);
     raw.hash(&mut hasher);
     format!("{:016x}", hasher.finish())
+}
+
+fn hex_encode(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+    let mut s = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        let _ = write!(&mut s, "{:02x}", b);
+    }
+    s
+}
+
+fn hex_decode(s: &str) -> Option<Vec<u8>> {
+    if s.len() % 2 != 0 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(s.len() / 2);
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let pair = std::str::from_utf8(&bytes[i..i + 2]).ok()?;
+        let val = u8::from_str_radix(pair, 16).ok()?;
+        out.push(val);
+        i += 2;
+    }
+    Some(out)
+}
+
+/// 密码加盐哈希（标准 PBKDF2-HMAC-SHA256，120,000 次迭代，16 字节随机盐）
+fn hash_password(raw: &str) -> String {
+    use ring::rand::{SecureRandom, SystemRandom};
+    use std::num::NonZeroU32;
+    let rng = SystemRandom::new();
+    let mut salt = [0u8; 16];
+    rng.fill(&mut salt).expect("系统随机源不可用");
+    let mut out = [0u8; 32];
+    let iters = NonZeroU32::new(120_000).unwrap();
+    ring::pbkdf2::derive(
+        ring::pbkdf2::PBKDF2_HMAC_SHA256,
+        iters,
+        &salt,
+        raw.as_bytes(),
+        &mut out,
+    );
+    format!("pbkdf2${}${}", hex_encode(&salt), hex_encode(&out))
+}
+
+/// 校验密码（兼容旧版 SipHash），返回 (是否匹配, 是否需要升级为 PBKDF2)
+fn verify_password(raw: &str, stored: &str) -> (bool, bool) {
+    if let Some(rest) = stored.strip_prefix("pbkdf2$") {
+        let Some((salt_hex, hash_hex)) = rest.split_once('$') else {
+            return (false, false);
+        };
+        let (Some(salt), Some(expected)) = (hex_decode(salt_hex), hex_decode(hash_hex)) else {
+            return (false, false);
+        };
+        let iters = std::num::NonZeroU32::new(120_000).unwrap();
+        let ok = ring::pbkdf2::verify(
+            ring::pbkdf2::PBKDF2_HMAC_SHA256,
+            iters,
+            &salt,
+            raw.as_bytes(),
+            &expected,
+        )
+        .is_ok();
+        (ok, false)
+    } else {
+        let legacy = legacy_hash_password(raw);
+        let ab = stored.as_bytes();
+        let bb = legacy.as_bytes();
+        if ab.len() != bb.len() {
+            return (false, false);
+        }
+        let mut diff = 0u8;
+        for (&x, &y) in ab.iter().zip(bb.iter()) {
+            diff |= x ^ y;
+        }
+        let ok = diff == 0;
+        (ok, ok)
+    }
 }
 
 /// 后端强密码复杂度校验（与前端 checkPwdStrength 保持一致）
@@ -255,7 +334,6 @@ pub async fn login_user(
     password: &str,
 ) -> Result<(String, String), &'static str> {
     let name = username.trim();
-    let pwd_hash = hash_password(password);
 
     let row: Option<(String, String)> =
         sqlx::query_as("SELECT id, password FROM users WHERE username = ?1 LIMIT 1")
@@ -268,8 +346,18 @@ pub async fn login_user(
         return Err("用户不存在");
     };
 
-    if stored_pwd != pwd_hash {
+    let (ok, needs_upgrade) = verify_password(password, &stored_pwd);
+    if !ok {
         return Err("密码错误");
+    }
+
+    if needs_upgrade {
+        let upgraded = hash_password(password);
+        let _ = sqlx::query("UPDATE users SET password = ?1 WHERE id = ?2")
+            .bind(&upgraded)
+            .bind(&uid)
+            .execute(pool)
+            .await;
     }
 
     let token = generate_token(&uid);
@@ -376,7 +464,8 @@ pub async fn update_password(
         return Err("用户不存在");
     };
 
-    if stored_pwd != hash_password(old_password) {
+    let (ok, _) = verify_password(old_password, &stored_pwd);
+    if !ok {
         return Err("原密码不正确");
     }
 

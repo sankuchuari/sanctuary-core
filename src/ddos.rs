@@ -1,0 +1,242 @@
+//! 轻量级应用层反 DDoS 与速率限制中间件
+//! - 按客户端真实 socket IP 做分桶滑窗限流（不盲信可伪造的 X-Forwarded-For）
+//! - 区分认证接口（严格）、写入/上传接口（中等）、普通/静态资源（宽松突发）
+//! - 连续超限自动触发短期封禁（429 + Retry-After）
+//! - 限制内存表上限与全局并发数，避免自身被耗尽
+
+use axum::{
+    extract::{ConnectInfo, Request},
+    http::{HeaderValue, StatusCode, header},
+    middleware::Next,
+    response::{IntoResponse, Response},
+};
+use std::{
+    collections::HashMap,
+    net::{IpAddr, SocketAddr},
+    sync::{Mutex, OnceLock},
+    time::{Duration, Instant},
+};
+use tokio::sync::Semaphore;
+
+const MAX_TRACKED_IPS: usize = 20_000;
+const BAN_STRIKE_THRESHOLD: u8 = 5;
+const BAN_DURATION: Duration = Duration::from_secs(300); // 5 分钟封禁
+const MAX_CONCURRENT_REQUESTS: usize = 512;
+
+#[derive(Clone, Copy)]
+enum BucketKind {
+    Global,
+    Auth,
+    Write,
+}
+
+impl BucketKind {
+    fn rule(self) -> (u32, Duration) {
+        match self {
+            BucketKind::Global => (180, Duration::from_secs(10)),
+            BucketKind::Auth => (15, Duration::from_secs(60)),
+            BucketKind::Write => (30, Duration::from_secs(60)),
+        }
+    }
+}
+
+struct WindowEntry {
+    count: u32,
+    window_start: Instant,
+    strikes: u8,
+    banned_until: Option<Instant>,
+    last_seen: Instant,
+}
+
+struct LimiterState {
+    entries: HashMap<(IpAddr, u8), WindowEntry>,
+    last_gc: Instant,
+}
+
+impl LimiterState {
+    fn new() -> Self {
+        Self {
+            entries: HashMap::new(),
+            last_gc: Instant::now(),
+        }
+    }
+
+    fn gc(&mut self, now: Instant) {
+        self.last_gc = now;
+        self.entries.retain(|_, e| {
+            if let Some(until) = e.banned_until {
+                if now < until {
+                    return true;
+                }
+            }
+            now.duration_since(e.last_seen) < Duration::from_secs(120)
+        });
+        if self.entries.len() > MAX_TRACKED_IPS {
+            // 极端洪水下随机丢弃最旧一批，保证内存有界
+            let mut keys: Vec<((IpAddr, u8), Instant)> = self
+                .entries
+                .iter()
+                .map(|(k, v)| (*k, v.last_seen))
+                .collect();
+            keys.sort_by_key(|(_, ts)| *ts);
+            let drop_n = self.entries.len().saturating_sub(MAX_TRACKED_IPS / 2);
+            for (k, _) in keys.into_iter().take(drop_n) {
+                self.entries.remove(&k);
+            }
+        }
+    }
+
+    fn check(&mut self, ip: IpAddr, kind: BucketKind) -> Result<(), u64> {
+        let now = Instant::now();
+        if self.entries.len() >= MAX_TRACKED_IPS
+            || now.duration_since(self.last_gc) > Duration::from_secs(30)
+        {
+            self.gc(now);
+        }
+
+        let bucket_id = match kind {
+            BucketKind::Global => 0,
+            BucketKind::Auth => 1,
+            BucketKind::Write => 2,
+        };
+        let (max_req, window) = kind.rule();
+
+        let entry = self
+            .entries
+            .entry((ip, bucket_id))
+            .or_insert_with(|| WindowEntry {
+                count: 0,
+                window_start: now,
+                strikes: 0,
+                banned_until: None,
+                last_seen: now,
+            });
+        entry.last_seen = now;
+
+        if let Some(until) = entry.banned_until {
+            if now < until {
+                return Err(until.duration_since(now).as_secs().max(1));
+            }
+            entry.banned_until = None;
+            entry.strikes = 0;
+            entry.count = 0;
+            entry.window_start = now;
+        }
+
+        if now.duration_since(entry.window_start) >= window {
+            entry.window_start = now;
+            entry.count = 0;
+        }
+
+        entry.count += 1;
+        if entry.count > max_req {
+            entry.strikes = entry.strikes.saturating_add(1);
+            if entry.strikes >= BAN_STRIKE_THRESHOLD {
+                entry.banned_until = Some(now + BAN_DURATION);
+                return Err(BAN_DURATION.as_secs());
+            }
+            let wait = window
+                .saturating_sub(now.duration_since(entry.window_start))
+                .as_secs()
+                .max(1);
+            return Err(wait);
+        }
+        Ok(())
+    }
+}
+
+fn limiter() -> &'static Mutex<LimiterState> {
+    static LIMITER: OnceLock<Mutex<LimiterState>> = OnceLock::new();
+    LIMITER.get_or_init(|| Mutex::new(LimiterState::new()))
+}
+
+fn concurrency_semaphore() -> &'static Semaphore {
+    static SEM: OnceLock<Semaphore> = OnceLock::new();
+    SEM.get_or_init(|| Semaphore::new(MAX_CONCURRENT_REQUESTS))
+}
+
+fn classify_request(path: &str, method: &axum::http::Method) -> Option<BucketKind> {
+    let p = path;
+    if p == "/login" && method == axum::http::Method::POST {
+        return Some(BucketKind::Auth);
+    }
+    if p == "/api/admin/auth"
+        || p == "/api/auth/x"
+        || p == "/api/check_username"
+    {
+        return Some(BucketKind::Auth);
+    }
+    if p == "/api/social_icon"
+        || p == "/api/owner/upload_media"
+        || p == "/api/owner/music/upload"
+        || p == "/api/admin/files/upload"
+        || (p == "/guestbook" && method == axum::http::Method::POST)
+        || p.starts_with("/api/comments") && method == axum::http::Method::POST
+    {
+        return Some(BucketKind::Write);
+    }
+    None
+}
+
+fn too_many_requests(retry_after: u64) -> Response {
+    let mut res = (
+        StatusCode::TOO_MANY_REQUESTS,
+        "请求过于频繁，请稍后再试",
+    )
+        .into_response();
+    if let Ok(v) = HeaderValue::from_str(&retry_after.to_string()) {
+        res.headers_mut().insert(header::RETRY_AFTER, v);
+    }
+    res
+}
+
+pub async fn anti_ddos_middleware(req: Request, next: Next) -> Response {
+    let path = req.uri().path().to_string();
+    let method = req.method().clone();
+
+    // 跳过 WebSocket 升级连接对并发信号量的长期占用（仍做 IP 限流）
+    let is_ws = req
+        .headers()
+        .get(header::UPGRADE)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.eq_ignore_ascii_case("websocket"))
+        .unwrap_or(false);
+
+    let client_ip = req
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|ci| ci.0.ip());
+
+    if let Some(ip) = client_ip {
+        let check_res = {
+            let mut guard = limiter().lock().unwrap_or_else(|e| e.into_inner());
+            if let Err(wait) = guard.check(ip, BucketKind::Global) {
+                Err(wait)
+            } else if let Some(strict_kind) = classify_request(&path, &method) {
+                guard.check(ip, strict_kind)
+            } else {
+                Ok(())
+            }
+        };
+        if let Err(retry_after) = check_res {
+            return too_many_requests(retry_after);
+        }
+    }
+
+    if is_ws {
+        return next.run(req).await;
+    }
+
+    let Ok(_permit) = concurrency_semaphore().try_acquire() else {
+        let mut res = (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "服务繁忙，请稍后重试",
+        )
+            .into_response();
+        res.headers_mut()
+            .insert(header::RETRY_AFTER, HeaderValue::from_static("2"));
+        return res;
+    };
+
+    next.run(req).await
+}
