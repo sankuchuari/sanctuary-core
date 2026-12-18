@@ -3702,7 +3702,9 @@ pub async fn api_home_feed(
     let current_user = db::get_user_by_cookie(&state.pool, cookie).await;
     let raw_avatar = zone.avatar.trim();
     let avatar_src = if raw_avatar.is_empty() {
-        "/owner_source/avatar.jpg".to_string()
+        "/api/thumb?src=%2Fowner_source%2Favatar.jpg&w=168".to_string()
+    } else if raw_avatar == "/owner_source/avatar.jpg" {
+        "/api/thumb?src=%2Fowner_source%2Favatar.jpg&w=168".to_string()
     } else if raw_avatar.starts_with('/') || raw_avatar.starts_with("http") {
         raw_avatar.to_string()
     } else {
@@ -3748,7 +3750,9 @@ pub async fn api_moments_page(
     let can_comment = current_user.is_some();
     let raw_avatar = zone.avatar.trim();
     let avatar_src = if raw_avatar.is_empty() {
-        "/owner_source/avatar.jpg".to_string()
+        "/api/thumb?src=%2Fowner_source%2Favatar.jpg&w=168".to_string()
+    } else if raw_avatar == "/owner_source/avatar.jpg" {
+        "/api/thumb?src=%2Fowner_source%2Favatar.jpg&w=168".to_string()
     } else if raw_avatar.starts_with('/') || raw_avatar.starts_with("http") {
         raw_avatar.to_string()
     } else {
@@ -3862,7 +3866,9 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
 
     let raw_avatar = zone.avatar.trim();
     let avatar_src = if raw_avatar.is_empty() {
-        "/owner_source/avatar.jpg".to_string()
+        "/api/thumb?src=%2Fowner_source%2Favatar.jpg&w=168".to_string()
+    } else if raw_avatar == "/owner_source/avatar.jpg" {
+        "/api/thumb?src=%2Fowner_source%2Favatar.jpg&w=168".to_string()
     } else if raw_avatar.starts_with('/') || raw_avatar.starts_with("http") {
         raw_avatar.to_string()
     } else {
@@ -4084,7 +4090,9 @@ pub async fn moments_page(State(state): State<AppState>, headers: HeaderMap) -> 
     let owner_name = zone.display_owner_name();
     let raw_avatar = zone.avatar.trim();
     let avatar_src = if raw_avatar.is_empty() {
-        "/owner_source/avatar.jpg".to_string()
+        "/api/thumb?src=%2Fowner_source%2Favatar.jpg&w=168".to_string()
+    } else if raw_avatar == "/owner_source/avatar.jpg" {
+        "/api/thumb?src=%2Fowner_source%2Favatar.jpg&w=168".to_string()
     } else if raw_avatar.starts_with('/') || raw_avatar.starts_with("http") {
         raw_avatar.to_string()
     } else {
@@ -4280,7 +4288,7 @@ pub async fn moments_page(State(state): State<AppState>, headers: HeaderMap) -> 
               card.innerHTML = `
                 <div class="qz-header">
                   <div class="qz-user-left">
-                    <div class="qz-avatar-wrap"><div class="qz-avatar-ring"><img src="/owner_source/avatar.jpg" onerror="this.style.display='none'" alt="头像" width="44" height="44" loading="lazy" decoding="async"></div></div>
+                    <div class="qz-avatar-wrap"><div class="qz-avatar-ring"><img src="/api/thumb?src=%2Fowner_source%2Favatar.jpg&w=96" onerror="this.style.display='none'" alt="头像" width="44" height="44" loading="lazy" decoding="async"></div></div>
                     <div style="min-width:0;">
                       <div class="qz-name-row"><span class="qz-username">${escHtml(window.__CURRENT_USERNAME__ || '博主')}</span></div>
                       <div class="qz-meta-line"><span>刚刚</span></div>
@@ -7828,8 +7836,22 @@ fn render_marquee_wall(entries: &[db::GuestbookEntry], owner_name: &str) -> Stri
               return pool.splice(idx, 1)[0];
             }}
 
+            let stageW = stage.clientWidth || 600;
+            if (typeof ResizeObserver !== 'undefined') {{
+              new ResizeObserver((entries) => {{
+                for (const entry of entries) {{
+                  if (entry.contentRect && entry.contentRect.width > 0) {{
+                    stageW = entry.contentRect.width;
+                  }}
+                }}
+              }}).observe(stage);
+            }} else {{
+              window.addEventListener('resize', () => {{
+                stageW = stage.clientWidth || 600;
+              }}, {{ passive: true }});
+            }}
+
             function spawnPill(item, rowIdx) {{
-              const stageW = stage.clientWidth || 600;
               const pill = document.createElement('div');
               pill.className = 'gb-danmaku-pill';
               pill.style.top = ROW_TOPS[rowIdx] + 'px';
@@ -7853,10 +7875,9 @@ fn render_marquee_wall(entries: &[db::GuestbookEntry], owner_name: &str) -> Stri
               txt.textContent = item.text;
               pill.appendChild(txt);
 
-              stage.appendChild(pill);
-              const w = pill.offsetWidth || 80;
-              const obj = {{ id: item.id, el: pill, x: stageW, w }};
+              const obj = {{ id: item.id, el: pill, x: stageW, w: 160, measured: false }};
               pill.style.transform = `translate3d(${{obj.x}}px, 0, 0)`;
+              stage.appendChild(pill);
 
               activeIds.add(item.id);
               rowItems[rowIdx].push(obj);
@@ -7868,7 +7889,18 @@ fn render_marquee_wall(entries: &[db::GuestbookEntry], owner_name: &str) -> Stri
             function tick(now) {{
               const dt = Math.min(0.05, (now - lastTime) / 1000);
               lastTime = now;
-              const stageW = stage.clientWidth || 600;
+
+              // 帧首集中读取未测量元素的宽度，避免写入 transform 后触发强制同步重排
+              for (let r = 0; r < ROW_COUNT; r++) {{
+                const list = rowItems[r];
+                for (let i = 0; i < list.length; i++) {{
+                  const it = list[i];
+                  if (!it.measured) {{
+                    it.w = it.el.offsetWidth || 160;
+                    it.measured = true;
+                  }}
+                }}
+              }}
 
               for (let r = 0; r < ROW_COUNT; r++) {{
                 const list = rowItems[r];
@@ -10327,7 +10359,7 @@ pub async fn ama_page(State(state): State<AppState>, headers: HeaderMap) -> Html
                 format!(
                     r#"
                     <div class="ama-a-row">
-                      <img src="/owner_source/avatar.jpg" alt="{owner}" class="avatar-sm" width="34" height="34" loading="lazy" decoding="async" style="width:34px;height:34px;flex-shrink:0;">
+                      <img src="/api/thumb?src=%2Fowner_source%2Favatar.jpg&w=96" alt="{owner}" class="avatar-sm" width="34" height="34" loading="lazy" decoding="async" style="width:34px;height:34px;flex-shrink:0;">
                       <div style="flex:1;min-width:0;font-size:14px;line-height:1.65;word-break:break-word;">
                         <span style="font-weight:600;color:var(--md-sys-color-primary);">答：</span><span class="ama-answer-text" id="amaAnswerText-{id}"{dbl_attr}>{ans}</span>
                       </div>
