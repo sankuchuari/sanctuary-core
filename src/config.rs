@@ -596,6 +596,15 @@ pub fn zone_setting_path() -> PathBuf {
         .join(ZONE_SETTING_FILE)
 }
 
+/// 同步读取 owner_source/zone_setting.toml（供同步 HTML 渲染函数使用）
+pub fn load_zone_setting_sync() -> ZoneSetting {
+    let path = zone_setting_path();
+    match std::fs::read_to_string(&path) {
+        Ok(content) => toml::from_str::<ZoneSetting>(&content).unwrap_or_default(),
+        Err(_) => ZoneSetting::default(),
+    }
+}
+
 /// 读取 owner_source/zone_setting.toml（不存在时返回默认空配置）
 pub async fn load_zone_setting() -> ZoneSetting {
     let path = zone_setting_path();
