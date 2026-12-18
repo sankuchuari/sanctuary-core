@@ -3828,17 +3828,16 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {{
     if (!window.__BG_TRIANGLES_READY__) {{
       window.__BG_TRIANGLES_READY__ = true;
       const canvas = document.getElementById('bgTrianglesCanvas');
-      if (canvas) {{
+      const _isTouchMobile = window.matchMedia && window.matchMedia('(hover: none) and (pointer: coarse)').matches;
+      const _isSmallViewport = window.matchMedia && window.matchMedia('(max-width: 720px)').matches;
+      if (canvas && (_isTouchMobile || _isSmallViewport)) {{
+        canvas.style.display = 'none';
+      }} else if (canvas) {{
         const ctx = canvas.getContext('2d');
         let w = 0, h = 0, cols = 0, rows = 0, pts = [];
         const mouse = {{ x: -9999, y: -9999, active: false }};
         const cell = 128;
-        const isTouchMobile = window.matchMedia && window.matchMedia('(hover: none) and (pointer: coarse)').matches;
-        const isSmallViewport = window.matchMedia && window.matchMedia('(max-width: 720px)').matches;
-        if (isTouchMobile || isSmallViewport) {{
-          canvas.style.display = 'none';
-          return;
-        }}
+        const isTouchMobile = false;
         const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
         const useStaticBg = reduced;
         let cachedHue = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--brand-hue')) || 95;
