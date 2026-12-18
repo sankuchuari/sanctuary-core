@@ -342,6 +342,30 @@ fn m3_shell(page_title: &str, blog_title: &str, right_action_html: &str, body_ht
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| d.as_secs())
         .unwrap_or(1);
+    let zone = crate::config::load_zone_setting_sync();
+    let seo_title_raw = if page_title.trim().is_empty() || page_title.trim() == "Sanctuary" {
+        if !zone.blog_name.trim().is_empty() && !zone.nickname.trim().is_empty() {
+            format!("{} - {}", zone.blog_name.trim(), zone.nickname.trim())
+        } else if !blog_title.trim().is_empty() {
+            blog_title.trim().to_string()
+        } else {
+            "Sanctuary".to_string()
+        }
+    } else {
+        page_title.trim().to_string()
+    };
+    let seo_desc_raw = {
+        let b = zone.bio.trim();
+        if !b.is_empty() {
+            b.chars().take(150).collect::<String>()
+        } else {
+            format!("{} 的个人空间：记录动态说说、长文日志、相册与问答。", blog_title.trim())
+        }
+    };
+    let seo_title = escape_html(&seo_title_raw);
+    let seo_desc = escape_html(&seo_desc_raw);
+    let seo_site = escape_html(blog_title.trim());
+    let seo_img = format!("/owner_source/avatar.jpg?v={}", fav_ver);
     format!(
         r#"<!DOCTYPE html>
 <html lang="zh-CN">
@@ -353,7 +377,18 @@ fn m3_shell(page_title: &str, blog_title: &str, right_action_html: &str, body_ht
 <link rel="icon" href="/favicon.ico?v={fav_ver}" type="image/x-icon">
 <link rel="shortcut icon" href="/favicon.ico?v={fav_ver}" type="image/x-icon">
 <link rel="apple-touch-icon" href="/owner_source/avatar.jpg?v={fav_ver}">
-<title>{page_title}</title>
+<title>{seo_title}</title>
+<meta name="description" content="{seo_desc}">
+<meta name="robots" content="index, follow">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="{seo_site}">
+<meta property="og:title" content="{seo_title}">
+<meta property="og:description" content="{seo_desc}">
+<meta property="og:image" content="{seo_img}">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="{seo_title}">
+<meta name="twitter:description" content="{seo_desc}">
+<meta name="twitter:image" content="{seo_img}">
 <style>
   :root {{
     /* 默认莫奈鼠尾草色相 (Hue: 95) */
@@ -2285,10 +2320,7 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {{
 
   /* 自定义光标（白点 + 半透明外环） */
   @media (hover: hover) and (pointer: fine) {{
-    html.has-custom-cursor,
-    html.has-custom-cursor * {{
-      cursor: none !important;
-    }}
+    /* 已恢复系统原生硬件光标以保证零延迟跟手 */
     #sanctuaryCursorDot {{
       position: fixed;
       top: 0;
@@ -3515,8 +3547,7 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {{
   </div>
   <canvas id="sanctuarySplashCanvas" aria-hidden="true"></canvas>
   <canvas id="bgTrianglesCanvas" aria-hidden="true"></canvas>
-  <div id="sanctuaryCursorDot" aria-hidden="true"></div>
-  <div id="sanctuaryCursorRing" aria-hidden="true"></div>
+
   <div class="container">
     <header class="top-bar">
       <div class="top-left-group">
@@ -4304,60 +4335,7 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {{
     }});
 
     // =========================================================================
-    // 自定义光标（白点 + 半透明外环）
-    // =========================================================================
-    (() => {{
-      if (!window.matchMedia || !window.matchMedia('(hover: hover) and (pointer: fine)').matches) return;
-      const dot = document.getElementById('sanctuaryCursorDot');
-      const ring = document.getElementById('sanctuaryCursorRing');
-      if (!dot || !ring) return;
-      document.documentElement.classList.add('has-custom-cursor');
-
-      let mx = -100, my = -100;
-      let rx = -100, ry = -100;
-      let visible = false;
-      const HOVER_SEL = 'a, button, [role="button"], input, textarea, select, label, .m3-media-tile, .qz-media-tile, .mp-track-row, .m3-lb-dot, .album-card, .photo-tile';
-
-      document.addEventListener('mousemove', (e) => {{
-        mx = e.clientX;
-        my = e.clientY;
-        dot.style.transform = `translate3d(${{mx}}px, ${{my}}px, 0) translate(-50%, -50%)`;
-        if (!visible) {{
-          rx = mx;
-          ry = my;
-          visible = true;
-          dot.style.opacity = '1';
-          ring.style.opacity = '1';
-        }}
-        const hit = e.target && e.target.closest ? e.target.closest(HOVER_SEL) : null;
-        ring.classList.toggle('hovering', !!hit);
-      }}, {{ passive: true }});
-
-      document.addEventListener('mouseleave', () => {{
-        visible = false;
-        dot.style.opacity = '0';
-        ring.style.opacity = '0';
-      }});
-
-      document.addEventListener('mousedown', () => {{
-        ring.classList.add('pressing');
-        dot.style.transform = `translate3d(${{mx}}px, ${{my}}px, 0) translate(-50%, -50%) scale(0.8)`;
-      }});
-      document.addEventListener('mouseup', () => {{
-        ring.classList.remove('pressing');
-        dot.style.transform = `translate3d(${{mx}}px, ${{my}}px, 0) translate(-50%, -50%)`;
-      }});
-
-      function tickCursor() {{
-        if (visible) {{
-          rx += (mx - rx) * 0.2;
-          ry += (my - ry) * 0.2;
-          ring.style.transform = `translate3d(${{rx.toFixed(2)}}px, ${{ry.toFixed(2)}}px, 0) translate(-50%, -50%)`;
-        }}
-        requestAnimationFrame(tickCursor);
-      }}
-      requestAnimationFrame(tickCursor);
-    }})();
+    // 已恢复系统原生硬件光标（移除自定义 JS 光标与 rAF 拖尾循环）
 
     // =========================================================================
     // 顶端左侧：访问者本地时区 + 标准授时中心时间校准 (HH:MM:SS)
