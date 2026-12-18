@@ -1,6 +1,6 @@
   :root {
-    /* 默认莫奈鼠尾草色相 (Hue: 95) */
-    --brand-hue: 95;
+    /* 默认暖阳琥珀色相 (Hue: 32) */
+    --brand-hue: 32;
     --md-sys-color-background: hsl(var(--brand-hue), 20%, 96%);
     --md-sys-color-surface: #FFFFFF;
     --md-sys-color-surface-container: hsl(var(--brand-hue), 18%, 92%);
@@ -1057,6 +1057,14 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {
   }
   .social-chip:hover {
     border-color: var(--md-sys-color-primary);
+  }
+  .social-chip-acfun {
+    padding: 0 11px;
+  }
+  .social-logo-acfun {
+    height: 15px;
+    width: auto;
+    display: block;
   }
   .wall-header {
     display: flex;
@@ -2190,18 +2198,18 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {
     animation: splashHuePulse 1.15s ease-in-out infinite;
   }
   .splash-blog-name {
-    color: hsl(var(--brand-hue, 260), 82%, 68%);
-    text-shadow: 0 0 22px hsla(var(--brand-hue, 260), 90%, 64%, 0.45);
+    color: hsl(var(--brand-hue, 32), 82%, 68%);
+    text-shadow: 0 0 22px hsla(var(--brand-hue, 32), 90%, 64%, 0.45);
   }
   @keyframes splashHuePulse {
     0%, 100% {
       opacity: 0.58;
-      filter: drop-shadow(0 0 8px hsla(var(--brand-hue, 260), 85%, 60%, 0.25));
+      filter: drop-shadow(0 0 8px hsla(var(--brand-hue, 32), 85%, 60%, 0.25));
       transform: scale(0.992);
     }
     50% {
       opacity: 1;
-      filter: drop-shadow(0 0 22px hsla(var(--brand-hue, 260), 92%, 65%, 0.65));
+      filter: drop-shadow(0 0 22px hsla(var(--brand-hue, 32), 92%, 65%, 0.65));
       transform: scale(1.01);
     }
   }
@@ -2218,7 +2226,7 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {
     width: 16px;
     height: 16px;
     border-radius: 50%;
-    border: 2px solid hsla(var(--brand-hue, 260), 60%, 60%, 0.22);
+    border: 2px solid hsla(var(--brand-hue, 32), 60%, 60%, 0.22);
     border-top-color: var(--md-sys-color-primary);
     animation: mpSpin 0.85s linear infinite;
   }
@@ -2281,7 +2289,7 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {
     margin: -1px 6px;
     border-radius: 999px;
     background: var(--md-sys-color-primary);
-    box-shadow: 0 0 8px hsla(var(--brand-hue, 260), 90%, 64%, 0.55);
+    box-shadow: 0 0 8px hsla(var(--brand-hue, 32), 90%, 64%, 0.55);
     pointer-events: none;
     z-index: 5;
   }

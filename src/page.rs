@@ -618,9 +618,9 @@ fn m3_shell_with_seo(
         </div>
         <div style="display:flex;align-items:center;justify-content:space-between;font-size:12px;color:var(--md-sys-color-on-surface-variant);margin-bottom:6px;">
           <span>自由色相调节</span>
-          <span id="hueValueLabel">95°</span>
+          <span id="hueValueLabel">32°</span>
         </div>
-        <input id="hueRangeInput" class="hue-slider" type="range" min="0" max="360" value="95" aria-label="主题色相">
+        <input id="hueRangeInput" class="hue-slider" type="range" min="0" max="360" value="32" aria-label="主题色相">
       </div>
     </header>
 
@@ -3855,6 +3855,12 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
         .filter(|s| !s.url.trim().is_empty())
         .map(|s| {
             let auto_name = crate::config::resolve_social_name_from_url(&s.url);
+            if auto_name == "AcFun" {
+                return format!(
+                    r#"<a href="{}" target="_blank" rel="noopener" class="social-chip social-chip-acfun" title="AcFun" aria-label="AcFun"><img src="https://ali-imgs.acfun.cn/kos/nlav10360/static/common/widget/header/img/acfunlogo.11a9841251f31e1a3316.svg" alt="AcFun" class="social-logo-acfun" loading="lazy" decoding="async"></a>"#,
+                    escape_html(&s.url),
+                );
+            }
             let icon_html = social_icon_svg_or_m3(&s.url);
             format!(
                 r#"<a href="{}" target="_blank" rel="noopener" class="social-chip">{}{}</a>"#,
@@ -10244,6 +10250,9 @@ fn social_icon_svg_or_m3(raw_url: &str) -> String {
     }
     if host == "t.me" || has("telegram") {
         return r#"<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>"#.to_string();
+    }
+    if host == "wa.me" || has("whatsapp") {
+        return r#"<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5Z"/><path d="M9.5 9.2c.2-.4.5-.5.8-.5.2 0 .4 0 .6.4l.7 1.6c.1.3 0 .5-.1.7l-.5.6c-.1.1-.2.3-.1.5.3.6.9 1.4 1.8 1.9.2.1.4.1.5 0l.7-.5c.2-.1.4-.2.7-.1l1.5.7c.3.2.4.4.4.6 0 .4-.2.9-.7 1.2-.5.3-1.2.4-2.1.1-1.3-.4-2.8-1.4-4-3-.9-1.2-1.2-2.2-1.1-3.1.1-.4.3-.8.6-1.1Z"/></svg>"#.to_string();
     }
     if has("discord") {
         return r#"<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 10h.01"/><path d="M16 10h.01"/><path d="M6.5 6.5c3-1.5 8-1.5 11 0 1.5 3 2 6.5 1.5 10-2 1.5-4 2-4 2l-1-1.5c-1.3.3-2.7.3-4 0L9 18.5s-2-.5-4-2c-.5-3.5 0-7 1.5-10Z"/></svg>"#.to_string();

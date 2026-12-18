@@ -459,11 +459,15 @@ pub fn resolve_social_name_from_url(raw_url: &str) -> String {
         ("pinterest", "Pinterest"),
         ("snapchat", "Snapchat"),
         ("line", "LINE"),
+        ("whatsapp", "WhatsApp"),
         ("vk", "VK"),
     ];
 
     if parts.len() == 2 && parts[0] == "t" && parts[1] == "me" {
         return "Telegram".into();
+    }
+    if parts.len() == 2 && parts[0] == "wa" && parts[1] == "me" {
+        return "WhatsApp".into();
     }
     if host == "dev.to" {
         return "DEV".into();
