@@ -2609,23 +2609,56 @@
         }, 650);
       }
 
-      if (document.readyState !== 'loading') {
-        triggerDisintegrate();
-      } else {
-        document.addEventListener('DOMContentLoaded', triggerDisintegrate, { once: true });
+      function whenReadyToDisintegrate() {
+        const cssLink = document.getElementById('shellCssLink');
+        if (!cssLink || window.__SHELL_CSS_READY__ || cssLink.rel === 'stylesheet') {
+          triggerDisintegrate();
+          return;
+        }
+        cssLink.addEventListener('load', triggerDisintegrate, { once: true });
         setTimeout(triggerDisintegrate, 1500);
+      }
+      if (document.readyState !== 'loading') {
+        whenReadyToDisintegrate();
+      } else {
+        document.addEventListener('DOMContentLoaded', whenReadyToDisintegrate, { once: true });
+        setTimeout(triggerDisintegrate, 1800);
       }
     })();
   })();
 
 
-window.addEventListener('load', () => {
-  if (!window.hljs) return;
-  document.querySelectorAll('.md-rich-body pre code').forEach((el) => {
-    if (el.classList.contains('hljs') || el.querySelector('[class^="hljs-"]')) return;
-    try { window.hljs.highlightElement(el); } catch (_) {}
-  });
-});
+function ensureHighlightAssetsAndRun() {
+  const blocks = document.querySelectorAll('.md-rich-body pre code');
+  if (!blocks.length) return;
+  const runHighlight = () => {
+    if (!window.hljs) return;
+    document.querySelectorAll('.md-rich-body pre code').forEach((el) => {
+      if (el.classList.contains('hljs') || el.querySelector('[class^="hljs-"]')) return;
+      try { window.hljs.highlightElement(el); } catch (_) {}
+    });
+  };
+  if (window.hljs) {
+    runHighlight();
+    return;
+  }
+  if (!document.getElementById('sanctuaryHljsCss')) {
+    const link = document.createElement('link');
+    link.id = 'sanctuaryHljsCss';
+    link.rel = 'stylesheet';
+    link.href = 'https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/atom-one-dark.min.css';
+    document.head.appendChild(link);
+  }
+  if (!document.getElementById('sanctuaryHljsScript')) {
+    const s = document.createElement('script');
+    s.id = 'sanctuaryHljsScript';
+    s.defer = true;
+    s.src = 'https://cdn.jsdelivr.net/npm/@highlightjs/cdn-assets@11.11.1/highlight.min.js';
+    s.onload = runHighlight;
+    document.head.appendChild(s);
+  }
+}
+window.addEventListener('load', ensureHighlightAssetsAndRun);
 
 // Ensure guestbook / AMA bindings and mute state initialize on direct load when shell.js is deferred
 (() => {
