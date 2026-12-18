@@ -654,7 +654,7 @@ fn video_poster_url(url: &str) -> Option<String> {
             _ => enc.push_str(&format!("%{:02X}", b)),
         }
     }
-    Some(format!("/api/video_poster?src={}", enc))
+    Some(format!("/api/video_poster?src={}&v=2", enc))
 }
 
 fn escape_html(raw: &str) -> String {

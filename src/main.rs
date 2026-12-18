@@ -1191,26 +1191,27 @@ fn resolve_safe_zone_video(src: &str) -> Option<PathBuf> {
     Some(PathBuf::from(ZONE_SOURCE_DIR).join(kind).join(ts).join(filename))
 }
 
-fn poster_cache_path_for(video_path: &std::path::Path) -> PathBuf {
+fn poster_cache_path_for(video_path: &std::path::Path, webp: bool) -> PathBuf {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     video_path.to_string_lossy().hash(&mut hasher);
+    let ext = if webp { "webp" } else { "jpg" };
     PathBuf::from(ZONE_SOURCE_DIR)
         .join(".posters")
-        .join(format!("{:016x}.jpg", hasher.finish()))
+        .join(format!("{:016x}_v2.{}", hasher.finish(), ext))
 }
 
-async fn ensure_video_poster(video_path: PathBuf) -> Option<PathBuf> {
+async fn ensure_video_poster(video_path: PathBuf, wants_webp: bool) -> Option<PathBuf> {
     let v_meta = fs::metadata(&video_path).await.ok()?;
     if !v_meta.is_file() {
         return None;
     }
     let v_mtime = v_meta.modified().unwrap_or(UNIX_EPOCH);
-    let poster_path = poster_cache_path_for(&video_path);
+    let poster_path = poster_cache_path_for(&video_path, wants_webp);
 
     if let Ok(p_meta) = fs::metadata(&poster_path).await {
         let p_mtime = p_meta.modified().unwrap_or(UNIX_EPOCH);
-        if p_meta.len() > 256 && p_mtime >= v_mtime {
+        if p_meta.len() > 128 && p_mtime >= v_mtime {
             return Some(poster_path);
         }
     }
@@ -1218,7 +1219,7 @@ async fn ensure_video_poster(video_path: PathBuf) -> Option<PathBuf> {
     let _permit = poster_semaphore().acquire().await.ok()?;
     if let Ok(p_meta) = fs::metadata(&poster_path).await {
         let p_mtime = p_meta.modified().unwrap_or(UNIX_EPOCH);
-        if p_meta.len() > 256 && p_mtime >= v_mtime {
+        if p_meta.len() > 128 && p_mtime >= v_mtime {
             return Some(poster_path);
         }
     }
@@ -1227,7 +1228,7 @@ async fn ensure_video_poster(video_path: PathBuf) -> Option<PathBuf> {
     if let Some(parent) = poster_path.parent() {
         let _ = fs::create_dir_all(parent).await;
     }
-    let tmp_path = poster_path.with_extension("tmp.jpg");
+    let tmp_path = poster_path.with_extension(if wants_webp { "tmp.webp" } else { "tmp.jpg" });
     let v_owned = video_path.clone();
     let p_owned = poster_path.clone();
     let t_owned = tmp_path.clone();
@@ -1235,27 +1236,30 @@ async fn ensure_video_poster(video_path: PathBuf) -> Option<PathBuf> {
     let ok = tokio::task::spawn_blocking(move || {
         for seek in ["0.5", "0"] {
             let _ = std::fs::remove_file(&t_owned);
-            let status = std::process::Command::new(&ffmpeg)
-                .args([
-                    "-y",
-                    "-hide_banner",
-                    "-loglevel",
-                    "error",
-                    "-ss",
-                    seek,
-                    "-i",
-                    &v_owned.to_string_lossy(),
-                    "-frames:v",
-                    "1",
-                    "-vf",
-                    "scale='min(720,iw)':-2",
-                    "-q:v",
-                    "6",
-                    &t_owned.to_string_lossy(),
-                ])
-                .status();
+            let mut cmd = std::process::Command::new(&ffmpeg);
+            cmd.args([
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-ss",
+                seek,
+                "-i",
+                &v_owned.to_string_lossy(),
+                "-frames:v",
+                "1",
+                "-vf",
+                "scale='min(560,iw)':'min(756,ih)':force_original_aspect_ratio=decrease",
+            ]);
+            if wants_webp {
+                cmd.args(["-c:v", "libwebp", "-quality", "75", "-compression_level", "4"]);
+            } else {
+                cmd.args(["-q:v", "6"]);
+            }
+            cmd.arg(&t_owned);
+            let status = cmd.status();
             if status.map(|s| s.success()).unwrap_or(false)
-                && std::fs::metadata(&t_owned).map(|m| m.len() > 256).unwrap_or(false)
+                && std::fs::metadata(&t_owned).map(|m| m.len() > 128).unwrap_or(false)
             {
                 if std::fs::rename(&t_owned, &p_owned).is_ok() {
                     return true;
@@ -1275,10 +1279,23 @@ async fn api_video_poster(Query(q): Query<VideoPosterQuery>, headers: HeaderMap)
     let Some(video_path) = resolve_safe_zone_video(&q.src) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
-    let Some(poster_path) = ensure_video_poster(video_path).await else {
+    let wants_webp = headers
+        .get(header::ACCEPT)
+        .and_then(|v| v.to_str().ok())
+        .map(|a| a.contains("image/webp"))
+        .unwrap_or(false);
+    let Some(poster_path) = ensure_video_poster(video_path, wants_webp).await else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    serve_static_file_with_cache(poster_path, &headers, "public, max-age=31536000, immutable").await
+    let mut resp = serve_static_file_with_cache(
+        poster_path,
+        &headers,
+        "public, max-age=31536000, immutable",
+    )
+    .await;
+    resp.headers_mut()
+        .insert(header::VARY, HeaderValue::from_static("Accept"));
+    resp
 }
 
 #[derive(serde::Deserialize)]
@@ -2198,7 +2215,7 @@ async fn api_owner_upload_media(
         }
         if is_local_video_ext(&safe_ext) {
             tokio::spawn(async move {
-                let _ = ensure_video_poster(saved_path).await;
+                let _ = ensure_video_poster(saved_path, true).await;
             });
         }
         urls.push(format!("/{}/media/{}/{}", config::ZONE_SOURCE_DIR, dir_uid, filename));

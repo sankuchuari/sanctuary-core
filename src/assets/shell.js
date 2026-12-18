@@ -2532,7 +2532,7 @@
         if (started) return;
         started = true;
         const elapsed = typeof window.__SPLASH_T0__ === 'number' ? Math.max(0, performance.now() - window.__SPLASH_T0__) : 0;
-        const remain = Math.max(0, Math.round(650 - elapsed));
+        const remain = Math.max(0, Math.round(450 - elapsed));
         setTimeout(() => {
           const ctx = splashCanvas.getContext('2d');
           const dpr = Math.min(window.devicePixelRatio || 1, 2);
