@@ -1525,7 +1525,7 @@ async fn scrape_moments_via_api(
         .or_else(|| extract_cookie_value(&cookie_header, "rv2"))
         .ok_or_else(|| "missing p_skey/skey cookie".to_string())?;
     let gtk = calc_qzone_gtk(&skey);
-    let limit = if max_items > 0 { max_items as usize } else { 500 };
+    let limit = if max_items > 0 { max_items as usize } else { usize::MAX };
     let uin = qq.trim();
     let base = base_url.trim_end_matches('/');
 
@@ -1546,6 +1546,7 @@ async fn scrape_moments_via_api(
                 return Err(format!("code {} {}", code, msg));
             }
         }
+        let total = data.get("total").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
         let Some(list) = data.get("msglist").and_then(|v| v.as_array()) else {
             break;
         };
@@ -1553,6 +1554,7 @@ async fn scrape_moments_via_api(
             break;
         }
         let mut hit_old = false;
+        let mut page_newer = 0usize;
         for m in list {
             let tid = m.get("tid").and_then(|v| v.as_str()).unwrap_or("").trim();
             let content = m.get("content").and_then(|v| v.as_str()).unwrap_or("").trim();
@@ -1563,6 +1565,7 @@ async fn scrape_moments_via_api(
                     continue;
                 }
             }
+            page_newer += 1;
             if tid.is_empty() || seen.contains(tid) {
                 continue;
             }
@@ -1731,10 +1734,15 @@ async fn scrape_moments_via_api(
                 break;
             }
         }
-        if hit_old || list.len() < num {
+        let stop_by_old = hit_old && (pos > 0 || page_newer == 0);
+        let stop_by_end = (total > 0 && pos + num >= total) || (total == 0 && list.len() < num);
+        if stop_by_old || stop_by_end {
             break;
         }
         pos += num;
+        if pos >= 200_000 {
+            break;
+        }
     }
 
     println!("[QZone Sync] 官方接口成功获取 {} 条说说", out.len());
@@ -2189,7 +2197,7 @@ async fn scrape_albums_via_api(
         .or_else(|| extract_cookie_value(&cookie_header, "rv2"))
         .ok_or_else(|| "missing p_skey/skey cookie".to_string())?;
     let gtk = calc_qzone_gtk(&skey);
-    let limit = if max_items > 0 { max_items as usize } else { 200 };
+    let limit = if max_items > 0 { max_items as usize } else { usize::MAX };
     let uin = qq.trim();
     let base = base_url.trim_end_matches('/');
 
@@ -3307,7 +3315,7 @@ pub async fn sync_qzone_content(pool: &SqlitePool) -> Result<(usize, usize, usiz
     // 1. 同步说说（失败不阻断日志和相册）
     if moments_max >= 0 {
         match tokio::time::timeout(
-            Duration::from_secs(120),
+            Duration::from_secs(600),
             scrape_moments(&mut cdp, &base_url, &qq, moments_max, since_ts),
         )
         .await
