@@ -2159,11 +2159,14 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {
     position: fixed;
     inset: 0;
     z-index: 9999;
-    display: flex;
+    display: none;
     align-items: center;
     justify-content: center;
     background: var(--md-sys-color-background);
     will-change: clip-path;
+  }
+  html.sanctuary-splash-active #sanctuarySplash {
+    display: flex;
   }
   .splash-center {
     display: flex;

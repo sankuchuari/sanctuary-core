@@ -229,6 +229,7 @@
   function sanitizeEmbedHtml(htmlStr, localImageMap) {
     const map = localImageMap || {};
     let s = String(htmlStr || '');
+    s = s.replace(/<div\b[^>]*(?:sx-ct-s|sx-ct-e|sx-pr-s|sx-pr-e)[^>]*>\s*<\/div>/gi, '');
     s = s.replace(/<(script|object|embed|applet|base|meta|link|form)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
     s = s.replace(/<\/?(script|object|embed|applet|base|meta|link|form)\b[^>]*>/gi, '');
     s = s.replace(/\s(on[a-z]+|formaction)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '');
@@ -297,7 +298,16 @@
   }
 
   function renderMarkdownFull(md, localImageMap) {
-    const lines = md.split('\n');
+    const QZONE_PLACEHOLDER_RE = /<div\b[^>]*(?:sx-ct-s|sx-ct-e|sx-pr-s|sx-pr-e)[^>]*>\s*<\/div>/gi;
+    const lines = String(md || '').split('\n').reduce((acc, ln) => {
+      if (!ln.trim()) {
+        acc.push(ln);
+        return acc;
+      }
+      const cleaned = ln.replace(QZONE_PLACEHOLDER_RE, '');
+      if (cleaned.trim()) acc.push(cleaned);
+      return acc;
+    }, []);
     const out = [];
     let i = 0;
     const BLOCK_HTML_RE = /^<(div|section|article|aside|header|footer|nav|main|details|summary|table|figure|figcaption|center|style|svg|blockquote|pre|ul|ol|dl|form|iframe|video|audio|h[1-6]|p)\b/i;
@@ -2460,6 +2470,11 @@
       const splash = document.getElementById('sanctuarySplash');
       const splashCanvas = document.getElementById('sanctuarySplashCanvas');
       if (!splash || !splashCanvas) return;
+      if (!document.documentElement.classList.contains('sanctuary-splash-active')) {
+        splash.remove();
+        splashCanvas.remove();
+        return;
+      }
 
       let started = false;
       function triggerDisintegrate() {
@@ -2534,19 +2549,20 @@
             if (p < 1 || particles.length > 0) {
               requestAnimationFrame(frame);
             } else {
+              document.documentElement.classList.remove('sanctuary-splash-active');
               splash.remove();
               splashCanvas.remove();
             }
           }
           requestAnimationFrame(frame);
-        }, 1500);
+        }, 650);
       }
 
-      if (document.readyState === 'complete') {
+      if (document.readyState !== 'loading') {
         triggerDisintegrate();
       } else {
-        window.addEventListener('load', triggerDisintegrate, { once: true });
-        setTimeout(triggerDisintegrate, 4000);
+        document.addEventListener('DOMContentLoaded', triggerDisintegrate, { once: true });
+        setTimeout(triggerDisintegrate, 1500);
       }
     })();
   })();
