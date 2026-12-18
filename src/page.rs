@@ -6072,7 +6072,20 @@ fn strip_markdown_plain(md: &str, max_chars: usize) -> String {
             }
             break;
         }
-        let cleaned = cleaned.replace("**", "").replace("~~", "").replace('`', "").replace('*', "");
+        let cleaned = cleaned
+            .replace("&nbsp;", " ")
+            .replace("&#160;", " ")
+            .replace("&ensp;", " ")
+            .replace("&emsp;", " ")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&amp;", "&")
+            .replace("**", "")
+            .replace("~~", "")
+            .replace('`', "")
+            .replace('*', "");
         for word in cleaned.split_whitespace() {
             if !plain.is_empty() {
                 plain.push(' ');
