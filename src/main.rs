@@ -668,6 +668,12 @@ async fn security_and_minify_middleware(
         axum::http::HeaderName::from_static("x-xss-protection"),
         HeaderValue::from_static("0"),
     );
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(
+            "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; img-src 'self' data: blob: https:; media-src 'self' blob: https:; font-src 'self' data: https:; connect-src 'self' wss: https:; frame-ancestors 'self'; base-uri 'self'; object-src 'none'",
+        ),
+    );
     if config::tls_paths().is_some() {
         headers.insert(
             header::STRICT_TRANSPORT_SECURITY,
@@ -934,9 +940,9 @@ async fn ensure_video_poster(video_path: PathBuf) -> Option<PathBuf> {
                     "-frames:v",
                     "1",
                     "-vf",
-                    "scale='min(960,iw)':-2",
+                    "scale='min(720,iw)':-2",
                     "-q:v",
-                    "4",
+                    "6",
                     &t_owned.to_string_lossy(),
                 ])
                 .status();
@@ -1005,13 +1011,18 @@ fn resolve_safe_zone_image(raw_src: &str) -> Option<PathBuf> {
     Some(PathBuf::from(ZONE_SOURCE_DIR).join(kind).join(ts).join(filename))
 }
 
+fn thumb_semaphore() -> &'static tokio::sync::Semaphore {
+    static SEM: std::sync::OnceLock<tokio::sync::Semaphore> = std::sync::OnceLock::new();
+    SEM.get_or_init(|| tokio::sync::Semaphore::new(4))
+}
+
 fn thumb_cache_path_for(img_path: &std::path::Path) -> PathBuf {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     img_path.to_string_lossy().hash(&mut hasher);
     PathBuf::from(ZONE_SOURCE_DIR)
         .join(".thumbs")
-        .join(format!("{:016x}.jpg", hasher.finish()))
+        .join(format!("{:016x}_v2.jpg", hasher.finish()))
 }
 
 async fn ensure_image_thumb(img_path: PathBuf) -> Option<PathBuf> {
@@ -1019,8 +1030,8 @@ async fn ensure_image_thumb(img_path: PathBuf) -> Option<PathBuf> {
     if !i_meta.is_file() {
         return None;
     }
-    // 小图（<= 180KB）直接返回原图，避免无谓缩放开销
-    if i_meta.len() <= 180 * 1024 {
+    // 小图（<= 90KB）直接返回原图，避免无谓缩放开销
+    if i_meta.len() <= 90 * 1024 {
         return Some(img_path);
     }
     let i_mtime = i_meta.modified().unwrap_or(UNIX_EPOCH);
@@ -1033,7 +1044,7 @@ async fn ensure_image_thumb(img_path: PathBuf) -> Option<PathBuf> {
         }
     }
 
-    let _permit = poster_semaphore().acquire().await.ok()?;
+    let _permit = thumb_semaphore().acquire().await.ok()?;
     if let Ok(t_meta) = fs::metadata(&thumb_path).await {
         let t_mtime = t_meta.modified().unwrap_or(UNIX_EPOCH);
         if t_meta.len() > 256 && t_mtime >= i_mtime {
@@ -1056,14 +1067,14 @@ async fn ensure_image_thumb(img_path: PathBuf) -> Option<PathBuf> {
         if lower.ends_with(".jpg") || lower.ends_with(".jpeg") || lower.ends_with(".png") {
             if let Ok(img) = image::open(&i_owned) {
                 let (w, h) = (img.width(), img.height());
-                if w <= 960 && h <= 1280 {
+                if w <= 720 && h <= 960 {
                     return false; // 尺寸已不大，回退原图
                 }
-                let resized = img.resize(960, 1280, image::imageops::FilterType::Triangle);
+                let resized = img.resize(720, 960, image::imageops::FilterType::Triangle);
                 let rgb = resized.to_rgb8();
                 let mut out = std::fs::File::create(&tmp_owned).ok();
                 if let Some(ref mut f) = out {
-                    let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(f, 82);
+                    let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(f, 74);
                     if enc.encode_image(&rgb).is_ok() {
                         drop(out);
                         if std::fs::rename(&tmp_owned, &t_owned).is_ok() {
@@ -1117,7 +1128,7 @@ async fn api_thumb(Query(q): Query<ThumbQuery>, headers: HeaderMap) -> Response 
     let Some(serve_path) = ensure_image_thumb(img_path).await else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    serve_static_file_with_cache(serve_path, &headers, "private, max-age=604800, immutable").await
+    serve_static_file_with_cache(serve_path, &headers, "public, max-age=604800, immutable").await
 }
 
 fn build_etag(file_size: u64, mtime: SystemTime) -> String {
