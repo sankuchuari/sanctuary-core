@@ -364,7 +364,25 @@ pub fn shell_js_asset() -> (&'static str, &'static str) {
     (h.as_str(), b.as_str())
 }
 
+struct ArticleSeoMeta<'a> {
+    canonical_path: &'a str,
+    description: &'a str,
+    headline: &'a str,
+    published_iso: &'a str,
+    modified_iso: &'a str,
+}
+
 fn m3_shell(page_title: &str, blog_title: &str, right_action_html: &str, body_html: &str) -> String {
+    m3_shell_with_seo(page_title, blog_title, right_action_html, body_html, None)
+}
+
+fn m3_shell_with_seo(
+    page_title: &str,
+    blog_title: &str,
+    right_action_html: &str,
+    body_html: &str,
+    article_seo: Option<ArticleSeoMeta<'_>>,
+) -> String {
     let zone = crate::config::load_zone_setting_sync();
     let seo_title_raw = if page_title.trim().is_empty() || page_title.trim() == "Sanctuary" {
         if !zone.blog_name.trim().is_empty() && !zone.nickname.trim().is_empty() {
@@ -385,7 +403,7 @@ fn m3_shell(page_title: &str, blog_title: &str, right_action_html: &str, body_ht
         "Sanctuary"
     };
     let pt_trim = page_title.trim();
-    let (canonical_path, page_desc_fallback) = if pt_trim.contains("说说") {
+    let (default_canonical_path, page_desc_fallback) = if pt_trim.contains("说说") {
         ("/moments", format!("{} 的日常说说与动态碎片，同步自 QQ空间与 X，记录生活瞬间。", owner_label))
     } else if pt_trim.contains("日志") {
         ("/logs", format!("{} 的技术笔记、随笔与长文日志，涵盖开发实践与日常思考。", owner_label))
@@ -398,7 +416,17 @@ fn m3_shell(page_title: &str, blog_title: &str, right_action_html: &str, body_ht
     } else {
         ("/", format!("{} 的个人空间：记录日常动态说说、技术随笔与长文日志、摄影相册与匿问我答。", blog_title.trim()))
     };
-    let seo_desc_raw = if canonical_path == "/" && !zone.bio.trim().is_empty() {
+    let canonical_path = article_seo
+        .as_ref()
+        .map(|s| s.canonical_path)
+        .unwrap_or(default_canonical_path);
+    let seo_desc_raw = if let Some(ref seo) = article_seo {
+        if !seo.description.trim().is_empty() {
+            seo.description.trim().to_string()
+        } else {
+            page_desc_fallback
+        }
+    } else if canonical_path == "/" && !zone.bio.trim().is_empty() {
         let bio_trim = zone.bio.trim();
         if bio_trim.chars().count() < 35 {
             format!("{} {}", bio_trim, page_desc_fallback)
@@ -411,25 +439,46 @@ fn m3_shell(page_title: &str, blog_title: &str, right_action_html: &str, body_ht
     let (shell_css_hash, _) = shell_css_asset();
     let (shell_js_hash, _) = shell_js_asset();
     let site_origin = ["https", "://www.sankuchuari.com"].join("");
-    let seo_url = escape_html(&format!("{}{}", site_origin, canonical_path));
+    let full_url = format!("{}{}", site_origin, canonical_path);
+    let seo_url = escape_html(&full_url);
     let seo_title = escape_html(&seo_title_raw);
     let seo_desc = escape_html(&seo_desc_raw);
     let seo_site = escape_html(blog_title.trim());
     let seo_img = escape_html(&format!("{}/owner_source/avatar.jpg", site_origin));
+    let og_type = if article_seo.is_some() { "article" } else { "website" };
     let schema_ctx = ["https", "://schema.org"].join("");
-    let schema_json = serde_json::json!({
-        "@context": schema_ctx,
-        "@type": "WebSite",
-        "name": blog_title.trim(),
-        "url": format!("{}{}", site_origin, canonical_path),
-        "description": seo_desc_raw,
-        "author": {
-            "@type": "Person",
-            "name": owner_label,
-            "url": site_origin,
-            "image": format!("{}/owner_source/avatar.jpg", site_origin)
-        }
-    }).to_string().replace("</", r"<\/");
+    let schema_json = if let Some(ref seo) = article_seo {
+        serde_json::json!({
+            "@context": schema_ctx,
+            "@type": "BlogPosting",
+            "headline": seo.headline,
+            "description": seo_desc_raw,
+            "url": full_url,
+            "mainEntityOfPage": full_url,
+            "datePublished": seo.published_iso,
+            "dateModified": seo.modified_iso,
+            "author": {
+                "@type": "Person",
+                "name": owner_label,
+                "url": site_origin,
+                "image": format!("{}/owner_source/avatar.jpg", site_origin)
+            }
+        })
+    } else {
+        serde_json::json!({
+            "@context": schema_ctx,
+            "@type": "WebSite",
+            "name": blog_title.trim(),
+            "url": full_url,
+            "description": seo_desc_raw,
+            "author": {
+                "@type": "Person",
+                "name": owner_label,
+                "url": site_origin,
+                "image": format!("{}/owner_source/avatar.jpg", site_origin)
+            }
+        })
+    }.to_string().replace("</", r"<\/");
     format!(
         r#"<!DOCTYPE html>
 <html lang="zh-CN">
@@ -449,7 +498,7 @@ fn m3_shell(page_title: &str, blog_title: &str, right_action_html: &str, body_ht
 <title>{seo_title}</title>
 <meta name="description" content="{seo_desc}">
 <meta name="robots" content="index, follow">
-<meta property="og:type" content="website">
+<meta property="og:type" content="{og_type}">
 <meta property="og:url" content="{seo_url}">
 <meta property="og:site_name" content="{seo_site}">
 <meta property="og:title" content="{seo_title}">
@@ -5378,13 +5427,620 @@ fn build_log_toc_aside(markdown_body: &str) -> String {
     )
 }
 
+fn format_iso8601_utc8(ts: i64) -> String {
+    let s = ts.max(0) + 8 * 3600;
+    let rem = s.rem_euclid(86400);
+    let hh = rem / 3600;
+    let mm = (rem % 3600) / 60;
+    let ss = rem % 60;
+    let (y, m, d) = utc8_ymd(ts);
+    format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}+08:00", y, m, d, hh, mm, ss)
+}
+
+fn is_safe_url_ssr(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    !lower.starts_with("javascript:")
+        && !lower.starts_with("vbscript:")
+        && !lower.starts_with("data:text/html")
+}
+
+fn sanitize_embed_html_ssr(raw: &str) -> String {
+    let mut s = raw.to_string();
+    for tag in ["script", "object", "embed", "applet", "base", "meta", "link", "form"] {
+        let open_pat = format!("<{} ", tag);
+        let open_pat2 = format!("<{}>", tag);
+        let close_pat = format!("</{}>", tag);
+        loop {
+            let lower = s.to_ascii_lowercase();
+            let pos = lower.find(&open_pat).or_else(|| lower.find(&open_pat2));
+            let Some(start) = pos else { break; };
+            if let Some(rel_end) = lower[start..].find(&close_pat) {
+                let end = start + rel_end + close_pat.len();
+                s.replace_range(start..end, "");
+            } else if let Some(rel_gt) = lower[start..].find('>') {
+                s.replace_range(start..start + rel_gt + 1, "");
+            } else {
+                s.truncate(start);
+                break;
+            }
+        }
+    }
+    // Strip inline event handlers like onclick=... / onerror=...
+    let bytes = s.as_bytes();
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_whitespace()
+            && i + 3 < bytes.len()
+            && (bytes[i + 1] == b'o' || bytes[i + 1] == b'O')
+            && (bytes[i + 2] == b'n' || bytes[i + 2] == b'N')
+            && bytes[i + 3].is_ascii_alphabetic()
+        {
+            let mut j = i + 3;
+            while j < bytes.len() && bytes[j].is_ascii_alphabetic() {
+                j += 1;
+            }
+            while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                j += 1;
+            }
+            if j < bytes.len() && bytes[j] == b'=' {
+                j += 1;
+                while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                    j += 1;
+                }
+                if j < bytes.len() && (bytes[j] == b'"' || bytes[j] == b'\'') {
+                    let q = bytes[j];
+                    j += 1;
+                    while j < bytes.len() && bytes[j] != q {
+                        j += 1;
+                    }
+                    if j < bytes.len() {
+                        j += 1;
+                    }
+                } else {
+                    while j < bytes.len() && !bytes[j].is_ascii_whitespace() && bytes[j] != b'>' {
+                        j += 1;
+                    }
+                }
+                i = j;
+                continue;
+            }
+        }
+        let ch = s[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn is_safe_inline_html_tag(tag_name: &str) -> bool {
+    matches!(
+        tag_name,
+        "a" | "abbr" | "b" | "bdi" | "bdo" | "big" | "br" | "center" | "cite" | "code"
+            | "data" | "del" | "dfn" | "div" | "em" | "font" | "hr" | "i" | "img" | "ins"
+            | "kbd" | "mark" | "p" | "q" | "rp" | "rt" | "ruby" | "s" | "samp" | "small"
+            | "span" | "strong" | "sub" | "sup" | "time" | "u" | "var" | "wbr"
+    )
+}
+
+fn is_block_html_start(trimmed: &str) -> Option<&'static str> {
+    if !trimmed.starts_with('<') {
+        return None;
+    }
+    if trimmed.starts_with("<!--") {
+        return Some("comment");
+    }
+    let rest = &trimmed[1..];
+    let end = rest
+        .find(|c: char| !c.is_ascii_alphanumeric())
+        .unwrap_or(rest.len());
+    let tag = rest[..end].to_ascii_lowercase();
+    match tag.as_str() {
+        "div" => Some("div"),
+        "section" => Some("section"),
+        "article" => Some("article"),
+        "aside" => Some("aside"),
+        "header" => Some("header"),
+        "footer" => Some("footer"),
+        "nav" => Some("nav"),
+        "main" => Some("main"),
+        "details" => Some("details"),
+        "summary" => Some("summary"),
+        "table" => Some("table"),
+        "figure" => Some("figure"),
+        "figcaption" => Some("figcaption"),
+        "center" => Some("center"),
+        "style" => Some("style"),
+        "svg" => Some("svg"),
+        "blockquote" => Some("blockquote"),
+        "pre" => Some("pre"),
+        "ul" => Some("ul"),
+        "ol" => Some("ol"),
+        "dl" => Some("dl"),
+        "iframe" => Some("iframe"),
+        "video" => Some("video"),
+        "audio" => Some("audio"),
+        "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "p" => Some("p"),
+        "img" | "br" | "hr" | "source" => Some("void"),
+        _ => None,
+    }
+}
+
+fn is_md_table_sep(line: &str) -> bool {
+    let t = line.trim();
+    if !t.contains('|') || !t.contains('-') {
+        return false;
+    }
+    t.chars().all(|c| c == '|' || c == '-' || c == ':' || c.is_whitespace())
+}
+
+fn parse_md_table_row(row: &str) -> Vec<String> {
+    let mut s = row.trim();
+    if let Some(r) = s.strip_prefix('|') {
+        s = r;
+    }
+    if let Some(r) = s.strip_suffix('|') {
+        s = r;
+    }
+    s.split('|').map(|c| c.trim().to_string()).collect()
+}
+
+fn render_inline_markdown_ssr(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len() + 32);
+    let mut i = 0;
+    let len = raw.len();
+
+    while i < len {
+        let rest = &raw[i..];
+
+        // 1. Safe inline HTML tag pass-through
+        if rest.starts_with('<') {
+            if let Some(gt) = rest.find('>') {
+                let candidate = &rest[..=gt];
+                let inner = candidate[1..gt].trim();
+                let inner_no_slash = inner.strip_prefix('/').unwrap_or(inner).trim_start();
+                let name_end = inner_no_slash
+                    .find(|c: char| !c.is_ascii_alphanumeric())
+                    .unwrap_or(inner_no_slash.len());
+                let tag_name = inner_no_slash[..name_end].to_ascii_lowercase();
+                if !tag_name.is_empty() && is_safe_inline_html_tag(&tag_name) {
+                    out.push_str(&sanitize_embed_html_ssr(candidate));
+                    i += gt + 1;
+                    continue;
+                }
+            }
+        }
+
+        // 2. Inline code `...`
+        if rest.starts_with('`') {
+            if let Some(end) = rest[1..].find('`') {
+                if end > 0 {
+                    out.push_str("<code>");
+                    out.push_str(&escape_html(&rest[1..1 + end]));
+                    out.push_str("</code>");
+                    i += end + 2;
+                    continue;
+                }
+            }
+        }
+
+        // 3. Nested badge link [![alt](imgUrl)](linkUrl)
+        if rest.starts_with("[![") {
+            if let Some(alt_end) = rest[3..].find("](") {
+                let alt = &rest[3..3 + alt_end];
+                let after_img_open = &rest[3 + alt_end + 2..];
+                if let Some(img_end) = after_img_open.find(")](") {
+                    let img_url = after_img_open[..img_end].replace("\\&", "&");
+                    let after_link_open = &after_img_open[img_end + 3..];
+                    if let Some(link_end) = after_link_open.find(')') {
+                        let link_url = after_link_open[..link_end].replace("\\&", "&");
+                        if is_safe_url_ssr(&img_url) && is_safe_url_ssr(&link_url) {
+                            out.push_str(&format!(
+                                r#"<a href="{}" target="_blank" rel="noopener" style="display:inline-block;vertical-align:middle;margin:2px 4px 2px 0;"><img src="{}" alt="{}" loading="lazy" decoding="async" style="height:24px;width:auto;border-radius:4px;margin:0;"></a>"#,
+                                escape_html(&link_url),
+                                escape_html(&img_url),
+                                escape_html(alt),
+                            ));
+                            i += 3 + alt_end + 2 + img_end + 3 + link_end + 1;
+                            continue;
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. Markdown image ![alt](url)
+        if rest.starts_with("![") {
+            if let Some(alt_end) = rest[2..].find("](") {
+                let alt = &rest[2..2 + alt_end];
+                let after_open = &rest[2 + alt_end + 2..];
+                if let Some(url_end) = after_open.find(')') {
+                    let img_url = after_open[..url_end].replace("\\&", "&");
+                    if is_safe_url_ssr(&img_url) {
+                        let is_badge = img_url.contains("shields.io") || img_url.contains("badge");
+                        let style = if is_badge {
+                            "height:24px;width:auto;border-radius:4px;display:inline-block;vertical-align:middle;margin:2px 4px 2px 0;"
+                        } else {
+                            "max-width:100%;border-radius:12px;margin:6px 0;"
+                        };
+                        out.push_str(&format!(
+                            r#"<img src="{}" alt="{}" loading="lazy" decoding="async" style="{}">"#,
+                            escape_html(&img_url),
+                            escape_html(alt),
+                            style,
+                        ));
+                        i += 2 + alt_end + 2 + url_end + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+
+        // 5. Markdown link [text](url)
+        if rest.starts_with('[') {
+            if let Some(txt_end) = rest[1..].find("](") {
+                let txt = &rest[1..1 + txt_end];
+                if !txt.contains('[') {
+                    let after_open = &rest[1 + txt_end + 2..];
+                    if let Some(url_end) = after_open.find(')') {
+                        let href = after_open[..url_end].trim();
+                        if !href.is_empty() && is_safe_url_ssr(href) {
+                            out.push_str(&format!(
+                                r#"<a href="{}" target="_blank" rel="noopener">{}</a>"#,
+                                escape_html(href),
+                                render_inline_markdown_ssr(txt),
+                            ));
+                            i += 1 + txt_end + 2 + url_end + 1;
+                            continue;
+                        }
+                    }
+                }
+            }
+        }
+
+        // 6. Bold **...**
+        if rest.starts_with("**") {
+            if let Some(end) = rest[2..].find("**") {
+                if end > 0 {
+                    out.push_str("<strong>");
+                    out.push_str(&render_inline_markdown_ssr(&rest[2..2 + end]));
+                    out.push_str("</strong>");
+                    i += end + 4;
+                    continue;
+                }
+            }
+        }
+
+        // 7. Strikethrough ~~...~~
+        if rest.starts_with("~~") {
+            if let Some(end) = rest[2..].find("~~") {
+                if end > 0 {
+                    out.push_str("<del>");
+                    out.push_str(&render_inline_markdown_ssr(&rest[2..2 + end]));
+                    out.push_str("</del>");
+                    i += end + 4;
+                    continue;
+                }
+            }
+        }
+
+        // 8. Italic *...*
+        if rest.starts_with('*') && !rest.starts_with("**") {
+            if let Some(end) = rest[1..].find('*') {
+                if end > 0 && !rest[1..1 + end].starts_with(' ') {
+                    out.push_str("<em>");
+                    out.push_str(&render_inline_markdown_ssr(&rest[1..1 + end]));
+                    out.push_str("</em>");
+                    i += end + 2;
+                    continue;
+                }
+            }
+        }
+
+        let ch = rest.chars().next().unwrap();
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            _ => out.push(ch),
+        }
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn parse_ordered_list_item(line: &str) -> Option<&str> {
+    let trimmed = line.trim_start();
+    let dot_idx = trimmed.find(". ")?;
+    if dot_idx == 0 || dot_idx > 4 {
+        return None;
+    }
+    if trimmed[..dot_idx].chars().all(|c| c.is_ascii_digit()) {
+        Some(&trimmed[dot_idx + 2..])
+    } else {
+        None
+    }
+}
+
+fn render_markdown_ssr(md: &str) -> String {
+    let normalized = md.replace("\r\n", "\n");
+    let lines: Vec<&str> = normalized.split('\n').collect();
+    let mut out = String::with_capacity(normalized.len() + 256);
+    let mut i = 0usize;
+    let mut heading_idx = 0usize;
+
+    while i < lines.len() {
+        let raw = lines[i];
+        let t = raw.trim();
+
+        // A. Fenced code block ```
+        if let Some(after_fence) = t.strip_prefix("```") {
+            let lang = after_fence.trim();
+            let mut buf = Vec::new();
+            i += 1;
+            while i < lines.len() && !lines[i].trim().starts_with("```") {
+                buf.push(lines[i]);
+                i += 1;
+            }
+            if i < lines.len() {
+                i += 1;
+            }
+            let badge = if !lang.is_empty() {
+                format!(
+                    r#"<div style="font-size:11px;color:var(--md-sys-color-primary);margin-bottom:4px;font-weight:600;">{}</div>"#,
+                    escape_html(lang)
+                )
+            } else {
+                String::new()
+            };
+            let lang_clean: String = lang
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_' || *c == '+')
+                .collect();
+            let cls_attr = if !lang_clean.is_empty() {
+                format!(r#" class="language-{}""#, escape_html(&lang_clean))
+            } else {
+                String::new()
+            };
+            out.push_str(&format!(
+                "<pre>{}<code{}>{}</code></pre>",
+                badge,
+                cls_attr,
+                escape_html(&buf.join("\n"))
+            ));
+            continue;
+        }
+
+        // B. Markdown table
+        if t.starts_with('|') && i + 1 < lines.len() && is_md_table_sep(lines[i + 1]) {
+            let headers = parse_md_table_row(raw);
+            i += 2;
+            let mut body_rows = Vec::new();
+            while i < lines.len() && lines[i].trim().starts_with('|') {
+                body_rows.push(parse_md_table_row(lines[i]));
+                i += 1;
+            }
+            let ths: String = headers
+                .iter()
+                .map(|h| format!("<th>{}</th>", render_inline_markdown_ssr(h)))
+                .collect();
+            let trs: String = body_rows
+                .iter()
+                .map(|r| {
+                    let tds: String = r
+                        .iter()
+                        .map(|c| format!("<td>{}</td>", render_inline_markdown_ssr(c)))
+                        .collect();
+                    format!("<tr>{}</tr>", tds)
+                })
+                .collect();
+            out.push_str(&format!(
+                r#"<div class="md-table-wrap"><table class="md-table"><thead><tr>{}</tr></thead><tbody>{}</tbody></table></div>"#,
+                ths, trs
+            ));
+            continue;
+        }
+
+        // C. Embedded HTML blocks
+        if let Some(tag_kind) = is_block_html_start(t) {
+            if tag_kind == "void" || tag_kind == "comment" {
+                out.push_str(&sanitize_embed_html_ssr(raw));
+                i += 1;
+                continue;
+            }
+            let close_tag = format!("</{}>", tag_kind);
+            let open_prefix = format!("<{}", tag_kind);
+            let mut depth: isize = 0;
+            let mut buf = Vec::new();
+            while i < lines.len() {
+                let ln = lines[i];
+                let lower = ln.to_ascii_lowercase();
+                depth += lower.matches(&open_prefix).count() as isize;
+                depth -= lower.matches(&close_tag).count() as isize;
+                buf.push(ln);
+                i += 1;
+                if depth <= 0 {
+                    break;
+                }
+            }
+            out.push_str(&sanitize_embed_html_ssr(&buf.join("\n")));
+            continue;
+        }
+
+        if t.is_empty() {
+            out.push_str(r#"<div style="height:8px;"></div>"#);
+            i += 1;
+            continue;
+        }
+
+        if t == "---" || t == "***" {
+            out.push_str("<hr>");
+            i += 1;
+            continue;
+        }
+
+        if let Some(rest) = t.strip_prefix("#### ") {
+            out.push_str(&format!("<h4>{}</h4>", render_inline_markdown_ssr(rest.trim())));
+            i += 1;
+            continue;
+        }
+
+        if let Some(rest) = t.strip_prefix("### ") {
+            let id = heading_idx;
+            if !rest.trim().is_empty() {
+                heading_idx += 1;
+            }
+            out.push_str(&format!(
+                r#"<h3 id="sec-h-{}" style="scroll-margin-top:24px;">{}</h3>"#,
+                id,
+                render_inline_markdown_ssr(rest.trim())
+            ));
+            i += 1;
+            continue;
+        }
+
+        if let Some(rest) = t.strip_prefix("## ") {
+            let id = heading_idx;
+            if !rest.trim().is_empty() {
+                heading_idx += 1;
+            }
+            out.push_str(&format!(
+                r#"<h2 id="sec-h-{}" style="scroll-margin-top:24px;">{}</h2>"#,
+                id,
+                render_inline_markdown_ssr(rest.trim())
+            ));
+            i += 1;
+            continue;
+        }
+
+        if let Some(rest) = t.strip_prefix("# ") {
+            let id = heading_idx;
+            if !rest.trim().is_empty() {
+                heading_idx += 1;
+            }
+            out.push_str(&format!(
+                r#"<h1 id="sec-h-{}" style="scroll-margin-top:24px;">{}</h1>"#,
+                id,
+                render_inline_markdown_ssr(rest.trim())
+            ));
+            i += 1;
+            continue;
+        }
+
+        if let Some(rest) = raw.strip_prefix("> ") {
+            out.push_str(&format!("<blockquote>{}</blockquote>", render_inline_markdown_ssr(rest)));
+            i += 1;
+            continue;
+        }
+
+        if raw.starts_with("- ") || raw.starts_with("* ") {
+            out.push_str(r#"<ul style="margin:6px 0;padding-left:22px;">"#);
+            while i < lines.len() && (lines[i].starts_with("- ") || lines[i].starts_with("* ")) {
+                out.push_str(&format!("<li>{}</li>", render_inline_markdown_ssr(&lines[i][2..])));
+                i += 1;
+            }
+            out.push_str("</ul>");
+            continue;
+        }
+
+        if parse_ordered_list_item(raw).is_some() {
+            out.push_str(r#"<ol style="margin:6px 0;padding-left:22px;">"#);
+            while i < lines.len() {
+                if let Some(item_txt) = parse_ordered_list_item(lines[i]) {
+                    out.push_str(&format!("<li>{}</li>", render_inline_markdown_ssr(item_txt)));
+                    i += 1;
+                } else {
+                    break;
+                }
+            }
+            out.push_str("</ol>");
+            continue;
+        }
+
+        out.push_str(&format!("<p>{}</p>", render_inline_markdown_ssr(raw)));
+        i += 1;
+    }
+
+    out
+}
+
+fn strip_markdown_plain(md: &str, max_chars: usize) -> String {
+    let mut in_fence = false;
+    let mut plain = String::new();
+    for raw_line in md.lines() {
+        let t = raw_line.trim();
+        if t.starts_with("```") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence || t.is_empty() || t == "---" || t == "***" || is_md_table_sep(t) {
+            continue;
+        }
+        let mut cleaned = t
+            .trim_start_matches('#')
+            .trim_start_matches('>')
+            .trim_start_matches("- ")
+            .trim_start_matches("* ")
+            .trim()
+            .to_string();
+        // Strip simple HTML tags
+        while let Some(lt) = cleaned.find('<') {
+            if let Some(gt) = cleaned[lt..].find('>') {
+                cleaned.replace_range(lt..lt + gt + 1, " ");
+            } else {
+                break;
+            }
+        }
+        // Convert [text](url) and remove ![alt](url)
+        while let Some(start) = cleaned.find("![") {
+            if let Some(end) = cleaned[start..].find(')') {
+                cleaned.replace_range(start..start + end + 1, "");
+            } else {
+                break;
+            }
+        }
+        while let Some(start) = cleaned.find('[') {
+            if let Some(mid) = cleaned[start + 1..].find("](") {
+                let after = &cleaned[start + 1 + mid + 2..];
+                if let Some(end) = after.find(')') {
+                    let txt = cleaned[start + 1..start + 1 + mid].to_string();
+                    cleaned.replace_range(start..start + 1 + mid + 2 + end + 1, &txt);
+                    continue;
+                }
+            }
+            break;
+        }
+        let cleaned = cleaned.replace("**", "").replace("~~", "").replace('`', "").replace('*', "");
+        for word in cleaned.split_whitespace() {
+            if !plain.is_empty() {
+                plain.push(' ');
+            }
+            plain.push_str(word);
+            if plain.chars().count() >= max_chars + 10 {
+                break;
+            }
+        }
+        if plain.chars().count() >= max_chars + 10 {
+            break;
+        }
+    }
+    if plain.chars().count() > max_chars {
+        let mut truncated: String = plain.chars().take(max_chars).collect();
+        truncated.push('…');
+        truncated
+    } else {
+        plain
+    }
+}
+
 /// 日志详情页 `/log/:id`（左侧 CONTENTS 章节滚动高亮 + 自动统计字数/阅读时间 + 底部评论区）
 /// 4. 日志阅读全文页 `/log/{id}`
 pub async fn log_detail_page(
     State(state): State<AppState>,
     headers: HeaderMap,
     axum::extract::Path(id): axum::extract::Path<i64>,
-) -> Html<String> {
+) -> (axum::http::StatusCode, Html<String>) {
     let zone = load_zone_setting().await;
     let blog_title = zone.display_blog_name();
     let owner_name = zone.display_owner_name();
@@ -5407,12 +6063,15 @@ pub async fn log_detail_page(
             "#,
             nav = nav_grid_html("logs")
         );
-        return Html(m3_shell(
-            &format!("未找到日志 - {}", blog_title),
-            blog_title,
-            &action_btn,
-            &not_found,
-        ));
+        return (
+            axum::http::StatusCode::NOT_FOUND,
+            Html(m3_shell(
+                &format!("未找到日志 - {}", blog_title),
+                blog_title,
+                &action_btn,
+                &not_found,
+            )),
+        );
     };
 
     let meta = parse_diary_front_matter(&diary.markdown, diary.id);
@@ -5452,7 +6111,15 @@ pub async fn log_detail_page(
         String::new()
     };
 
-    let raw_body_json = serde_json::to_string(&meta.body).unwrap_or_else(|_| "\"\"".to_string());
+    let rendered_body_html = render_markdown_ssr(&meta.body);
+    let article_desc = if !meta.summary.trim().is_empty() {
+        meta.summary.trim().chars().take(150).collect::<String>()
+    } else {
+        strip_markdown_plain(&meta.body, 150)
+    };
+    let canonical_path = format!("/log/{}", diary.id);
+    let published_iso = format_iso8601_utc8(diary.created_at);
+    let modified_iso = format_iso8601_utc8(diary.updated_at.max(diary.created_at));
     let liked = if let Some(u) = &current_user {
         content_db::has_user_liked(&state.content_pool, &u.id, "diary", diary.id).await
     } else {
@@ -5620,8 +6287,7 @@ pub async fn log_detail_page(
               </div>
             </header>
 
-            <script type="application/json" class="md-json-source">{raw_body_json}</script>
-            <div id="logArticleBody" class="md-rich-body md-rich-target"></div>
+            <div id="logArticleBody" class="md-rich-body">{rendered_body_html}</div>
           </article>
         </div>
 
@@ -5753,18 +6419,28 @@ pub async fn log_detail_page(
         title = escape_html(&meta.title),
         meta_row_html = meta_row_html,
         tags_html = tags_html,
-        raw_body_json = raw_body_json,
+        rendered_body_html = rendered_body_html,
         comment_count = comments.len(),
         diary_like_btn = diary_like_btn,
         comments_section_html = comments_section_html,
     );
 
-    Html(m3_shell(
-        &format!("{} - {}", meta.title, blog_title),
-        blog_title,
-        &action_btn,
-        &body,
-    ))
+    (
+        axum::http::StatusCode::OK,
+        Html(m3_shell_with_seo(
+            &format!("{} - {}", meta.title, blog_title),
+            blog_title,
+            &action_btn,
+            &body,
+            Some(ArticleSeoMeta {
+                canonical_path: &canonical_path,
+                description: &article_desc,
+                headline: &meta.title,
+                published_iso: &published_iso,
+                modified_iso: &modified_iso,
+            }),
+        )),
+    )
 }
 
 
