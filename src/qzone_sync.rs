@@ -1634,16 +1634,61 @@ async fn scrape_moments_via_api(
                     }
                 }
             }
-            // 解析 QQ 空间转发（rt_con / rt_uinname / rt_uin / rt_tid）信息
-            let rt_con_obj = m.get("rt_con").and_then(|v| v.as_object());
-            let rt_text = rt_con_obj
-                .and_then(|o| o.get("content"))
+            // 解析 QQ 空间转发/分享卡片（兼容 rt_con 对象/字符串/conlist、rt_sum、rt_pic、rt_source）
+            let rt_con_val = m.get("rt_con");
+            let rt_con_obj = rt_con_val.and_then(|v| v.as_object());
+            let rt_con_str = rt_con_val.and_then(|v| v.as_str()).unwrap_or("").trim();
+            let mut rt_text = rt_con_obj
+                .and_then(|o| o.get("content").or_else(|| o.get("con")))
                 .and_then(|v| v.as_str())
-                .unwrap_or("")
+                .unwrap_or(rt_con_str)
                 .trim()
                 .to_string();
+            if rt_text.is_empty() {
+                if let Some(conlist) = rt_con_obj.and_then(|o| o.get("conlist")).and_then(|v| v.as_array()) {
+                    let parts: Vec<&str> = conlist
+                        .iter()
+                        .filter_map(|item| item.get("con").and_then(|v| v.as_str()))
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .collect();
+                    if !parts.is_empty() {
+                        rt_text = parts.join("");
+                    }
+                }
+            }
+            if rt_text.is_empty() {
+                rt_text = m
+                    .get("rt_sum")
+                    .or_else(|| m.get("rt_title"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+            }
+            // 补充提取转发/分享卡片内的图片（rt_pic / rt_con.pic）
+            let mut extra_rt_pics: Vec<serde_json::Value> = Vec::new();
+            if let Some(arr) = m.get("rt_pic").and_then(|v| v.as_array()) {
+                extra_rt_pics.extend(arr.iter().cloned());
+            }
+            if let Some(arr) = rt_con_obj.and_then(|o| o.get("pic")).and_then(|v| v.as_array()) {
+                extra_rt_pics.extend(arr.iter().cloned());
+            }
+            for p in extra_rt_pics {
+                let img_url = p
+                    .get("raw")
+                    .or_else(|| p.get("url3"))
+                    .or_else(|| p.get("url2"))
+                    .or_else(|| p.get("url1"))
+                    .or_else(|| p.get("smallurl"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                push_m(img_url, false);
+            }
             let rt_author = m
                 .get("rt_uinname")
+                .or_else(|| m.get("rt_source").and_then(|s| s.get("name")))
+                .or_else(|| rt_con_obj.and_then(|o| o.get("nick")))
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .trim()
@@ -1658,10 +1703,13 @@ async fn scrape_moments_via_api(
                 .unwrap_or_default();
             let rt_tid = m
                 .get("rt_tid")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .trim()
-                .to_string();
+                .and_then(|v| {
+                    v.as_str()
+                        .map(str::trim)
+                        .map(String::from)
+                        .or_else(|| v.as_i64().map(|n| n.to_string()))
+                })
+                .unwrap_or_default();
             let rt_created_at = parse_qzone_api_ts(
                 m.get("rt_created_time").or_else(|| m.get("rt_createTime")),
             );
