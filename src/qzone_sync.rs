@@ -600,17 +600,57 @@ async fn fetch_cdp_json_list(port: u16) -> Option<Vec<u8>> {
         port
     );
     stream.write_all(req.as_bytes()).await.ok()?;
-    let mut resp = Vec::new();
-    tokio::time::timeout(Duration::from_secs(2), stream.read_to_end(&mut resp))
-        .await
-        .ok()?
-        .ok()?;
-    let header_end = resp.windows(4).position(|w| w == b"\r\n\r\n")?;
-    let head = &resp[..header_end];
+    let mut resp = Vec::with_capacity(4096);
+    let mut buf = [0u8; 4096];
+    let mut header_end: Option<usize> = None;
+    let mut content_len: Option<usize> = None;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    loop {
+        let now = tokio::time::Instant::now();
+        if now >= deadline {
+            break;
+        }
+        let n = match tokio::time::timeout(deadline - now, stream.read(&mut buf)).await {
+            Ok(Ok(0)) => break,
+            Ok(Ok(n)) => n,
+            _ => break,
+        };
+        resp.extend_from_slice(&buf[..n]);
+        if header_end.is_none() {
+            if let Some(pos) = resp.windows(4).position(|w| w == b"\r\n\r\n") {
+                header_end = Some(pos);
+                let head = String::from_utf8_lossy(&resp[..pos]);
+                for line in head.lines() {
+                    if let Some((k, v)) = line.split_once(':') {
+                        if k.trim().eq_ignore_ascii_case("content-length") {
+                            content_len = v.trim().parse::<usize>().ok();
+                        }
+                    }
+                }
+            }
+        }
+        if let (Some(he), Some(cl)) = (header_end, content_len) {
+            if resp.len() >= he + 4 + cl {
+                break;
+            }
+        } else if let Some(he) = header_end {
+            let body = &resp[he + 4..];
+            if !body.is_empty() && serde_json::from_slice::<Value>(body).is_ok() {
+                break;
+            }
+        }
+    }
+    let he = header_end?;
+    let head = &resp[..he];
     if !head.starts_with(b"HTTP/1.1 200") && !head.starts_with(b"HTTP/1.0 200") {
         return None;
     }
-    Some(resp[header_end + 4..].to_vec())
+    let body_start = he + 4;
+    let body_end = match content_len {
+        Some(cl) if body_start + cl <= resp.len() => body_start + cl,
+        _ => resp.len(),
+    };
+    Some(resp[body_start..body_end].to_vec())
 }
 
 async fn wait_for_cdp_ws_url(guard: &mut BrowserGuard) -> Result<String, String> {
