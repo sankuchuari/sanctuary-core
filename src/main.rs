@@ -475,6 +475,7 @@ async fn main() {
         .route("/api/check_username", get(check_username_api))
         .route("/favicon.ico", get(serve_favicon))
         .route("/api/video_poster", get(api_video_poster))
+        .route("/api/thumb", get(api_thumb))
         .route("/api/home_feed", get(page::api_home_feed))
         .route("/api/moments", get(page::api_moments_page))
         .route("/user_source/:uid/:filename", get(serve_user_source))
@@ -869,6 +870,159 @@ async fn api_video_poster(Query(q): Query<VideoPosterQuery>, headers: HeaderMap)
         return StatusCode::NOT_FOUND.into_response();
     };
     serve_static_file_with_cache(poster_path, &headers, "private, max-age=604800, immutable").await
+}
+
+#[derive(serde::Deserialize)]
+struct ThumbQuery {
+    src: String,
+}
+
+fn resolve_safe_zone_image(raw_src: &str) -> Option<PathBuf> {
+    let trimmed = raw_src.trim();
+    let rel = trimmed.strip_prefix("/zone_source/")?;
+    let mut parts = rel.split('/');
+    let kind = parts.next()?;
+    let ts = parts.next()?;
+    let filename = parts.next()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    if kind.is_empty() || ts.is_empty() || filename.is_empty() {
+        return None;
+    }
+    if [kind, ts, filename]
+        .iter()
+        .any(|s| s.contains("..") || s.contains('\\') || s.contains('\0'))
+    {
+        return None;
+    }
+    let lower = filename.to_lowercase();
+    let is_img = lower.ends_with(".jpg")
+        || lower.ends_with(".jpeg")
+        || lower.ends_with(".png")
+        || lower.ends_with(".webp")
+        || lower.ends_with(".heic")
+        || lower.ends_with(".heif")
+        || lower.ends_with(".avif");
+    if !is_img {
+        return None;
+    }
+    Some(PathBuf::from(ZONE_SOURCE_DIR).join(kind).join(ts).join(filename))
+}
+
+fn thumb_cache_path_for(img_path: &std::path::Path) -> PathBuf {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    img_path.to_string_lossy().hash(&mut hasher);
+    PathBuf::from(ZONE_SOURCE_DIR)
+        .join(".thumbs")
+        .join(format!("{:016x}.jpg", hasher.finish()))
+}
+
+async fn ensure_image_thumb(img_path: PathBuf) -> Option<PathBuf> {
+    let i_meta = fs::metadata(&img_path).await.ok()?;
+    if !i_meta.is_file() {
+        return None;
+    }
+    // 小图（<= 180KB）直接返回原图，避免无谓缩放开销
+    if i_meta.len() <= 180 * 1024 {
+        return Some(img_path);
+    }
+    let i_mtime = i_meta.modified().unwrap_or(UNIX_EPOCH);
+    let thumb_path = thumb_cache_path_for(&img_path);
+
+    if let Ok(t_meta) = fs::metadata(&thumb_path).await {
+        let t_mtime = t_meta.modified().unwrap_or(UNIX_EPOCH);
+        if t_meta.len() > 256 && t_mtime >= i_mtime {
+            return Some(thumb_path);
+        }
+    }
+
+    let _permit = poster_semaphore().acquire().await.ok()?;
+    if let Ok(t_meta) = fs::metadata(&thumb_path).await {
+        let t_mtime = t_meta.modified().unwrap_or(UNIX_EPOCH);
+        if t_meta.len() > 256 && t_mtime >= i_mtime {
+            return Some(thumb_path);
+        }
+    }
+
+    if let Some(parent) = thumb_path.parent() {
+        let _ = fs::create_dir_all(parent).await;
+    }
+    let tmp_path = thumb_path.with_extension("tmp.jpg");
+    let i_owned = img_path.clone();
+    let t_owned = thumb_path.clone();
+    let tmp_owned = tmp_path.clone();
+    let ffmpeg_opt = qzone_sync::find_ffmpeg();
+
+    let ok = tokio::task::spawn_blocking(move || {
+        // 优先使用 Rust image crate 快速解码缩放 JPEG/PNG，无子进程开销
+        let lower = i_owned.to_string_lossy().to_lowercase();
+        if lower.ends_with(".jpg") || lower.ends_with(".jpeg") || lower.ends_with(".png") {
+            if let Ok(img) = image::open(&i_owned) {
+                let (w, h) = (img.width(), img.height());
+                if w <= 960 && h <= 1280 {
+                    return false; // 尺寸已不大，回退原图
+                }
+                let resized = img.resize(960, 1280, image::imageops::FilterType::Triangle);
+                let rgb = resized.to_rgb8();
+                let mut out = std::fs::File::create(&tmp_owned).ok();
+                if let Some(ref mut f) = out {
+                    let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(f, 82);
+                    if enc.encode_image(&rgb).is_ok() {
+                        drop(out);
+                        if std::fs::rename(&tmp_owned, &t_owned).is_ok() {
+                            return true;
+                        }
+                    }
+                }
+                let _ = std::fs::remove_file(&tmp_owned);
+            }
+        }
+        // WebP/HEIC/AVIF 等格式走 ffmpeg 兜底
+        if let Some(ffmpeg) = ffmpeg_opt {
+            let _ = std::fs::remove_file(&tmp_owned);
+            let status = std::process::Command::new(&ffmpeg)
+                .args([
+                    "-y",
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-i",
+                    &i_owned.to_string_lossy(),
+                    "-frames:v",
+                    "1",
+                    "-vf",
+                    "scale='min(960,iw)':-2",
+                    "-q:v",
+                    "4",
+                    &tmp_owned.to_string_lossy(),
+                ])
+                .status();
+            if status.map(|s| s.success()).unwrap_or(false)
+                && std::fs::metadata(&tmp_owned).map(|m| m.len() > 256).unwrap_or(false)
+                && std::fs::rename(&tmp_owned, &t_owned).is_ok()
+            {
+                return true;
+            }
+            let _ = std::fs::remove_file(&tmp_owned);
+        }
+        false
+    })
+    .await
+    .unwrap_or(false);
+
+    if ok { Some(thumb_path) } else { Some(img_path) }
+}
+
+async fn api_thumb(Query(q): Query<ThumbQuery>, headers: HeaderMap) -> Response {
+    let Some(img_path) = resolve_safe_zone_image(&q.src) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let Some(serve_path) = ensure_image_thumb(img_path).await else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    serve_static_file_with_cache(serve_path, &headers, "private, max-age=604800, immutable").await
 }
 
 fn build_etag(file_size: u64, mtime: SystemTime) -> String {

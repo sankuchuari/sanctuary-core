@@ -1171,8 +1171,11 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {{
     z-index: 0;
     pointer-events: none;
     display: block;
-    transform: translateZ(0);
-    -webkit-transform: translateZ(0);
+  }}
+  @media (max-width: 720px), (hover: none) and (pointer: coarse) {{
+    #bgTrianglesCanvas {{
+      display: none;
+    }}
   }}
   ::view-transition-old(root),
   ::view-transition-new(root) {{
@@ -1332,7 +1335,6 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {{
     border-radius: 24px;
     padding: 20px;
     margin-bottom: 14px;
-    overflow: hidden;
   }}
   .owner-profile {{
     display: flex;
@@ -3832,8 +3834,13 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {{
         const mouse = {{ x: -9999, y: -9999, active: false }};
         const cell = 128;
         const isTouchMobile = window.matchMedia && window.matchMedia('(hover: none) and (pointer: coarse)').matches;
+        const isSmallViewport = window.matchMedia && window.matchMedia('(max-width: 720px)').matches;
+        if (isTouchMobile || isSmallViewport) {{
+          canvas.style.display = 'none';
+          return;
+        }}
         const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        const useStaticBg = isTouchMobile || reduced;
+        const useStaticBg = reduced;
         let cachedHue = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--brand-hue')) || 95;
         let cachedDark = document.documentElement.getAttribute('data-theme') === 'dark';
 
@@ -5602,6 +5609,33 @@ fn render_comments_section(
     format!("{}{}", items_html, input_html)
 }
 
+fn feed_image_thumb_url(url: &str) -> String {
+    let trimmed = url.trim();
+    if !trimmed.starts_with("/zone_source/") {
+        return escape_html(trimmed);
+    }
+    let lower = trimmed.to_lowercase();
+    let is_thumbable = lower.ends_with(".jpg")
+        || lower.ends_with(".jpeg")
+        || lower.ends_with(".png")
+        || lower.ends_with(".webp")
+        || lower.ends_with(".heic")
+        || lower.ends_with(".heif")
+        || lower.ends_with(".avif");
+    if !is_thumbable {
+        return escape_html(trimmed);
+    }
+    let clean = trimmed.split('#').next().unwrap_or(trimmed).split('?').next().unwrap_or(trimmed).trim();
+    let mut enc = String::with_capacity(clean.len() + 16);
+    for b in clean.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => enc.push(b as char),
+            _ => enc.push_str(&format!("%{:02X}", b)),
+        }
+    }
+    format!("/api/thumb?src={}", enc)
+}
+
 fn render_media_grid(urls: &[String]) -> String {
     if urls.is_empty() {
         return String::new();
@@ -5623,8 +5657,10 @@ fn render_media_grid(urls: &[String]) -> String {
                 ),
             }
         } else {
+            let thumb = feed_image_thumb_url(url);
             format!(
-                r#"<img src="{u}" data-lb-src="{u}" data-lb-video="0" loading="lazy" decoding="async" alt="" onclick="openFeedLightbox(this)" style="max-width:100%;max-height:480px;width:auto;height:auto;border-radius:16px;border:1px solid var(--md-sys-color-outline-variant);display:block;cursor:zoom-in;background:var(--md-sys-color-surface-container-high);">"#,
+                r#"<img src="{thumb}" data-lb-src="{u}" data-lb-video="0" loading="lazy" decoding="async" alt="" onclick="openFeedLightbox(this)" style="max-width:100%;max-height:480px;width:auto;height:auto;border-radius:16px;border:1px solid var(--md-sys-color-outline-variant);display:block;cursor:zoom-in;background:var(--md-sys-color-surface-container-high);">"#,
+                thumb = thumb,
                 u = esc
             )
         };
@@ -5648,7 +5684,8 @@ fn render_media_grid(urls: &[String]) -> String {
                     ),
                 }
             } else {
-                format!(r#"<img src="{u}" data-lb-src="{u}" data-lb-video="0" loading="lazy" decoding="async" alt="" onclick="openFeedLightbox(this)" style="cursor:zoom-in;background:var(--md-sys-color-surface-container-high);">"#, u = esc)
+                let thumb = feed_image_thumb_url(url);
+                format!(r#"<img src="{thumb}" data-lb-src="{u}" data-lb-video="0" loading="lazy" decoding="async" alt="" onclick="openFeedLightbox(this)" style="cursor:zoom-in;background:var(--md-sys-color-surface-container-high);">"#, thumb = thumb, u = esc)
             }
         })
         .collect();
@@ -5880,8 +5917,10 @@ fn render_moment_card(
                         ),
                     }
                 } else {
+                    let thumb = feed_image_thumb_url(url);
                     format!(
-                        r#"<img src="{u}" data-lb-src="{u}" data-lb-video="0" class="qz-media-item" loading="lazy" decoding="async" onclick="openFeedLightbox(this)" alt="说说配图">"#,
+                        r#"<img src="{thumb}" data-lb-src="{u}" data-lb-video="0" class="qz-media-item" loading="lazy" decoding="async" onclick="openFeedLightbox(this)" alt="说说配图">"#,
+                        thumb = thumb,
                         u = esc
                     )
                 }
