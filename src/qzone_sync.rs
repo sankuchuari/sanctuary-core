@@ -280,6 +280,14 @@ struct BrowserGuard {
 
 impl Drop for BrowserGuard {
     fn drop(&mut self) {
+        #[cfg(target_os = "windows")]
+        {
+            let _ = Command::new("taskkill")
+                .args(["/F", "/T", "/PID", &self.child.id().to_string()])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
         let _ = self.child.kill();
         let _ = self.child.wait();
         let st = chromium_state();
