@@ -354,18 +354,50 @@ fn m3_shell(page_title: &str, blog_title: &str, right_action_html: &str, body_ht
     } else {
         page_title.trim().to_string()
     };
-    let seo_desc_raw = {
-        let b = zone.bio.trim();
-        if !b.is_empty() {
-            b.chars().take(150).collect::<String>()
-        } else {
-            format!("{} 的个人空间：记录动态说说、长文日志、相册与问答。", blog_title.trim())
-        }
+    let owner_label = if !zone.nickname.trim().is_empty() {
+        zone.nickname.trim()
+    } else if !blog_title.trim().is_empty() {
+        blog_title.trim()
+    } else {
+        "Sanctuary"
     };
+    let pt_trim = page_title.trim();
+    let (canonical_path, page_desc_fallback) = if pt_trim.contains("说说") {
+        ("/moments", format!("{} 的日常说说与动态碎片，同步自 QQ空间与 X，记录生活瞬间。", owner_label))
+    } else if pt_trim.contains("日志") {
+        ("/logs", format!("{} 的技术笔记、随笔与长文日志，涵盖开发实践与日常思考。", owner_label))
+    } else if pt_trim.contains("相册") {
+        ("/albums", format!("{} 的个人相册与影像记录，收集生活中的照片与视频回忆。", owner_label))
+    } else if pt_trim.contains("问答") || pt_trim.contains("留言") {
+        ("/ama", format!("向 {} 匿名提问或上墙留言，欢迎交流技术、生活与有趣的想法。", owner_label))
+    } else {
+        ("/", format!("{} 的个人空间：记录动态说说、长文日志、相册与问答。", blog_title.trim()))
+    };
+    let seo_desc_raw = if canonical_path == "/" && !zone.bio.trim().is_empty() {
+        zone.bio.trim().chars().take(150).collect::<String>()
+    } else {
+        page_desc_fallback
+    };
+    let site_origin = ["https", "://www.sankuchuari.com"].join("");
+    let seo_url = escape_html(&format!("{}{}", site_origin, canonical_path));
     let seo_title = escape_html(&seo_title_raw);
     let seo_desc = escape_html(&seo_desc_raw);
     let seo_site = escape_html(blog_title.trim());
-    let seo_img = format!("/owner_source/avatar.jpg?v={}", fav_ver);
+    let seo_img = escape_html(&format!("{}/owner_source/avatar.jpg?v={}", site_origin, fav_ver));
+    let schema_ctx = ["https", "://schema.org"].join("");
+    let schema_json = serde_json::json!({
+        "@context": schema_ctx,
+        "@type": "WebSite",
+        "name": blog_title.trim(),
+        "url": format!("{}{}", site_origin, canonical_path),
+        "description": seo_desc_raw,
+        "author": {
+            "@type": "Person",
+            "name": owner_label,
+            "url": site_origin,
+            "image": format!("{}/owner_source/avatar.jpg?v={}", site_origin, fav_ver)
+        }
+    }).to_string().replace("</", r"<\/");
     format!(
         r#"<!DOCTYPE html>
 <html lang="zh-CN">
@@ -374,13 +406,15 @@ fn m3_shell(page_title: &str, blog_title: &str, right_action_html: &str, body_ht
   <script src="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/lib/common.min.js"></script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content">
-<link rel="icon" href="/favicon.ico?v={fav_ver}" type="image/x-icon">
+<link rel="icon" href="/favicon.ico?v={fav_ver}" sizes="any" type="image/x-icon">
 <link rel="shortcut icon" href="/favicon.ico?v={fav_ver}" type="image/x-icon">
 <link rel="apple-touch-icon" href="/owner_source/avatar.jpg?v={fav_ver}">
+<link rel="canonical" href="{seo_url}">
 <title>{seo_title}</title>
 <meta name="description" content="{seo_desc}">
 <meta name="robots" content="index, follow">
 <meta property="og:type" content="website">
+<meta property="og:url" content="{seo_url}">
 <meta property="og:site_name" content="{seo_site}">
 <meta property="og:title" content="{seo_title}">
 <meta property="og:description" content="{seo_desc}">
@@ -389,6 +423,7 @@ fn m3_shell(page_title: &str, blog_title: &str, right_action_html: &str, body_ht
 <meta name="twitter:title" content="{seo_title}">
 <meta name="twitter:description" content="{seo_desc}">
 <meta name="twitter:image" content="{seo_img}">
+<script type="application/ld+json">{schema_json}</script>
 <style>
   :root {{
     /* 默认莫奈鼠尾草色相 (Hue: 95) */
@@ -1224,6 +1259,21 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {{
     width: min(68vw, 1080px);
     max-width: none;
     padding: 20px 16px 56px;
+  }}
+  #pjaxProgressBar {{
+    position: fixed;
+    top: 0;
+    left: 0;
+    height: 2px;
+    width: 0;
+    background: linear-gradient(90deg, var(--md-sys-color-primary), color-mix(in srgb, var(--md-sys-color-primary) 55%, #fff));
+    z-index: 100000;
+    opacity: 0;
+    pointer-events: none;
+    transition: width 0.22s ease, opacity 0.2s ease;
+  }}
+  #pjaxProgressBar.active {{
+    opacity: 1;
   }}
   #pjaxMain.pjax-leaving > *:not(.nav-grid):not(#ownerFabBtn):not(#ownerFabMenu):not(script):not(style) {{
     opacity: 0;
@@ -3553,6 +3603,7 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {{
       </div>
     </div>
   </div>
+  <div id="pjaxProgressBar" aria-hidden="true"></div>
   <canvas id="sanctuarySplashCanvas" aria-hidden="true"></canvas>
   <canvas id="bgTrianglesCanvas" aria-hidden="true"></canvas>
   <div id="sanctuaryCursorDot" aria-hidden="true"></div>
@@ -4231,7 +4282,99 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {{
       }}
     }});
 
+    const PJAX_CACHE_TTL = 60000;
+    const PJAX_CACHE_MAX = 24;
+    const pjaxCache = new Map();
+    const pjaxInflight = new Map();
     let navAbortCtrl = null;
+    let pjaxBarTimer = null;
+
+    function pjaxSetBar(pct, active) {{
+      const bar = document.getElementById('pjaxProgressBar');
+      if (!bar) return;
+      if (active) {{
+        bar.classList.add('active');
+        bar.style.width = pct + '%';
+      }} else {{
+        bar.style.width = '100%';
+        clearTimeout(pjaxBarTimer);
+        pjaxBarTimer = setTimeout(() => {{
+          bar.classList.remove('active');
+          bar.style.width = '0';
+        }}, 180);
+      }}
+    }}
+
+    function pjaxCacheKey(u) {{
+      return u.pathname + u.search;
+    }}
+
+    function pjaxCanCache(u) {{
+      return u.origin === location.origin
+        && u.pathname !== '/logout'
+        && u.pathname !== '/login'
+        && !u.pathname.startsWith('/admin');
+    }}
+
+    function pjaxCacheSet(key, entry) {{
+      if (pjaxCache.has(key)) pjaxCache.delete(key);
+      pjaxCache.set(key, entry);
+      if (pjaxCache.size > PJAX_CACHE_MAX) {{
+        const oldest = pjaxCache.keys().next().value;
+        if (oldest !== undefined) pjaxCache.delete(oldest);
+      }}
+    }}
+
+    function pjaxCacheGet(key) {{
+      const item = pjaxCache.get(key);
+      if (!item) return null;
+      if (Date.now() - item.ts > PJAX_CACHE_TTL) {{
+        pjaxCache.delete(key);
+        return null;
+      }}
+      return item;
+    }}
+
+    function pjaxPrefetch(rawUrl) {{
+      let u;
+      try {{ u = new URL(rawUrl, location.href); }} catch (_) {{ return; }}
+      if (!pjaxCanCache(u)) return;
+      const key = pjaxCacheKey(u);
+      if (key === pjaxCacheKey(location) || pjaxCacheGet(key) || pjaxInflight.has(key)) return;
+      const p = fetch(u.href, {{ credentials: 'same-origin' }})
+        .then((res) => (res.ok ? res.text().then((html) => ({{ html, url: res.url || u.href, ts: Date.now() }})) : null))
+        .then((entry) => {{
+          if (entry) pjaxCacheSet(key, entry);
+          return entry;
+        }})
+        .catch(() => null)
+        .finally(() => {{ pjaxInflight.delete(key); }});
+      pjaxInflight.set(key, p);
+    }}
+
+    document.addEventListener('submit', () => {{ pjaxCache.clear(); }}, true);
+
+    ['pointerenter', 'pointerdown'].forEach((evt) => {{
+      document.addEventListener(evt, (e) => {{
+        const a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+        if (!a || a.target === '_blank' || a.hasAttribute('download') || a.dataset.noPjax !== undefined) return;
+        const rawHref = a.getAttribute('href');
+        if (!rawHref || rawHref.startsWith('#') || rawHref.startsWith('mailto:') || rawHref.startsWith('tel:') || rawHref.startsWith('javascript:')) return;
+        pjaxPrefetch(a.href);
+      }}, {{ capture: true, passive: true }});
+    }});
+
+    window.addEventListener('load', () => {{
+      const tabs = ['/', '/moments', '/logs', '/albums', '/ama'];
+      const run = () => {{
+        tabs.forEach((p, idx) => {{
+          setTimeout(() => pjaxPrefetch(p), idx * 350);
+        }});
+      }};
+      if (window.requestIdleCallback) window.requestIdleCallback(run, {{ timeout: 1500 }});
+      else setTimeout(run, 800);
+    }});
+
     window.pjaxNavigate = async (rawUrl, push = true) => {{
       let url;
       try {{
@@ -4254,24 +4397,35 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {{
       if (navAbortCtrl) navAbortCtrl.abort();
       navAbortCtrl = new AbortController();
       const signal = navAbortCtrl.signal;
-
-      curMain.classList.remove('pjax-entering');
-      curMain.classList.add('pjax-leaving');
+      const key = pjaxCacheKey(url);
 
       try {{
-        const fetchPromise = fetch(url.href, {{ credentials: 'same-origin', signal }});
-        const fadePromise = new Promise((r) => setTimeout(r, 200));
-        const [res] = await Promise.all([fetchPromise, fadePromise]);
-        if (!res.ok) {{
-          location.href = url.href;
+        let entry = pjaxCanCache(url) ? pjaxCacheGet(key) : null;
+        if (!entry) {{
+          pjaxSetBar(32, true);
+          if (pjaxInflight.has(key)) {{
+            entry = await pjaxInflight.get(key);
+          }} else {{
+            const res = await fetch(url.href, {{ credentials: 'same-origin', signal }});
+            if (!res.ok) {{
+              pjaxSetBar(100, false);
+              location.href = url.href;
+              return;
+            }}
+            const html = await res.text();
+            entry = {{ html, url: res.url || url.href, ts: Date.now() }};
+            if (pjaxCanCache(url)) pjaxCacheSet(key, entry);
+          }}
+        }}
+        if (!entry || signal.aborted) {{
+          pjaxSetBar(100, false);
           return;
         }}
-        const html = await res.text();
-        if (signal.aborted) return;
 
-        const doc = new DOMParser().parseFromString(html, 'text/html');
+        const doc = new DOMParser().parseFromString(entry.html, 'text/html');
         const nextMain = doc.getElementById('pjaxMain');
         if (!nextMain) {{
+          pjaxSetBar(100, false);
           location.href = url.href;
           return;
         }}
@@ -4283,7 +4437,14 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {{
 
         curMain.innerHTML = nextMain.innerHTML;
         document.title = doc.title || document.title;
-        const finalUrl = res.url || url.href;
+        const nextDesc = doc.querySelector('meta[name="description"]');
+        const curDesc = document.querySelector('meta[name="description"]');
+        if (nextDesc && curDesc) curDesc.setAttribute('content', nextDesc.getAttribute('content') || '');
+        const nextCanon = doc.querySelector('link[rel="canonical"]');
+        const curCanon = document.querySelector('link[rel="canonical"]');
+        if (nextCanon && curCanon) curCanon.setAttribute('href', nextCanon.getAttribute('href') || '');
+
+        const finalUrl = entry.url || url.href;
         if (push && finalUrl !== location.href) {{
           history.pushState({{ pjax: true }}, '', finalUrl);
         }}
@@ -4294,7 +4455,7 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {{
           if (tag === 'SCRIPT' || tag === 'STYLE' || child.classList.contains('nav-grid') || child.id === 'ownerFabBtn' || child.id === 'ownerFabMenu') {{
             return;
           }}
-          child.style.animationDelay = Math.min(floatIdx * 45, 225) + 'ms';
+          child.style.animationDelay = Math.min(floatIdx * 28, 140) + 'ms';
           floatIdx += 1;
         }});
 
@@ -4319,7 +4480,9 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {{
         }} else {{
           window.scrollTo(0, 0);
         }}
+        pjaxSetBar(100, false);
       }} catch (err) {{
+        pjaxSetBar(100, false);
         if (err && err.name === 'AbortError') return;
         location.href = url.href;
       }}
