@@ -8,7 +8,7 @@
 - **Material 3 风格前端**：
   - 服务端直出 HTML，支持日间 / 夜间主题与自定义色相。
   - 动态说说（多种卡片风格）、长文日志（Markdown 渲染 + 代码高亮）、相册与视频、问答互动与音乐播放器。
-  - **自定义光标**：隐藏系统原生光标，仅保留 1:1 即时跟手白点（无 `requestAnimationFrame` 拖尾循环，仅在支持 `hover: hover` 和 `pointer: fine` 的桌面指针设备启用）。
+  - **自定义光标**：隐藏系统原生光标，白点零延迟 1:1 跟随（无 CSS `transform` 过渡延迟），搭配高帧率自适应（`dt` 指数平滑）毛玻璃外环与速度动态模糊/拉伸动效（仅在支持 `hover: hover` 和 `pointer: fine` 的桌面指针设备启用）。
 - **多源内容同步**：
   - **QQ 空间同步（`src/qzone_sync.rs`）**：通过无头 Chrome / Chromium CDP 自动检测登录态、索引私密媒体相册并同步说说、日志与多媒体文件（支持 Windows `taskkill` 清理进程树防止锁文件泄漏）。
   - **X（Twitter）同步（`src/x_sync.rs`）**：支持 X API v2 / RSS 拉取新推文并入库展示。
