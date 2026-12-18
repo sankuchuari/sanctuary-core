@@ -269,6 +269,7 @@ fn home_activity_script() -> &'static str {
               } else {
                 mediaEl = document.createElement('img');
                 mediaEl.src = u;
+                mediaEl.alt = '';
                 mediaEl.style.cssText = 'width:100%;height:100%;object-fit:cover;display:block;';
               }
               const delBtn = document.createElement('button');
@@ -7838,6 +7839,7 @@ fn render_marquee_wall(entries: &[db::GuestbookEntry], owner_name: &str) -> Stri
                 img.className = 'avatar-sm';
                 img.style.cssText = 'width:20px;height:20px;';
                 img.src = item.avatar;
+                img.alt = '';
                 pill.appendChild(img);
               }} else {{
                 const sp = document.createElement('span');
@@ -8453,6 +8455,7 @@ pub async fn edit_moments_page(
               box.style.cssText = 'position:relative;width:76px;height:76px;border-radius:10px;overflow:hidden;border:1px solid var(--md-sys-color-outline-variant);';
               const img = document.createElement('img');
               img.src = u;
+              img.alt = '';
               img.style.cssText = 'width:100%;height:100%;object-fit:cover;display:block;';
               const btn = document.createElement('button');
               btn.type = 'button';

@@ -12,7 +12,7 @@
     --md-sys-color-on-tertiary-container: hsl(calc(var(--brand-hue) + 55), 55%, 12%);
     --md-sys-color-on-surface: hsl(var(--brand-hue), 14%, 11%);
     --md-sys-color-on-surface-variant: hsl(var(--brand-hue), 10%, 28%);
-    --md-sys-color-outline: hsl(var(--brand-hue), 8%, 46%);
+    --md-sys-color-outline: hsl(var(--brand-hue), 8%, 38%);
     --md-sys-color-outline-variant: hsl(var(--brand-hue), 14%, 78%);
     --md-sys-color-error: #BA1A1A;
   }
@@ -1227,7 +1227,7 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {
   .md-rich-body h2 { font-size: 19px; font-weight: 700; margin: 14px 0 6px; }
   .md-rich-body h3 { font-size: 16px; font-weight: 700; margin: 10px 0 4px; }
   .md-rich-body p { margin: 6px 0; }
-  .md-rich-body a { color: var(--md-sys-color-primary); text-decoration: underline; }
+  .md-rich-body a, .qz-text a, .feed-text a { color: var(--md-sys-color-primary); text-decoration: underline; text-underline-offset: 2px; }
   .md-rich-body blockquote {
     border-left: 3px solid var(--md-sys-color-primary);
     padding-left: 12px;
