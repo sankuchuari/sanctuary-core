@@ -494,6 +494,8 @@ fn m3_shell_with_seo(
 <link rel="icon" href="/favicon-96.png" sizes="96x96" type="image/png">
 <link rel="shortcut icon" href="/favicon.ico" type="image/x-icon">
 <link rel="apple-touch-icon" href="/owner_source/avatar.jpg">
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<link rel="dns-prefetch" href="https://pbs.twimg.com">
 <link rel="canonical" href="{seo_url}">
 <title>{seo_title}</title>
 <meta name="description" content="{seo_desc}">
