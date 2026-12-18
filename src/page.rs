@@ -5495,36 +5495,37 @@ fn strip_trailing_nbsp_html(raw: &str) -> String {
     let mut pos = 0usize;
 
     let trim_out_nbsp = |buf: &mut String| {
-        let orig_len = buf.len();
-        let mut cut = orig_len;
+        let b = buf.as_bytes();
+        let mut cut = b.len();
         let mut saw_nbsp = false;
         loop {
-            let prefix = &buf[..cut];
-            if prefix.len() >= 6 && prefix[prefix.len() - 6..].eq_ignore_ascii_case("&nbsp;") {
+            if cut >= 6 && b[cut - 6..cut].eq_ignore_ascii_case(b"&nbsp;") {
                 cut -= 6;
                 saw_nbsp = true;
-            } else if prefix.len() >= 6 && prefix[prefix.len() - 6..].eq_ignore_ascii_case("&#160;") {
+            } else if cut >= 6 && b[cut - 6..cut].eq_ignore_ascii_case(b"&#160;") {
                 cut -= 6;
                 saw_nbsp = true;
-            } else if prefix.ends_with(' ') || prefix.ends_with('\t') {
+            } else if cut >= 1 && (b[cut - 1] == b' ' || b[cut - 1] == b'\t') {
                 cut -= 1;
             } else {
                 break;
             }
         }
-        if saw_nbsp && cut > 0 && !buf[..cut].ends_with('>') {
+        if saw_nbsp && cut > 0 && b[cut - 1] != b'>' {
             buf.truncate(cut);
         }
     };
 
     while pos < len {
         if bytes[pos] == b'<' {
-            let rem = &raw[pos..];
-            let is_boundary = rem.len() >= 6 && rem[..6].eq_ignore_ascii_case("</div>")
-                || rem.len() >= 4 && rem[..4].eq_ignore_ascii_case("</p>")
-                || rem.len() >= 7 && rem[..7].eq_ignore_ascii_case("</span>")
-                || rem.len() >= 5 && rem[..5].eq_ignore_ascii_case("</li>")
-                || (rem.len() >= 3 && rem[..3].eq_ignore_ascii_case("<br") && (rem.len() == 3 || matches!(rem.as_bytes()[3], b' ' | b'/' | b'>')));
+            let rem = &bytes[pos..];
+            let is_boundary = (rem.len() >= 6 && rem[..6].eq_ignore_ascii_case(b"</div>"))
+                || (rem.len() >= 4 && rem[..4].eq_ignore_ascii_case(b"</p>"))
+                || (rem.len() >= 7 && rem[..7].eq_ignore_ascii_case(b"</span>"))
+                || (rem.len() >= 5 && rem[..5].eq_ignore_ascii_case(b"</li>"))
+                || (rem.len() >= 3
+                    && rem[..3].eq_ignore_ascii_case(b"<br")
+                    && (rem.len() == 3 || matches!(rem[3], b' ' | b'/' | b'>')));
             if is_boundary {
                 trim_out_nbsp(&mut out);
             }
