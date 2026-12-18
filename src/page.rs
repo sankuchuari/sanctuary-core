@@ -489,7 +489,7 @@ fn m3_shell_with_seo(
 <link rel="preload" href="/static/shell-js/{shell_js_hash}.js" as="script">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/atom-one-dark.min.css" media="print" onload="this.media='all'">
 <noscript><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/atom-one-dark.min.css"></noscript>
-<script defer src="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/lib/common.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/@highlightjs/cdn-assets@11.11.1/highlight.min.js"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content">
 <link rel="icon" href="/favicon.ico" sizes="48x48" type="image/x-icon">
 <link rel="icon" href="/favicon-96.png" sizes="96x96" type="image/png">
@@ -976,7 +976,7 @@ fn render_comments_section(
             t_id = target_id,
         )
     } else {
-        r####"<div style="margin-top:8px;font-size:12px;color:var(--md-sys-color-outline);"><a href="/login" style="color:var(--md-sys-color-primary);text-decoration:none;">登录</a> 后可参与评论</div>"####.to_string()
+        r####"<div style="margin-top:8px;font-size:12px;color:var(--md-sys-color-outline);"><a href="/login" style="color:var(--md-sys-color-primary);text-decoration:underline;text-underline-offset:2px;">登录</a> 后可参与评论</div>"####.to_string()
     };
 
     format!("{}{}", items_html, input_html)
