@@ -1909,6 +1909,10 @@ async fn scrape_moments(
             if max_items > 0 && total >= max_items as usize {
                 break;
             }
+            if incremental && round == 0 && total > 0 && round_new == 0 {
+                println!("[QZone Sync] 空间动态(/1)增量模式首屏 {} 条均已同步，无需向下滚动", total);
+                break;
+            }
             if incremental && round >= 1 && round_unseen_total > 0 && round_new == 0 {
                 existing_only_rounds += 1;
                 if existing_only_rounds >= 2 {
@@ -2118,8 +2122,12 @@ async fn scrape_moments(
         items.truncate(max_items as usize);
     }
 
-    // 逐个点击视频槽位并仅替换对应槽位，保留全部其他图片和视频的原始顺序
+    // 逐个点击视频槽位并仅替换对应槽位，保留全部其他图片和视频的原始顺序（已同步说说直接跳过，不触发视频播放请求）
     for item in items.iter_mut() {
+        let tid = item.get("tid").and_then(|v| v.as_str()).unwrap_or("").trim();
+        if !tid.is_empty() && existing_ids.contains(tid) {
+            continue;
+        }
         let tasks = item
             .get("video_tasks")
             .and_then(|v| v.as_array())
@@ -2234,8 +2242,18 @@ async fn scrape_moments(
         }
     }
 
-    // 若仍有缺精确时分的条目，再跳转到 /main 补齐
-    enrich_moments_time_from_main(cdp, base_url, qq, &mut items).await;
+    // 仅当存在「新增说说」缺少精确时分时，才跳转到 /main 补齐（避免无新增时多访问一次 /main）
+    let has_new_needing_time = items.iter().any(|it| {
+        let tid = it.get("tid").and_then(|v| v.as_str()).unwrap_or("").trim();
+        if !tid.is_empty() && existing_ids.contains(tid) {
+            return false;
+        }
+        let ts = it.get("created_at").and_then(|v| v.as_i64()).unwrap_or(0);
+        ts <= 0 || (ts + 8 * 3600).rem_euclid(86400) == 0
+    });
+    if has_new_needing_time {
+        enrich_moments_time_from_main(cdp, base_url, qq, &mut items).await;
+    }
     let complete_scan = hit_end || hit_old;
     println!(
         "[QZone Sync] 从空间动态(/{})获取 {} 条说说（{}）",
@@ -2707,9 +2725,15 @@ async fn scrape_albums(
         items.truncate(max_items as usize);
     }
 
-    // 进入每个相册详情页抓取全部照片和视频
+    // 进入每个相册详情页抓取全部照片和视频（已同步相册跳过，避免 DOM 回退时重复打开相册和点击视频）
     for item in items.iter_mut() {
         let Some(aid) = item.get("id").and_then(|v| v.as_str()).map(String::from) else { continue };
+        if existing_album_ids.contains(&aid) {
+            if let Some(obj) = item.as_object_mut() {
+                obj.insert("unchanged".into(), json!(true));
+            }
+            continue;
+        }
         let href = item.get("href").and_then(|v| v.as_str()).unwrap_or("");
         let album_url = if href.starts_with("http") {
             href.to_string()
@@ -3645,13 +3669,17 @@ pub async fn sync_qzone_content(pool: &SqlitePool) -> Result<(usize, usize, usiz
                     let sig_key = format!("qzone_moment_sig:{}", tid);
                     let new_sig = moment_remote_sig(&m, text, parsed_ts, is_repost);
                     if existing_moment_ids.contains(tid) {
+                        // 已入库且所有媒体均已本地化的说说直接跳过（QQ 空间说说不可编辑，绝不重复拉取图片/视频）
+                        if content_db::is_qzone_moment_localized(pool, tid).await {
+                            if content_db::get_sync_state(pool, &sig_key).await.as_deref() != Some(new_sig.as_str()) {
+                                let _ = content_db::set_sync_state(pool, &sig_key, &new_sig).await;
+                            }
+                            continue;
+                        }
                         if let Some(prev_sig) = content_db::get_sync_state(pool, &sig_key).await {
                             if prev_sig == new_sig {
                                 continue;
                             }
-                        } else if content_db::is_qzone_moment_localized(pool, tid).await {
-                            let _ = content_db::set_sync_state(pool, &sig_key, &new_sig).await;
-                            continue;
                         }
                     }
                     let ts = if parsed_ts > 0 { parsed_ts } else { now };
@@ -4036,7 +4064,20 @@ pub async fn sync_qzone_content(pool: &SqlitePool) -> Result<(usize, usize, usiz
 
                     if already_exists {
                         if let Some(prev_sig) = content_db::get_sync_state(pool, &sig_key).await {
-                            if prev_sig == new_sig {
+                            let sig_matches = if prev_sig == new_sig {
+                                true
+                            } else if let Ok(old_keys) = serde_json::from_str::<Vec<String>>(&prev_sig) {
+                                // 兼容旧版带域名的签名格式：按新 canonical_media_key 归一化后若一致则原地升级，不重下照片
+                                let mut migrated: Vec<String> = old_keys.iter().map(|k| canonical_media_key(k)).collect();
+                                migrated.sort();
+                                serde_json::to_string(&migrated).ok().as_deref() == Some(new_sig.as_str())
+                            } else {
+                                false
+                            };
+                            if sig_matches {
+                                if prev_sig != new_sig {
+                                    let _ = content_db::set_sync_state(pool, &sig_key, &new_sig).await;
+                                }
                                 if !meta_sig.is_empty() {
                                     let _ = content_db::set_sync_state(pool, &meta_sig_key, meta_sig).await;
                                 }
@@ -4161,15 +4202,15 @@ pub async fn sync_qzone_content(pool: &SqlitePool) -> Result<(usize, usize, usiz
 
 pub fn spawn_qzone_sync_loop(pool: SqlitePool) {
     tokio::spawn(async move {
-        // 服务器启动 8 秒后首次检测，随后作为后台常驻监听每 5 分钟检查一次新增与删除
-        tokio::time::sleep(Duration::from_secs(8)).await;
+        // 服务器启动 15 秒后首次检测，随后每 30 分钟检查一次新增与删除（降低高频访问 QQ 空间的风控风险）
+        tokio::time::sleep(Duration::from_secs(15)).await;
         loop {
             if config::qzone_sync_enabled() {
                 if let Err(e) = sync_qzone_content(&pool).await {
                     eprintln!("[QZone Sync] 同步失败: {}", e);
                 }
             }
-            tokio::time::sleep(Duration::from_secs(5 * 60)).await;
+            tokio::time::sleep(Duration::from_secs(30 * 60)).await;
         }
     });
 }
