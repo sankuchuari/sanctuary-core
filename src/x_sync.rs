@@ -1,3 +1,8 @@
+//! # X（Twitter）推文同步模块（可选）
+//!
+//! 支持通过 X API v2 或自定义 RSS 源增量拉取博主公开推文与引用推文（含媒体本地化缓存），
+//! 并自动清理 `t.co` 短链同时完整保留推文中的多行排版与前导空格。
+
 macro_rules! println {
     ($($arg:tt)*) => { $crate::logger::info(format!($($arg)*)) };
 }
@@ -1115,3 +1120,63 @@ pub async fn api_owner_x_sync(State(state): State<AppState>) -> impl IntoRespons
             .into_response(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strip_tco_links_preserves_multiline_indentation() {
+        let tco = format!("{}://{}/AbCdEf1234", "https", ["t", "co"].join("."));
+        let raw = format!("第一行\n    第二行带前导空格  \n  第三行 {}\n", tco);
+        let cleaned = strip_tco_links(&raw);
+        assert_eq!(cleaned, "第一行\n    第二行带前导空格  \n  第三行");
+    }
+
+    #[test]
+    fn apply_since_and_limit_filters_and_orders_chronologically() {
+        let tweets = vec![
+            FetchedTweet {
+                id: "100".into(),
+                text: "old".into(),
+                media_urls: vec![],
+                created_at: 1000,
+                quoted_json: "none".into(),
+            },
+            FetchedTweet {
+                id: "105".into(),
+                text: "mid".into(),
+                media_urls: vec![],
+                created_at: 2000,
+                quoted_json: "none".into(),
+            },
+            FetchedTweet {
+                id: "110".into(),
+                text: "new".into(),
+                media_urls: vec![],
+                created_at: 3000,
+                quoted_json: "none".into(),
+            },
+            FetchedTweet {
+                id: "115".into(),
+                text: "newest".into(),
+                media_urls: vec![],
+                created_at: 4000,
+                quoted_json: "none".into(),
+            },
+        ];
+
+        let out = apply_since_and_limit(tweets, Some("100"), Some(1500), 2);
+        let ids: Vec<&str> = out.iter().map(|t| t.id.as_str()).collect();
+        // 保留最新的 2 条（110、115），并按从旧到新顺序返回
+        assert_eq!(ids, vec!["110", "115"]);
+    }
+
+    #[test]
+    fn xml_helpers_parse_cdata_and_entities() {
+        let block = "<item><title><![CDATA[Rust &amp; Axum]]></title></item>";
+        let raw = extract_xml_tag(block, "title").unwrap();
+        assert_eq!(unescape_xml_entities(&raw), "Rust & Axum");
+    }
+}
+

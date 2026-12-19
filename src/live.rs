@@ -1,3 +1,8 @@
+//! # 实时直播广播模块
+//!
+//! 提供 [`LiveHub`] 状态管理与 `/ws/live` 观众 WebSocket 处理器，
+//! 负责将控制端推送的直播流分片实时广播至所有在线观众并统计实时观看人数。
+
 use crate::AppState;
 use axum::{
     extract::{

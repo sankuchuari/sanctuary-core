@@ -1,3 +1,8 @@
+//! # 桌面控制端（Deck）WebSocket 协议模块
+//!
+//! 定义服务端与 `sanctuary-deck` 桌面端之间通过 `/ws/deck` 交换的 JSON 标签枚举 [`DeckPacket`]，
+//! 涵盖心跳、全量快照同步、空间配置更新、说说/日志/相册发布及直播推流控制。
+
 use crate::{
     config::{SocialLink, ZoneSetting},
     content_db::{AlbumSyncItem, DiarySyncItem, MomentSyncItem},

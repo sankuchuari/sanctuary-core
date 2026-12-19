@@ -1,9 +1,15 @@
+//! # 结构化日志与环形缓冲区模块
+//!
+//! 收集服务端运行日志并保存在固定容量（[`MAX_LOG_HISTORY`]）的内存环形缓冲区中，
+//! 同时通过 `tokio::sync::broadcast` 向管理后台实时推送增量日志流。
+
 use serde::Serialize;
 use std::collections::VecDeque;
 use std::sync::{Mutex, OnceLock};
 use tokio::sync::broadcast;
 
-const MAX_LOG_HISTORY: usize = 1000;
+/// 内存环形缓冲区保留的最大日志条数。
+pub const MAX_LOG_HISTORY: usize = 1000;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct LogEntry {

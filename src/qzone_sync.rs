@@ -1,3 +1,8 @@
+//! # QQ 空间内容同步模块（可选）
+//!
+//! 通过无头 Chromium CDP 与 QQ 空间接口按增量策略同步说说、日志与相册媒体到本地目录，
+//! 并支持调用 `ffmpeg` 将 HLS 视频流无损封装为本地 MP4。未配置 QQ 凭据时自动静默跳过。
+
 macro_rules! println {
     ($($arg:tt)*) => { $crate::logger::info(format!($($arg)*)) };
 }

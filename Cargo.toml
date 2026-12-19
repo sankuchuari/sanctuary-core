@@ -3,6 +3,10 @@ name = "sanctuary-core"
 version = "1.0.0"
 edition = "2024"
 license = "BSD-3-Clause"
+description = "Self-hosted Rust personal space and blog engine with SSR Material 3 UI, SQLite storage, WebSocket live streaming, music player, and optional X/QZone sync."
+readme = "README.md"
+keywords = ["blog", "axum", "sqlite", "ssr", "self-hosted"]
+categories = ["web-programming::http-server"]
 
 [dependencies]
 axum = { version = "0.7", features = ["ws", "form", "multipart"] }

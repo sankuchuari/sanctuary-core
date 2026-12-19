@@ -240,3 +240,58 @@ pub async fn anti_ddos_middleware(req: Request, next: Next) -> Response {
 
     next.run(req).await
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::Method;
+    use std::net::{IpAddr, Ipv4Addr};
+
+    #[test]
+    fn classify_request_routes_to_expected_buckets() {
+        assert!(matches!(
+            classify_request("/login", &Method::POST),
+            Some(BucketKind::Auth)
+        ));
+        assert!(classify_request("/login", &Method::GET).is_none());
+        assert!(matches!(
+            classify_request("/api/admin/auth", &Method::POST),
+            Some(BucketKind::Auth)
+        ));
+        assert!(matches!(
+            classify_request("/guestbook", &Method::POST),
+            Some(BucketKind::Write)
+        ));
+        assert!(matches!(
+            classify_request("/api/comments/add", &Method::POST),
+            Some(BucketKind::Write)
+        ));
+        assert!(classify_request("/api/comments/list", &Method::GET).is_none());
+        assert!(classify_request("/", &Method::GET).is_none());
+    }
+
+    #[test]
+    fn limiter_enforces_quota_and_bans_after_strikes() {
+        let mut state = LimiterState::new();
+        let ip = IpAddr::V4(Ipv4Addr::new(198, 51, 100, 7));
+        let other_ip = IpAddr::V4(Ipv4Addr::new(198, 51, 100, 8));
+
+        // Auth 桶允许 15 次/分钟
+        for _ in 0..15 {
+            assert!(state.check(ip, BucketKind::Auth).is_ok());
+        }
+        // 前 4 次超限返回窗口等待时间（<= 60s）
+        for _ in 0..(BAN_STRIKE_THRESHOLD - 1) {
+            let wait = state.check(ip, BucketKind::Auth).unwrap_err();
+            assert!(wait >= 1 && wait <= 60);
+        }
+        // 第 5 次超限触发 300s 封禁
+        let ban_secs = state.check(ip, BucketKind::Auth).unwrap_err();
+        assert_eq!(ban_secs, BAN_DURATION.as_secs());
+
+        // 封禁期间继续请求仍返回错误，不影响其他 IP
+        assert!(state.check(ip, BucketKind::Auth).is_err());
+        assert!(state.check(other_ip, BucketKind::Auth).is_ok());
+    }
+}
+

@@ -1,3 +1,8 @@
+//! # 背景音乐管理与流式播放模块
+//!
+//! 扫描并同步 `owner_source/music/` 目录下的 MP3 / FLAC / WAV 音轨及封面元数据，
+//! 支持网易云 `.ncm` 自动解密转换、拖拽排序与 HTTP Range 分片流式播放。
+
 use axum::{
     Json,
     body::Body,

@@ -1,3 +1,8 @@
+//! # 站点内容数据库模块（`zone_content.db`）
+//!
+//! 基于 SQLite（`sqlx`）持久化管理说说、日志、相册（含回收站与单图描述）、动态流、
+//! 评论、点赞、提问箱（AMA）及外部平台同步去重状态，并提供首页混合时间线分页查询。
+
 use crate::config::ZONE_SOURCE_DIR;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use serde::{Deserialize, Serialize};

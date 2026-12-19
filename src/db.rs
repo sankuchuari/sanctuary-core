@@ -1,3 +1,8 @@
+//! # 用户、会话与留言板数据库模块（`sanctuary.db`）
+//!
+//! 负责访客与博主账号注册/登录、PBKDF2-HMAC-SHA256 密码哈希校验、Cookie 会话管理、
+//! X（Twitter）账号绑定与登录、用户禁言状态以及留言板持久化读写。
+
 macro_rules! println {
     ($($arg:tt)*) => { $crate::logger::info(format!($($arg)*)) };
 }
@@ -747,3 +752,40 @@ pub async fn bind_x_to_user(
 
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn password_strength_validation_rules() {
+        assert!(validate_password_strength("Ab1!").is_err());
+        assert!(validate_password_strength("alllowercase1!").is_err());
+        assert!(validate_password_strength("ALLUPPERCASE1!").is_err());
+        assert!(validate_password_strength("NoDigitsHere!").is_err());
+        assert!(validate_password_strength("NoSymbol1248").is_err());
+        assert!(validate_password_strength("Abc9!xYz").is_err()); // 连续字母 abc
+        assert!(validate_password_strength("S@nk123!Q").is_err()); // 连续数字 123
+        assert!(validate_password_strength("S@nk987!Q").is_err()); // 连续递减数字 987
+        assert!(validate_password_strength("S@nk749!Qz").is_ok());
+    }
+
+    #[test]
+    fn pbkdf2_hash_and_verify_roundtrip() {
+        let h1 = hash_password("S@nk749!Qz");
+        let h2 = hash_password("S@nk749!Qz");
+        assert!(h1.starts_with("pbkdf2$"));
+        assert_ne!(h1, h2); // 随机盐不同
+
+        assert_eq!(verify_password("S@nk749!Qz", &h1), (true, false));
+        assert_eq!(verify_password("WrongPass9!", &h1), (false, false));
+    }
+
+    #[test]
+    fn legacy_hash_flags_upgrade_on_success() {
+        let legacy = legacy_hash_password("OldPass!9");
+        assert_eq!(verify_password("OldPass!9", &legacy), (true, true));
+        assert_eq!(verify_password("Wrong!9", &legacy), (false, false));
+    }
+}
+

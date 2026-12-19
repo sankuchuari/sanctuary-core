@@ -572,3 +572,60 @@ fn find_matching_close_tag(input: &str, start: usize, tag_name: &str) -> Option<
     }
     None
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn minify_html_strips_comments_and_preserves_whitespace_blocks() {
+        let html = r#"
+            <div>
+                <!-- normal comment -->
+                <!--[if IE]><span>ie</span><![endif]-->
+                <div class="qz-body-text">  line1
+    line2  </div>
+                <pre>  keep   spaces  </pre>
+            </div>
+        "#;
+        let out = minify_html(html);
+        assert!(!out.contains("normal comment"));
+        assert!(out.contains("<!--[if IE]>"));
+        assert!(out.contains("<div class=\"qz-body-text\">  line1\n    line2  </div>"));
+        assert!(out.contains("<pre>  keep   spaces  </pre>"));
+    }
+
+    #[test]
+    fn minify_css_removes_comments_and_keeps_strings() {
+        let css = r#"
+            /* header style */
+            body {
+                color: #fff;
+                content: "/* not a comment */";
+            }
+        "#;
+        let out = minify_css(css);
+        assert!(!out.contains("header style"));
+        assert!(out.contains("content:\"/* not a comment */\""));
+        assert!(out.contains("body{color:#fff;"));
+    }
+
+    #[test]
+    fn minify_js_safe_preserves_strings_templates_and_regex() {
+        let js = r#"
+            // single line comment
+            const a = "keep // inside string";
+            /* block
+               comment */
+            const re = /abc\/def/g;
+            const tpl = `hello ${a}`;
+        "#;
+        let out = minify_js_safe(js);
+        assert!(!out.contains("single line comment"));
+        assert!(!out.contains("block"));
+        assert!(out.contains("\"keep // inside string\""));
+        assert!(out.contains("/abc\\/def/g"));
+        assert!(out.contains("`hello ${a}`"));
+    }
+}
+

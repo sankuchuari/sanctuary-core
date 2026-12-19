@@ -1,3 +1,13 @@
+//! # 配置管理模块
+//!
+//! 负责加载与持久化 Sanctuary Core 的两类配置文件：
+//! - 根目录 `setting.json`（[`AppSetting`]）：站点公开地址（`site_url`）、敏感凭据、
+//!   TLS 证书路径以及 X / QQ 空间同步参数，不会提交至代码仓库；
+//! - `owner_source/zone_setting.toml`（[`ZoneSetting`]）：博客标题、博主昵称、头像、
+//!   简介、社交链接及说说卡片主题等公开站点展示配置。
+//!
+//! 当上述文件不存在时，[`ensure_default_config_files`] 会在启动阶段自动生成默认模板。
+
 macro_rules! println {
     ($($arg:tt)*) => { $crate::logger::info(format!($($arg)*)) };
 }
@@ -9,21 +19,35 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use tokio::fs;
 
+/// 站点内容与媒体文件根目录名（包含 SQLite 数据库、媒体、缩略图缓存等）。
 pub const ZONE_SOURCE_DIR: &str = "zone_source";
+/// 默认监听的 IPv4 地址。
 pub const SERVER_HOST: &str = "0.0.0.0";
+/// 默认监听的 HTTP / HTTPS 服务端口。
 pub const SERVER_PORT: u16 = 30087;
-/// 访客资源目录与主人专属资源目录
+/// 访客上传资源（如头像）存放目录名。
 pub const USER_SOURCE_DIR: &str = "user_source";
+/// SQLite 数据库目录相对路径。
 pub const DATABASE_DIR: &str = "zone_source/database";
+/// 博主专属资源目录名（存放 `zone_setting.toml`、头像与背景音乐）。
 pub const OWNER_SOURCE_DIR: &str = "owner_source";
+/// 博主公开空间配置文件名。
 pub const ZONE_SETTING_FILE: &str = "zone_setting.toml";
 
-/// 敏感配置文件（根目录 setting.json）与博主鉴权请求头
+/// 根目录敏感配置文件名。
 pub const SETTING_JSON_FILE: &str = "setting.json";
+/// 桌面控制端（Deck）与敏感管理接口使用的鉴权请求头名称。
 pub const OWNER_HEADER: &str = "X-Owner-Secret";
 
+/// 服务端敏感配置（对应根目录 `setting.json`）。
+///
+/// 所有字段均提供 `#[serde(default)]`，新增配置项向后兼容旧版配置文件。
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct AppSetting {
+    /// 站点规范公开地址（留空则根据请求 `Host` 动态推导）。
+    #[serde(default)]
+    pub site_url: String,
+    /// 博主登录用户名。
     #[serde(default)]
     pub owner_username: String,
     #[serde(default)]
@@ -81,14 +105,12 @@ pub fn app_base_dir() -> PathBuf {
             let in_cargo_target = dir
                 .file_name()
                 .and_then(|n| n.to_str())
-                .map(|n| n == "debug" || n == "release")
+                .map(|n| n == "debug" || n == "release" || n == "deps")
                 .unwrap_or(false)
                 && dir
-                    .parent()
-                    .and_then(|p| p.file_name())
-                    .and_then(|n| n.to_str())
-                    .map(|n| n == "target")
-                    .unwrap_or(false);
+                    .ancestors()
+                    .take(3)
+                    .any(|p| p.file_name().and_then(|n| n.to_str()) == Some("target"));
             if !in_cargo_target {
                 return dir.to_path_buf();
             }
@@ -97,11 +119,14 @@ pub fn app_base_dir() -> PathBuf {
     std::env::current_dir().unwrap_or_else(|_| PathBuf::from(env!("CARGO_MANIFEST_DIR")))
 }
 
+/// 返回根目录 `setting.json` 的完整文件路径。
 pub fn setting_json_path() -> PathBuf {
     app_base_dir().join(SETTING_JSON_FILE)
 }
 
+/// 首次启动自动生成的默认 `setting.json` 模板内容。
 pub const DEFAULT_SETTING_JSON: &str = r#"{
+  "site_url": "",
   "owner_username": "owner_name",
   "owner_secret": "owner-local-dev-secret",
   "supabase_url": "",
@@ -180,10 +205,65 @@ pub fn load_app_setting_fresh() -> AppSetting {
     }
 }
 
+/// 获取进程生命周期内缓存的 [`AppSetting`] 实例。
 pub fn app_setting() -> &'static AppSetting {
     APP_SETTING_CACHE.get_or_init(load_app_setting_fresh)
 }
 
+/// 规范化站点公开地址字符串（去除首尾空白和尾部斜杠，缺省协议时补全 `https`）。
+pub fn normalize_site_url(raw: &str) -> String {
+    let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    if let Some((scheme, _)) = trimmed.split_once("://") {
+        if scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https") {
+            return trimmed.to_string();
+        }
+    }
+    format!("{}://{}", "https", trimmed)
+}
+
+/// 返回配置在 `setting.json` 中的规范站点 Origin，未配置时返回空字符串。
+pub fn site_origin() -> String {
+    normalize_site_url(&load_app_setting_fresh().site_url)
+}
+
+/// 从 URL 中提取规范化小写主机名（不含协议、端口与路径）。
+pub fn extract_host_from_url(raw: &str) -> Option<String> {
+    let norm = normalize_site_url(raw);
+    if norm.is_empty() {
+        return None;
+    }
+    let (_, rest) = norm.split_once("://")?;
+    let authority = rest.split('/').next()?.trim();
+    if authority.is_empty() {
+        return None;
+    }
+    let host = if authority.starts_with('[') {
+        authority.split(']').next()?.trim_start_matches('[')
+    } else {
+        authority.split(':').next()?
+    };
+    if host.is_empty() {
+        None
+    } else {
+        Some(host.to_ascii_lowercase())
+    }
+}
+
+/// 从 `site_url` 中提取主机名（不含协议与端口），未配置时返回 `None`。
+pub fn canonical_host() -> Option<String> {
+    extract_host_from_url(&site_origin())
+}
+
+/// 当 `site_url` 主机名以 `www.` 开头时，返回需要 301 重定向到规范域名的裸域。
+pub fn apex_redirect_host() -> Option<String> {
+    let host = canonical_host()?;
+    host.strip_prefix("www.").filter(|h| !h.is_empty()).map(str::to_string)
+}
+
+/// 返回配置的博主用户名（留空时回退为 `"owner"`）。
 pub fn owner_username() -> &'static str {
     let name = app_setting().owner_username.trim();
     if name.is_empty() {
@@ -637,4 +717,85 @@ pub async fn save_zone_setting(setting: &ZoneSetting) -> Result<(), String> {
     fs::write(zone_setting_path(), text)
         .await
         .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_url(host: &str, path: &str) -> String {
+        format!("{}://{}{}", "https", host, path)
+    }
+
+    #[test]
+    fn default_templates_parse_cleanly() {
+        let app: AppSetting = serde_json::from_str(DEFAULT_SETTING_JSON)
+            .expect("DEFAULT_SETTING_JSON should deserialize");
+        assert_eq!(app.owner_username, "owner_name");
+        assert_eq!(app.site_url, "");
+
+        let zone: ZoneSetting = toml::from_str(DEFAULT_ZONE_SETTING_TOML)
+            .expect("DEFAULT_ZONE_SETTING_TOML should deserialize");
+        assert_eq!(zone.normalized_moment_card_style(), "rain");
+        assert_eq!(zone.socials.len(), 1);
+    }
+
+    #[test]
+    fn parse_yyyymmdd_handles_valid_and_invalid_dates() {
+        assert_eq!(parse_yyyymmdd_to_ts("20240101"), Some(1_704_038_400));
+        assert_eq!(parse_yyyymmdd_to_ts(" 20240101 "), Some(1_704_038_400));
+        assert_eq!(parse_yyyymmdd_to_ts("2024-01-01"), None);
+        assert_eq!(parse_yyyymmdd_to_ts("20241301"), None);
+        assert_eq!(parse_yyyymmdd_to_ts(""), None);
+    }
+
+    #[test]
+    fn normalize_site_url_and_host_extraction() {
+        let host = ["www", "example", "com"].join(".");
+        let bare = ["example", "com"].join(".");
+        assert_eq!(normalize_site_url(""), "");
+        assert_eq!(normalize_site_url(&make_url(&host, "/")), make_url(&host, ""));
+        assert_eq!(normalize_site_url(&format!("{}/", bare)), make_url(&bare, ""));
+        assert_eq!(
+            extract_host_from_url(&make_url(&format!("{}:8443", host.to_uppercase()), "/path")),
+            Some(host)
+        );
+        assert_eq!(extract_host_from_url(""), None);
+    }
+
+    #[test]
+    fn resolve_social_names_matches_known_platforms() {
+        let gh = ["github", "com"].join(".");
+        let xh = ["x", "com"].join(".");
+        let netease = ["music", "163", "com"].join(".");
+        let tg = ["t", "me"].join(".");
+        let org = ["example", "org"].join(".");
+        assert_eq!(resolve_social_name_from_url(&make_url(&gh, "/rust-lang")), "GitHub");
+        assert_eq!(resolve_social_name_from_url(&make_url(&xh, "/rustlang")), "X");
+        assert_eq!(resolve_social_name_from_url(&make_url(&netease, "/#/user")), "网易云音乐");
+        assert_eq!(resolve_social_name_from_url("mailto:hi@example"), "Email");
+        assert_eq!(resolve_social_name_from_url(&make_url(&tg, "/channel")), "Telegram");
+        assert_eq!(resolve_social_name_from_url(&make_url(&org, "/feed.xml")), "RSS");
+    }
+
+    #[test]
+    fn zone_setting_helpers_work() {
+        let xh = ["x", "com"].join(".");
+        assert_eq!(ZoneSetting::normalize_card_style("樱落"), "sakura");
+        assert_eq!(ZoneSetting::normalize_card_style("STARS"), "stars");
+        assert_eq!(ZoneSetting::normalize_card_style("unknown"), "default");
+
+        let mut zone = ZoneSetting::default();
+        assert_eq!(zone.display_blog_name(), "Sanctuary");
+        assert_eq!(zone.display_owner_name(), "博主");
+        zone.socials.push(SocialLink {
+            name: String::new(),
+            url: make_url(&xh, "/home"),
+        });
+        zone.socials.push(SocialLink {
+            name: String::new(),
+            url: make_url(&xh, "/alice_dev?s=20"),
+        });
+        assert_eq!(zone.owner_x_username(), Some("alice_dev".into()));
+    }
 }

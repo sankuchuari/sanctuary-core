@@ -1,3 +1,9 @@
+//! # 内置 Web 管理后台模块
+//!
+//! 提供 `/admin` 控制台页面及 `/api/admin/*` 管理接口，涵盖运行状态监控、实时日志
+//! WebSocket、可视化配置文件编辑（`setting.json` / `zone_setting.toml`）、资源文件管理、
+//! 手动触发 X / QQ 空间同步及 Chromium 调试会话控制。
+
 use crate::{AppState, config, db, logger, qzone_sync, x_sync};
 use axum::{
     Json, Router,

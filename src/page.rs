@@ -1,3 +1,9 @@
+//! # 页面服务端渲染（SSR）模块
+//!
+//! 负责渲染 Sanctuary Core 的全部公开与博主编辑页面（首页动态流、说说、日志、相册、
+//! 留言板、提问箱、直播间、登录/个人设置及内置 Material 3 样式与客户端脚本），
+//! 同时提供首页/说说分页 JSON API（`/api/home_feed`、`/api/moments`）。
+
 use crate::{
     AppState,
     config::load_zone_setting,
@@ -439,8 +445,12 @@ fn m3_shell_with_seo(
     };
     let (shell_css_hash, _) = shell_css_asset();
     let (shell_js_hash, _) = shell_js_asset();
-    let site_origin = ["https", "://www.sankuchuari.com"].join("");
-    let full_url = format!("{}{}", site_origin, canonical_path);
+    let site_origin = crate::config::site_origin();
+    let full_url = if site_origin.is_empty() {
+        canonical_path.to_string()
+    } else {
+        format!("{}{}", site_origin, canonical_path)
+    };
     let seo_url = escape_html(&full_url);
     let seo_title = escape_html(&seo_title_raw);
     let seo_desc = escape_html(&seo_desc_raw);
