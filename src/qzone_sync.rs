@@ -1512,13 +1512,21 @@ async fn fetch_qzone_api_jsonp(
 }
 
 /// 使用与 QzonePhoto 同源的 QQ 空间官方接口拉取说说（Rust 侧 curl 直调，绕过 aegis.min.js 对 window.fetch 的拦截）
+struct ScrapeResult {
+    items: Vec<Value>,
+    via_api: bool,
+    complete_scan: bool,
+}
+
 async fn scrape_moments_via_api(
     cdp: &mut CdpClient,
     base_url: &str,
     qq: &str,
     max_items: i64,
     since_ts: Option<i64>,
-) -> Result<Vec<Value>, String> {
+    existing_ids: &std::collections::HashSet<String>,
+    incremental: bool,
+) -> Result<ScrapeResult, String> {
     let cookie_header = cdp.get_cookie_header(base_url).await;
     let skey = extract_cookie_value(&cookie_header, "p_skey")
         .or_else(|| extract_cookie_value(&cookie_header, "skey"))
@@ -1533,6 +1541,8 @@ async fn scrape_moments_via_api(
     let mut seen = std::collections::HashSet::new();
     let mut pos = 0usize;
     let num = 20usize;
+    let mut consecutive_existing_pages = 0usize;
+    let mut stopped_early = false;
 
     while out.len() < limit {
         let api_url = format!(
@@ -1555,6 +1565,8 @@ async fn scrape_moments_via_api(
         }
         let mut hit_old = false;
         let mut page_newer = 0usize;
+        let mut page_valid = 0usize;
+        let mut page_new = 0usize;
         for m in list {
             let tid = m.get("tid").and_then(|v| v.as_str()).unwrap_or("").trim();
             let content = m.get("content").and_then(|v| v.as_str()).unwrap_or("").trim();
@@ -1573,6 +1585,10 @@ async fn scrape_moments_via_api(
                 continue;
             }
             seen.insert(tid.to_string());
+            page_valid += 1;
+            if !existing_ids.contains(tid) {
+                page_new += 1;
+            }
 
             let mut media = Vec::new();
             let mut mseen = std::collections::HashSet::new();
@@ -1734,6 +1750,22 @@ async fn scrape_moments_via_api(
                 break;
             }
         }
+        if incremental {
+            if page_valid > 0 && page_new == 0 {
+                consecutive_existing_pages += 1;
+                if consecutive_existing_pages >= 2 {
+                    stopped_early = true;
+                    println!(
+                        "[QZone Sync] 增量模式连续 {} 页均为已同步说说，提前结束翻页（本次检查 {} 条）",
+                        consecutive_existing_pages,
+                        out.len()
+                    );
+                    break;
+                }
+            } else if page_new > 0 {
+                consecutive_existing_pages = 0;
+            }
+        }
         let stop_by_old = hit_old && (pos > 0 || page_newer == 0);
         let stop_by_end = (total > 0 && pos + num >= total) || (total == 0 && list.len() < num);
         if stop_by_old || stop_by_end {
@@ -1741,12 +1773,21 @@ async fn scrape_moments_via_api(
         }
         pos += num;
         if pos >= 200_000 {
+            stopped_early = true;
             break;
         }
     }
 
-    println!("[QZone Sync] 官方接口成功获取 {} 条说说", out.len());
-    Ok(out)
+    println!(
+        "[QZone Sync] 官方接口成功获取 {} 条说说（{}）",
+        out.len(),
+        if stopped_early { "增量截断" } else { "完整扫描" }
+    );
+    Ok(ScrapeResult {
+        items: out,
+        via_api: true,
+        complete_scan: !stopped_early,
+    })
 }
 
 async fn scrape_moments(
@@ -1755,13 +1796,19 @@ async fn scrape_moments(
     qq: &str,
     max_items: i64,
     since_ts: Option<i64>,
-) -> Result<Vec<Value>, String> {
+    existing_ids: &std::collections::HashSet<String>,
+    incremental: bool,
+) -> Result<ScrapeResult, String> {
     if max_items < 0 {
-        return Ok(vec![]);
+        return Ok(ScrapeResult {
+            items: vec![],
+            via_api: true,
+            complete_scan: false,
+        });
     }
     // 优先调用 QQ 空间官方 JSONP 接口（直接拿原图、真实视频直链、秒级时间与完整正文）
-    match scrape_moments_via_api(cdp, base_url, qq, max_items, since_ts).await {
-        Ok(items) if !items.is_empty() => return Ok(items),
+    match scrape_moments_via_api(cdp, base_url, qq, max_items, since_ts, existing_ids, incremental).await {
+        Ok(res) if !res.items.is_empty() => return Ok(res),
         Ok(_) => eprintln!("[QZone Sync] 说说官方接口返回空，回退 DOM 抓取"),
         Err(e) => eprintln!("[QZone Sync] 说说官方接口失败 ({})，回退 DOM 抓取", e),
     }
@@ -2046,7 +2093,11 @@ async fn scrape_moments(
 
     // 跳转到 /main 补齐精确到分钟的发布时间
     enrich_moments_time_from_main(cdp, base_url, qq, &mut items).await;
-    Ok(items)
+    Ok(ScrapeResult {
+        items,
+        via_api: false,
+        complete_scan: false,
+    })
 }
 
 async fn scrape_diaries(
@@ -2055,6 +2106,7 @@ async fn scrape_diaries(
     qq: &str,
     max_items: i64,
     since_ts: Option<i64>,
+    existing_diary_ids: &std::collections::HashSet<String>,
 ) -> Result<Vec<Value>, String> {
     if max_items < 0 {
         return Ok(vec![]);
@@ -2108,6 +2160,13 @@ async fn scrape_diaries(
     let mut out = Vec::with_capacity(items.len());
     for mut item in items {
         let Some(bid) = item.get("id").and_then(|v| v.as_str()).map(String::from) else { continue };
+        if existing_diary_ids.contains(&bid) {
+            if let Some(obj) = item.as_object_mut() {
+                obj.insert("skipped_existing".into(), json!(true));
+            }
+            out.push(item);
+            continue;
+        }
         let detail_url = item
             .get("url")
             .and_then(|v| v.as_str())
@@ -2190,7 +2249,9 @@ async fn scrape_albums_via_api(
     qq: &str,
     max_items: i64,
     since_ts: Option<i64>,
-) -> Result<Vec<Value>, String> {
+    pool: &SqlitePool,
+    existing_album_ids: &std::collections::HashSet<String>,
+) -> Result<ScrapeResult, String> {
     let cookie_header = cdp.get_cookie_header(base_url).await;
     let skey = extract_cookie_value(&cookie_header, "p_skey")
         .or_else(|| extract_cookie_value(&cookie_header, "skey"))
@@ -2251,6 +2312,27 @@ async fn scrape_albums_via_api(
             .unwrap_or(0);
         if let Some(min_ts) = since_ts {
             if created_at > 0 && created_at < min_ts {
+                continue;
+            }
+        }
+
+        let total_val = alb.get("total").and_then(|v| v.as_i64()).unwrap_or(0);
+        let modify_ts = alb.get("modifytime").and_then(|v| v.as_i64()).unwrap_or(0);
+        let upload_ts = alb.get("lastuploadtime").and_then(|v| v.as_i64()).unwrap_or(0);
+        let meta_sig = fnv1a_hex(&json!([name, desc, total_val, modify_ts, upload_ts]).to_string());
+        if existing_album_ids.contains(id) {
+            let meta_key = format!("qzone_album_meta_sig:{}", id);
+            if content_db::get_sync_state(pool, &meta_key).await.as_deref() == Some(meta_sig.as_str()) {
+                out.push(json!({
+                    "id": id,
+                    "name": name,
+                    "desc": desc,
+                    "created_at": created_at,
+                    "cover": "",
+                    "media": [],
+                    "unchanged": true,
+                    "meta_sig": meta_sig
+                }));
                 continue;
             }
         }
@@ -2395,12 +2477,18 @@ async fn scrape_albums_via_api(
             "desc": desc,
             "created_at": created_at,
             "cover": "",
-            "media": media
+            "media": media,
+            "unchanged": false,
+            "meta_sig": meta_sig
         }));
     }
 
     println!("[QZone Sync] 官方相册接口成功获取 {} 个相册", out.len());
-    Ok(out)
+    Ok(ScrapeResult {
+        items: out,
+        via_api: true,
+        complete_scan: true,
+    })
 }
 
 async fn scrape_albums(
@@ -2409,13 +2497,19 @@ async fn scrape_albums(
     qq: &str,
     max_items: i64,
     since_ts: Option<i64>,
-) -> Result<Vec<Value>, String> {
+    pool: &SqlitePool,
+    existing_album_ids: &std::collections::HashSet<String>,
+) -> Result<ScrapeResult, String> {
     if max_items < 0 {
-        return Ok(vec![]);
+        return Ok(ScrapeResult {
+            items: vec![],
+            via_api: true,
+            complete_scan: false,
+        });
     }
     // 优先调用与 QzonePhoto 同源的 QQ 空间官方相册接口（原图 raw / 视频 video_info / 完整简介）
-    match scrape_albums_via_api(cdp, base_url, qq, max_items, since_ts).await {
-        Ok(items) if !items.is_empty() => return Ok(items),
+    match scrape_albums_via_api(cdp, base_url, qq, max_items, since_ts, pool, existing_album_ids).await {
+        Ok(res) if !res.items.is_empty() => return Ok(res),
         Ok(_) => eprintln!("[QZone Sync] 相册官方接口返回空，回退 DOM 抓取"),
         Err(e) => eprintln!("[QZone Sync] 相册官方接口失败 ({})，回退 DOM 抓取", e),
     }
@@ -2794,7 +2888,11 @@ async fn scrape_albums(
         }
     }
 
-    Ok(items)
+    Ok(ScrapeResult {
+        items,
+        via_api: false,
+        complete_scan: false,
+    })
 }
 
 #[derive(Debug, Clone)]
@@ -3213,8 +3311,30 @@ async fn dedup_video_preview_thumbnails(local_media: &mut Vec<String>) {
 fn canonical_media_key(raw_url: &str) -> String {
     let trimmed = raw_url.trim();
     let without_frag = trimmed.split('#').next().unwrap_or(trimmed);
-    let without_query = without_frag.split('?').next().unwrap_or(without_frag);
-    without_query.to_string()
+    // 剥离协议与 CDN 域名，避免 a1.qpic.cn / m.qpic.cn / r.photo.store.qq.com 轮换导致签名漂移
+    let no_scheme = without_frag
+        .strip_prefix("https://")
+        .or_else(|| without_frag.strip_prefix("http://"))
+        .or_else(|| without_frag.strip_prefix("//"))
+        .unwrap_or(without_frag);
+    let path_and_query = match no_scheme.find('/') {
+        Some(idx) => &no_scheme[idx..],
+        None => no_scheme,
+    };
+    // QQ 空间 /psc?/V.../path&params、/psb?/V.../path&params、/psbe?/V.../path&params 的真实资源路径在 ? 与 & 之间
+    if let Some((path, query)) = path_and_query.split_once('?') {
+        if matches!(path, "/psc" | "/psb" | "/psbe") && query.starts_with('/') {
+            let core = query.split('&').next().unwrap_or(query);
+            let normalized = core
+                .replace("/m/", "/b/")
+                .replace("/c/", "/b/")
+                .replace("/s/", "/b/")
+                .replace("/r/", "/b/");
+            return format!("{}?{}", path, normalized);
+        }
+        return path.to_string();
+    }
+    path_and_query.to_string()
 }
 
 fn fnv1a_hex(data: &str) -> String {
@@ -3263,6 +3383,26 @@ fn diary_remote_sig(title: &str, raw_html: &str, parsed_ts: i64) -> String {
     fnv1a_hex(&payload.to_string())
 }
 
+async fn ensure_private_media_album_loaded<'a>(
+    cache: &'a mut Option<Vec<MediaAlbumItem>>,
+    cdp: &mut CdpClient,
+    base_url: &str,
+    qq: &str,
+    media_album_name: &str,
+) -> &'a [MediaAlbumItem] {
+    if cache.is_none() {
+        let loaded = match fetch_private_media_album_items(cdp, base_url, qq, media_album_name).await {
+            Ok(items) => items,
+            Err(e) => {
+                eprintln!("[QZone Sync] 读取私密媒体相册「{}」失败: {}", media_album_name, e);
+                Vec::new()
+            }
+        };
+        *cache = Some(loaded);
+    }
+    cache.as_deref().unwrap_or(&[])
+}
+
 pub async fn sync_qzone_content(pool: &SqlitePool) -> Result<(usize, usize, usize), String> {
     if !config::qzone_sync_enabled() {
         return Ok((0, 0, 0));
@@ -3295,18 +3435,8 @@ pub async fn sync_qzone_content(pool: &SqlitePool) -> Result<(usize, usize, usiz
     let (_guard, mut cdp) = ensure_logged_in_cdp(&exe, &base_url, &qq, &pwd).await?;
     let cookie_header = cdp.get_cookie_header(&base_url).await;
 
-    // 预索引私密相册（如「说说和日志相册」），用于自动补齐说说和日志中缺失的视频/图片
-    let private_media_album_items: Vec<MediaAlbumItem> = if moments_max >= 0 || diaries_max >= 0 {
-        match fetch_private_media_album_items(&mut cdp, &base_url, &qq, &media_album_name).await {
-            Ok(items) => items,
-            Err(e) => {
-                eprintln!("[QZone Sync] 读取私密媒体相册「{}」失败: {}", media_album_name, e);
-                Vec::new()
-            }
-        }
-    } else {
-        Vec::new()
-    };
+    // 惰性加载私密相册（如「说说和日志相册」），仅在有新增/变更且需要补齐缺失媒体时才拉取
+    let mut private_media_album_cache: Option<Vec<MediaAlbumItem>> = None;
     let mut used_album_indices: std::collections::HashSet<usize> = std::collections::HashSet::new();
 
     let (mut m_cnt, mut d_cnt, mut a_cnt) = (0usize, 0usize, 0usize);
@@ -3314,19 +3444,34 @@ pub async fn sync_qzone_content(pool: &SqlitePool) -> Result<(usize, usize, usiz
 
     // 1. 同步说说（失败不阻断日志和相册）
     if moments_max >= 0 {
+        let existing_moments = content_db::list_qzone_moments_for_reconcile(pool).await;
+        let existing_moment_ids: std::collections::HashSet<String> =
+            existing_moments.iter().map(|(_, eid, _)| eid.clone()).collect();
+        let backfill_key = "qzone_moments_backfilled_since";
+        let target_since = since_ts.map(|t| t.to_string()).unwrap_or_default();
+        let already_backfilled = content_db::get_sync_state(pool, backfill_key).await.as_deref()
+            == Some(target_since.as_str())
+            && !existing_moments.is_empty();
+        let incremental_moments = already_backfilled && moments_max == 0;
         match tokio::time::timeout(
             Duration::from_secs(600),
-            scrape_moments(&mut cdp, &base_url, &qq, moments_max, since_ts),
+            scrape_moments(
+                &mut cdp,
+                &base_url,
+                &qq,
+                moments_max,
+                since_ts,
+                &existing_moment_ids,
+                incremental_moments,
+            ),
         )
         .await
         {
-            Ok(Ok(moments)) => {
+            Ok(Ok(scrape_res)) => {
+                let moments = scrape_res.items;
                 let remote_count = moments.len();
                 let mut remote_tids: std::collections::HashSet<String> = std::collections::HashSet::new();
                 let mut min_remote_ts: i64 = i64::MAX;
-                let existing_moments = content_db::list_qzone_moments_for_reconcile(pool).await;
-                let existing_moment_ids: std::collections::HashSet<String> =
-                    existing_moments.iter().map(|(_, eid, _)| eid.clone()).collect();
                 for m in moments {
                     let tid = m.get("tid").and_then(|v| v.as_str()).unwrap_or("").trim();
                     let text = m.get("content").and_then(|v| v.as_str()).unwrap_or("").trim();
@@ -3354,6 +3499,9 @@ pub async fn sync_qzone_content(pool: &SqlitePool) -> Result<(usize, usize, usiz
                             if prev_sig == new_sig {
                                 continue;
                             }
+                        } else if content_db::is_qzone_moment_localized(pool, tid).await {
+                            let _ = content_db::set_sync_state(pool, &sig_key, &new_sig).await;
+                            continue;
                         }
                     }
                     let ts = if parsed_ts > 0 { parsed_ts } else { now };
@@ -3382,9 +3530,18 @@ pub async fn sync_qzone_content(pool: &SqlitePool) -> Result<(usize, usize, usiz
                                 .await;
                             }
                             // 若直链下载失败，或视频未能拿到可播放的 mp4，自动从私密媒体相册按时间+类型匹配补齐
-                            if saved.is_none() && !private_media_album_items.is_empty() {
+                            if saved.is_none() {
+                                let private_media_album_items = ensure_private_media_album_loaded(
+                                    &mut private_media_album_cache,
+                                    &mut cdp,
+                                    &base_url,
+                                    &qq,
+                                    &media_album_name,
+                                )
+                                .await;
+                                if !private_media_album_items.is_empty() {
                                 if let Some(cand_idx) = pick_best_album_item(
-                                    &private_media_album_items,
+                                    private_media_album_items,
                                     &used_album_indices,
                                     ts,
                                     is_vid,
@@ -3413,6 +3570,7 @@ pub async fn sync_qzone_content(pool: &SqlitePool) -> Result<(usize, usize, usiz
                                         saved = Some(local);
                                     }
                                 }
+                                }
                             }
                             if let Some(local) = saved {
                                 let lower_local = local.to_lowercase();
@@ -3429,9 +3587,18 @@ pub async fn sync_qzone_content(pool: &SqlitePool) -> Result<(usize, usize, usiz
                     }
                     // 兜底：部分说说在 emotion_cgi_msglist_v6 中只返回了视频封面图（0 个视频），
                     // 若私密相册在发布时间 ±10 分钟内有视频，则自动下载并附加到该说说
-                    if downloaded_video_count == 0 && parsed_ts > 0 && !private_media_album_items.is_empty() {
+                    if downloaded_video_count == 0 && parsed_ts > 0 {
+                        let private_media_album_items = ensure_private_media_album_loaded(
+                            &mut private_media_album_cache,
+                            &mut cdp,
+                            &base_url,
+                            &qq,
+                            &media_album_name,
+                        )
+                        .await;
+                        if !private_media_album_items.is_empty() {
                         let vid_cands = pick_matching_album_indices(
-                            &private_media_album_items,
+                            private_media_album_items,
                             &used_album_indices,
                             parsed_ts,
                             true,
@@ -3459,6 +3626,7 @@ pub async fn sync_qzone_content(pool: &SqlitePool) -> Result<(usize, usize, usiz
                                 );
                                 local_media.push(local);
                             }
+                        }
                         }
                     }
                     // 自动消除与视频首帧匹配的视频预览图，并将视频原位替换到预览图所在位置
@@ -3499,10 +3667,15 @@ pub async fn sync_qzone_content(pool: &SqlitePool) -> Result<(usize, usize, usiz
                         Err(e) => eprintln!("[QZone Sync] 保存说说 {} 失败: {}", tid, e),
                     }
                 }
-                // 同步删除：仅在远端返回非空列表时对账，避免因 Cookie 失效或网络抖动误删
-                if !remote_tids.is_empty() {
-                    let full_scan = moments_max == 0 || (moments_max > 0 && remote_count < moments_max as usize);
-                    let mut del_m = 0usize;
+                if scrape_res.via_api && scrape_res.complete_scan && moments_max == 0 && !remote_tids.is_empty() {
+                    let _ = content_db::set_sync_state(pool, backfill_key, &target_since).await;
+                }
+                // 同步删除：仅在官方 API 成功返回非空列表时对账（DOM 回退仅第一页，绝不可触发删除）
+                if scrape_res.via_api && !remote_tids.is_empty() {
+                    let full_scan = scrape_res.complete_scan
+                        && (moments_max == 0 || (moments_max > 0 && remote_count < moments_max as usize));
+                    let existing_total = existing_moments.len();
+                    let mut to_delete: Vec<(i64, String)> = Vec::new();
                     for (local_id, ext_id, created_at) in existing_moments {
                         if let Some(min_ts) = since_ts {
                             if created_at < min_ts {
@@ -3514,6 +3687,18 @@ pub async fn sync_qzone_content(pool: &SqlitePool) -> Result<(usize, usize, usiz
                         }
                         let covered = full_scan || (min_remote_ts < i64::MAX && created_at > min_remote_ts);
                         if covered {
+                            to_delete.push((local_id, ext_id));
+                        }
+                    }
+                    if existing_total >= 10 && to_delete.len() * 2 > existing_total {
+                        eprintln!(
+                            "[QZone Sync] 熔断保护：本次待删除说说 {} 条超过本地总数 {} 条的一半，已跳过删除对账",
+                            to_delete.len(),
+                            existing_total
+                        );
+                    } else {
+                        let mut del_m = 0usize;
+                        for (local_id, ext_id) in to_delete {
                             if let Err(e) = content_db::delete_moment_by_id(pool, local_id).await {
                                 eprintln!("[QZone Sync] 同步删除说说 {} 失败: {}", ext_id, e);
                             } else {
@@ -3522,9 +3707,9 @@ pub async fn sync_qzone_content(pool: &SqlitePool) -> Result<(usize, usize, usiz
                                 println!("[QZone Sync] 检测到说说 {} 已在 QQ 空间删除，已同步移除本地记录", ext_id);
                             }
                         }
-                    }
-                    if del_m > 0 {
-                        println!("[QZone Sync] 本次同步删除说说 {} 条", del_m);
+                        if del_m > 0 {
+                            println!("[QZone Sync] 本次同步删除说说 {} 条", del_m);
+                        }
                     }
                 }
             }
@@ -3535,19 +3720,18 @@ pub async fn sync_qzone_content(pool: &SqlitePool) -> Result<(usize, usize, usiz
 
     // 2. 同步日志（失败或超时不阻断相册）
     if diaries_max >= 0 {
+        let existing_diaries = content_db::list_qzone_diaries_for_reconcile(pool).await;
+        let existing_diary_ids: std::collections::HashSet<String> =
+            existing_diaries.iter().map(|(_, eid, _)| eid.clone()).collect();
         match tokio::time::timeout(
             Duration::from_secs(180),
-            scrape_diaries(&mut cdp, &base_url, &qq, diaries_max, since_ts),
+            scrape_diaries(&mut cdp, &base_url, &qq, diaries_max, since_ts, &existing_diary_ids),
         )
         .await
         {
             Ok(Ok(diaries)) => {
-                let remote_count = diaries.len();
                 let mut remote_bids: std::collections::HashSet<String> = std::collections::HashSet::new();
                 let mut min_remote_ts: i64 = i64::MAX;
-                let existing_diaries = content_db::list_qzone_diaries_for_reconcile(pool).await;
-                let existing_diary_ids: std::collections::HashSet<String> =
-                    existing_diaries.iter().map(|(_, eid, _)| eid.clone()).collect();
                 for d in diaries {
                     let bid = d.get("id").and_then(|v| v.as_str()).unwrap_or("").trim();
                     let title = d.get("title").and_then(|v| v.as_str()).unwrap_or("无题日志").trim();
@@ -3557,6 +3741,9 @@ pub async fn sync_qzone_content(pool: &SqlitePool) -> Result<(usize, usize, usiz
                     let parsed_ts = d.get("created_at").and_then(|v| v.as_i64()).unwrap_or(0);
                     if parsed_ts > 0 && parsed_ts < min_remote_ts {
                         min_remote_ts = parsed_ts;
+                    }
+                    if d.get("skipped_existing").and_then(|v| v.as_bool()).unwrap_or(false) {
+                        continue;
                     }
                     if let Some(min_ts) = since_ts {
                         if parsed_ts > 0 && parsed_ts < min_ts { continue; }
@@ -3571,13 +3758,21 @@ pub async fn sync_qzone_content(pool: &SqlitePool) -> Result<(usize, usize, usiz
                         }
                     }
                     let ts = if parsed_ts > 0 { parsed_ts } else { now };
+                    let private_media_album_items = ensure_private_media_album_loaded(
+                        &mut private_media_album_cache,
+                        &mut cdp,
+                        &base_url,
+                        &qq,
+                        &media_album_name,
+                    )
+                    .await;
                     let local_html = localize_diary_html_images(
                         raw_html,
                         bid,
                         &base_url,
                         &cookie_header,
                         ts,
-                        &private_media_album_items,
+                        private_media_album_items,
                         &mut used_album_indices,
                     )
                     .await;
@@ -3594,8 +3789,9 @@ pub async fn sync_qzone_content(pool: &SqlitePool) -> Result<(usize, usize, usiz
                     }
                 }
                 if !remote_bids.is_empty() {
-                    let full_scan = diaries_max == 0 || (diaries_max > 0 && remote_count < diaries_max as usize);
-                    let mut del_d = 0usize;
+                    // 日志抓取目前仅覆盖 DOM 第一页，绝不做全量删除，仅在本次时间窗口内对账
+                    let existing_total = existing_diaries.len();
+                    let mut to_delete: Vec<(i64, String)> = Vec::new();
                     for (local_id, ext_id, created_at) in existing_diaries {
                         if let Some(min_ts) = since_ts {
                             if created_at < min_ts {
@@ -3605,8 +3801,19 @@ pub async fn sync_qzone_content(pool: &SqlitePool) -> Result<(usize, usize, usiz
                         if remote_bids.contains(&ext_id) {
                             continue;
                         }
-                        let covered = full_scan || (min_remote_ts < i64::MAX && created_at > min_remote_ts);
-                        if covered {
+                        if min_remote_ts < i64::MAX && created_at > min_remote_ts {
+                            to_delete.push((local_id, ext_id));
+                        }
+                    }
+                    if existing_total >= 5 && to_delete.len() * 2 > existing_total {
+                        eprintln!(
+                            "[QZone Sync] 熔断保护：本次待删除日志 {} 篇超过本地总数 {} 篇的一半，已跳过删除对账",
+                            to_delete.len(),
+                            existing_total
+                        );
+                    } else {
+                        let mut del_d = 0usize;
+                        for (local_id, ext_id) in to_delete {
                             if let Err(e) = content_db::delete_diary_by_id(pool, local_id).await {
                                 eprintln!("[QZone Sync] 同步删除日志 {} 失败: {}", ext_id, e);
                             } else {
@@ -3615,9 +3822,9 @@ pub async fn sync_qzone_content(pool: &SqlitePool) -> Result<(usize, usize, usiz
                                 println!("[QZone Sync] 检测到日志 {} 已在 QQ 空间删除，已同步移除本地记录", ext_id);
                             }
                         }
-                    }
-                    if del_d > 0 {
-                        println!("[QZone Sync] 本次同步删除日志 {} 篇", del_d);
+                        if del_d > 0 {
+                            println!("[QZone Sync] 本次同步删除日志 {} 篇", del_d);
+                        }
                     }
                 }
             }
@@ -3628,19 +3835,20 @@ pub async fn sync_qzone_content(pool: &SqlitePool) -> Result<(usize, usize, usiz
 
     // 3. 同步相册（独立执行）
     if albums_max >= 0 {
+        let existing_albums = content_db::list_qzone_albums_for_reconcile(pool).await;
+        let existing_album_ids: std::collections::HashSet<String> =
+            existing_albums.iter().map(|(_, eid, _)| eid.clone()).collect();
         match tokio::time::timeout(
             Duration::from_secs(1800),
-            scrape_albums(&mut cdp, &base_url, &qq, albums_max, since_ts),
+            scrape_albums(&mut cdp, &base_url, &qq, albums_max, since_ts, pool, &existing_album_ids),
         )
         .await
         {
-            Ok(Ok(albums)) => {
+            Ok(Ok(scrape_res)) => {
+                let albums = scrape_res.items;
                 let remote_count = albums.len();
                 let mut remote_aids: std::collections::HashSet<String> = std::collections::HashSet::new();
                 let mut min_remote_ts: i64 = i64::MAX;
-                let existing_albums = content_db::list_qzone_albums_for_reconcile(pool).await;
-                let existing_album_ids: std::collections::HashSet<String> =
-                    existing_albums.iter().map(|(_, eid, _)| eid.clone()).collect();
                 for a in albums {
                     let aid = a.get("id").and_then(|v| v.as_str()).unwrap_or("").trim();
                     let name = a.get("name").and_then(|v| v.as_str()).unwrap_or("QQ空间相册").trim();
@@ -3651,9 +3859,14 @@ pub async fn sync_qzone_content(pool: &SqlitePool) -> Result<(usize, usize, usiz
                     if parsed_ts > 0 && parsed_ts < min_remote_ts {
                         min_remote_ts = parsed_ts;
                     }
+                    if a.get("unchanged").and_then(|v| v.as_bool()).unwrap_or(false) {
+                        continue;
+                    }
                     if let Some(min_ts) = since_ts {
                         if parsed_ts > 0 && parsed_ts < min_ts { continue; }
                     }
+                    let meta_sig = a.get("meta_sig").and_then(|v| v.as_str()).unwrap_or("").trim();
+                    let meta_sig_key = format!("qzone_album_meta_sig:{}", aid);
                     let ts = if parsed_ts > 0 { parsed_ts } else { now };
                     let media_arr = a.get("media").and_then(|v| v.as_array());
                     let mut remote_keys: Vec<String> = media_arr
@@ -3673,6 +3886,9 @@ pub async fn sync_qzone_content(pool: &SqlitePool) -> Result<(usize, usize, usiz
                     if already_exists {
                         if let Some(prev_sig) = content_db::get_sync_state(pool, &sig_key).await {
                             if prev_sig == new_sig {
+                                if !meta_sig.is_empty() {
+                                    let _ = content_db::set_sync_state(pool, &meta_sig_key, meta_sig).await;
+                                }
                                 continue;
                             }
                         }
@@ -3712,6 +3928,9 @@ pub async fn sync_qzone_content(pool: &SqlitePool) -> Result<(usize, usize, usiz
                             match content_db::replace_qzone_album_media(pool, aid, name, desc, &local_media, ts).await {
                                 Ok((old_len, new_len)) => {
                                     let _ = content_db::set_sync_state(pool, &sig_key, &new_sig).await;
+                                    if !meta_sig.is_empty() {
+                                        let _ = content_db::set_sync_state(pool, &meta_sig_key, meta_sig).await;
+                                    }
                                     if old_len != new_len {
                                         println!(
                                             "[QZone Sync] 相册「{}」照片变更已同步：{} -> {} 项",
@@ -3728,15 +3947,20 @@ pub async fn sync_qzone_content(pool: &SqlitePool) -> Result<(usize, usize, usiz
                             Ok(Some(_)) => {
                                 a_cnt += 1;
                                 let _ = content_db::set_sync_state(pool, &sig_key, &new_sig).await;
+                                if !meta_sig.is_empty() {
+                                    let _ = content_db::set_sync_state(pool, &meta_sig_key, meta_sig).await;
+                                }
                             }
                             Ok(None) => {}
                             Err(e) => eprintln!("[QZone Sync] 保存相册 {} 失败: {}", aid, e),
                         }
                     }
                 }
-                if !remote_aids.is_empty() {
-                    let full_scan = albums_max == 0 || (albums_max > 0 && remote_count < albums_max as usize);
-                    let mut del_a = 0usize;
+                if scrape_res.via_api && !remote_aids.is_empty() {
+                    let full_scan = scrape_res.complete_scan
+                        && (albums_max == 0 || (albums_max > 0 && remote_count < albums_max as usize));
+                    let existing_total = existing_albums.len();
+                    let mut to_delete: Vec<(i64, String)> = Vec::new();
                     for (local_id, ext_id, created_at) in existing_albums {
                         if let Some(min_ts) = since_ts {
                             if created_at < min_ts {
@@ -3748,17 +3972,30 @@ pub async fn sync_qzone_content(pool: &SqlitePool) -> Result<(usize, usize, usiz
                         }
                         let covered = full_scan || (min_remote_ts < i64::MAX && created_at > min_remote_ts);
                         if covered {
+                            to_delete.push((local_id, ext_id));
+                        }
+                    }
+                    if existing_total >= 5 && to_delete.len() * 2 > existing_total {
+                        eprintln!(
+                            "[QZone Sync] 熔断保护：本次待删除相册 {} 个超过本地总数 {} 个的一半，已跳过删除对账",
+                            to_delete.len(),
+                            existing_total
+                        );
+                    } else {
+                        let mut del_a = 0usize;
+                        for (local_id, ext_id) in to_delete {
                             if let Err(e) = content_db::permanently_delete_album(pool, local_id).await {
                                 eprintln!("[QZone Sync] 同步删除相册 {} 失败: {}", ext_id, e);
                             } else {
                                 content_db::delete_sync_state(pool, &format!("qzone_album_media_sig:{}", ext_id)).await;
+                                content_db::delete_sync_state(pool, &format!("qzone_album_meta_sig:{}", ext_id)).await;
                                 del_a += 1;
                                 println!("[QZone Sync] 检测到相册 {} 已在 QQ 空间删除，已同步移除本地记录", ext_id);
                             }
                         }
-                    }
-                    if del_a > 0 {
-                        println!("[QZone Sync] 本次同步删除相册 {} 个", del_a);
+                        if del_a > 0 {
+                            println!("[QZone Sync] 本次同步删除相册 {} 个", del_a);
+                        }
                     }
                 }
             }
