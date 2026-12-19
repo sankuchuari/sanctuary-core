@@ -1070,7 +1070,8 @@ fn render_media_grid(urls: &[String]) -> String {
             }
         })
         .collect();
-    format!(r#"<div class="img-grid">{}</div>"#, items)
+    let cols_cls = if urls.len() == 2 || urls.len() == 4 { "cols-2" } else { "cols-3" };
+    format!(r#"<div class="img-grid {cols_cls}">{items}</div>"#)
 }
 
 fn strip_tco_links(text: &str) -> String {
