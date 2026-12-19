@@ -21,10 +21,10 @@ use crate::AppState;
 use crate::config;
 use crate::content_db;
 
-/// QQ 空间子页面编号常量：2=日志，4=相册，311=说说
+/// QQ 空间子页面编号常量：1=空间动态，2=日志，4=相册
 pub const QZONE_TAB_DIARY: &str = "2";
 pub const QZONE_TAB_ALBUM: &str = "4";
-pub const QZONE_TAB_MOMENT: &str = "311";
+pub const QZONE_TAB_MOMENT: &str = "1";
 
 static QZONE_SYNC_RUNNING: AtomicBool = AtomicBool::new(false);
 
@@ -1518,6 +1518,7 @@ struct ScrapeResult {
     complete_scan: bool,
 }
 
+#[allow(dead_code)]
 async fn scrape_moments_via_api(
     cdp: &mut CdpClient,
     base_url: &str,
@@ -1806,21 +1807,131 @@ async fn scrape_moments(
             complete_scan: false,
         });
     }
-    // 优先调用 QQ 空间官方 JSONP 接口（直接拿原图、真实视频直链、秒级时间与完整正文）
-    match scrape_moments_via_api(cdp, base_url, qq, max_items, since_ts, existing_ids, incremental).await {
-        Ok(res) if !res.items.is_empty() => return Ok(res),
-        Ok(_) => eprintln!("[QZone Sync] 说说官方接口返回空，回退 DOM 抓取"),
-        Err(e) => eprintln!("[QZone Sync] 说说官方接口失败 ({})，回退 DOM 抓取", e),
-    }
-    cdp.navigate(&qzone_tab_url(base_url, qq, QZONE_TAB_MOMENT)).await?;
+    // 直接从 /{qq}/1 空间动态页面读取说说动态
+    let feed_url = qzone_tab_url(base_url, qq, QZONE_TAB_MOMENT);
+    cdp.navigate(&feed_url).await?;
     let ready_js = r#"(() => {
       const docs = [document];
       document.querySelectorAll('iframe').forEach(f => { try { const d = f.contentDocument || f.contentWindow?.document; if (d) docs.push(d); } catch (_) {} });
-      return docs.some(d => d.querySelectorAll('#msgList > li, .feed_list > li, [data-tid]').length > 0);
+      return docs.some(d => d.querySelectorAll('#feed_me_list > li, #host_home_feeds > li, .f-single, #msgList > li, .feed_list > li, [data-tid]').length > 0);
     })()"#;
-    let _ = cdp.wait_for_js_truthy(ready_js, 12).await;
-    let _ = cdp.eval_js("window.scrollTo(0, document.body.scrollHeight * 0.5);").await;
-    tokio::time::sleep(Duration::from_millis(800)).await;
+    let _ = cdp.wait_for_js_truthy(ready_js, 15).await;
+
+    // 滚动加载空间动态（增量模式遇到连续已同步条目提前停止，全量模式滚动到 since_ts 或底部）
+    let max_scrolls: usize = if incremental {
+        6
+    } else if max_items > 0 {
+        ((max_items as usize) / 8 + 4).clamp(4, 40)
+    } else {
+        40
+    };
+    let mut prev_dom_count = 0usize;
+    let mut stagnant_rounds = 0usize;
+    let mut existing_only_rounds = 0usize;
+    let mut seen_probe_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut hit_end = false;
+    let mut hit_old = false;
+
+    let probe_js = format!(
+        r#"(() => {{
+      {PARSE_CN_TS_JS}
+      const docs = [document];
+      document.querySelectorAll('iframe').forEach(f => {{ try {{ const d = f.contentDocument || f.contentWindow?.document; if (d) docs.push(d); }} catch (_) {{}} }});
+      const ids = [];
+      let oldestTs = 0;
+      for (const doc of docs) {{
+        const nodes = doc.querySelectorAll('#feed_me_list > li, #host_home_feeds > li, .f-single, #msgList > li, .feed_list > li, [data-tid]');
+        nodes.forEach(el => {{
+          if (el.parentElement && el.parentElement.closest('#feed_me_list > li, #host_home_feeds > li, .f-single, #msgList > li, .feed_list > li')) return;
+          const tid = (el.getAttribute('data-tid') || el.getAttribute('data-fkey') || el.querySelector('[data-tid]')?.getAttribute('data-tid') || el.querySelector('[data-fkey]')?.getAttribute('data-fkey') || el.id?.replace(/^fct_|^msg_|^feed_/, '') || '').trim();
+          if (tid) ids.push(tid);
+          const abs = parseInt(el.getAttribute('data-abstime') || el.querySelector('[data-abstime]')?.getAttribute('data-abstime') || '0', 10) || 0;
+          let ts = abs > 1000000000 ? abs : 0;
+          if (!ts) {{
+            const tn = el.querySelector('.info-detail, .ui-mr8.state, .f-single-head .state, .state, .goDetail, .c_tx3.goDetail, .info .c_tx3, time, .ft .c_tx3');
+            ts = parseQzoneTs(tn?.innerText || tn?.getAttribute('title') || '');
+          }}
+          if (ts > 0 && (oldestTs === 0 || ts < oldestTs)) oldestTs = ts;
+        }});
+      }}
+      return {{ total: ids.length, ids, oldest_ts: oldestTs }};
+    }})()"#
+    );
+
+    let scroll_js = r#"(() => {
+      window.scrollTo(0, document.body.scrollHeight);
+      const docs = [document];
+      document.querySelectorAll('iframe').forEach(f => {
+        try {
+          const w = f.contentWindow;
+          const d = f.contentDocument || w?.document;
+          if (w && d) {
+            w.scrollTo(0, d.body.scrollHeight);
+            docs.push(d);
+          }
+        } catch (_) {}
+      });
+      for (const doc of docs) {
+        doc.querySelectorAll('a, button').forEach(btn => {
+          const t = (btn.innerText || '').trim();
+          if (t === '查看更多' || t === '加载更多' || t === '点击查看更多') {
+            try { btn.click(); } catch (_) {}
+          }
+        });
+      }
+      return true;
+    })()"#;
+
+    for round in 0..max_scrolls {
+        if let Ok(val) = cdp.eval_js(&probe_js).await {
+            let total = val.get("total").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+            let oldest_ts = val.get("oldest_ts").and_then(|v| v.as_i64()).unwrap_or(0);
+            let mut round_unseen_total = 0usize;
+            let mut round_new = 0usize;
+            if let Some(arr) = val.get("ids").and_then(|v| v.as_array()) {
+                for idv in arr {
+                    if let Some(id) = idv.as_str() {
+                        if seen_probe_ids.insert(id.to_string()) {
+                            round_unseen_total += 1;
+                            if !existing_ids.contains(id) {
+                                round_new += 1;
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(min_ts) = since_ts {
+                if oldest_ts > 0 && oldest_ts < min_ts {
+                    hit_old = true;
+                    break;
+                }
+            }
+            if max_items > 0 && total >= max_items as usize {
+                break;
+            }
+            if incremental && round >= 1 && round_unseen_total > 0 && round_new == 0 {
+                existing_only_rounds += 1;
+                if existing_only_rounds >= 2 {
+                    println!("[QZone Sync] 空间动态(/1)增量模式连续 {} 轮均为已同步条目，提前停止滚动（已加载 {} 条）", existing_only_rounds, total);
+                    break;
+                }
+            } else if round_new > 0 {
+                existing_only_rounds = 0;
+            }
+            if total == prev_dom_count && round > 0 {
+                stagnant_rounds += 1;
+                if stagnant_rounds >= 3 {
+                    hit_end = true;
+                    break;
+                }
+            } else {
+                stagnant_rounds = 0;
+                prev_dom_count = total;
+            }
+        }
+        let _ = cdp.eval_js(scroll_js).await;
+        tokio::time::sleep(Duration::from_millis(900)).await;
+    }
 
     // 先展开所有“展开查看全文”，再抓取完整正文
     let expand_js = r#"(() => {
@@ -1859,15 +1970,45 @@ async fn scrape_moments(
         return !!(node.querySelector && node.querySelector('video, .play-btn, .icon-play, .video_play, .icon-video, [class*="video-play"], [class*="play-icon"], [class*="btn-play"]'));
       }};
       for (const doc of docs) {{
-        doc.querySelectorAll('#msgList > li, .feed_list > li, [data-tid]').forEach(el => {{
+        doc.querySelectorAll('#feed_me_list > li, #host_home_feeds > li, .f-single, #msgList > li, .feed_list > li, [data-tid]').forEach(el => {{
+          if (el.parentElement && el.parentElement.closest('#feed_me_list > li, #host_home_feeds > li, .f-single, #msgList > li, .feed_list > li')) return;
           if (/仅自己可见|私密说说|部分好友可见/.test(el.innerText || '')) return;
-          const tid = (el.getAttribute('data-tid') || el.id?.replace(/^fct_|^msg_/, '') || '').trim();
-          const contentRaw = (el.querySelector('.content, .bd .content, pre.content')?.innerText || '').trim();
+          const appid = (el.getAttribute('data-appid') || el.querySelector('[data-appid]')?.getAttribute('data-appid') || '').trim();
+          const headText = (el.querySelector('.f-single-head, .f-nick, .user-info')?.innerText || '').trim();
+          if (appid === '2' || appid === '4' || /上传了.*照片到|新建了相册|创建了相册|发表了日志|转载了日志/.test(headText)) return;
+          const tid = (el.getAttribute('data-tid') || el.getAttribute('data-fkey') || el.querySelector('[data-tid]')?.getAttribute('data-tid') || el.querySelector('[data-fkey]')?.getAttribute('data-fkey') || el.id?.replace(/^fct_|^msg_|^feed_/, '') || '').trim();
+          if (!tid || seen.has(tid)) return;
+          const rtBox = el.querySelector('.txt-box, .f-reprint, .f-ct-forward');
+          const contentEl = el.querySelector('.f-info, .f-ct-txt, .content, .bd .content, pre.content');
+          let contentRaw = '';
+          if (contentEl && (!rtBox || !rtBox.contains(contentEl))) {{
+            contentRaw = (contentEl.innerText || '').trim();
+          }}
           const content = contentRaw.replace(/\n?\s*(展开查看全文|展开全文|收起)\s*$/g, '').trim();
-          if (!tid || !content || seen.has(tid)) return;
-          seen.add(tid);
-          const timeText = (el.querySelector('.goDetail, .c_tx3.goDetail, .info .c_tx3, time, .ft .c_tx3')?.innerText || el.innerText || '');
-          const created_at = parseQzoneTs(timeText);
+          let rt_author = '';
+          let rt_text = '';
+          let is_repost = false;
+          if (rtBox) {{
+            is_repost = true;
+            rt_author = (rtBox.querySelector('.txt-box-title a, .f-nick a, .nickname')?.innerText || '').trim();
+            rt_text = (rtBox.querySelector('.txt-box-title, .f-info, .content')?.innerText || rtBox.innerText || '').trim();
+          }}
+          const absTs = parseInt(el.getAttribute('data-abstime') || el.querySelector('[data-abstime]')?.getAttribute('data-abstime') || '0', 10) || 0;
+          let created_at = absTs > 1000000000 ? absTs : 0;
+          if (!created_at) {{
+            const timeNodes = Array.from(el.querySelectorAll('.info-detail, .ui-mr8.state, .f-single-head .state, .state, .goDetail, .c_tx3.goDetail, .info .c_tx3, time, .ft .c_tx3'));
+            for (const tn of timeNodes) {{
+              const raw = (tn.innerText || tn.getAttribute('title') || '').trim();
+              const t = parseQzoneTs(raw);
+              if (t > 0) {{
+                created_at = t;
+                if (((t + 8 * 3600) % 86400) !== 0) break;
+              }}
+            }}
+          }}
+          if (!created_at) {{
+            created_at = parseQzoneTs((el.innerText || '').slice(0, 300));
+          }}
 
           // 按原始 DOM 顺序收集所有图片和视频槽位，避免丢失多图或多视频
           const media = [];
@@ -1892,7 +2033,7 @@ async fn scrape_moments(
               }}
             }});
           }};
-          const attachContainers = el.querySelectorAll('.img-attachments, .img-box, .md-pic, .pic-list, .f-single-pic, .img-list');
+          const attachContainers = el.querySelectorAll('.f-ct-txtimg, .img-attachments, .img-box, .md-pic, .pic-list, .f-single-pic, .img-list, .img-item-inherit');
           const candidates = [];
           if (attachContainers.length > 0) {{
             attachContainers.forEach(c => collectLeafTiles(c, candidates));
@@ -1958,7 +2099,9 @@ async fn scrape_moments(
             }}
           }});
 
-          results.push({{ tid, content, created_at, media, video_tasks: videoClickTasks }});
+          if (!content && media.length === 0 && !is_repost) return;
+          seen.add(tid);
+          results.push({{ tid, content, created_at, media, is_repost, rt_author, rt_text, video_tasks: videoClickTasks }});
         }});
       }}
       return results;
@@ -2091,12 +2234,19 @@ async fn scrape_moments(
         }
     }
 
-    // 跳转到 /main 补齐精确到分钟的发布时间
+    // 若仍有缺精确时分的条目，再跳转到 /main 补齐
     enrich_moments_time_from_main(cdp, base_url, qq, &mut items).await;
+    let complete_scan = hit_end || hit_old;
+    println!(
+        "[QZone Sync] 从空间动态(/{})获取 {} 条说说（{}）",
+        QZONE_TAB_MOMENT,
+        items.len(),
+        if complete_scan { "完整扫描" } else { "增量/截断" }
+    );
     Ok(ScrapeResult {
         items,
         via_api: false,
-        complete_scan: false,
+        complete_scan,
     })
 }
 
@@ -3667,12 +3817,13 @@ pub async fn sync_qzone_content(pool: &SqlitePool) -> Result<(usize, usize, usiz
                         Err(e) => eprintln!("[QZone Sync] 保存说说 {} 失败: {}", tid, e),
                     }
                 }
-                if scrape_res.via_api && scrape_res.complete_scan && moments_max == 0 && !remote_tids.is_empty() {
+                if scrape_res.complete_scan && moments_max == 0 && !remote_tids.is_empty() {
                     let _ = content_db::set_sync_state(pool, backfill_key, &target_since).await;
                 }
-                // 同步删除：仅在官方 API 成功返回非空列表时对账（DOM 回退仅第一页，绝不可触发删除）
-                if scrape_res.via_api && !remote_tids.is_empty() {
-                    let full_scan = scrape_res.complete_scan
+                // 同步删除：仅在官方 API 完整扫描时允许 full_scan；/1 页面滚动抓取仅在本次覆盖的时间窗口内对账并带 50% 熔断
+                if !remote_tids.is_empty() {
+                    let full_scan = scrape_res.via_api
+                        && scrape_res.complete_scan
                         && (moments_max == 0 || (moments_max > 0 && remote_count < moments_max as usize));
                     let existing_total = existing_moments.len();
                     let mut to_delete: Vec<(i64, String)> = Vec::new();
