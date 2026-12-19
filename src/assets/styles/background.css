@@ -1,0 +1,29 @@
+/* ==========================================================================
+ * Sanctuary Core - 背景样式 (styles/background.css)
+ * 包含全屏动态几何背景画布 (#bgTrianglesCanvas)、移动端自动隐藏规则，
+ * 以及明暗主题切换时的 View Transition 过渡层。
+ * 如需更换纯色/渐变/图片背景，可直接修改此处及 scripts/background.js。
+ * ========================================================================== */
+
+  #bgTrianglesCanvas {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100vh;
+    height: 100lvh;
+    z-index: 0;
+    pointer-events: none;
+    display: block;
+  }
+  @media (max-width: 720px), (hover: none) and (pointer: coarse) {
+    #bgTrianglesCanvas {
+      display: none;
+    }
+  }
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation: none;
+    mix-blend-mode: normal;
+  }
+  ::view-transition-old(root) { z-index: 1; }
+  ::view-transition-new(root) { z-index: 9999; }

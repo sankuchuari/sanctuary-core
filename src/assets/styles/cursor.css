@@ -1,0 +1,60 @@
+/* ==========================================================================
+ * Sanctuary Core - 自定义光标样式 (styles/cursor.css)
+ * 仅在具备精细指针的桌面端生效 (@media (hover: hover) and (pointer: fine))。
+ * 包含 #sanctuaryCursorDot (白点) 与 #sanctuaryCursorRing (模糊外环) 的
+ * 尺寸、配色、hovering / pressing 交互态。配套逻辑见 scripts/cursor.js。
+ * ========================================================================== */
+
+  /* 自定义光标（白点 + 半透明外环） */
+  @media (hover: hover) and (pointer: fine) {
+    html.has-custom-cursor,
+    html.has-custom-cursor * {
+      cursor: none !important;
+    }
+    #sanctuaryCursorDot {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #ffffff;
+      box-shadow: 0 0 6px rgba(0, 0, 0, 0.42);
+      pointer-events: none;
+      z-index: 99999;
+      transform: translate3d(-100px, -100px, 0) translate(-50%, -50%);
+      opacity: 0;
+      will-change: transform;
+      transition: opacity 0.16s ease;
+    }
+    #sanctuaryCursorRing {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      background: rgba(168, 174, 186, 0.34);
+      border: 1px solid rgba(255, 255, 255, 0.32);
+      backdrop-filter: blur(4px);
+      -webkit-backdrop-filter: blur(4px);
+      pointer-events: none;
+      z-index: 99998;
+      transform: translate3d(-100px, -100px, 0) translate(-50%, -50%);
+      opacity: 0;
+      will-change: transform, filter;
+      transition: width 0.16s ease, height 0.16s ease, background 0.16s ease, border-color 0.16s ease, opacity 0.16s ease;
+    }
+    #sanctuaryCursorRing.hovering {
+      width: 42px;
+      height: 42px;
+      background: rgba(185, 192, 206, 0.44);
+      border-color: rgba(255, 255, 255, 0.55);
+    }
+    #sanctuaryCursorRing.pressing {
+      width: 24px;
+      height: 24px;
+      background: rgba(255, 255, 255, 0.45);
+    }
+  }
+

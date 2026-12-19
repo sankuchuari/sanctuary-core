@@ -1,0 +1,735 @@
+//! 全站 HTML 外壳与公共交互容器：Material 3 顶栏、导航栏、SEO 元数据、博主快捷按钮与全局弹窗。
+
+#[allow(unused_imports)]
+use crate::{
+    AppState,
+    config::load_zone_setting,
+    content_db, db,
+    live::LiveSession,
+};
+#[allow(unused_imports)]
+use axum::{
+    Json,
+    extract::{Path, Query, State},
+    http::{HeaderMap, header},
+    response::{Html, IntoResponse, Redirect, Response},
+};
+#[allow(unused_imports)]
+use super::{
+    cards::*,
+    common::*,
+    markdown::*,
+    shell_css_asset, shell_js_asset,
+};
+
+pub(super) struct ArticleSeoMeta<'a> {
+    pub(super) canonical_path: &'a str,
+    pub(super) description: &'a str,
+    pub(super) headline: &'a str,
+    pub(super) published_iso: &'a str,
+    pub(super) modified_iso: &'a str,
+}
+
+pub(super) fn m3_shell(page_title: &str, blog_title: &str, right_action_html: &str, body_html: &str) -> String {
+    m3_shell_with_seo(page_title, blog_title, right_action_html, body_html, None)
+}
+
+pub(super) fn m3_shell_with_seo(
+    page_title: &str,
+    blog_title: &str,
+    right_action_html: &str,
+    body_html: &str,
+    article_seo: Option<ArticleSeoMeta<'_>>,
+) -> String {
+    let zone = crate::config::load_zone_setting_sync();
+    let seo_title_raw = if page_title.trim().is_empty() || page_title.trim() == "Sanctuary" {
+        if !zone.blog_name.trim().is_empty() && !zone.nickname.trim().is_empty() {
+            format!("{} - {}", zone.blog_name.trim(), zone.nickname.trim())
+        } else if !blog_title.trim().is_empty() {
+            blog_title.trim().to_string()
+        } else {
+            "Sanctuary".to_string()
+        }
+    } else {
+        page_title.trim().to_string()
+    };
+    let owner_label = if !zone.nickname.trim().is_empty() {
+        zone.nickname.trim()
+    } else if !blog_title.trim().is_empty() {
+        blog_title.trim()
+    } else {
+        "Sanctuary"
+    };
+    let pt_trim = page_title.trim();
+    let (default_canonical_path, page_desc_fallback) = if pt_trim.contains("说说") {
+        ("/moments", format!("{} 的日常说说与动态碎片，同步自 QQ空间与 X，记录生活瞬间。", owner_label))
+    } else if pt_trim.contains("日志") {
+        ("/logs", format!("{} 的技术笔记、随笔与长文日志，涵盖开发实践与日常思考。", owner_label))
+    } else if pt_trim.contains("相册") {
+        ("/albums", format!("{} 的个人相册与影像记录，收集生活中的照片与视频回忆。", owner_label))
+    } else if pt_trim.contains("留言") {
+        ("/guestbook", format!("{} 的留言板，欢迎来访打卡、交流想法或留下脚印。", owner_label))
+    } else if pt_trim.contains("匿问") || pt_trim.contains("问答") || pt_trim.contains("提问") {
+        ("/ama", format!("向 {} 匿名提问或交流技术、生活与有趣的想法。", owner_label))
+    } else {
+        ("/", format!("{} 的个人空间：记录日常动态说说、技术随笔与长文日志、摄影相册与匿问我答。", blog_title.trim()))
+    };
+    let canonical_path = article_seo
+        .as_ref()
+        .map(|s| s.canonical_path)
+        .unwrap_or(default_canonical_path);
+    let seo_desc_raw = if let Some(ref seo) = article_seo {
+        if !seo.description.trim().is_empty() {
+            seo.description.trim().to_string()
+        } else {
+            page_desc_fallback
+        }
+    } else if canonical_path == "/" && !zone.bio.trim().is_empty() {
+        let bio_trim = zone.bio.trim();
+        if bio_trim.chars().count() < 35 {
+            format!("{} {}", bio_trim, page_desc_fallback)
+        } else {
+            bio_trim.chars().take(150).collect::<String>()
+        }
+    } else {
+        page_desc_fallback
+    };
+    let (shell_css_hash, _) = shell_css_asset();
+    let (shell_js_hash, _) = shell_js_asset();
+    let site_origin = crate::config::site_origin();
+    let full_url = if site_origin.is_empty() {
+        canonical_path.to_string()
+    } else {
+        format!("{}{}", site_origin, canonical_path)
+    };
+    let seo_url = escape_html(&full_url);
+    let seo_title = escape_html(&seo_title_raw);
+    let seo_desc = escape_html(&seo_desc_raw);
+    let seo_site = escape_html(blog_title.trim());
+    let seo_img = escape_html(&format!("{}/owner_source/avatar.jpg", site_origin));
+    let og_type = if article_seo.is_some() { "article" } else { "website" };
+    let schema_ctx = ["https", "://schema.org"].join("");
+    let schema_json = if let Some(ref seo) = article_seo {
+        serde_json::json!({
+            "@context": schema_ctx,
+            "@type": "BlogPosting",
+            "headline": seo.headline,
+            "description": seo_desc_raw,
+            "url": full_url,
+            "mainEntityOfPage": full_url,
+            "datePublished": seo.published_iso,
+            "dateModified": seo.modified_iso,
+            "author": {
+                "@type": "Person",
+                "name": owner_label,
+                "url": site_origin,
+                "image": format!("{}/owner_source/avatar.jpg", site_origin)
+            }
+        })
+    } else {
+        serde_json::json!({
+            "@context": schema_ctx,
+            "@type": "WebSite",
+            "name": blog_title.trim(),
+            "url": full_url,
+            "description": seo_desc_raw,
+            "author": {
+                "@type": "Person",
+                "name": owner_label,
+                "url": site_origin,
+                "image": format!("{}/owner_source/avatar.jpg", site_origin)
+            }
+        })
+    }.to_string().replace("</", r"<\/");
+    format!(
+        r#"<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<link rel="stylesheet" href="/static/shell-css/{shell_css_hash}.css">
+<link rel="preload" href="/static/shell-js/{shell_js_hash}.js" as="script">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content">
+<link rel="icon" href="/favicon.ico" sizes="48x48" type="image/x-icon">
+<link rel="icon" href="/favicon-96.png" sizes="96x96" type="image/png">
+<link rel="shortcut icon" href="/favicon.ico" type="image/x-icon">
+<link rel="apple-touch-icon" href="/owner_source/avatar.jpg">
+<link rel="canonical" href="{seo_url}">
+<title>{seo_title}</title>
+<meta name="description" content="{seo_desc}">
+<meta name="robots" content="index, follow">
+<meta property="og:type" content="{og_type}">
+<meta property="og:url" content="{seo_url}">
+<meta property="og:site_name" content="{seo_site}">
+<meta property="og:title" content="{seo_title}">
+<meta property="og:description" content="{seo_desc}">
+<meta property="og:image" content="{seo_img}">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="{seo_title}">
+<meta name="twitter:description" content="{seo_desc}">
+<meta name="twitter:image" content="{seo_img}">
+<script type="application/ld+json">{schema_json}</script>
+<script>
+  (() => {{
+    const savedTheme = localStorage.getItem('sanctuary_theme');
+    const savedHue = localStorage.getItem('sanctuary_hue');
+    const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+    const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (savedTheme === 'dark' || (!savedTheme && prefersDark)) {{
+      document.documentElement.setAttribute('data-theme', 'dark');
+    }}
+    if (savedHue) {{
+      document.documentElement.style.setProperty('--brand-hue', savedHue);
+    }}
+    if (!reducedMotion) {{
+      window.__SPLASH_T0__ = performance.now();
+      document.documentElement.classList.add('sanctuary-splash-active');
+    }}
+  }})();
+</script>
+<noscript><style>#sanctuarySplash,#sanctuarySplashCanvas{{display:none!important;}}</style></noscript>
+</head>
+<body>
+  <div id="sanctuarySplash" aria-hidden="true">
+    <div class="splash-center">
+      <div class="splash-welcome">
+        <span>Welcome</span>
+        <span>to</span>
+        <span class="splash-blog-name">{blog_title}</span>
+      </div>
+      <div class="splash-loading-row">
+        <span class="splash-ring"></span>
+        <span class="splash-loading-text">loading</span>
+      </div>
+    </div>
+  </div>
+  <div id="pjaxProgressBar" aria-hidden="true"></div>
+  <canvas id="sanctuarySplashCanvas" aria-hidden="true"></canvas>
+  <canvas id="bgTrianglesCanvas" aria-hidden="true"></canvas>
+  <div id="sanctuaryCursorDot" aria-hidden="true"></div>
+  <div id="sanctuaryCursorRing" aria-hidden="true"></div>
+  <div class="container">
+    <header class="top-bar">
+      <div class="top-left-group">
+        <a href="/" class="blog-title">{blog_title}</a>
+        <span id="stdClock" class="top-clock" title="标准授时中心校准 · 本地时区">--:--:--</span>
+      </div>
+      <div class="top-actions">
+        <div id="musicPlayerWrap" class="mp-wrap">
+          <div class="mp-pill">
+            <button type="button" id="mpCoverBtn" class="mp-cover-btn" title="播放 / 暂停">
+              <span id="mpCoverSlot" style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+              </span>
+              <span class="mp-cover-play-overlay">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 20 12 7 20 7 4"/></svg>
+              </span>
+            </button>
+            <div class="mp-expanded-body">
+              <div class="mp-ctrl-row">
+                <button type="button" id="mpPrevBtn" class="mp-icon-btn" title="上一首">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="5" width="2.5" height="14" rx="1"/><polygon points="19 5 8 12 19 19 19 5"/></svg>
+                </button>
+                <button type="button" id="mpPlayPauseBtn" class="mp-icon-btn" title="播放 / 暂停">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 20 12 7 20 7 4"/></svg>
+                </button>
+                <button type="button" id="mpNextBtn" class="mp-icon-btn" title="下一首">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 5 16 12 5 19 5 5"/><rect x="17.5" y="5" width="2.5" height="14" rx="1"/></svg>
+                </button>
+              </div>
+              <div class="mp-prog-row">
+                <span id="mpTimeText" class="mp-time">0:00/0:00</span>
+                <input id="mpSeekBar" class="mp-seek" type="range" min="0" max="1000" value="0" aria-label="播放进度">
+              </div>
+            </div>
+            <button type="button" id="mpListBtn" class="mp-list-btn" title="播放列表">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>
+            </button>
+          </div>
+          <div id="mpPlaylistPop" class="mp-playlist-pop"></div>
+        </div>
+        <button type="button" id="paletteToggleBtn" class="icon-pill-btn" title="自定义网站色调" aria-label="自定义网站色调">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/>
+            <path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/>
+          </svg>
+        </button>
+
+        <button type="button" id="themeModeBtn" class="icon-pill-btn" title="切换日/夜间模式" aria-label="切换日/夜间模式">
+          <svg id="iconSun" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:none;">
+            <circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>
+          </svg>
+          <svg id="iconMoon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
+          </svg>
+        </button>
+
+        {right_action_html}
+      </div>
+
+      <div id="themePopover" class="theme-popover">
+        <div style="font-size:13px;font-weight:600;color:var(--md-sys-color-on-surface);">自定义空间色调</div>
+        <div style="font-size:11px;color:var(--md-sys-color-on-surface-variant);margin-top:2px;">仅保存在你的当前浏览器中</div>
+        <div class="swatch-row">
+          <button type="button" class="swatch-btn" data-hue="95" style="background:hsl(95, 28%, 42%);" title="莫奈鼠尾草"></button>
+          <button type="button" class="swatch-btn" data-hue="210" style="background:hsl(210, 48%, 48%);" title="晴空湛蓝"></button>
+          <button type="button" class="swatch-btn" data-hue="345" style="background:hsl(345, 48%, 52%);" title="樱落绯红"></button>
+          <button type="button" class="swatch-btn" data-hue="265" style="background:hsl(265, 42%, 52%);" title="暮色薰衣草"></button>
+          <button type="button" class="swatch-btn" data-hue="32" style="background:hsl(32, 55%, 48%);" title="暖阳琥珀"></button>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;font-size:12px;color:var(--md-sys-color-on-surface-variant);margin-bottom:6px;">
+          <span>自由色相调节</span>
+          <span id="hueValueLabel">32°</span>
+        </div>
+        <input id="hueRangeInput" class="hue-slider" type="range" min="0" max="360" value="32" aria-label="主题色相">
+      </div>
+    </header>
+
+    <main id="pjaxMain">{body_html}</main>
+  </div>
+
+  <script defer src="/static/shell-js/{shell_js_hash}.js"></script>
+</body>
+</html>"#
+    )
+}
+
+/// 生成右上角访客登录/资料胶囊按钮
+pub(super) async fn user_action_btn(state: &AppState, headers: &HeaderMap) -> String {
+    let cookie = headers.get(header::COOKIE).and_then(|v| v.to_str().ok());
+    match db::get_user_by_cookie(&state.pool, cookie).await {
+        Some(user) => {
+            let initial = user.username.chars().next().unwrap_or('U');
+            let avatar_html = if user.avatar_url.is_empty() {
+                format!(r#"<span class="avatar-sm">{}</span>"#, initial)
+            } else {
+                format!(r#"<img class="avatar-sm" src="{}" alt="用户头像" width="32" height="32" decoding="async">"#, user.avatar_url)
+            };
+            format!(
+                r#"<script>window.__USER_MUTED_UNTIL__={};</script><a href="/login" class="m3-btn m3-btn-tonal">{}{}</a>"#,
+                user.muted_until, avatar_html, user.username
+            )
+        }
+        None => r#"<script>window.__USER_MUTED_UNTIL__=0;</script><a href="/login" class="m3-btn">登录 / 注册</a>"#.to_string(),
+    }
+}
+
+/// 仅当登录账号为博主时渲染右下角圆形 ➕ 悬浮按钮及其左上方弹出选择菜单
+pub(super) async fn owner_fab_html(state: &AppState, headers: &HeaderMap, extra_bottom_px: u32) -> String {
+    if !is_owner_logged_in(state, headers).await {
+        return String::new();
+    }
+
+    let bottom_px = 28 + extra_bottom_px;
+    let menu_bottom_px = bottom_px + 4;
+
+    format!(
+        r####"
+        <button type="button" id="ownerFabBtn" title="新建内容" style="position:fixed;right:24px;bottom:{bottom_px}px;width:56px;height:56px;border-radius:50%;border:none;background:var(--md-sys-color-primary);color:var(--md-sys-color-on-primary);font-size:28px;line-height:1;box-shadow:0 6px 20px rgba(0,0,0,0.24);cursor:pointer;z-index:95;display:flex;align-items:center;justify-content:center;transition:transform 0.2s ease;">
+          +
+        </button>
+
+        <div id="ownerFabMenu" style="display:none;position:fixed;right:92px;bottom:{menu_bottom_px}px;width:196px;padding:8px;border-radius:20px;background:var(--md-sys-color-surface);border:1px solid var(--md-sys-color-outline-variant);box-shadow:0 10px 28px rgba(0,0,0,0.18);z-index:94;flex-direction:column;gap:4px;">
+          <a href="/edit/moments" class="fab-menu-item">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+            <span>发说说</span>
+          </a>
+          <a href="/edit/diaries" class="fab-menu-item">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>
+            <span>写日志</span>
+          </a>
+          <a href="/edit/albums" class="fab-menu-item">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
+            <span>相册 / 加图</span>
+          </a>
+        </div>
+
+        <style>
+          .fab-menu-item {{
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            height: 44px;
+            padding: 0 14px;
+            border-radius: 14px;
+            color: var(--md-sys-color-on-surface);
+            text-decoration: none;
+            font-size: 14px;
+            font-weight: 600;
+            transition: background 0.15s;
+          }}
+          .fab-menu-item:hover {{
+            background: var(--md-sys-color-secondary-container);
+            color: var(--md-sys-color-on-secondary-container);
+          }}
+        </style>
+
+        <script>
+        (() => {{
+          const fab = document.getElementById('ownerFabBtn');
+          const menu = document.getElementById('ownerFabMenu');
+          if (!fab || !menu) return;
+
+          fab.addEventListener('click', (e) => {{
+            e.stopPropagation();
+            const isOpen = menu.style.display === 'flex';
+            menu.style.display = isOpen ? 'none' : 'flex';
+            fab.style.transform = isOpen ? 'rotate(0deg)' : 'rotate(45deg)';
+          }});
+
+          document.addEventListener('click', (e) => {{
+            if (!menu.contains(e.target) && e.target !== fab) {{
+              menu.style.display = 'none';
+              fab.style.transform = 'rotate(0deg)';
+            }}
+          }});
+        }})();
+        </script>
+        "####
+    )
+}
+
+/// 四项核心分区导航栏（active_tab: "" | "moments" | "logs" | "albums" | "guestbook"）
+pub(super) fn nav_grid_html(active_tab: &str) -> String {
+    let cls = |name: &str| {
+        if active_tab == name {
+            "nav-tile active"
+        } else {
+            "nav-tile"
+        }
+    };
+    format!(
+        r#"
+        <nav class="nav-grid" aria-label="空间分区">
+          <a href="/moments" class="{c_moments}">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+            <span>说说</span>
+          </a>
+          <a href="/logs" class="{c_logs}">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>
+            <span>日志</span>
+          </a>
+          <a href="/albums" class="{c_albums}">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
+            <span>相册</span>
+          </a>
+          <a href="/ama" class="{c_ama}">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" x2="12.01" y1="17" y2="17"/></svg>
+            <span>匿问我答</span>
+          </a>
+        </nav>
+        "#,
+        c_moments = cls("moments"),
+        c_logs = cls("logs"),
+        c_albums = cls("albums"),
+        c_ama = cls("ama"),
+    )
+}
+
+pub(super) fn global_confirm_modal_html() -> String {
+    r#"
+    <div id="sanctuaryConfirmModal" onclick="if(event.target===this)closeSanctuaryDeleteModal()"
+         style="display:none;position:fixed;inset:0;z-index:220;background:rgba(0,0,0,0.62);backdrop-filter:blur(6px);align-items:center;justify-content:center;padding:20px;">
+      <div class="m3-card" style="width:100%;max-width:340px;margin:0;padding:24px;border-radius:28px;">
+        <div id="scModalTitle" style="font-size:18px;font-weight:700;margin-bottom:8px;">确认删除？</div>
+        <p id="scModalDesc" style="font-size:13px;color:var(--md-sys-color-on-surface-variant);line-height:1.55;margin-bottom:16px;"></p>
+        <label id="scModalChkRow" style="display:none;align-items:center;gap:8px;font-size:13px;margin-bottom:18px;cursor:pointer;">
+          <input type="checkbox" id="scModalChk">
+          <span id="scModalChkLabel">同步删除相册中的对应照片</span>
+        </label>
+        <div style="display:flex;justify-content:flex-end;gap:8px;">
+          <button type="button" onclick="closeSanctuaryDeleteModal()" class="m3-btn m3-btn-tonal" style="height:36px;padding:0 16px;">取消</button>
+          <button type="button" id="scModalConfirmBtn" class="m3-btn" style="height:36px;padding:0 18px;background:#C62828;color:#fff;">确认删除</button>
+        </div>
+      </div>
+    </div>
+    <script>
+    (() => {
+      const modal = document.getElementById('sanctuaryConfirmModal');
+      const titleEl = document.getElementById('scModalTitle');
+      const descEl = document.getElementById('scModalDesc');
+      const chkRow = document.getElementById('scModalChkRow');
+      const chkEl = document.getElementById('scModalChk');
+      const confirmBtn = document.getElementById('scModalConfirmBtn');
+      let onConfirmFn = null;
+
+      window.openSanctuaryDeleteModal = ({ title, desc, showCheckbox, onConfirm }) => {
+        titleEl.textContent = title || '确认删除？';
+        descEl.textContent = desc || '';
+        chkEl.checked = false;
+        chkRow.style.display = showCheckbox ? 'flex' : 'none';
+        onConfirmFn = onConfirm;
+        modal.style.display = 'flex';
+      };
+      window.closeSanctuaryDeleteModal = () => {
+        modal.style.display = 'none';
+        onConfirmFn = null;
+      };
+      confirmBtn.onclick = async () => {
+        if (!onConfirmFn) return;
+        confirmBtn.disabled = true;
+        try {
+          await onConfirmFn(!!chkEl.checked);
+          closeSanctuaryDeleteModal();
+        } finally {
+          confirmBtn.disabled = false;
+        }
+      };
+    })();
+    </script>
+    "#
+        .to_string()
+}
+
+pub(super) fn owner_delete_modal_html() -> &'static str {
+    r#"
+    <style>
+      .m3-circle-chk {
+        appearance: none;
+        -webkit-appearance: none;
+        width: 18px;
+        height: 18px;
+        border-radius: 50%;
+        border: 1.5px solid var(--md-sys-color-outline);
+        background: transparent;
+        cursor: pointer;
+        flex-shrink: 0;
+        position: relative;
+        transition: background 0.15s, border-color 0.15s;
+      }
+      .m3-circle-chk:checked {
+        background: var(--md-sys-color-primary);
+        border-color: var(--md-sys-color-primary);
+      }
+      .m3-circle-chk:checked::after {
+        content: '';
+        position: absolute;
+        left: 5px;
+        top: 2px;
+        width: 4px;
+        height: 8px;
+        border: solid var(--md-sys-color-on-primary);
+        border-width: 0 2px 2px 0;
+        transform: rotate(45deg);
+      }
+    </style>
+
+    <div id="delActivityModal" onclick="if(event.target===this)closeDeleteActivityModal()"
+         style="display:none;position:fixed;inset:0;z-index:200;background:rgba(0,0,0,0.62);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);align-items:center;justify-content:center;padding:20px;">
+      <div class="m3-card" style="width:100%;max-width:320px;margin:0;padding:24px;border-radius:28px;box-shadow:0 16px 40px rgba(0,0,0,0.36);">
+        <div style="font-size:18px;font-weight:700;letter-spacing:-0.2px;margin-bottom:8px;">删除这条动态？</div>
+        <p style="font-size:13px;color:var(--md-sys-color-on-surface-variant);line-height:1.55;margin-bottom:18px;">
+          删除后无法恢复，相关评论也会一并移除。
+        </p>
+
+        <label id="delSyncMediaRow" style="display:none;align-items:center;gap:10px;font-size:13px;color:var(--md-sys-color-on-surface-variant);cursor:pointer;user-select:none;margin-bottom:22px;">
+          <input type="checkbox" id="delSyncMediaChk" class="m3-circle-chk">
+          <span>同步删除相册中的对应照片</span>
+        </label>
+
+        <div style="display:flex;justify-content:flex-end;gap:8px;">
+          <button type="button" onclick="closeDeleteActivityModal()"
+                  style="height:38px;padding:0 16px;border-radius:999px;border:none;background:transparent;color:var(--md-sys-color-primary);font-size:14px;font-weight:600;cursor:pointer;">
+            取消
+          </button>
+          <button type="button" id="confirmDelActivityBtn"
+                  style="height:38px;padding:0 18px;border-radius:999px;border:none;background:#C62828;color:#FFFFFF;font-size:14px;font-weight:600;cursor:pointer;">
+            删除
+          </button>
+        </div>
+      </div>
+    </div>
+    <script>
+    (() => {
+      let pendingDelId = null;
+      const modal = document.getElementById('delActivityModal');
+      const mediaRow = document.getElementById('delSyncMediaRow');
+      const chk = document.getElementById('delSyncMediaChk');
+      const confirmBtn = document.getElementById('confirmDelActivityBtn');
+
+      window.openDeleteActivityModal = (id, kind) => {
+        pendingDelId = id;
+        const isAlbumAct = (kind === 'album_create' || kind === 'album_append');
+        if (chk) chk.checked = false;
+        if (mediaRow) mediaRow.style.display = isAlbumAct ? 'flex' : 'none';
+        if (modal) modal.style.display = 'flex';
+      };
+      window.closeDeleteActivityModal = () => {
+        pendingDelId = null;
+        if (modal) modal.style.display = 'none';
+      };
+      if (confirmBtn) {
+        confirmBtn.onclick = async () => {
+          if (!pendingDelId) return;
+          confirmBtn.disabled = true;
+          try {
+            const res = await fetch('/api/owner/activity/' + pendingDelId, {
+              method: 'DELETE',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ delete_media: !!(chk && chk.checked) })
+            });
+            if (res.ok) {
+              closeDeleteActivityModal();
+              window.location.href = '/';
+            } else {
+              alert(await res.text());
+            }
+          } finally {
+            confirmBtn.disabled = false;
+          }
+        };
+      }
+    })();
+    </script>
+    "#
+}
+
+pub(super) fn forbidden_edit_page(blog_title: &str) -> Html<String> {
+    Html(m3_shell(
+        &format!("无权限 - {}", blog_title),
+        blog_title,
+        "",
+        r####"
+        <section class="m3-card empty-meteor" style="padding:56px 20px;">
+          仅博主账号可访问编辑页面～
+          <div style="margin-top:16px;"><a href="/login" class="m3-btn">前往登录</a></div>
+        </section>
+        "####,
+    ))
+}
+
+pub(super) fn shared_image_picker_script() -> &'static str {
+    r####"
+    <style>
+      .circle-add-btn {
+        width: 56px;
+        height: 56px;
+        border-radius: 50%;
+        border: 1.5px dashed var(--md-sys-color-outline);
+        background: var(--md-sys-color-surface-container);
+        color: var(--md-sys-color-primary);
+        font-size: 26px;
+        line-height: 1;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        transition: background 0.15s, transform 0.1s;
+      }
+      .circle-add-btn:hover {
+        background: var(--md-sys-color-secondary-container);
+        color: var(--md-sys-color-on-secondary-container);
+      }
+      .circle-add-btn:active { transform: scale(0.95); }
+      .thumb-wrap {
+        position: relative;
+        width: 84px;
+        height: 84px;
+        border-radius: 14px;
+        overflow: hidden;
+        border: 1px solid var(--md-sys-color-outline-variant);
+      }
+      .thumb-wrap img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+      }
+      .thumb-del {
+        position: absolute;
+        top: 4px;
+        right: 4px;
+        width: 20px;
+        height: 20px;
+        border-radius: 50%;
+        border: none;
+        background: rgba(0, 0, 0, 0.65);
+        color: #fff;
+        font-size: 12px;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+    </style>
+    <script>
+    function createCircleImageStore(btnId, inputId, listId, onAddedCallback) {
+  const btn = document.getElementById(btnId);
+  const inp = document.getElementById(inputId);
+  const listEl = document.getElementById(listId);
+  const items = []; // { name, url, isVideo }
+
+  function render() {
+    if (!listEl) return;
+    listEl.innerHTML = '';
+    items.forEach((it, idx) => {
+      const wrap = document.createElement('div');
+      wrap.className = 'thumb-wrap';
+      const media = document.createElement(it.isVideo ? 'video' : 'img');
+      media.src = it.url;
+      media.title = it.name;
+      if (it.isVideo) {
+        media.muted = true;
+        media.style.cssText = 'width:100%;height:100%;object-fit:cover;';
+      }
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'thumb-del';
+      del.textContent = '×';
+      del.onclick = () => {
+        items.splice(idx, 1);
+        render();
+      };
+      wrap.appendChild(media);
+      wrap.appendChild(del);
+      listEl.appendChild(wrap);
+    });
+  }
+
+  if (btn && inp) {
+    btn.onclick = () => inp.click();
+    inp.addEventListener('change', async () => {
+      const files = Array.from(inp.files || []);
+      if (!files.length) return;
+      btn.disabled = true;
+      btn.textContent = '…';
+      try {
+        const fd = new FormData();
+        files.forEach((f) => fd.append('files', f, f.name));
+        const res = await fetch('/api/owner/upload_media', { method: 'POST', body: fd });
+        if (!res.ok) {
+          alert(await res.text());
+          return;
+        }
+        const data = await res.json();
+        (data.urls || []).forEach((url, i) => {
+          const f = files[i] || { name: url, type: '' };
+          const isVideo = /\.(mp4|webm|mov|m4v)(\?|$)/i.test(url) || (f.type || '').startsWith('video/');
+          const newIndex = items.length;
+          items.push({ name: f.name, url, isVideo });
+          if (onAddedCallback) {
+            onAddedCallback({ index: newIndex, name: f.name, base64: url, isVideo });
+          }
+        });
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '+';
+        inp.value = '';
+        render();
+      }
+    });
+  }
+
+  return {
+    getBase64List: () => items.map((x) => x.url),
+    getCount: () => items.length,
+    loadExisting: (urls) => {
+      (urls || []).forEach((url) => {
+        const isVideo = /\.(mp4|webm|mov|m4v)(\?|$)/i.test(url);
+        items.push({ name: url.split('/').pop() || 'file', url, isVideo });
+      });
+      render();
+    }
+  };
+}
+    </script>
+    "####
+}
