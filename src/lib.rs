@@ -499,6 +499,8 @@ pub async fn run() {
         .route("/guestbook", get(page::guestbook_page).post(guestbook_submit))
         .route("/live", get(page::live_page))
         .route("/ws/live", get(live::viewer_ws_handler))
+        .route("/api/live/chat", post(api_live_chat))
+        .route("/api/live/chat", post(api_live_chat))
         .route("/login", get(page::login_page).post(login_submit))
         .route("/api/auth/x", post(api_auth_x))
         .route("/api/user/bind_x", post(api_bind_x))
@@ -2231,7 +2233,48 @@ async fn handle_deck_socket(mut socket: WebSocket, state: AppState) {
     // 客户端一连上就自动下发服务端最新全量数据（toml + 头像 + 说说 + 日志 + 相册）
     send_full_sync(&mut socket, &state).await;
 
-    while let Some(Ok(msg)) = socket.recv().await {
+    let mut chat_rx = state.live.chat_tx.subscribe();
+    let mut status_tick = tokio::time::interval(Duration::from_secs(2));
+    status_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
+    loop {
+        let msg = tokio::select! {
+            incoming = socket.recv() => {
+                match incoming {
+                    Some(Ok(m)) => m,
+                    _ => break,
+                }
+            }
+            chat_res = chat_rx.recv() => {
+                if let Ok(chat) = chat_res {
+                    let pkt = DeckPacket::LiveChat {
+                        username: chat.username,
+                        content: chat.content,
+                        ts: chat.ts,
+                    };
+                    if let Ok(raw) = serde_json::to_string(&pkt) {
+                        if socket.send(Message::Text(raw)).await.is_err() {
+                            break;
+                        }
+                    }
+                }
+                continue;
+            }
+            _ = status_tick.tick() => {
+                let current = state.live.current.read().await.clone();
+                let pkt = DeckPacket::LiveStatus {
+                    active: current.is_some(),
+                    viewers: state.live.viewer_count(),
+                    title: current.map(|s| s.title).unwrap_or_default(),
+                };
+                if let Ok(raw) = serde_json::to_string(&pkt) {
+                    if socket.send(Message::Text(raw)).await.is_err() {
+                        break;
+                    }
+                }
+                continue;
+            }
+        };
         match msg {
             Message::Text(text) => {
                 if let Ok(packet) = serde_json::from_str::<DeckPacket>(&text) {
@@ -2339,13 +2382,46 @@ async fn handle_deck_socket(mut socket: WebSocket, state: AppState) {
                                 .await;
                             send_full_sync(&mut socket, &state).await;
                         }
-                        DeckPacket::StartLive { title, stream_url } => {
-                            println!("直播开启: {}", title);
-                            state.live.start(title, stream_url).await;
+                        DeckPacket::StartLive {
+                            title,
+                            stream_url,
+                            share_screen,
+                            share_system_audio,
+                            share_mic,
+                            share_camera,
+                        } => {
+                            println!(
+                                "直播开启: {} (screen={}, sys_audio={}, mic={}, cam={})",
+                                title, share_screen, share_system_audio, share_mic, share_camera
+                            );
+                            state.live.start(title.clone(), stream_url).await;
+                            let status = DeckPacket::LiveStatus {
+                                active: true,
+                                viewers: state.live.viewer_count(),
+                                title,
+                            };
+                            if let Ok(raw) = serde_json::to_string(&status) {
+                                let _ = socket.send(Message::Text(raw)).await;
+                            }
                         }
                         DeckPacket::StopLive => {
                             println!("直播结束");
                             state.live.stop().await;
+                            let status = DeckPacket::LiveStatus {
+                                active: false,
+                                viewers: state.live.viewer_count(),
+                                title: String::new(),
+                            };
+                            if let Ok(raw) = serde_json::to_string(&status) {
+                                let _ = socket.send(Message::Text(raw)).await;
+                            }
+                        }
+                        DeckPacket::LiveChat {
+                            username,
+                            content,
+                            ..
+                        } => {
+                            let _ = state.live.push_chat(username, content).await;
                         }
                         _ => {}
                     }
@@ -2410,11 +2486,48 @@ struct WebZoneSettingReq {
 }
 
 async fn verify_web_owner(state: &AppState, headers: &HeaderMap) -> bool {
+    if auth::verify_owner_headers(headers) {
+        return true;
+    }
     let cookie = headers.get(header::COOKIE).and_then(|v| v.to_str().ok());
     matches!(
         db::get_user_by_cookie(&state.pool, cookie).await,
         Some(u) if config::is_owner_username(&u.username)
     )
+}
+
+#[derive(Deserialize)]
+struct LiveChatPostReq {
+    #[serde(default)]
+    username: String,
+    content: String,
+}
+
+async fn api_live_chat(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<LiveChatPostReq>,
+) -> Response {
+    let cookie = headers.get(header::COOKIE).and_then(|v| v.to_str().ok());
+    let sender_name = if auth::verify_owner_headers(&headers) {
+        if req.username.trim().is_empty() {
+            load_zone_setting().await.display_owner_name().to_string()
+        } else {
+            req.username
+        }
+    } else if let Some(u) = db::get_user_by_cookie(&state.pool, cookie).await {
+        u.username
+    } else {
+        req.username
+    };
+    match state.live.push_chat(sender_name, req.content).await {
+        Some(msg) => Json(serde_json::json!({ "ok": true, "message": msg })).into_response(),
+        None => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "ok": false, "error": "评论内容不能为空" })),
+        )
+            .into_response(),
+    }
 }
 
 async fn web_create_moment(

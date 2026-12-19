@@ -138,13 +138,8 @@ fn revoke_admin_session(token: &str) {
 }
 
 async fn verify_admin(state: &AppState, headers: &HeaderMap) -> bool {
-    let secret = config::owner_secret();
-    if !secret.is_empty() {
-        if let Some(h) = headers.get(config::OWNER_HEADER).and_then(|v| v.to_str().ok()) {
-            if ct_eq(h.trim(), secret) {
-                return true;
-            }
-        }
+    if crate::auth::verify_owner_headers(headers) {
+        return true;
     }
     if let Some(c) = extract_cookie(headers, ADMIN_COOKIE_NAME) {
         if verify_admin_session(c) {
