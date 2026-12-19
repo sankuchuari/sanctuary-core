@@ -498,6 +498,241 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
         ""
     };
 
+    let live_session_opt: Option<LiveSession> = state.live.current.read().await.clone();
+    let live_viewers = state.live.viewer_count();
+    let initial_live_active = live_session_opt.is_some();
+    let initial_live_title = live_session_opt
+        .as_ref()
+        .map(|s| s.title.clone())
+        .unwrap_or_default();
+    let initial_live_stream_url = live_session_opt
+        .as_ref()
+        .and_then(|s| s.stream_url.clone())
+        .unwrap_or_default();
+
+    let live_entry_slot = format!(
+        r#"
+        <div id="homeLiveEntrySlot" data-active="{active_flag}" data-title="{title_attr}" data-stream-url="{stream_attr}" data-viewers="{viewers}" data-owner="{owner_attr}" style="display:{display};">
+          <section class="m3-card live-entry-card">
+            <div class="live-entry-head">
+              <div class="live-entry-head-left">
+                <span class="live-pill-badge"><span class="live-dot"></span>LIVE</span>
+                <span class="live-entry-host"><span id="homeLiveOwnerName">{owner_name}</span> 正在直播</span>
+              </div>
+              <div class="live-entry-head-right">
+                <span class="live-viewers-chip"><span id="homeLiveViewers">{viewers}</span> 人在看</span>
+                <a href="/live" class="live-enter-link">进入直播间 →</a>
+              </div>
+            </div>
+            <a href="/live" class="live-preview-stage" id="homeLivePreviewLink">
+              <video id="homeLivePreviewVideo" autoplay muted playsinline></video>
+              <div class="live-preview-topbar">
+                <span class="live-preview-tag"><span class="live-dot" style="width:6px;height:6px;margin-right:0;"></span>实时预览</span>
+                <button type="button" id="homeLiveMuteBtn" class="live-preview-mute-btn" aria-label="切换预览声音">🔇 静音预览</button>
+              </div>
+              <div class="live-preview-footer">
+                <div style="min-width:0;flex:1;">
+                  <div class="live-preview-title" id="homeLiveTitle">{title_html}</div>
+                  <div class="live-preview-sub" id="homeLiveStatus">正在连接实时预览画面…</div>
+                </div>
+                <span class="live-preview-cta">点击观看互动 →</span>
+              </div>
+            </a>
+          </section>
+        </div>
+        <script>
+        (() => {{
+          const slot = document.getElementById('homeLiveEntrySlot');
+          if (!slot) return;
+          const video = document.getElementById('homeLivePreviewVideo');
+          const statusEl = document.getElementById('homeLiveStatus');
+          const titleEl = document.getElementById('homeLiveTitle');
+          const viewersEl = document.getElementById('homeLiveViewers');
+          const ownerEl = document.getElementById('homeLiveOwnerName');
+          const muteBtn = document.getElementById('homeLiveMuteBtn');
+
+          let ws = null;
+          let objectUrl = null;
+          let pollTimer = null;
+          let disposed = false;
+          let activeStreamKey = null;
+
+          function stopPreviewStream() {{
+            if (ws) {{
+              try {{ ws.close(); }} catch (_) {{}}
+              ws = null;
+            }}
+            if (objectUrl) {{
+              try {{ URL.revokeObjectURL(objectUrl); }} catch (_) {{}}
+              objectUrl = null;
+            }}
+            if (video) {{
+              try {{
+                video.pause();
+                video.removeAttribute('src');
+                video.load();
+              }} catch (_) {{}}
+            }}
+            activeStreamKey = null;
+          }}
+
+          function startPreviewStream(externalUrl) {{
+            if (!video || disposed) return;
+            const streamKey = externalUrl ? ('ext:' + externalUrl) : 'ws:live';
+            if (activeStreamKey === streamKey) return;
+            stopPreviewStream();
+            activeStreamKey = streamKey;
+
+            if (externalUrl) {{
+              video.src = externalUrl;
+              video.play().catch(() => {{}});
+              if (statusEl) statusEl.textContent = '实时画面预览中 · 点击进入直播间';
+              return;
+            }}
+
+            const mimes = [
+              'video/webm; codecs="vp8, opus"',
+              'video/webm; codecs="vp8"',
+              'video/webm'
+            ];
+            const chosenMime = window.MediaSource
+              ? mimes.find((m) => MediaSource.isTypeSupported(m))
+              : null;
+            if (!chosenMime) {{
+              if (statusEl) statusEl.textContent = '当前浏览器不支持页内预览，点击直接进入直播间';
+              return;
+            }}
+
+            const ms = new MediaSource();
+            objectUrl = URL.createObjectURL(ms);
+            video.src = objectUrl;
+            let sourceBuffer = null;
+            const queue = [];
+
+            const flushQueue = () => {{
+              if (!sourceBuffer || sourceBuffer.updating || queue.length === 0) return;
+              try {{
+                sourceBuffer.appendBuffer(queue.shift());
+              }} catch (_) {{
+                queue.length = 0;
+              }}
+            }};
+
+            ms.addEventListener('sourceopen', () => {{
+              if (disposed || activeStreamKey !== streamKey) return;
+              try {{
+                sourceBuffer = ms.addSourceBuffer(chosenMime);
+                sourceBuffer.mode = 'sequence';
+                sourceBuffer.addEventListener('updateend', () => {{
+                  try {{
+                    if (video.buffered && video.buffered.length > 0) {{
+                      const end = video.buffered.end(video.buffered.length - 1);
+                      if (end - video.currentTime > 3.0) {{
+                        video.currentTime = Math.max(0, end - 0.5);
+                      }}
+                    }}
+                  }} catch (_) {{}}
+                  flushQueue();
+                }});
+                flushQueue();
+              }} catch (_) {{
+                if (statusEl) statusEl.textContent = '点击进入直播间观看实时画面';
+              }}
+            }});
+
+            const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+            ws = new WebSocket(proto + '//' + location.host + '/ws/live?mode=preview');
+            ws.binaryType = 'arraybuffer';
+            ws.onopen = () => {{
+              if (statusEl) statusEl.textContent = 'LIVE · 实时画面同步中';
+              video.play().catch(() => {{}});
+            }};
+            ws.onmessage = (ev) => {{
+              if (ev.data instanceof ArrayBuffer) {{
+                queue.push(new Uint8Array(ev.data));
+                if (queue.length > 18) queue.splice(0, queue.length - 8);
+                flushQueue();
+              }}
+            }};
+            ws.onclose = () => {{
+              if (!disposed && slot.dataset.active === '1' && activeStreamKey === streamKey) {{
+                activeStreamKey = null;
+                if (statusEl) statusEl.textContent = '预览重连中…';
+              }}
+            }};
+          }}
+
+          function syncLiveState(data) {{
+            if (disposed || !data) return;
+            const isActive = !!data.active;
+            slot.dataset.active = isActive ? '1' : '0';
+            if (isActive) {{
+              if (titleEl) titleEl.textContent = data.title || '博主直播中';
+              if (viewersEl && typeof data.viewers === 'number') viewersEl.textContent = String(data.viewers);
+              if (ownerEl && data.owner_name) ownerEl.textContent = data.owner_name;
+              slot.style.display = '';
+              startPreviewStream(data.stream_url || '');
+            }} else {{
+              slot.style.display = 'none';
+              stopPreviewStream();
+            }}
+          }}
+
+          if (muteBtn && video) {{
+            muteBtn.addEventListener('click', (e) => {{
+              e.preventDefault();
+              e.stopPropagation();
+              video.muted = !video.muted;
+              if (!video.muted) video.play().catch(() => {{}});
+              muteBtn.textContent = video.muted ? '🔇 静音预览' : '🔊 声音已开';
+            }});
+          }}
+
+          if (slot.dataset.active === '1') {{
+            startPreviewStream(slot.dataset.streamUrl || '');
+          }}
+
+          async function pollStatus() {{
+            if (disposed) return;
+            try {{
+              const res = await fetch('/api/live/status', {{ cache: 'no-store' }});
+              if (!res.ok) return;
+              const data = await res.json();
+              syncLiveState(data);
+            }} catch (_) {{}}
+          }}
+
+          pollStatus();
+          pollTimer = setInterval(pollStatus, 8000);
+
+          const prevCleanup = window.__pjaxCleanup;
+          const cleanup = () => {{
+            disposed = true;
+            if (pollTimer) {{ clearInterval(pollTimer); pollTimer = null; }}
+            stopPreviewStream();
+            if (typeof prevCleanup === 'function') {{
+              try {{ prevCleanup(); }} catch (_) {{}}
+            }}
+          }};
+          window.__pjaxCleanup = cleanup;
+          window.addEventListener('pagehide', cleanup, {{ once: true }});
+        }})();
+        </script>
+        "#,
+        active_flag = if initial_live_active { "1" } else { "0" },
+        title_attr = escape_html(&initial_live_title),
+        stream_attr = escape_html(&initial_live_stream_url),
+        viewers = live_viewers,
+        owner_attr = escape_html(owner_name),
+        display = if initial_live_active { "block" } else { "none" },
+        owner_name = escape_html(owner_name),
+        title_html = escape_html(if initial_live_title.is_empty() {
+            "博主直播中"
+        } else {
+            &initial_live_title
+        }),
+    );
+
     let body = format!(
         r#"
         <section class="m3-card">
@@ -525,6 +760,8 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
           {marquee}
         </section>
 
+        {live_entry_slot}
+
         <div id="home-feed-container">{feed_html}</div>
         {load_more_html}
         {load_more_script}
@@ -540,6 +777,7 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
         intro_block = intro_block,
         nav = nav_grid_html("home"),
         marquee = render_marquee_wall(&entries, owner_name),
+        live_entry_slot = live_entry_slot,
         feed_html = feed_html,
         load_more_html = load_more_html,
         load_more_script = load_more_script,

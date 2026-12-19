@@ -499,6 +499,7 @@ pub async fn run() {
         .route("/guestbook", get(page::guestbook_page).post(guestbook_submit))
         .route("/live", get(page::live_page))
         .route("/ws/live", get(live::viewer_ws_handler))
+        .route("/api/live/status", get(api_live_status))
         .route("/api/live/chat", post(api_live_chat))
         .route("/login", get(page::login_page).post(login_submit))
         .route("/api/auth/x", post(api_auth_x))
@@ -806,7 +807,7 @@ async fn security_and_minify_middleware(
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static(
-            "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; img-src 'self' data: blob: https:; media-src 'self' blob: https:; font-src 'self' data: https:; connect-src 'self' wss: https:; frame-ancestors 'self'; base-uri 'self'; object-src 'none'",
+            "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; img-src 'self' data: blob: https:; media-src 'self' blob: https:; font-src 'self' data: https:; connect-src 'self' ws: wss: https:; frame-ancestors 'self'; base-uri 'self'; object-src 'none'",
         ),
     );
     if config::tls_paths().is_some() {
@@ -2493,6 +2494,31 @@ async fn verify_web_owner(state: &AppState, headers: &HeaderMap) -> bool {
         db::get_user_by_cookie(&state.pool, cookie).await,
         Some(u) if config::is_owner_username(&u.username)
     )
+}
+
+/// 公开查询当前直播状态与在线人数：`GET /api/live/status`（供首页实时直播入口轮询与预览挂载）。
+async fn api_live_status(State(state): State<AppState>) -> Json<serde_json::Value> {
+    let zone = load_zone_setting().await;
+    let owner_name = zone.display_owner_name().to_string();
+    let viewers = state.live.viewer_count();
+    match state.live.current.read().await.clone() {
+        Some(session) => Json(serde_json::json!({
+            "active": true,
+            "title": session.title,
+            "stream_url": session.stream_url.unwrap_or_default(),
+            "viewers": viewers,
+            "owner_name": owner_name,
+            "started_at": session.started_at,
+        })),
+        None => Json(serde_json::json!({
+            "active": false,
+            "title": "",
+            "stream_url": "",
+            "viewers": 0,
+            "owner_name": owner_name,
+            "started_at": 0,
+        })),
+    }
 }
 
 #[derive(Deserialize)]

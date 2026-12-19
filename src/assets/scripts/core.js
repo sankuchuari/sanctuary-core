@@ -1294,6 +1294,7 @@
       return u.origin === location.origin
         && u.pathname !== '/logout'
         && u.pathname !== '/login'
+        && u.pathname !== '/live'
         && !u.pathname.startsWith('/admin');
     }
 
