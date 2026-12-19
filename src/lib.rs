@@ -97,8 +97,8 @@ async fn query_ntp_offset_ms(host: &str) -> Option<i64> {
 }
 
 async fn sync_standard_time_once() {
-    for host in ["ntp.ntsc.ac.cn", "ntp.aliyun.com", "time.apple.com", "pool.ntp.org"] {
-        if let Some(offset) = query_ntp_offset_ms(host).await {
+    for host in config::ntp_servers() {
+        if let Some(offset) = query_ntp_offset_ms(&host).await {
             TIME_OFFSET_MS.store(offset, Ordering::Relaxed);
             TIME_SYNCED.store(true, Ordering::Relaxed);
             return;
@@ -196,9 +196,14 @@ async fn check_user_mute(state: &AppState, uid: &str) -> Option<i64> {
     if until > now { Some(until) } else { None }
 }
 
-/// 检测 1 分钟超过 10 条 或 5 分钟超过 25 条：自动删除 1 分钟内发言并禁言 2 小时
+/// 检测访客短时间内是否触发反刷屏阈值（阈值与禁言时长可在 `setting.json` 配置）。
 async fn enforce_anti_spam_after_post(state: &AppState, user: &db::User) -> Option<i64> {
     if config::is_owner_username(&user.username) {
+        return None;
+    }
+    let max_1m = config::spam_max_per_min();
+    let max_5m = config::spam_max_per_5min();
+    if max_1m <= 0 && max_5m <= 0 {
         return None;
     }
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
@@ -206,10 +211,10 @@ async fn enforce_anti_spam_after_post(state: &AppState, user: &db::User) -> Opti
         + content_db::count_recent_user_content(&state.content_pool, &user.id, now - 60).await;
     let c5 = db::count_recent_guestbook(&state.pool, &user.id, now - 300).await
         + content_db::count_recent_user_content(&state.content_pool, &user.id, now - 300).await;
-    if c1 > 10 || c5 > 25 {
+    if (max_1m > 0 && c1 > max_1m) || (max_5m > 0 && c5 > max_5m) {
         db::delete_recent_guestbook(&state.pool, &user.id, now - 60).await;
         content_db::delete_recent_user_content(&state.content_pool, &user.id, now - 60).await;
-        let until = now + 7200;
+        let until = now + config::spam_mute_secs();
         db::set_user_mute_until(&state.pool, &user.id, until).await;
         return Some(until);
     }
@@ -243,7 +248,7 @@ async fn api_add_comment(
         Ok((comment_uid, created_at)) => {
             if let Some(until) = enforce_anti_spam_after_post(&state, &user).await {
                 return (StatusCode::FORBIDDEN, Json(serde_json::json!({
-                    "error": "短时间内发布过多消息，已自动删除1分钟内发言并禁言2小时",
+                    "error": format!("短时间内发布过多消息，已自动删除1分钟内发言并禁言 {}", format_hhmmss(config::spam_mute_secs())),
                     "muted_until": until
                 }))).into_response();
             }
@@ -316,7 +321,7 @@ async fn guestbook_submit(
     {
         Ok(_) => {
             if let Some(until) = enforce_anti_spam_after_post(&state, &user).await {
-                let msg = "短时间内发布过多消息，已自动删除1分钟内发言并禁言2小时";
+                let msg = format!("短时间内发布过多消息，已自动删除1分钟内发言并禁言 {}", format_hhmmss(config::spam_mute_secs()));
                 if wants_json {
                     return (StatusCode::FORBIDDEN, Json(serde_json::json!({ "error": msg, "muted_until": until }))).into_response();
                 }
@@ -402,7 +407,7 @@ pub async fn run() {
     tokio::spawn(async {
         loop {
             sync_standard_time_once().await;
-            tokio::time::sleep(Duration::from_secs(900)).await;
+            tokio::time::sleep(Duration::from_secs(config::ntp_sync_interval_secs())).await;
         }
     });
 
@@ -432,7 +437,7 @@ pub async fn run() {
         .route("/api/music/list", get(music::api_music_list))
         .route("/api/music/stream/:filename", get(music::api_music_stream))
         .route("/api/music/cover/:filename", get(music::api_music_cover))
-        .route("/api/owner/music/upload", post(music::api_owner_music_upload).layer(DefaultBodyLimit::max(512 * 1024 * 1024)))
+        .route("/api/owner/music/upload", post(music::api_owner_music_upload).layer(DefaultBodyLimit::max(config::max_upload_bytes())))
         .route("/api/owner/music/reorder", axum::routing::put(music::api_owner_music_reorder))
         .route("/api/like", post(api_toggle_like))
         .route("/api/comment", post(api_add_comment))
@@ -481,7 +486,7 @@ pub async fn run() {
         .route("/api/owner/album", post(web_create_album))
         .route("/api/owner/album/append", post(web_append_album))
         .route("/api/owner/zone_setting", post(web_update_zone_setting))
-        .route("/api/owner/upload_media", post(api_owner_upload_media).layer(DefaultBodyLimit::max(512 * 1024 * 1024)))
+        .route("/api/owner/upload_media", post(api_owner_upload_media).layer(DefaultBodyLimit::max(config::max_upload_bytes())))
         .route("/", get(page::index_page))
         .route("/moments", get(page::moments_page))
         .route("/logs", get(page::logs_page))
@@ -523,14 +528,15 @@ pub async fn run() {
                 .compress_when(TextOnlyCompressionPredicate),
         )
         .layer(middleware::from_fn(ddos::anti_ddos_middleware))
-        .layer(DefaultBodyLimit::max(10 * 1024 * 1024))
+        .layer(DefaultBodyLimit::max(config::max_body_bytes()))
         .with_state(state);
 
     if config::owner_secret() == "owner-local-dev-secret" {
         logger::warn("[Security] 检测到 owner_secret 仍为默认占位密钥，请尽快在 setting.json 中更换为高熵随机密钥");
     }
 
-    let port = config::SERVER_PORT;
+    let port = config::server_port();
+    let use_v6 = config::enable_ipv6();
     let v6_addr = format!("[::]:{}", port);
     let v4_addr = config::bind_addr();
 
@@ -559,6 +565,16 @@ pub async fn run() {
     };
 
     if let Some(tls_cfg) = tls_config {
+        if !use_v6 {
+            let v4_std = std::net::TcpListener::bind(&v4_addr).unwrap();
+            logger::info(format!("Sanctuary Core HTTPS listening on https://{} (IPv4 only)", v4_addr));
+            logger::info(format!("Admin GUI available at https://{}/admin", v4_addr));
+            axum_server::from_tcp_rustls(v4_std, tls_cfg)
+                .serve(app.into_make_service_with_connect_info::<std::net::SocketAddr>())
+                .await
+                .unwrap();
+            return;
+        }
         match std::net::TcpListener::bind(&v6_addr) {
             Ok(v6_std) => {
                 logger::info(format!("Sanctuary Core HTTPS listening on https://[::1]:{} (IPv6)", port));
@@ -603,6 +619,14 @@ pub async fn run() {
                     .unwrap();
             }
         }
+        return;
+    }
+
+    if !use_v6 {
+        let listener = TcpListener::bind(&v4_addr).await.unwrap();
+        logger::info(format!("Sanctuary Core listening on http://{} (IPv4 only)", v4_addr));
+        logger::info(format!("Admin GUI available at http://{}/admin", v4_addr));
+        axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).await.unwrap();
         return;
     }
 
@@ -687,6 +711,9 @@ impl Predicate for TextOnlyCompressionPredicate {
     where
         B: HttpBody,
     {
+        if !config::enable_compression() {
+            return false;
+        }
         if response.status() != StatusCode::OK {
             return false;
         }
@@ -795,7 +822,7 @@ async fn security_and_minify_middleware(
         .map(|ct| ct.to_ascii_lowercase().starts_with("text/html"))
         .unwrap_or(false);
 
-    if is_html {
+    if is_html && config::enable_html_minify() {
         let (mut parts, body) = res.into_parts();
         if let Ok(bytes) = axum::body::to_bytes(body, 8 * 1024 * 1024).await {
             if let Ok(html) = std::str::from_utf8(&bytes) {
@@ -934,7 +961,7 @@ fn site_origin_from_headers(headers: &HeaderMap) -> String {
             return format!("{}://{}", scheme, host);
         }
     }
-    format!("{}://localhost:{}", scheme, config::SERVER_PORT)
+    format!("{}://localhost:{}", scheme, config::server_port())
 }
 
 /// 将 Unix 秒级或毫秒级时间戳格式化为 Sitemap 使用的 `YYYY-MM-DD` 日期。
@@ -1631,9 +1658,19 @@ pub fn is_allowed_ext_img_host(host: &str) -> bool {
         "photo.store.qq.com",
         "qlogo.cn",
     ];
-    SUFFIXES
+    if SUFFIXES
         .iter()
         .any(|suf| h == *suf || h.ends_with(&format!(".{}", suf)))
+    {
+        return true;
+    }
+    config::ext_img_allowed_hosts().iter().any(|rule| {
+        if let Some(suf) = rule.strip_prefix('.') {
+            !suf.is_empty() && (h == suf || h.ends_with(&format!(".{}", suf)))
+        } else {
+            h == rule.as_str()
+        }
+    })
 }
 
 /// 校验外部图片 URL 是否符合安全协议与白名单主机要求。
@@ -2796,7 +2833,7 @@ async fn api_create_ama(
         Ok(id) => {
             if let Some(until) = enforce_anti_spam_after_post(&state, &user).await {
                 return (StatusCode::FORBIDDEN, Json(serde_json::json!({
-                    "error": "短时间内发布过多消息，已自动删除1分钟内发言并禁言2小时",
+                    "error": format!("短时间内发布过多消息，已自动删除1分钟内发言并禁言 {}", format_hhmmss(config::spam_mute_secs())),
                     "muted_until": until
                 }))).into_response();
             }

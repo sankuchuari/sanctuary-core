@@ -4318,7 +4318,7 @@ pub fn spawn_qzone_sync_loop(pool: SqlitePool) {
                     eprintln!("[QZone Sync] 同步失败: {}", e);
                 }
             }
-            tokio::time::sleep(Duration::from_secs(30 * 60)).await;
+            tokio::time::sleep(Duration::from_secs(config::qzone_sync_interval_secs())).await;
         }
     });
 }

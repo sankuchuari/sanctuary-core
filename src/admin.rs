@@ -63,7 +63,7 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/admin/files/upload",
             post(api_admin_files_upload)
-                .layer(axum::extract::DefaultBodyLimit::max(512 * 1024 * 1024)),
+                .layer(axum::extract::DefaultBodyLimit::max(config::max_upload_bytes())),
         )
         .route("/api/admin/chromium/status", get(api_admin_chromium_status))
         .route("/api/admin/chromium/start", post(api_admin_chromium_start))
@@ -297,7 +297,26 @@ async fn api_admin_save_app_settings(
     }
     let prev = config::load_app_setting_fresh();
     let needs_restart = prev.owner_username.trim() != setting.owner_username.trim()
-        || prev.owner_secret.trim() != setting.owner_secret.trim();
+        || prev.owner_secret.trim() != setting.owner_secret.trim()
+        || prev.server_host.trim() != setting.server_host.trim()
+        || prev.server_port != setting.server_port
+        || prev.enable_ipv6 != setting.enable_ipv6
+        || prev.tls_cert_path.trim() != setting.tls_cert_path.trim()
+        || prev.tls_key_path.trim() != setting.tls_key_path.trim()
+        || prev.max_body_mb != setting.max_body_mb
+        || prev.max_upload_mb != setting.max_upload_mb
+        || prev.enable_html_minify != setting.enable_html_minify
+        || prev.enable_compression != setting.enable_compression
+        || prev.ddos_enabled != setting.ddos_enabled
+        || prev.ddos_max_concurrent != setting.ddos_max_concurrent
+        || prev.ddos_global_max_req != setting.ddos_global_max_req
+        || prev.ddos_global_window_secs != setting.ddos_global_window_secs
+        || prev.ddos_auth_max_req != setting.ddos_auth_max_req
+        || prev.ddos_auth_window_secs != setting.ddos_auth_window_secs
+        || prev.ddos_write_max_req != setting.ddos_write_max_req
+        || prev.ddos_write_window_secs != setting.ddos_write_window_secs
+        || prev.ddos_ban_strikes != setting.ddos_ban_strikes
+        || prev.ddos_ban_secs != setting.ddos_ban_secs;
     let text = match serde_json::to_string_pretty(&setting) {
         Ok(t) => t,
         Err(e) => {
@@ -321,7 +340,7 @@ async fn api_admin_save_app_settings(
         "ok": true,
         "needs_restart": needs_restart,
         "message": if needs_restart {
-            "setting.json 已保存；owner_username / owner_secret 改动需重启服务后生效，其余配置已即时生效"
+            "setting.json 已保存；端口/监听/TLS/上传限制/压缩/反DDoS/博主凭据改动需重启服务后生效，其余配置已即时生效"
         } else {
             "setting.json 已保存并即时生效"
         }
@@ -1416,8 +1435,23 @@ const ADMIN_GUI_HTML: &str = r##"<!DOCTYPE html>
 
         <div class="card" id="cfgAppCard" style="overflow-y:auto">
           <div class="form-grid">
+            <div class="field"><label>site_url (站点公开地址)</label><input id="cfg_site_url" type="text"><small>留空则按请求 Host 推导</small></div>
+            <div class="field"><label>server_host (监听地址)</label><input id="cfg_server_host" type="text"><small>默认 0.0.0.0，重启生效</small></div>
+            <div class="field"><label>server_port (监听端口)</label><input id="cfg_server_port" type="number"><small>默认 30087，重启生效</small></div>
+            <div class="field"><label>enable_ipv6 (启用 IPv6 双栈)</label><select id="cfg_enable_ipv6"><option value="true">true (启用)</option><option value="false">false (仅 IPv4)</option></select><small>重启生效</small></div>
             <div class="field"><label>owner_username (博主用户名)</label><input id="cfg_owner_username" type="text"><small>修改后需重启服务生效</small></div>
             <div class="field"><label>owner_secret (管理密钥)</label><div class="pwd-wrap"><input id="cfg_owner_secret" type="password"><button class="btn sm" type="button" onclick="togglePwd('cfg_owner_secret')">显隐</button></div><small>修改后需重启服务生效</small></div>
+            <div class="field"><label>tls_cert_path (TLS 证书路径)</label><input id="cfg_tls_cert" type="text"><small>留空为 HTTP，重启生效</small></div>
+            <div class="field"><label>tls_key_path (TLS 私钥路径)</label><input id="cfg_tls_key" type="text"><small>留空为 HTTP，重启生效</small></div>
+            <div class="field"><label>max_body_mb (普通请求上限 MB)</label><input id="cfg_max_body_mb" type="number"><small>默认 10，重启生效</small></div>
+            <div class="field"><label>max_upload_mb (上传上限 MB)</label><input id="cfg_max_upload_mb" type="number"><small>默认 512，重启生效</small></div>
+            <div class="field"><label>enable_html_minify (HTML 压缩)</label><select id="cfg_html_minify"><option value="true">true</option><option value="false">false</option></select><small>重启生效</small></div>
+            <div class="field"><label>enable_compression (Brotli/Gzip)</label><select id="cfg_compression"><option value="true">true</option><option value="false">false</option></select><small>重启生效</small></div>
+            <div class="field"><label>ddos_enabled (反 DDoS 限流)</label><select id="cfg_ddos_enabled"><option value="true">true</option><option value="false">false</option></select><small>细粒度规则可在 setting.json 编辑，重启生效</small></div>
+            <div class="field"><label>spam_max_per_min (1分钟发言上限)</label><input id="cfg_spam_1m" type="number"><small>&lt;=0 关闭</small></div>
+            <div class="field"><label>spam_max_per_5min (5分钟发言上限)</label><input id="cfg_spam_5m" type="number"><small>&lt;=0 关闭</small></div>
+            <div class="field"><label>spam_mute_secs (刷屏禁言秒数)</label><input id="cfg_spam_mute" type="number"><small>默认 7200 (2小时)</small></div>
+            <div class="field"><label>ntp_sync_interval_secs (NTP 间隔秒)</label><input id="cfg_ntp_interval" type="number"><small>默认 900</small></div>
             <div class="field"><label>supabase_url</label><input id="cfg_supabase_url" type="text"></div>
             <div class="field"><label>supabase_publishable_key</label><div class="pwd-wrap"><input id="cfg_supabase_key" type="password"><button class="btn sm" type="button" onclick="togglePwd('cfg_supabase_key')">显隐</button></div></div>
             <div class="field"><label>x_username</label><input id="cfg_x_username" type="text"></div>
@@ -1425,6 +1459,7 @@ const ADMIN_GUI_HTML: &str = r##"<!DOCTYPE html>
             <div class="field"><label>x_rss_url</label><input id="cfg_x_rss" type="text"></div>
             <div class="field"><label>x_max_results (0=不限, -1=关闭)</label><input id="cfg_x_max" type="number"></div>
             <div class="field"><label>x_since_date (YYYYMMDD)</label><input id="cfg_x_since" type="text"></div>
+            <div class="field"><label>x_sync_interval_secs (X 同步间隔秒)</label><input id="cfg_x_interval" type="number"><small>默认 180</small></div>
             <div class="field"><label>qq_number</label><input id="cfg_qq_num" type="text"></div>
             <div class="field"><label>qq_password</label><div class="pwd-wrap"><input id="cfg_qq_pwd" type="password"><button class="btn sm" type="button" onclick="togglePwd('cfg_qq_pwd')">显隐</button></div></div>
             <div class="field"><label>qzone_chromium_path (留空自动探测)</label><input id="cfg_qz_chr" type="text"></div>
@@ -1434,6 +1469,7 @@ const ADMIN_GUI_HTML: &str = r##"<!DOCTYPE html>
             <div class="field"><label>qzone_diaries_max (0=不限, -1=关闭)</label><input id="cfg_qz_dmax" type="number"></div>
             <div class="field"><label>qzone_albums_max (0=不限, -1=关闭)</label><input id="cfg_qz_amax" type="number"></div>
             <div class="field"><label>qzone_since_date (YYYYMMDD)</label><input id="cfg_qz_since" type="text"></div>
+            <div class="field"><label>qzone_sync_interval_secs (空间同步间隔秒)</label><input id="cfg_qz_interval" type="number"><small>默认 1800</small></div>
           </div>
           <div style="margin-top:16px;display:flex;gap:10px">
             <button class="btn primary" onclick="saveAppSettings()">保存 setting.json</button>
@@ -1683,13 +1719,35 @@ function addSocialRow(name, url) {
   box.appendChild(row);
 }
 
+let cachedAppSetting = {};
+function parseIntOr(id, fallback) {
+  const v = parseInt(document.getElementById(id).value, 10);
+  return Number.isNaN(v) ? fallback : v;
+}
+
 async function loadSettings() {
   const res = await fetch('/api/admin/settings');
   const d = await res.json();
   if (!d.ok) { toast('读取配置失败'); return; }
   const a = d.app_setting || {};
+  cachedAppSetting = a;
+  document.getElementById('cfg_site_url').value = a.site_url || '';
+  document.getElementById('cfg_server_host').value = a.server_host || '0.0.0.0';
+  document.getElementById('cfg_server_port').value = a.server_port ?? 30087;
+  document.getElementById('cfg_enable_ipv6').value = String(a.enable_ipv6 ?? true);
   document.getElementById('cfg_owner_username').value = a.owner_username || '';
   document.getElementById('cfg_owner_secret').value = a.owner_secret || '';
+  document.getElementById('cfg_tls_cert').value = a.tls_cert_path || '';
+  document.getElementById('cfg_tls_key').value = a.tls_key_path || '';
+  document.getElementById('cfg_max_body_mb').value = a.max_body_mb ?? 10;
+  document.getElementById('cfg_max_upload_mb').value = a.max_upload_mb ?? 512;
+  document.getElementById('cfg_html_minify').value = String(a.enable_html_minify ?? true);
+  document.getElementById('cfg_compression').value = String(a.enable_compression ?? true);
+  document.getElementById('cfg_ddos_enabled').value = String(a.ddos_enabled ?? true);
+  document.getElementById('cfg_spam_1m').value = a.spam_max_per_min ?? 10;
+  document.getElementById('cfg_spam_5m').value = a.spam_max_per_5min ?? 25;
+  document.getElementById('cfg_spam_mute').value = a.spam_mute_secs ?? 7200;
+  document.getElementById('cfg_ntp_interval').value = a.ntp_sync_interval_secs ?? 900;
   document.getElementById('cfg_supabase_url').value = a.supabase_url || '';
   document.getElementById('cfg_supabase_key').value = a.supabase_publishable_key || '';
   document.getElementById('cfg_x_username').value = a.x_username || '';
@@ -1697,6 +1755,7 @@ async function loadSettings() {
   document.getElementById('cfg_x_rss').value = a.x_rss_url || '';
   document.getElementById('cfg_x_max').value = a.x_max_results ?? 0;
   document.getElementById('cfg_x_since').value = a.x_since_date || '';
+  document.getElementById('cfg_x_interval').value = a.x_sync_interval_secs ?? 180;
   document.getElementById('cfg_qq_num').value = a.qq_number || '';
   document.getElementById('cfg_qq_pwd').value = a.qq_password || '';
   document.getElementById('cfg_qz_chr').value = a.qzone_chromium_path || '';
@@ -1706,6 +1765,7 @@ async function loadSettings() {
   document.getElementById('cfg_qz_dmax').value = a.qzone_diaries_max ?? -1;
   document.getElementById('cfg_qz_amax').value = a.qzone_albums_max ?? -1;
   document.getElementById('cfg_qz_since').value = a.qzone_since_date || '';
+  document.getElementById('cfg_qz_interval').value = a.qzone_sync_interval_secs ?? 1800;
 
   const z = d.zone_setting || {};
   document.getElementById('z_blog_name').value = z.blog_name || '';
@@ -1722,24 +1782,42 @@ async function loadSettings() {
 
 async function saveAppSettings() {
   const payload = {
+    ...cachedAppSetting,
+    site_url: document.getElementById('cfg_site_url').value,
+    server_host: document.getElementById('cfg_server_host').value || '0.0.0.0',
+    server_port: parseIntOr('cfg_server_port', 30087),
+    enable_ipv6: document.getElementById('cfg_enable_ipv6').value === 'true',
     owner_username: document.getElementById('cfg_owner_username').value,
     owner_secret: document.getElementById('cfg_owner_secret').value,
+    tls_cert_path: document.getElementById('cfg_tls_cert').value,
+    tls_key_path: document.getElementById('cfg_tls_key').value,
+    max_body_mb: parseIntOr('cfg_max_body_mb', 10),
+    max_upload_mb: parseIntOr('cfg_max_upload_mb', 512),
+    enable_html_minify: document.getElementById('cfg_html_minify').value === 'true',
+    enable_compression: document.getElementById('cfg_compression').value === 'true',
+    ddos_enabled: document.getElementById('cfg_ddos_enabled').value === 'true',
+    spam_max_per_min: parseIntOr('cfg_spam_1m', 10),
+    spam_max_per_5min: parseIntOr('cfg_spam_5m', 25),
+    spam_mute_secs: parseIntOr('cfg_spam_mute', 7200),
+    ntp_sync_interval_secs: parseIntOr('cfg_ntp_interval', 900),
     supabase_url: document.getElementById('cfg_supabase_url').value,
     supabase_publishable_key: document.getElementById('cfg_supabase_key').value,
     x_username: document.getElementById('cfg_x_username').value,
     x_bearer_token: document.getElementById('cfg_x_bearer').value,
     x_rss_url: document.getElementById('cfg_x_rss').value,
-    x_max_results: parseInt(document.getElementById('cfg_x_max').value, 10) || 0,
+    x_max_results: parseIntOr('cfg_x_max', 0),
     x_since_date: document.getElementById('cfg_x_since').value,
+    x_sync_interval_secs: parseIntOr('cfg_x_interval', 180),
     qq_number: document.getElementById('cfg_qq_num').value,
     qq_password: document.getElementById('cfg_qq_pwd').value,
     qzone_chromium_path: document.getElementById('cfg_qz_chr').value,
     qzone_base_url: document.getElementById('cfg_qz_base').value,
     qzone_media_album_name: document.getElementById('cfg_qz_media_album').value,
-    qzone_moments_max: parseInt(document.getElementById('cfg_qz_mmax').value, 10) || 0,
-    qzone_diaries_max: parseInt(document.getElementById('cfg_qz_dmax').value, 10) || 0,
-    qzone_albums_max: parseInt(document.getElementById('cfg_qz_amax').value, 10) || 0,
+    qzone_moments_max: parseIntOr('cfg_qz_mmax', -1),
+    qzone_diaries_max: parseIntOr('cfg_qz_dmax', -1),
+    qzone_albums_max: parseIntOr('cfg_qz_amax', -1),
     qzone_since_date: document.getElementById('cfg_qz_since').value,
+    qzone_sync_interval_secs: parseIntOr('cfg_qz_interval', 1800),
   };
   const res = await fetch('/api/admin/settings/app', {
     method: 'PUT',
@@ -1747,6 +1825,9 @@ async function saveAppSettings() {
     body: JSON.stringify(payload)
   });
   const d = await res.json();
+  if (d.ok) {
+    cachedAppSetting = payload;
+  }
   toast(d.message || d.error || '保存完成');
 }
 

@@ -1,8 +1,9 @@
 //! # 配置管理模块
 //!
 //! 负责加载与持久化 Sanctuary Core 的两类配置文件：
-//! - 根目录 `setting.json`（[`AppSetting`]）：站点公开地址（`site_url`）、敏感凭据、
-//!   TLS 证书路径以及 X / QQ 空间同步参数，不会提交至代码仓库；
+//! - 根目录 `setting.json`（[`AppSetting`]）：监听地址与端口、TLS 证书路径、站点公开地址、
+//!   上传/请求体限制、压缩与反 DDoS/反刷屏策略、NTP 校时、外链图片白名单、敏感凭据以及
+//!   X / QQ 空间同步参数，不会提交至代码仓库；
 //! - `owner_source/zone_setting.toml`（[`ZoneSetting`]）：博客标题、博主昵称、头像、
 //!   简介、社交链接及说说卡片主题等公开站点展示配置。
 //!
@@ -42,56 +43,292 @@ pub const OWNER_HEADER: &str = "X-Owner-Secret";
 /// 服务端敏感配置（对应根目录 `setting.json`）。
 ///
 /// 所有字段均提供 `#[serde(default)]`，新增配置项向后兼容旧版配置文件。
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSetting {
     /// 站点规范公开地址（留空则根据请求 `Host` 动态推导）。
     #[serde(default)]
     pub site_url: String,
-    /// 博主登录用户名。
+    /// 服务监听 IPv4 地址（默认 `"0.0.0.0"`，修改后需重启生效）。
+    #[serde(default = "default_server_host")]
+    pub server_host: String,
+    /// 服务监听端口（默认 `30087`，修改后需重启生效）。
+    #[serde(default = "default_server_port")]
+    pub server_port: u16,
+    /// 是否启用 IPv6 监听（默认 `true`，同时尝试 IPv6/IPv4 双栈；修改后需重启生效）。
+    #[serde(default = "default_true")]
+    pub enable_ipv6: bool,
+    /// 博主登录用户名（修改后需重启生效）。
     #[serde(default)]
     pub owner_username: String,
+    /// 管理后台与 WebSocket 控制端鉴权密钥（修改后需重启生效）。
     #[serde(default)]
     pub owner_secret: String,
+    /// Supabase 项目地址（用于 X OAuth 等第三方认证，留空关闭）。
     #[serde(default)]
     pub supabase_url: String,
+    /// Supabase Publishable Key（留空关闭）。
     #[serde(default)]
     pub supabase_publishable_key: String,
+    /// 博主 X（Twitter）用户名。
     #[serde(default)]
     pub x_username: String,
+    /// X API Bearer Token（留空可改用 `X_BEARER_TOKEN` 环境变量或 RSS）。
     #[serde(default)]
     pub x_bearer_token: String,
+    /// X RSS 同步地址。
     #[serde(default)]
     pub x_rss_url: String,
+    /// 单次 X 同步最大抓取条数（`0` 不限，负数关闭）。
     #[serde(default = "default_x_max_results")]
     pub x_max_results: i64,
+    /// X 同步起始日期（`YYYYMMDD`）。
     #[serde(default)]
     pub x_since_date: String,
+    /// X 自动同步轮询间隔（秒，默认 `180`，最小 `10`）。
+    #[serde(default = "default_x_sync_interval_secs")]
+    pub x_sync_interval_secs: u64,
+    /// QQ 空间同步账号。
     #[serde(default)]
     pub qq_number: String,
+    /// QQ 空间同步密码。
     #[serde(default)]
     pub qq_password: String,
+    /// QQ 空间同步使用的 Chromium 路径（留空自动探测）。
     #[serde(default)]
     pub qzone_chromium_path: String,
+    /// QQ 空间基础 URL。
     #[serde(default)]
     pub qzone_base_url: String,
+    /// QQ 空间说说同步上限（`0` 不限，负数关闭）。
     #[serde(default)]
     pub qzone_moments_max: i64,
+    /// QQ 空间日志同步上限（`0` 不限，负数关闭）。
     #[serde(default)]
     pub qzone_diaries_max: i64,
+    /// QQ 空间相册同步上限（`0` 不限，负数关闭）。
     #[serde(default)]
     pub qzone_albums_max: i64,
+    /// QQ 空间同步起始日期（`YYYYMMDD`）。
     #[serde(default)]
     pub qzone_since_date: String,
+    /// QQ 空间私密媒体相册名称。
     #[serde(default)]
     pub qzone_media_album_name: String,
+    /// QQ 空间自动同步轮询间隔（秒，默认 `1800`，最小 `60`）。
+    #[serde(default = "default_qzone_sync_interval_secs")]
+    pub qzone_sync_interval_secs: u64,
+    /// TLS 证书 PEM 文件路径（与 `tls_key_path` 同时填写时启用 HTTPS，修改后需重启生效）。
     #[serde(default)]
     pub tls_cert_path: String,
+    /// TLS 私钥 PEM 文件路径（修改后需重启生效）。
     #[serde(default)]
     pub tls_key_path: String,
+    /// 全局普通请求体大小上限（MB，默认 `10`，修改后需重启生效）。
+    #[serde(default = "default_max_body_mb")]
+    pub max_body_mb: usize,
+    /// 媒体/音乐/后台文件上传大小上限（MB，默认 `512`，修改后需重启生效）。
+    #[serde(default = "default_max_upload_mb")]
+    pub max_upload_mb: usize,
+    /// 是否启用 HTML 响应压缩（默认 `true`，修改后需重启生效）。
+    #[serde(default = "default_true")]
+    pub enable_html_minify: bool,
+    /// 是否启用 Brotli / Gzip 文本响应压缩（默认 `true`，修改后需重启生效）。
+    #[serde(default = "default_true")]
+    pub enable_compression: bool,
+    /// 是否启用应用层反 DDoS 限流与并发保护中间件（默认 `true`，修改后需重启生效）。
+    #[serde(default = "default_true")]
+    pub ddos_enabled: bool,
+    /// 全局非 WebSocket 最大并发请求数（默认 `512`，修改后需重启生效）。
+    #[serde(default = "default_ddos_max_concurrent")]
+    pub ddos_max_concurrent: usize,
+    /// 单 IP 全局时间窗内最大请求数（默认 `180`，修改后需重启生效）。
+    #[serde(default = "default_ddos_global_max_req")]
+    pub ddos_global_max_req: u32,
+    /// 单 IP 全局限流时间窗长度（秒，默认 `10`，修改后需重启生效）。
+    #[serde(default = "default_ddos_global_window_secs")]
+    pub ddos_global_window_secs: u64,
+    /// 单 IP 认证接口时间窗内最大请求数（默认 `15`，修改后需重启生效）。
+    #[serde(default = "default_ddos_auth_max_req")]
+    pub ddos_auth_max_req: u32,
+    /// 单 IP 认证接口限流时间窗长度（秒，默认 `60`，修改后需重启生效）。
+    #[serde(default = "default_ddos_auth_window_secs")]
+    pub ddos_auth_window_secs: u64,
+    /// 单 IP 写入/上传接口时间窗内最大请求数（默认 `30`，修改后需重启生效）。
+    #[serde(default = "default_ddos_write_max_req")]
+    pub ddos_write_max_req: u32,
+    /// 单 IP 写入/上传接口限流时间窗长度（秒，默认 `60`，修改后需重启生效）。
+    #[serde(default = "default_ddos_write_window_secs")]
+    pub ddos_write_window_secs: u64,
+    /// 连续超限多少次后触发短期封禁（默认 `5`，修改后需重启生效）。
+    #[serde(default = "default_ddos_ban_strikes")]
+    pub ddos_ban_strikes: u8,
+    /// 反 DDoS 短期封禁时长（秒，默认 `300`，修改后需重启生效）。
+    #[serde(default = "default_ddos_ban_secs")]
+    pub ddos_ban_secs: u64,
+    /// 访客反刷屏：1 分钟内允许最大发言条数（默认 `10`，`<= 0` 关闭该项检测）。
+    #[serde(default = "default_spam_max_per_min")]
+    pub spam_max_per_min: i64,
+    /// 访客反刷屏：5 分钟内允许最大发言条数（默认 `25`，`<= 0` 关闭该项检测）。
+    #[serde(default = "default_spam_max_per_5min")]
+    pub spam_max_per_5min: i64,
+    /// 访客触发反刷屏后的自动禁言时长（秒，默认 `7200`，最小 `60`）。
+    #[serde(default = "default_spam_mute_secs")]
+    pub spam_mute_secs: i64,
+    /// NTP 标准时间同步服务器列表（留空时回退为内置默认列表）。
+    #[serde(default = "default_ntp_servers")]
+    pub ntp_servers: Vec<String>,
+    /// NTP 校时轮询间隔（秒，默认 `900`，最小 `60`）。
+    #[serde(default = "default_ntp_sync_interval_secs")]
+    pub ntp_sync_interval_secs: u64,
+    /// 额外允许 `/api/ext_img` 代理缓存的外链图片域名白名单（以 `.` 开头表示后缀匹配）。
+    #[serde(default)]
+    pub ext_img_allowed_hosts: Vec<String>,
+}
+
+impl Default for AppSetting {
+    fn default() -> Self {
+        Self {
+            site_url: String::new(),
+            server_host: default_server_host(),
+            server_port: default_server_port(),
+            enable_ipv6: default_true(),
+            owner_username: String::new(),
+            owner_secret: String::new(),
+            supabase_url: String::new(),
+            supabase_publishable_key: String::new(),
+            x_username: String::new(),
+            x_bearer_token: String::new(),
+            x_rss_url: String::new(),
+            x_max_results: default_x_max_results(),
+            x_since_date: String::new(),
+            x_sync_interval_secs: default_x_sync_interval_secs(),
+            qq_number: String::new(),
+            qq_password: String::new(),
+            qzone_chromium_path: String::new(),
+            qzone_base_url: String::new(),
+            qzone_moments_max: 0,
+            qzone_diaries_max: 0,
+            qzone_albums_max: 0,
+            qzone_since_date: String::new(),
+            qzone_media_album_name: String::new(),
+            qzone_sync_interval_secs: default_qzone_sync_interval_secs(),
+            tls_cert_path: String::new(),
+            tls_key_path: String::new(),
+            max_body_mb: default_max_body_mb(),
+            max_upload_mb: default_max_upload_mb(),
+            enable_html_minify: default_true(),
+            enable_compression: default_true(),
+            ddos_enabled: default_true(),
+            ddos_max_concurrent: default_ddos_max_concurrent(),
+            ddos_global_max_req: default_ddos_global_max_req(),
+            ddos_global_window_secs: default_ddos_global_window_secs(),
+            ddos_auth_max_req: default_ddos_auth_max_req(),
+            ddos_auth_window_secs: default_ddos_auth_window_secs(),
+            ddos_write_max_req: default_ddos_write_max_req(),
+            ddos_write_window_secs: default_ddos_write_window_secs(),
+            ddos_ban_strikes: default_ddos_ban_strikes(),
+            ddos_ban_secs: default_ddos_ban_secs(),
+            spam_max_per_min: default_spam_max_per_min(),
+            spam_max_per_5min: default_spam_max_per_5min(),
+            spam_mute_secs: default_spam_mute_secs(),
+            ntp_servers: default_ntp_servers(),
+            ntp_sync_interval_secs: default_ntp_sync_interval_secs(),
+            ext_img_allowed_hosts: Vec::new(),
+        }
+    }
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_server_host() -> String {
+    SERVER_HOST.to_string()
+}
+
+fn default_server_port() -> u16 {
+    SERVER_PORT
 }
 
 fn default_x_max_results() -> i64 {
     1
+}
+
+fn default_x_sync_interval_secs() -> u64 {
+    180
+}
+
+fn default_qzone_sync_interval_secs() -> u64 {
+    1800
+}
+
+fn default_max_body_mb() -> usize {
+    10
+}
+
+fn default_max_upload_mb() -> usize {
+    512
+}
+
+fn default_ddos_max_concurrent() -> usize {
+    512
+}
+
+fn default_ddos_global_max_req() -> u32 {
+    180
+}
+
+fn default_ddos_global_window_secs() -> u64 {
+    10
+}
+
+fn default_ddos_auth_max_req() -> u32 {
+    15
+}
+
+fn default_ddos_auth_window_secs() -> u64 {
+    60
+}
+
+fn default_ddos_write_max_req() -> u32 {
+    30
+}
+
+fn default_ddos_write_window_secs() -> u64 {
+    60
+}
+
+fn default_ddos_ban_strikes() -> u8 {
+    5
+}
+
+fn default_ddos_ban_secs() -> u64 {
+    300
+}
+
+fn default_spam_max_per_min() -> i64 {
+    10
+}
+
+fn default_spam_max_per_5min() -> i64 {
+    25
+}
+
+fn default_spam_mute_secs() -> i64 {
+    7200
+}
+
+fn default_ntp_servers() -> Vec<String> {
+    vec![
+        "ntp.ntsc.ac.cn".to_string(),
+        "ntp.aliyun.com".to_string(),
+        "time.apple.com".to_string(),
+        "pool.ntp.org".to_string(),
+    ]
+}
+
+fn default_ntp_sync_interval_secs() -> u64 {
+    900
 }
 
 static APP_SETTING_CACHE: std::sync::OnceLock<AppSetting> = std::sync::OnceLock::new();
@@ -127,26 +364,56 @@ pub fn setting_json_path() -> PathBuf {
 /// 首次启动自动生成的默认 `setting.json` 模板内容。
 pub const DEFAULT_SETTING_JSON: &str = r#"{
   "site_url": "",
+  "server_host": "0.0.0.0",
+  "server_port": 30087,
+  "enable_ipv6": true,
   "owner_username": "owner_name",
   "owner_secret": "owner-local-dev-secret",
+  "tls_cert_path": "",
+  "tls_key_path": "",
+  "max_body_mb": 10,
+  "max_upload_mb": 512,
+  "enable_html_minify": true,
+  "enable_compression": true,
+  "ddos_enabled": true,
+  "ddos_max_concurrent": 512,
+  "ddos_global_max_req": 180,
+  "ddos_global_window_secs": 10,
+  "ddos_auth_max_req": 15,
+  "ddos_auth_window_secs": 60,
+  "ddos_write_max_req": 30,
+  "ddos_write_window_secs": 60,
+  "ddos_ban_strikes": 5,
+  "ddos_ban_secs": 300,
+  "spam_max_per_min": 10,
+  "spam_max_per_5min": 25,
+  "spam_mute_secs": 7200,
+  "ntp_servers": [
+    "ntp.ntsc.ac.cn",
+    "ntp.aliyun.com",
+    "time.apple.com",
+    "pool.ntp.org"
+  ],
+  "ntp_sync_interval_secs": 900,
+  "ext_img_allowed_hosts": [],
   "supabase_url": "",
   "supabase_publishable_key": "",
   "x_username": "",
   "x_bearer_token": "",
   "x_rss_url": "",
   "x_max_results": -1,
+  "x_since_date": "19800101",
+  "x_sync_interval_secs": 180,
   "qq_number": "",
   "qq_password": "",
   "qzone_chromium_path": "",
   "qzone_base_url": "https://user.qzone.qq.com",
-  "x_since_date": "19800101",
   "qzone_moments_max": -1,
   "qzone_diaries_max": -1,
   "qzone_albums_max": -1,
   "qzone_since_date": "19800101",
   "qzone_media_album_name": "说说和日志相册",
-  "tls_cert_path": "",
-  "tls_key_path": ""
+  "qzone_sync_interval_secs": 1800
 }
 "#;
 
@@ -429,8 +696,143 @@ pub fn tls_paths() -> Option<(PathBuf, PathBuf)> {
     Some((resolve(cert_raw), resolve(key_raw)))
 }
 
+/// 返回服务监听的 IPv4 地址（留空时回退为 [`SERVER_HOST`]）。
+pub fn server_host() -> String {
+    let h = app_setting().server_host.trim();
+    if h.is_empty() {
+        SERVER_HOST.to_string()
+    } else {
+        h.to_string()
+    }
+}
+
+/// 返回服务监听端口（`0` 时回退为 [`SERVER_PORT`]）。
+pub fn server_port() -> u16 {
+    let p = app_setting().server_port;
+    if p == 0 { SERVER_PORT } else { p }
+}
+
+/// 返回是否启用 IPv6 监听。
+pub fn enable_ipv6() -> bool {
+    app_setting().enable_ipv6
+}
+
+/// 返回拼接后的 IPv4 监听地址（`host:port`）。
 pub fn bind_addr() -> String {
-    format!("{}:{}", SERVER_HOST, SERVER_PORT)
+    format!("{}:{}", server_host(), server_port())
+}
+
+/// 返回全局普通请求体字节上限（至少 1 MiB）。
+pub fn max_body_bytes() -> usize {
+    app_setting().max_body_mb.max(1).saturating_mul(1024 * 1024)
+}
+
+/// 返回媒体/音乐/后台文件上传字节上限（至少 1 MiB）。
+pub fn max_upload_bytes() -> usize {
+    app_setting().max_upload_mb.max(1).saturating_mul(1024 * 1024)
+}
+
+/// 返回是否启用 HTML 响应压缩。
+pub fn enable_html_minify() -> bool {
+    app_setting().enable_html_minify
+}
+
+/// 返回是否启用 Brotli / Gzip 文本响应压缩。
+pub fn enable_compression() -> bool {
+    app_setting().enable_compression
+}
+
+/// 返回是否启用应用层反 DDoS 中间件。
+pub fn ddos_enabled() -> bool {
+    app_setting().ddos_enabled
+}
+
+/// 返回全局非 WebSocket 最大并发请求数（至少 1）。
+pub fn ddos_max_concurrent() -> usize {
+    app_setting().ddos_max_concurrent.max(1)
+}
+
+/// 返回单 IP 全局分桶限流规则 `(max_req, window_secs)`。
+pub fn ddos_global_rule() -> (u32, u64) {
+    let s = app_setting();
+    (s.ddos_global_max_req.max(1), s.ddos_global_window_secs.max(1))
+}
+
+/// 返回单 IP 认证接口分桶限流规则 `(max_req, window_secs)`。
+pub fn ddos_auth_rule() -> (u32, u64) {
+    let s = app_setting();
+    (s.ddos_auth_max_req.max(1), s.ddos_auth_window_secs.max(1))
+}
+
+/// 返回单 IP 写入/上传接口分桶限流规则 `(max_req, window_secs)`。
+pub fn ddos_write_rule() -> (u32, u64) {
+    let s = app_setting();
+    (s.ddos_write_max_req.max(1), s.ddos_write_window_secs.max(1))
+}
+
+/// 返回触发短期封禁的连续超限次数（至少 1）。
+pub fn ddos_ban_strikes() -> u8 {
+    app_setting().ddos_ban_strikes.max(1)
+}
+
+/// 返回反 DDoS 短期封禁时长（秒，至少 1）。
+pub fn ddos_ban_secs() -> u64 {
+    app_setting().ddos_ban_secs.max(1)
+}
+
+/// 返回访客反刷屏 1 分钟阈值（`<= 0` 关闭该项检测，支持热更新）。
+pub fn spam_max_per_min() -> i64 {
+    load_app_setting_fresh().spam_max_per_min
+}
+
+/// 返回访客反刷屏 5 分钟阈值（`<= 0` 关闭该项检测，支持热更新）。
+pub fn spam_max_per_5min() -> i64 {
+    load_app_setting_fresh().spam_max_per_5min
+}
+
+/// 返回访客反刷屏自动禁言时长（秒，最小 `60`，支持热更新）。
+pub fn spam_mute_secs() -> i64 {
+    load_app_setting_fresh().spam_mute_secs.max(60)
+}
+
+/// 返回 X 自动同步轮询间隔（秒，最小 `10`，支持热更新）。
+pub fn x_sync_interval_secs() -> u64 {
+    load_app_setting_fresh().x_sync_interval_secs.max(10)
+}
+
+/// 返回 QQ 空间自动同步轮询间隔（秒，最小 `60`，支持热更新）。
+pub fn qzone_sync_interval_secs() -> u64 {
+    load_app_setting_fresh().qzone_sync_interval_secs.max(60)
+}
+
+/// 返回 NTP 校时服务器列表（为空时回退为默认列表，支持热更新）。
+pub fn ntp_servers() -> Vec<String> {
+    let list: Vec<String> = load_app_setting_fresh()
+        .ntp_servers
+        .into_iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if list.is_empty() {
+        default_ntp_servers()
+    } else {
+        list
+    }
+}
+
+/// 返回 NTP 校时轮询间隔（秒，最小 `60`，支持热更新）。
+pub fn ntp_sync_interval_secs() -> u64 {
+    load_app_setting_fresh().ntp_sync_interval_secs.max(60)
+}
+
+/// 返回额外允许 `/api/ext_img` 代理的外链图片域名列表（支持热更新）。
+pub fn ext_img_allowed_hosts() -> Vec<String> {
+    load_app_setting_fresh()
+        .ext_img_allowed_hosts
+        .into_iter()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -797,5 +1199,29 @@ mod tests {
             url: make_url(&xh, "/alice_dev?s=20"),
         });
         assert_eq!(zone.owner_x_username(), Some("alice_dev".into()));
+    }
+
+    #[test]
+    fn app_setting_default_template_and_empty_json_parse() {
+        let from_template: AppSetting =
+            serde_json::from_str(DEFAULT_SETTING_JSON).expect("DEFAULT_SETTING_JSON must parse");
+        assert_eq!(from_template.server_host, SERVER_HOST);
+        assert_eq!(from_template.server_port, SERVER_PORT);
+        assert!(from_template.enable_ipv6);
+        assert_eq!(from_template.max_body_mb, 10);
+        assert_eq!(from_template.max_upload_mb, 512);
+        assert!(from_template.ddos_enabled);
+        assert_eq!(from_template.ntp_servers.len(), 4);
+
+        let from_empty: AppSetting =
+            serde_json::from_str("{}").expect("empty JSON must deserialize with defaults");
+        assert_eq!(from_empty.server_host, SERVER_HOST);
+        assert_eq!(from_empty.server_port, SERVER_PORT);
+        assert_eq!(from_empty.ddos_ban_strikes, 5);
+        assert_eq!(from_empty.ddos_ban_secs, 300);
+        assert_eq!(from_empty.spam_mute_secs, 7200);
+        assert_eq!(from_empty.x_sync_interval_secs, 180);
+        assert_eq!(from_empty.qzone_sync_interval_secs, 1800);
+        assert_eq!(from_empty.ntp_sync_interval_secs, 900);
     }
 }

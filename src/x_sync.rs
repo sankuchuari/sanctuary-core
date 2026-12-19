@@ -1101,7 +1101,7 @@ pub fn spawn_x_sync_loop(pool: SqlitePool) {
             if let Err(e) = sync_owner_x_tweets(&pool).await {
                 eprintln!("[X Sync] 同步失败: {}", e);
             }
-            tokio::time::sleep(Duration::from_secs(3 * 60)).await;
+            tokio::time::sleep(Duration::from_secs(crate::config::x_sync_interval_secs())).await;
         }
     });
 }

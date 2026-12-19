@@ -16,12 +16,10 @@ use std::{
     sync::{Mutex, OnceLock},
     time::{Duration, Instant},
 };
+use crate::config;
 use tokio::sync::Semaphore;
 
 const MAX_TRACKED_IPS: usize = 20_000;
-const BAN_STRIKE_THRESHOLD: u8 = 5;
-const BAN_DURATION: Duration = Duration::from_secs(300); // 5 分钟封禁
-const MAX_CONCURRENT_REQUESTS: usize = 512;
 
 #[derive(Clone, Copy)]
 enum BucketKind {
@@ -32,11 +30,12 @@ enum BucketKind {
 
 impl BucketKind {
     fn rule(self) -> (u32, Duration) {
-        match self {
-            BucketKind::Global => (180, Duration::from_secs(10)),
-            BucketKind::Auth => (15, Duration::from_secs(60)),
-            BucketKind::Write => (30, Duration::from_secs(60)),
-        }
+        let (max_req, secs) = match self {
+            BucketKind::Global => config::ddos_global_rule(),
+            BucketKind::Auth => config::ddos_auth_rule(),
+            BucketKind::Write => config::ddos_write_rule(),
+        };
+        (max_req, Duration::from_secs(secs))
     }
 }
 
@@ -87,6 +86,26 @@ impl LimiterState {
     }
 
     fn check(&mut self, ip: IpAddr, kind: BucketKind) -> Result<(), u64> {
+        let (max_req, window) = kind.rule();
+        self.check_with_rule(
+            ip,
+            kind,
+            max_req,
+            window,
+            config::ddos_ban_strikes(),
+            Duration::from_secs(config::ddos_ban_secs()),
+        )
+    }
+
+    fn check_with_rule(
+        &mut self,
+        ip: IpAddr,
+        kind: BucketKind,
+        max_req: u32,
+        window: Duration,
+        ban_strikes: u8,
+        ban_duration: Duration,
+    ) -> Result<(), u64> {
         let now = Instant::now();
         if self.entries.len() >= MAX_TRACKED_IPS
             || now.duration_since(self.last_gc) > Duration::from_secs(30)
@@ -99,7 +118,6 @@ impl LimiterState {
             BucketKind::Auth => 1,
             BucketKind::Write => 2,
         };
-        let (max_req, window) = kind.rule();
 
         let entry = self
             .entries
@@ -131,9 +149,9 @@ impl LimiterState {
         entry.count += 1;
         if entry.count > max_req {
             entry.strikes = entry.strikes.saturating_add(1);
-            if entry.strikes >= BAN_STRIKE_THRESHOLD {
-                entry.banned_until = Some(now + BAN_DURATION);
-                return Err(BAN_DURATION.as_secs());
+            if entry.strikes >= ban_strikes {
+                entry.banned_until = Some(now + ban_duration);
+                return Err(ban_duration.as_secs());
             }
             let wait = window
                 .saturating_sub(now.duration_since(entry.window_start))
@@ -152,7 +170,7 @@ fn limiter() -> &'static Mutex<LimiterState> {
 
 fn concurrency_semaphore() -> &'static Semaphore {
     static SEM: OnceLock<Semaphore> = OnceLock::new();
-    SEM.get_or_init(|| Semaphore::new(MAX_CONCURRENT_REQUESTS))
+    SEM.get_or_init(|| Semaphore::new(config::ddos_max_concurrent()))
 }
 
 fn classify_request(path: &str, method: &axum::http::Method) -> Option<BucketKind> {
@@ -191,6 +209,9 @@ fn too_many_requests(retry_after: u64) -> Response {
 }
 
 pub async fn anti_ddos_middleware(req: Request, next: Next) -> Response {
+    if !config::ddos_enabled() {
+        return next.run(req).await;
+    }
     let path = req.uri().path().to_string();
     let method = req.method().clone();
 
@@ -275,23 +296,42 @@ mod tests {
         let mut state = LimiterState::new();
         let ip = IpAddr::V4(Ipv4Addr::new(198, 51, 100, 7));
         let other_ip = IpAddr::V4(Ipv4Addr::new(198, 51, 100, 8));
+        let window = Duration::from_secs(60);
+        let ban_strikes = 5u8;
+        let ban_duration = Duration::from_secs(300);
 
         // Auth 桶允许 15 次/分钟
         for _ in 0..15 {
-            assert!(state.check(ip, BucketKind::Auth).is_ok());
+            assert!(
+                state
+                    .check_with_rule(ip, BucketKind::Auth, 15, window, ban_strikes, ban_duration)
+                    .is_ok()
+            );
         }
         // 前 4 次超限返回窗口等待时间（<= 60s）
-        for _ in 0..(BAN_STRIKE_THRESHOLD - 1) {
-            let wait = state.check(ip, BucketKind::Auth).unwrap_err();
+        for _ in 0..(ban_strikes - 1) {
+            let wait = state
+                .check_with_rule(ip, BucketKind::Auth, 15, window, ban_strikes, ban_duration)
+                .unwrap_err();
             assert!(wait >= 1 && wait <= 60);
         }
         // 第 5 次超限触发 300s 封禁
-        let ban_secs = state.check(ip, BucketKind::Auth).unwrap_err();
-        assert_eq!(ban_secs, BAN_DURATION.as_secs());
+        let ban_secs = state
+            .check_with_rule(ip, BucketKind::Auth, 15, window, ban_strikes, ban_duration)
+            .unwrap_err();
+        assert_eq!(ban_secs, ban_duration.as_secs());
 
         // 封禁期间继续请求仍返回错误，不影响其他 IP
-        assert!(state.check(ip, BucketKind::Auth).is_err());
-        assert!(state.check(other_ip, BucketKind::Auth).is_ok());
+        assert!(
+            state
+                .check_with_rule(ip, BucketKind::Auth, 15, window, ban_strikes, ban_duration)
+                .is_err()
+        );
+        assert!(
+            state
+                .check_with_rule(other_ip, BucketKind::Auth, 15, window, ban_strikes, ban_duration)
+                .is_ok()
+        );
     }
 }
 

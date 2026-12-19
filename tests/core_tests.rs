@@ -222,3 +222,70 @@ async fn sqlite_user_and_guestbook_crud() {
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].content, "你好，Sanctuary！");
 }
+
+#[test]
+fn app_setting_backward_compatibility_and_custom_json() {
+    // 1. 旧版精简 JSON 缺失所有新增字段时仍能无损反序列化并应用默认值
+    let legacy = r#"{
+        "owner_username": "alice",
+        "owner_secret": "s3cr3t"
+    }"#;
+    let parsed: config::AppSetting = serde_json::from_str(legacy).expect("legacy json parse");
+    assert_eq!(parsed.owner_username, "alice");
+    assert_eq!(parsed.server_host, config::SERVER_HOST);
+    assert_eq!(parsed.server_port, config::SERVER_PORT);
+    assert!(parsed.enable_ipv6);
+    assert_eq!(parsed.max_body_mb, 10);
+    assert_eq!(parsed.max_upload_mb, 512);
+    assert!(parsed.enable_html_minify);
+    assert!(parsed.enable_compression);
+    assert!(parsed.ddos_enabled);
+    assert_eq!(parsed.ddos_max_concurrent, 512);
+    assert_eq!(parsed.ddos_global_max_req, 180);
+    assert_eq!(parsed.ddos_ban_strikes, 5);
+    assert_eq!(parsed.spam_max_per_min, 10);
+    assert_eq!(parsed.spam_mute_secs, 7200);
+    assert_eq!(parsed.x_sync_interval_secs, 180);
+    assert_eq!(parsed.qzone_sync_interval_secs, 1800);
+    assert_eq!(parsed.ntp_sync_interval_secs, 900);
+    assert!(!parsed.ntp_servers.is_empty());
+
+    // 2. 自定义字段完整往返序列化
+    let custom = r#"{
+        "server_host": "127.0.0.1",
+        "server_port": 8080,
+        "enable_ipv6": false,
+        "max_body_mb": 20,
+        "max_upload_mb": 1024,
+        "enable_html_minify": false,
+        "enable_compression": false,
+        "ddos_enabled": false,
+        "ddos_max_concurrent": 128,
+        "ddos_global_max_req": 60,
+        "ddos_global_window_secs": 5,
+        "ddos_auth_max_req": 5,
+        "ddos_auth_window_secs": 30,
+        "ddos_write_max_req": 10,
+        "ddos_write_window_secs": 30,
+        "ddos_ban_strikes": 3,
+        "ddos_ban_secs": 120,
+        "spam_max_per_min": 0,
+        "spam_max_per_5min": 0,
+        "spam_mute_secs": 600,
+        "x_sync_interval_secs": 60,
+        "qzone_sync_interval_secs": 600,
+        "ntp_servers": ["pool.ntp.org"],
+        "ntp_sync_interval_secs": 300,
+        "ext_img_allowed_hosts": [".example.com", "img.custom.org"]
+    }"#;
+    let c: config::AppSetting = serde_json::from_str(custom).expect("custom json parse");
+    let dumped = serde_json::to_string(&c).expect("serialize");
+    let c2: config::AppSetting = serde_json::from_str(&dumped).expect("roundtrip parse");
+    assert_eq!(c2.server_host, "127.0.0.1");
+    assert_eq!(c2.server_port, 8080);
+    assert!(!c2.enable_ipv6);
+    assert_eq!(c2.max_upload_mb, 1024);
+    assert!(!c2.ddos_enabled);
+    assert_eq!(c2.ddos_ban_secs, 120);
+    assert_eq!(c2.ext_img_allowed_hosts, vec![".example.com", "img.custom.org"]);
+}
