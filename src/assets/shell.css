@@ -1474,7 +1474,6 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {
     transition:
       transform 0.42s cubic-bezier(0.2, 0.8, 0.2, 1),
       opacity 0.35s ease;
-    will-change: transform, opacity;
   }
   html[data-theme="dark"] .m3-ripple-glow {
     background: radial-gradient(
