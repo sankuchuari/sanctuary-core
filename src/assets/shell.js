@@ -773,13 +773,26 @@
       iconMoon.style.display = isDark ? 'none' : 'block';
     }
 
-    function applyHue(h) {
+    let hueSaveTimer = null;
+    function applyHue(h, debounceSave = false) {
       document.documentElement.style.setProperty('--brand-hue', h);
-      localStorage.setItem('sanctuary_hue', h);
       const hueSlider = document.getElementById('hueRangeInput');
       const hueLabel = document.getElementById('hueValueLabel');
       if (hueSlider) hueSlider.value = h;
       if (hueLabel) hueLabel.textContent = h + '°';
+      if (debounceSave) {
+        if (hueSaveTimer) clearTimeout(hueSaveTimer);
+        hueSaveTimer = setTimeout(() => {
+          hueSaveTimer = null;
+          localStorage.setItem('sanctuary_hue', h);
+        }, 200);
+      } else {
+        if (hueSaveTimer) {
+          clearTimeout(hueSaveTimer);
+          hueSaveTimer = null;
+        }
+        localStorage.setItem('sanctuary_hue', h);
+      }
     }
 
     function autoGrowTextarea(ta) {
@@ -1374,10 +1387,13 @@
           if (!hueRaf) {
             hueRaf = requestAnimationFrame(() => {
               hueRaf = 0;
-              if (pendingHue !== null) applyHue(pendingHue);
+              if (pendingHue !== null) applyHue(pendingHue, true);
             });
           }
         }, { passive: true });
+        hueSlider.addEventListener('change', () => {
+          applyHue(hueSlider.value, false);
+        });
       }
     }
 

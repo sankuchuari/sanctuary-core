@@ -2480,3 +2480,10 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {
     border-color: var(--md-sys-color-primary);
     background: var(--md-sys-color-secondary-container);
   }
+
+  /* 长信息流卡片视口外跳过布局与绘制 */
+  #home-feed-container > article,
+  #moments-cards-list > .qz-moment-card {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 320px;
+  }
