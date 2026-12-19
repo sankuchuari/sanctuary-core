@@ -2394,7 +2394,15 @@ async fn handle_deck_socket(mut socket: WebSocket, state: AppState) {
                                 "直播开启: {} (screen={}, sys_audio={}, mic={}, cam={})",
                                 title, share_screen, share_system_audio, share_mic, share_camera
                             );
-                            state.live.start(title.clone(), stream_url).await;
+                            state
+                                .live
+                                .start_with_tracks(
+                                    title.clone(),
+                                    stream_url,
+                                    share_screen || share_camera,
+                                    share_system_audio || share_mic,
+                                )
+                                .await;
                             let status = DeckPacket::LiveStatus {
                                 active: true,
                                 viewers: state.live.viewer_count(),
@@ -2502,18 +2510,27 @@ async fn api_live_status(State(state): State<AppState>) -> Json<serde_json::Valu
     let owner_name = zone.display_owner_name().to_string();
     let viewers = state.live.viewer_count();
     match state.live.current.read().await.clone() {
-        Some(session) => Json(serde_json::json!({
-            "active": true,
-            "title": session.title,
-            "stream_url": session.stream_url.unwrap_or_default(),
-            "viewers": viewers,
-            "owner_name": owner_name,
-            "started_at": session.started_at,
-        })),
+        Some(session) => {
+            let mime = session.mse_mime();
+            Json(serde_json::json!({
+                "active": true,
+                "title": session.title,
+                "stream_url": session.stream_url.unwrap_or_default(),
+                "mime": mime,
+                "has_video": session.has_video,
+                "has_audio": session.has_audio,
+                "viewers": viewers,
+                "owner_name": owner_name,
+                "started_at": session.started_at,
+            }))
+        }
         None => Json(serde_json::json!({
             "active": false,
             "title": "",
             "stream_url": "",
+            "mime": "",
+            "has_video": false,
+            "has_audio": false,
             "viewers": 0,
             "owner_name": owner_name,
             "started_at": 0,

@@ -147,8 +147,14 @@ async fn live_hub_lifecycle_and_chunk_broadcast() {
         Some("Test Stream")
     );
 
-    hub.push_chunk(vec![1, 2, 3, 4]);
-    assert_eq!(rx.recv().await.unwrap(), vec![1, 2, 3, 4]);
+    let mut stream = vec![0x1A, 0x45, 0xDF, 0xA3, 0x01, 0x02];
+    let cluster1 = vec![0x1F, 0x43, 0xB6, 0x75, 0xAA, 0xBB];
+    let cluster2 = vec![0x1F, 0x43, 0xB6, 0x75, 0xCC, 0xDD];
+    stream.extend_from_slice(&cluster1);
+    stream.extend_from_slice(&cluster2);
+
+    hub.push_chunk(stream);
+    assert_eq!(rx.recv().await.unwrap().data.as_slice(), cluster1.as_slice());
 
     hub.stop().await;
     assert!(hub.current.read().await.is_none());

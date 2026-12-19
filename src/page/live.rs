@@ -41,6 +41,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
 
     let body = match session_opt {
         Some(session) => {
+            let preferred_mime = session.mse_mime();
             let stream_url = session.stream_url.unwrap_or_default();
             format!(
                 r#"
@@ -96,14 +97,18 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                   const chatInput = document.getElementById('liveChatInput');
                   const viewersEl = document.getElementById('liveRoomViewers');
                   const externalUrl = {stream_url_json};
+                  const preferredMime = {preferred_mime_json};
                   const defaultUsername = {default_user_json};
 
                   let ws = null;
                   let objectUrl = null;
                   let statusTimer = null;
                   let waitTimer = null;
+                  let reconnectTimer = null;
                   let disposed = false;
                   let gotMediaChunk = false;
+                  let sourceBuffer = null;
+                  let queue = [];
 
                   function setStatus(text, isLive) {{
                     if (!statusEl) return;
@@ -138,6 +143,15 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                   }}
                   if (video) {{
                     video.addEventListener('click', () => toggleMute());
+                    video.addEventListener('playing', () => {{
+                      if (!disposed) setStatus('LIVE · 正在播放', true);
+                    }});
+                    video.addEventListener('error', () => {{
+                      if (disposed || externalUrl) return;
+                      const code = video.error ? video.error.code : '?';
+                      setStatus('解码异常 (code ' + code + ')，重连中…', false);
+                      scheduleReconnect();
+                    }});
                   }}
                   if (pipBtn && video && document.pictureInPictureEnabled) {{
                     pipBtn.style.display = 'inline-flex';
@@ -187,99 +201,158 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                     chatList.scrollTop = chatList.scrollHeight;
                   }}
 
-                  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-                  ws = new WebSocket(proto + '//' + location.host + '/ws/live');
-                  ws.binaryType = 'arraybuffer';
+                  function pickMime() {{
+                    if (!window.MediaSource) return null;
+                    const candidates = [];
+                    if (preferredMime) candidates.push(preferredMime);
+                    candidates.push(
+                      'video/webm; codecs="vp8, opus"',
+                      'video/webm; codecs="vp8"',
+                      'audio/webm; codecs="opus"',
+                      'video/webm'
+                    );
+                    return candidates.find((m) => MediaSource.isTypeSupported(m)) || null;
+                  }}
 
-                  let sourceBuffer = null;
-                  const queue = [];
+                  function tearDownStream() {{
+                    if (waitTimer) {{ clearTimeout(waitTimer); waitTimer = null; }}
+                    if (ws) {{
+                      try {{ ws.onclose = null; ws.close(); }} catch (_) {{}}
+                      ws = null;
+                    }}
+                    sourceBuffer = null;
+                    queue = [];
+                    if (objectUrl) {{
+                      try {{ URL.revokeObjectURL(objectUrl); }} catch (_) {{}}
+                      objectUrl = null;
+                    }}
+                  }}
+
+                  function scheduleReconnect() {{
+                    if (disposed || reconnectTimer) return;
+                    reconnectTimer = setTimeout(() => {{
+                      reconnectTimer = null;
+                      if (!disposed) connectStream();
+                    }}, 1800);
+                  }}
 
                   function flushQueue() {{
                     if (!sourceBuffer || sourceBuffer.updating || queue.length === 0) return;
+                    const chunk = queue.shift();
                     try {{
-                      sourceBuffer.appendBuffer(queue.shift());
-                    }} catch (_) {{
-                      queue.length = 0;
-                    }}
-                  }}
-
-                  if (externalUrl) {{
-                    video.src = externalUrl;
-                    video.play().catch(() => {{}});
-                    setStatus('LIVE · 外部直播流', true);
-                  }} else {{
-                    const mimes = [
-                      'video/webm; codecs="vp8, opus"',
-                      'video/webm; codecs="vp8"',
-                      'video/webm'
-                    ];
-                    const chosenMime = window.MediaSource
-                      ? mimes.find((m) => MediaSource.isTypeSupported(m))
-                      : null;
-                    if (!chosenMime) {{
-                      setStatus('当前浏览器不支持内置 MSE 实时解码', false);
-                    }} else {{
-                      const ms = new MediaSource();
-                      objectUrl = URL.createObjectURL(ms);
-                      video.src = objectUrl;
-                      ms.addEventListener('sourceopen', () => {{
-                        if (disposed) return;
+                      sourceBuffer.appendBuffer(chunk);
+                    }} catch (err) {{
+                      if (err && err.name === 'QuotaExceededError') {{
+                        queue.unshift(chunk);
                         try {{
-                          sourceBuffer = ms.addSourceBuffer(chosenMime);
-                          sourceBuffer.mode = 'sequence';
-                          sourceBuffer.addEventListener('updateend', () => {{
-                            try {{
-                              if (video.buffered && video.buffered.length > 0) {{
-                                const end = video.buffered.end(video.buffered.length - 1);
-                                if (end - video.currentTime > 3.5) {{
-                                  video.currentTime = Math.max(0, end - 0.6);
-                                }}
-                                if (video.paused) video.play().catch(() => {{}});
-                              }}
-                            }} catch (_) {{}}
-                            flushQueue();
-                          }});
-                          flushQueue();
-                        }} catch (_) {{
-                          setStatus('初始化实时流解码器失败', false);
-                        }}
-                      }});
+                          if (video.buffered && video.buffered.length > 0) {{
+                            const end = video.buffered.end(video.buffered.length - 1);
+                            sourceBuffer.remove(0, Math.max(0, end - 6));
+                            return;
+                          }}
+                        }} catch (_) {{}}
+                      }}
+                      setStatus('媒体缓冲异常，正在重连…', false);
+                      scheduleReconnect();
                     }}
                   }}
 
-                  ws.onopen = () => {{
-                    if (!externalUrl) {{
-                      setStatus('等待主播推流画面…', true);
-                      waitTimer = setTimeout(() => {{
-                        if (!disposed && !gotMediaChunk) {{
-                          setStatus('暂未收到音视频流（请检查推流端权限或 ffmpeg）', false);
-                        }}
-                      }}, 4500);
-                    }}
-                    video.play().catch(() => {{}});
-                  }};
+                  function connectStream() {{
+                    tearDownStream();
+                    gotMediaChunk = false;
 
-                  ws.onmessage = (ev) => {{
-                    if (ev.data instanceof ArrayBuffer) {{
-                      if (!externalUrl) {{
-                        if (!gotMediaChunk) {{
-                          gotMediaChunk = true;
-                          setStatus('LIVE · 实时传输中', true);
-                        }}
-                        queue.push(new Uint8Array(ev.data));
-                        if (queue.length > 24) queue.splice(0, queue.length - 12);
-                        flushQueue();
+                    if (externalUrl) {{
+                      video.src = externalUrl;
+                      video.play().catch(() => {{}});
+                      setStatus('LIVE · 外部直播流', true);
+                    }} else {{
+                      const chosenMime = pickMime();
+                      if (!chosenMime) {{
+                        setStatus('当前浏览器不支持内置 MSE 实时解码', false);
+                      }} else {{
+                        const ms = new MediaSource();
+                        objectUrl = URL.createObjectURL(ms);
+                        video.src = objectUrl;
+                        ms.addEventListener('sourceopen', () => {{
+                          if (disposed || ms.readyState !== 'open') return;
+                          try {{
+                            sourceBuffer = ms.addSourceBuffer(chosenMime);
+                            sourceBuffer.addEventListener('error', () => {{
+                              if (!disposed) {{
+                                setStatus('解码缓冲错误，正在重连…', false);
+                                scheduleReconnect();
+                              }}
+                            }});
+                            sourceBuffer.addEventListener('updateend', () => {{
+                              if (disposed || !sourceBuffer) return;
+                              try {{
+                                if (video.buffered && video.buffered.length > 0) {{
+                                  const last = video.buffered.length - 1;
+                                  const start = video.buffered.start(last);
+                                  const end = video.buffered.end(last);
+                                  if (video.currentTime < start || end - video.currentTime > 3.0) {{
+                                    video.currentTime = Math.max(start, end - 0.35);
+                                  }}
+                                  if (video.paused) video.play().catch(() => {{}});
+                                  if (!sourceBuffer.updating && end - start > 20) {{
+                                    sourceBuffer.remove(0, end - 12);
+                                    return;
+                                  }}
+                                }}
+                              }} catch (_) {{}}
+                              flushQueue();
+                            }});
+                            flushQueue();
+                          }} catch (_) {{
+                            setStatus('初始化实时流解码器失败', false);
+                          }}
+                        }});
                       }}
-                    }} else if (typeof ev.data === 'string') {{
-                      try {{
-                        appendChat(JSON.parse(ev.data));
-                      }} catch (_) {{}}
                     }}
-                  }};
 
-                  ws.onclose = () => {{
-                    if (!disposed) setStatus('直播信号已断开', false);
-                  }};
+                    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+                    ws = new WebSocket(proto + '//' + location.host + '/ws/live');
+                    ws.binaryType = 'arraybuffer';
+
+                    ws.onopen = () => {{
+                      if (!externalUrl) {{
+                        setStatus('等待主播推流画面…', true);
+                        waitTimer = setTimeout(() => {{
+                          if (!disposed && !gotMediaChunk) {{
+                            setStatus('暂未收到音视频流（请检查推流端权限或 ffmpeg）', false);
+                          }}
+                        }}, 5000);
+                      }}
+                      video.play().catch(() => {{}});
+                    }};
+
+                    ws.onmessage = (ev) => {{
+                      if (ev.data instanceof ArrayBuffer) {{
+                        if (!externalUrl) {{
+                          if (!gotMediaChunk) {{
+                            gotMediaChunk = true;
+                            setStatus('LIVE · 正在缓冲首帧…', true);
+                          }}
+                          queue.push(new Uint8Array(ev.data));
+                          if (queue.length > 24) queue.splice(0, queue.length - 12);
+                          flushQueue();
+                        }}
+                      }} else if (typeof ev.data === 'string') {{
+                        try {{
+                          appendChat(JSON.parse(ev.data));
+                        }} catch (_) {{}}
+                      }}
+                    }};
+
+                    ws.onclose = () => {{
+                      if (!disposed) {{
+                        setStatus('直播信号已断开，尝试重连…', false);
+                        scheduleReconnect();
+                      }}
+                    }};
+                  }}
+
+                  connectStream();
 
                   if (chatForm && chatInput) {{
                     chatForm.addEventListener('submit', async (e) => {{
@@ -312,6 +385,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                       }}
                       if (!d.active) {{
                         setStatus('主播已结束本次直播', false);
+                        if (reconnectTimer) {{ clearTimeout(reconnectTimer); reconnectTimer = null; }}
                       }}
                     }} catch (_) {{}}
                   }}, 6000);
@@ -319,9 +393,8 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                   const cleanup = () => {{
                     disposed = true;
                     if (statusTimer) {{ clearInterval(statusTimer); statusTimer = null; }}
-                    if (waitTimer) {{ clearTimeout(waitTimer); waitTimer = null; }}
-                    if (ws) {{ try {{ ws.close(); }} catch (_) {{}} ws = null; }}
-                    if (objectUrl) {{ try {{ URL.revokeObjectURL(objectUrl); }} catch (_) {{}} objectUrl = null; }}
+                    if (reconnectTimer) {{ clearTimeout(reconnectTimer); reconnectTimer = null; }}
+                    tearDownStream();
                   }};
                   window.__pjaxCleanup = cleanup;
                   window.addEventListener('pagehide', cleanup, {{ once: true }});
@@ -332,6 +405,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                 owner_name = escape_html(owner_name),
                 title = escape_html(&session.title),
                 stream_url_json = serde_json::to_string(&stream_url).unwrap_or_else(|_| "\"\"".into()),
+                preferred_mime_json = serde_json::to_string(preferred_mime).unwrap_or_else(|_| "\"\"".into()),
                 default_user_json = serde_json::to_string(&default_chat_user).unwrap_or_else(|_| "\"访客\"".into()),
             )
         }

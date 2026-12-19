@@ -509,10 +509,14 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
         .as_ref()
         .and_then(|s| s.stream_url.clone())
         .unwrap_or_default();
+    let initial_live_mime = live_session_opt
+        .as_ref()
+        .map(|s| s.mse_mime())
+        .unwrap_or("");
 
     let live_entry_slot = format!(
         r#"
-        <div id="homeLiveEntrySlot" data-active="{active_flag}" data-title="{title_attr}" data-stream-url="{stream_attr}" data-viewers="{viewers}" data-owner="{owner_attr}" style="display:{display};">
+        <div id="homeLiveEntrySlot" data-active="{active_flag}" data-title="{title_attr}" data-stream-url="{stream_attr}" data-mime="{mime_attr}" data-viewers="{viewers}" data-owner="{owner_attr}" style="display:{display};">
           <section class="m3-card live-entry-card">
             <div class="live-entry-head">
               <div class="live-entry-head-left">
@@ -559,7 +563,7 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
 
           function stopPreviewStream() {{
             if (ws) {{
-              try {{ ws.close(); }} catch (_) {{}}
+              try {{ ws.onclose = null; ws.close(); }} catch (_) {{}}
               ws = null;
             }}
             if (objectUrl) {{
@@ -576,9 +580,9 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
             activeStreamKey = null;
           }}
 
-          function startPreviewStream(externalUrl) {{
+          function startPreviewStream(externalUrl, preferredMime) {{
             if (!video || disposed) return;
-            const streamKey = externalUrl ? ('ext:' + externalUrl) : 'ws:live';
+            const streamKey = externalUrl ? ('ext:' + externalUrl) : ('ws:live:' + (preferredMime || 'default'));
             if (activeStreamKey === streamKey) return;
             stopPreviewStream();
             activeStreamKey = streamKey;
@@ -590,11 +594,14 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
               return;
             }}
 
-            const mimes = [
+            const mimes = [];
+            if (preferredMime) mimes.push(preferredMime);
+            mimes.push(
               'video/webm; codecs="vp8, opus"',
               'video/webm; codecs="vp8"',
+              'audio/webm; codecs="opus"',
               'video/webm'
-            ];
+            );
             const chosenMime = window.MediaSource
               ? mimes.find((m) => MediaSource.isTypeSupported(m))
               : null;
@@ -611,26 +618,43 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
 
             const flushQueue = () => {{
               if (!sourceBuffer || sourceBuffer.updating || queue.length === 0) return;
+              const chunk = queue.shift();
               try {{
-                sourceBuffer.appendBuffer(queue.shift());
-              }} catch (_) {{
-                queue.length = 0;
+                sourceBuffer.appendBuffer(chunk);
+              }} catch (err) {{
+                if (err && err.name === 'QuotaExceededError') {{
+                  queue.unshift(chunk);
+                  try {{
+                    if (video.buffered && video.buffered.length > 0) {{
+                      const end = video.buffered.end(video.buffered.length - 1);
+                      sourceBuffer.remove(0, Math.max(0, end - 6));
+                      return;
+                    }}
+                  }} catch (_) {{}}
+                }}
+                activeStreamKey = null;
               }}
             }};
 
             ms.addEventListener('sourceopen', () => {{
-              if (disposed || activeStreamKey !== streamKey) return;
+              if (disposed || activeStreamKey !== streamKey || ms.readyState !== 'open') return;
               try {{
                 sourceBuffer = ms.addSourceBuffer(chosenMime);
-                sourceBuffer.mode = 'sequence';
                 sourceBuffer.addEventListener('updateend', () => {{
+                  if (disposed || activeStreamKey !== streamKey || !sourceBuffer) return;
                   try {{
                     if (video.buffered && video.buffered.length > 0) {{
-                      const end = video.buffered.end(video.buffered.length - 1);
-                      if (end - video.currentTime > 3.0) {{
-                        video.currentTime = Math.max(0, end - 0.5);
+                      const last = video.buffered.length - 1;
+                      const start = video.buffered.start(last);
+                      const end = video.buffered.end(last);
+                      if (video.currentTime < start || end - video.currentTime > 3.0) {{
+                        video.currentTime = Math.max(start, end - 0.35);
                       }}
                       if (video.paused) video.play().catch(() => {{}});
+                      if (!sourceBuffer.updating && end - start > 18) {{
+                        sourceBuffer.remove(0, end - 10);
+                        return;
+                      }}
                     }}
                   }} catch (_) {{}}
                   flushQueue();
@@ -641,11 +665,21 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
               }}
             }});
 
+            video.onplaying = () => {{
+              if (!disposed && statusEl) statusEl.textContent = 'LIVE · 实时画面预览中';
+            }};
+            video.onerror = () => {{
+              if (!disposed && activeStreamKey === streamKey) {{
+                activeStreamKey = null;
+                if (statusEl) statusEl.textContent = '预览重连中…';
+              }}
+            }};
+
             const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
             ws = new WebSocket(proto + '//' + location.host + '/ws/live?mode=preview');
             ws.binaryType = 'arraybuffer';
             ws.onopen = () => {{
-              if (statusEl) statusEl.textContent = 'LIVE · 实时画面同步中';
+              if (statusEl) statusEl.textContent = 'LIVE · 正在缓冲预览画面…';
               video.play().catch(() => {{}});
             }};
             ws.onmessage = (ev) => {{
@@ -672,7 +706,7 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
               if (viewersEl && typeof data.viewers === 'number') viewersEl.textContent = String(data.viewers);
               if (ownerEl && data.owner_name) ownerEl.textContent = data.owner_name;
               slot.style.display = '';
-              startPreviewStream(data.stream_url || '');
+              startPreviewStream(data.stream_url || '', data.mime || '');
             }} else {{
               slot.style.display = 'none';
               stopPreviewStream();
@@ -690,7 +724,7 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
           }}
 
           if (slot.dataset.active === '1') {{
-            startPreviewStream(slot.dataset.streamUrl || '');
+            startPreviewStream(slot.dataset.streamUrl || '', slot.dataset.mime || '');
           }}
 
           async function pollStatus() {{
@@ -723,6 +757,7 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
         active_flag = if initial_live_active { "1" } else { "0" },
         title_attr = escape_html(&initial_live_title),
         stream_attr = escape_html(&initial_live_stream_url),
+        mime_attr = escape_html(initial_live_mime),
         viewers = live_viewers,
         owner_attr = escape_html(owner_name),
         display = if initial_live_active { "block" } else { "none" },
