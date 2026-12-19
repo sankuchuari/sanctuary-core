@@ -471,9 +471,9 @@ fn parse_official_api_page(val: &Value, bearer: &str) -> Vec<FetchedTweet> {
                 .get("text")
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
-                .trim()
+                .trim_matches(|c| c == '\n' || c == '\r')
                 .to_string();
-            if id.is_empty() || text.is_empty() {
+            if id.is_empty() || text.trim().is_empty() {
                 continue;
             }
             let created_at = parse_official_created_at(item);
@@ -724,9 +724,9 @@ fn fetch_tweets_via_syndication(
             .or_else(|| t.get("text"))
             .and_then(|v| v.as_str())
             .unwrap_or("")
-            .trim()
+            .trim_matches(|c| c == '\n' || c == '\r')
             .to_string();
-        if id.is_empty() || text.is_empty() {
+        if id.is_empty() || text.trim().is_empty() {
             continue;
         }
         let created_at = t
