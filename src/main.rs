@@ -483,6 +483,7 @@ async fn main() {
         .route("/robots.txt", get(serve_robots_txt))
         .route("/api/video_poster", get(api_video_poster))
         .route("/api/thumb", get(api_thumb))
+        .route("/api/ext_img", get(api_ext_img))
         .route("/api/home_feed", get(page::api_home_feed))
         .route("/api/moments", get(page::api_moments_page))
         .route("/user_source/:uid/:filename", get(serve_user_source))
@@ -1505,9 +1506,234 @@ async fn ensure_image_thumb(img_path: PathBuf, req_w: Option<u32>, wants_webp: b
     if ok { Some(thumb_path) } else { Some(img_path) }
 }
 
+#[derive(Deserialize)]
+struct ExtImgQuery {
+    url: String,
+}
+
+fn ext_img_semaphore() -> &'static tokio::sync::Semaphore {
+    static SEM: std::sync::OnceLock<tokio::sync::Semaphore> = std::sync::OnceLock::new();
+    SEM.get_or_init(|| tokio::sync::Semaphore::new(6))
+}
+
+pub(crate) fn is_allowed_ext_img_host(host: &str) -> bool {
+    let h = host.trim().to_ascii_lowercase();
+    let h = h.split(':').next().unwrap_or("");
+    if h.is_empty() {
+        return false;
+    }
+    const EXACT: &[&str] = &[
+        "pbs.twimg.com",
+        "abs.twimg.com",
+        "ton.twimg.com",
+        "video.twimg.com",
+        "qzonestyle.gtimg.cn",
+        "ali-imgs.acfun.cn",
+        "cdn.jsdelivr.net",
+    ];
+    if EXACT.contains(&h) {
+        return true;
+    }
+    const SUFFIXES: &[&str] = &[
+        "qpic.cn",
+        "photo.store.qq.com",
+        "qlogo.cn",
+    ];
+    SUFFIXES
+        .iter()
+        .any(|suf| h == *suf || h.ends_with(&format!(".{}", suf)))
+}
+
+pub(crate) fn is_allowed_ext_img_url(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.len() > 2048 {
+        return false;
+    }
+    let Some((scheme, rest)) = trimmed.split_once("://") else {
+        return false;
+    };
+    if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
+        return false;
+    }
+    let host = rest.split('/').next().unwrap_or("");
+    if host.is_empty() || host.contains('@') || host.contains(' ') {
+        return false;
+    }
+    is_allowed_ext_img_host(host) && is_safe_public_url(trimmed)
+}
+
+fn sniff_image_ext(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.len() < 8 {
+        return None;
+    }
+    if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        return Some("gif");
+    }
+    if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
+        return Some("png");
+    }
+    if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        return Some("jpg");
+    }
+    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        return Some("webp");
+    }
+    if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" {
+        let brand = &bytes[8..12];
+        if brand == b"avif" || brand == b"avis" {
+            return Some("avif");
+        }
+    }
+    let head_len = bytes.len().min(512);
+    let head = String::from_utf8_lossy(&bytes[..head_len]).to_ascii_lowercase();
+    let trimmed = head.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+    if trimmed.starts_with("<svg") || (trimmed.starts_with("<?xml") && head.contains("<svg")) {
+        return Some("svg");
+    }
+    None
+}
+
+fn ext_cache_key(url: &str) -> String {
+    let digest = ring::digest::digest(&ring::digest::SHA256, url.as_bytes());
+    let mut hex = String::with_capacity(32);
+    for b in &digest.as_ref()[..16] {
+        hex.push_str(&format!("{:02x}", b));
+    }
+    hex
+}
+
+fn find_existing_ext_cache(cache_dir: &std::path::Path, key: &str) -> Option<PathBuf> {
+    for ext in ["webp", "jpg", "png", "gif", "svg", "avif"] {
+        let p = cache_dir.join(format!("{}.{}", key, ext));
+        if std::fs::metadata(&p).map(|m| m.is_file() && m.len() > 0).unwrap_or(false) {
+            return Some(p);
+        }
+    }
+    None
+}
+
+async fn ensure_ext_image_cached(url: &str) -> Option<PathBuf> {
+    let trimmed = url.trim();
+    if !is_allowed_ext_img_url(trimmed) {
+        return None;
+    }
+    let cache_dir = PathBuf::from(ZONE_SOURCE_DIR).join(".ext_cache");
+    let key = ext_cache_key(trimmed);
+    if let Some(hit) = find_existing_ext_cache(&cache_dir, &key) {
+        return Some(hit);
+    }
+
+    let fail_path = cache_dir.join(format!("{}.fail", key));
+    if let Ok(meta) = fs::metadata(&fail_path).await {
+        if let Ok(modified) = meta.modified() {
+            if SystemTime::now()
+                .duration_since(modified)
+                .map(|d| d.as_secs() < 600)
+                .unwrap_or(false)
+            {
+                return None;
+            }
+        }
+    }
+
+    let _permit = ext_img_semaphore().acquire().await.ok()?;
+    if let Some(hit) = find_existing_ext_cache(&cache_dir, &key) {
+        return Some(hit);
+    }
+    let _ = fs::create_dir_all(&cache_dir).await;
+
+    let url_owned = trimmed.to_string();
+    let dir_owned = cache_dir.clone();
+    let key_owned = key.clone();
+    let fail_owned = fail_path.clone();
+
+    tokio::task::spawn_blocking(move || -> Option<PathBuf> {
+        let out = std::process::Command::new("curl")
+            .args([
+                "-fsSL",
+                "--proto",
+                "=http,https",
+                "--connect-timeout",
+                "4",
+                "--max-time",
+                "12",
+                "--max-filesize",
+                "15728640",
+                "-A",
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+                &url_owned,
+            ])
+            .output()
+            .ok();
+
+        let bytes = match out {
+            Some(o) if o.status.success() && !o.stdout.is_empty() => o.stdout,
+            _ => {
+                let _ = std::fs::write(&fail_owned, b"1");
+                return None;
+            }
+        };
+        let Some(ext) = sniff_image_ext(&bytes) else {
+            let _ = std::fs::write(&fail_owned, b"1");
+            return None;
+        };
+        let final_path = dir_owned.join(format!("{}.{}", key_owned, ext));
+        let tmp_path = dir_owned.join(format!("{}.tmp.{}", key_owned, ext));
+        if std::fs::write(&tmp_path, &bytes).is_ok() && std::fs::rename(&tmp_path, &final_path).is_ok() {
+            let _ = std::fs::remove_file(&fail_owned);
+            return Some(final_path);
+        }
+        let _ = std::fs::remove_file(&tmp_path);
+        None
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+async fn api_ext_img(Query(q): Query<ExtImgQuery>, headers: HeaderMap) -> Response {
+    let raw = q.url.trim();
+    if !is_allowed_ext_img_url(raw) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let Some(cached_path) = ensure_ext_image_cached(raw).await else {
+        return StatusCode::BAD_GATEWAY.into_response();
+    };
+    serve_static_file_with_cache(
+        cached_path,
+        &headers,
+        "public, max-age=31536000, immutable",
+    )
+    .await
+}
+
 async fn api_thumb(Query(q): Query<ThumbQuery>, headers: HeaderMap) -> Response {
-    let Some(img_path) = resolve_safe_zone_image(&q.src) else {
-        return StatusCode::BAD_REQUEST.into_response();
+    let trimmed_src = q.src.trim();
+    let img_path = if trimmed_src.starts_with("http://") || trimmed_src.starts_with("https://") {
+        if !is_allowed_ext_img_url(trimmed_src) {
+            return StatusCode::FORBIDDEN.into_response();
+        }
+        let Some(cached) = ensure_ext_image_cached(trimmed_src).await else {
+            return StatusCode::BAD_GATEWAY.into_response();
+        };
+        let ext = cached
+            .extension()
+            .and_then(|s| s.to_str())
+            .map(|s| s.to_ascii_lowercase());
+        if matches!(ext.as_deref(), Some("gif") | Some("svg")) {
+            return serve_static_file_with_cache(
+                cached,
+                &headers,
+                "public, max-age=31536000, immutable",
+            )
+            .await;
+        }
+        cached
+    } else {
+        let Some(local) = resolve_safe_zone_image(trimmed_src) else {
+            return StatusCode::BAD_REQUEST.into_response();
+        };
+        local
     };
     let wants_webp = headers
         .get(header::ACCEPT)
@@ -1604,6 +1830,7 @@ async fn serve_static_file_with_cache(
         Some("jpg") | Some("jpeg") => "image/jpeg",
         Some("webp") => "image/webp",
         Some("gif") => "image/gif",
+        Some("svg") => "image/svg+xml",
         Some("avif") => "image/avif",
         Some("heic") => "image/heic",
         Some("heif") => "image/heif",
