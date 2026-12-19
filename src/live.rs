@@ -36,9 +36,9 @@ const MAX_INIT_SEGMENT_BYTES: usize = 512 * 1024;
 const MAX_PENDING_BYTES: usize = 6 * 1024 * 1024;
 /// 最近完整分片缓存总字节上限（3 MiB）。
 const MAX_CACHED_SEGMENTS_BYTES: usize = 3 * 1024 * 1024;
-/// fMP4 最多保留最近 3 个完整 1 秒关键帧分片；WebM 最多保留 8 个 Cluster。
-const MAX_CACHED_FMP4_COUNT: usize = 3;
-const MAX_CACHED_WEBM_COUNT: usize = 8;
+/// fMP4 仅保留最近 1 个完整关键帧分片（~333ms，兼顾新观众秒开与极低局域网延迟）；WebM 最多保留 4 个 Cluster。
+const MAX_CACHED_FMP4_COUNT: usize = 1;
+const MAX_CACHED_WEBM_COUNT: usize = 4;
 
 /// 当前进行中的直播会话元数据。
 #[derive(Clone, Debug)]

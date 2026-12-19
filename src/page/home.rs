@@ -684,6 +684,7 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
               ms = new MediaSource();
               objectUrl = URL.createObjectURL(ms);
               video.src = objectUrl;
+              let jumpedInitial = false;
               ms.addEventListener('sourceopen', () => {{
                 if (disposed || activeStreamKey !== streamKey || ms.readyState !== 'open') return;
                 try {{
@@ -695,12 +696,19 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
                         const last = video.buffered.length - 1;
                         const start = video.buffered.start(last);
                         const end = video.buffered.end(last);
-                        if (video.currentTime < start || end - video.currentTime > 3.0) {{
-                          video.currentTime = Math.max(start, end - 0.35);
+                        const lag = end - video.currentTime;
+                        if (!jumpedInitial || video.currentTime < start || lag > 1.0) {{
+                          jumpedInitial = true;
+                          video.currentTime = Math.max(start, end - 0.15);
+                          if (video.playbackRate !== 1.0) video.playbackRate = 1.0;
+                        }} else if (lag > 0.45) {{
+                          if (video.playbackRate !== 1.08) video.playbackRate = 1.08;
+                        }} else if (lag <= 0.30 && video.playbackRate !== 1.0) {{
+                          video.playbackRate = 1.0;
                         }}
                         if (video.paused) video.play().catch(() => {{}});
-                        if (!sourceBuffer.updating && end - start > 18) {{
-                          sourceBuffer.remove(0, end - 10);
+                        if (!sourceBuffer.updating && end - start > 10) {{
+                          sourceBuffer.remove(0, end - 5);
                           return;
                         }}
                       }}
