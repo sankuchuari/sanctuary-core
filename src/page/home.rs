@@ -580,22 +580,22 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
             activeStreamKey = null;
           }}
 
-          function isEbmlHeader(bytes) {{
-            return bytes && bytes.length >= 4
-              && bytes[0] === 0x1A && bytes[1] === 0x45
-              && bytes[2] === 0xDF && bytes[3] === 0xA3;
+          function isInitHeader(bytes) {{
+            if (!bytes || bytes.length < 8) return false;
+            if (bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70) return true;
+            return bytes[0] === 0x1A && bytes[1] === 0x45 && bytes[2] === 0xDF && bytes[3] === 0xA3;
           }}
 
-          function bytesContainAscii(bytes, text) {{
-            if (!bytes || bytes.length < text.length) return false;
+          function indexOfAscii(bytes, text) {{
+            if (!bytes || bytes.length < text.length) return -1;
             for (let i = 0; i <= bytes.length - text.length; i++) {{
               let ok = true;
               for (let j = 0; j < text.length; j++) {{
                 if (bytes[i + j] !== text.charCodeAt(j)) {{ ok = false; break; }}
               }}
-              if (ok) return true;
+              if (ok) return i;
             }}
-            return false;
+            return -1;
           }}
 
           function startPreviewStream(externalUrl, preferredMime) {{
@@ -644,17 +644,38 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
             }};
 
             const initMse = (initBytes) => {{
-              const hasVp8 = bytesContainAscii(initBytes, 'V_VP8');
-              const hasVp9 = bytesContainAscii(initBytes, 'V_VP9');
-              const hasOpus = bytesContainAscii(initBytes, 'A_OPUS');
               const mimes = [];
-              if (hasVp8 && hasOpus) mimes.push('video/webm; codecs="vp8, opus"');
-              else if (hasVp9 && hasOpus) mimes.push('video/webm; codecs="vp9, opus"');
-              else if (hasVp8) mimes.push('video/webm; codecs="vp8"');
-              else if (hasVp9) mimes.push('video/webm; codecs="vp9"');
-              else if (hasOpus) mimes.push('audio/webm; codecs="opus"');
+              const isMp4 = initBytes && initBytes.length >= 8
+                && initBytes[4] === 0x66 && initBytes[5] === 0x74
+                && initBytes[6] === 0x79 && initBytes[7] === 0x70;
+              if (isMp4) {{
+                const avccIdx = indexOfAscii(initBytes, 'avcC');
+                let avcCodec = null;
+                if (avccIdx !== -1 && avccIdx + 8 <= initBytes.length) {{
+                  const p = initBytes[avccIdx + 5].toString(16).padStart(2, '0').toUpperCase();
+                  const c = initBytes[avccIdx + 6].toString(16).padStart(2, '0').toUpperCase();
+                  const l = initBytes[avccIdx + 7].toString(16).padStart(2, '0').toUpperCase();
+                  avcCodec = 'avc1.' + p + c + l;
+                }} else if (indexOfAscii(initBytes, 'avc1') !== -1) {{
+                  avcCodec = 'avc1.42C01F';
+                }}
+                const hasAac = indexOfAscii(initBytes, 'mp4a') !== -1;
+                if (avcCodec && hasAac) mimes.push('video/mp4; codecs="' + avcCodec + ', mp4a.40.2"');
+                else if (avcCodec) mimes.push('video/mp4; codecs="' + avcCodec + '"');
+                else if (hasAac) mimes.push('audio/mp4; codecs="mp4a.40.2"');
+                mimes.push('video/mp4; codecs="avc1.42C01F, mp4a.40.2"', 'video/mp4; codecs="avc1.42C01F"');
+              }} else {{
+                const hasVp8 = indexOfAscii(initBytes, 'V_VP8') !== -1;
+                const hasVp9 = indexOfAscii(initBytes, 'V_VP9') !== -1;
+                const hasOpus = indexOfAscii(initBytes, 'A_OPUS') !== -1;
+                if (hasVp8 && hasOpus) mimes.push('video/webm; codecs="vp8, opus"');
+                else if (hasVp9 && hasOpus) mimes.push('video/webm; codecs="vp9, opus"');
+                else if (hasVp8) mimes.push('video/webm; codecs="vp8"');
+                else if (hasVp9) mimes.push('video/webm; codecs="vp9"');
+                else if (hasOpus) mimes.push('audio/webm; codecs="opus"');
+                mimes.push('video/webm; codecs="vp8, opus"', 'video/webm; codecs="vp8"', 'video/webm');
+              }}
               if (preferredMime) mimes.push(preferredMime);
-              mimes.push('video/webm; codecs="vp8, opus"', 'video/webm; codecs="vp8"', 'video/webm');
               const chosenMime = mimes.find((m) => MediaSource.isTypeSupported(m));
               if (!chosenMime) {{
                 if (statusEl) statusEl.textContent = '当前浏览器不支持页内预览，点击直接进入直播间';
@@ -713,7 +734,7 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
               if (ev.data instanceof ArrayBuffer) {{
                 const bytes = new Uint8Array(ev.data);
                 if (!mseStarted) {{
-                  if (!isEbmlHeader(bytes)) return;
+                  if (!isInitHeader(bytes)) return;
                   mseStarted = true;
                   queue.push(bytes);
                   initMse(bytes);
