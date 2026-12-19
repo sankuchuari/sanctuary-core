@@ -140,7 +140,3 @@ RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --document-private-items --open
 ## GitHub Pages 自动文档
 
 仓库已内置 `.github/workflows/rustdoc.yml`，推送至 `main` 分支后会自动构建完整的 Rustdoc 并发布至 GitHub Pages。首次 Fork 后只需在仓库的 **Settings → Pages → Build and deployment → Source** 中选择 **GitHub Actions** 即可启用。
-
-## License
-
-MIT
