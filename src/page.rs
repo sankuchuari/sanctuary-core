@@ -1107,18 +1107,40 @@ fn render_media_grid(urls: &[String]) -> String {
 
 fn strip_tco_links(text: &str) -> String {
     let mut out = Vec::new();
-    for line in text.lines() {
-        let mut kept = Vec::new();
-        for token in line.split_whitespace() {
-            let lower = token.to_lowercase();
-            if lower.starts_with("https://t.co/") || lower.starts_with("http://t.co/") {
+    for line in text.split('\n') {
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        let mut rebuilt = String::with_capacity(line.len());
+        let mut removed_any = false;
+        let mut idx = 0;
+        while idx < line.len() {
+            let rest = &line[idx..];
+            let ch = rest.chars().next().unwrap();
+            if ch.is_whitespace() {
+                rebuilt.push(ch);
+                idx += ch.len_utf8();
                 continue;
             }
-            kept.push(token);
+            let tok_end = rest
+                .find(|c: char| c.is_whitespace())
+                .unwrap_or(rest.len());
+            let token = &rest[..tok_end];
+            let lower = token.to_ascii_lowercase();
+            if lower.starts_with("https://t.co/") || lower.starts_with("http://t.co/") {
+                removed_any = true;
+            } else {
+                rebuilt.push_str(token);
+            }
+            idx += tok_end;
         }
-        out.push(kept.join(" "));
+        if removed_any {
+            out.push(rebuilt.trim_end_matches(|c: char| c == ' ' || c == '\t').to_string());
+        } else {
+            out.push(rebuilt);
+        }
     }
-    out.join("\n").trim().to_string()
+    out.join("\n")
+        .trim_matches(|c: char| c == '\n' || c == '\r')
+        .to_string()
 }
 
 fn x_origin_btn_html(source: &str, external_id: &str, x_handle: Option<&str>) -> String {

@@ -62,9 +62,21 @@ pub fn minify_html(input: &str) -> String {
                 }
                 if tag_name.eq_ignore_ascii_case("pre")
                     || tag_name.eq_ignore_ascii_case("textarea")
+                    || tag_name.eq_ignore_ascii_case("code")
                 {
                     out.push_str(&input[i..open_end]);
                     if let Some(close_start) = find_close_tag(input, open_end, &tag_name) {
+                        out.push_str(&input[open_end..close_start]);
+                        i = close_start;
+                        continue;
+                    }
+                    i = open_end;
+                    continue;
+                }
+                let open_tag = &input[i..open_end];
+                if !open_tag.ends_with("/>") && should_preserve_whitespace_tag(open_tag) {
+                    out.push_str(open_tag);
+                    if let Some(close_start) = find_matching_close_tag(input, open_end, &tag_name) {
                         out.push_str(&input[open_end..close_start]);
                         i = close_start;
                         continue;
@@ -512,4 +524,51 @@ fn collapse_js_lines(input: &str) -> String {
         res.push_str(trimmed);
     }
     res
+}
+
+fn should_preserve_whitespace_tag(open_tag: &str) -> bool {
+    let lower = open_tag.to_ascii_lowercase();
+    lower.contains("white-space:pre")
+        || lower.contains("white-space: pre")
+        || lower.contains("qz-body-text")
+        || lower.contains("x-quote-text")
+        || lower.contains("qz-comment-text")
+        || lower.contains("pre-wrap")
+}
+
+fn find_matching_close_tag(input: &str, start: usize, tag_name: &str) -> Option<usize> {
+    let bytes = input.as_bytes();
+    let len = bytes.len();
+    let mut i = start;
+    let mut depth: usize = 1;
+    while i < len {
+        if bytes[i] == b'<' {
+            // closing tag </tag ...>
+            if i + 2 < len && bytes[i + 1] == b'/' {
+                let s = &input[i + 2..];
+                let end_rel = s
+                    .find(|c: char| c.is_ascii_whitespace() || c == '>')
+                    .unwrap_or(s.len());
+                if s[..end_rel].eq_ignore_ascii_case(tag_name) {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(i);
+                    }
+                    if let Some(gt) = input[i..].find('>') {
+                        i += gt + 1;
+                        continue;
+                    }
+                }
+            } else if let Some((inner_name, inner_end)) = match_open_tag(input, i) {
+                let inner_open = &input[i..inner_end];
+                if inner_name.eq_ignore_ascii_case(tag_name) && !inner_open.ends_with("/>") {
+                    depth += 1;
+                }
+                i = inner_end;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    None
 }
