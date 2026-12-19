@@ -71,7 +71,7 @@ sanctuary-core/
 ### 2. 克隆与首次运行
 
 ```bash
-git clone <你的仓库地址>
+git clone https://github.com/sankuchuari/sanctuary-core
 cd sanctuary-core
 cargo run --release
 ```
