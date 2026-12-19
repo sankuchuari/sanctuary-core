@@ -1807,9 +1807,65 @@ async fn scrape_moments(
             complete_scan: false,
         });
     }
-    // 直接从 /{qq}/1 空间动态页面读取说说动态
+    // 直接从 /{qq}/1 页面进入：默认打开「个人资料」，需先点击「空间动态」标签页再读取动态流
     let feed_url = qzone_tab_url(base_url, qq, QZONE_TAB_MOMENT);
     cdp.navigate(&feed_url).await?;
+    let tab_ready_js = r#"(() => {
+      const docs = [document];
+      document.querySelectorAll('iframe').forEach(f => { try { const d = f.contentDocument || f.contentWindow?.document; if (d) docs.push(d); } catch (_) {} });
+      for (const doc of docs) {
+        const nodes = doc.querySelectorAll('a, li, span, button');
+        for (const el of nodes) {
+          if ((el.innerText || '').trim() === '空间动态') return true;
+        }
+      }
+      return false;
+    })()"#;
+    let _ = cdp.wait_for_js_truthy(tab_ready_js, 12).await;
+    let click_tab_point_js = r#"(() => {
+      const targets = [{ doc: document, ox: 0, oy: 0 }];
+      document.querySelectorAll('iframe').forEach(f => {
+        try {
+          const d = f.contentDocument || f.contentWindow?.document;
+          if (d) {
+            const fr = f.getBoundingClientRect();
+            targets.push({ doc: d, ox: fr.left, oy: fr.top });
+          }
+        } catch (_) {}
+      });
+      for (const t of targets) {
+        const nodes = t.doc.querySelectorAll('a, li, span, button');
+        for (const el of nodes) {
+          if ((el.innerText || '').trim() === '空间动态') {
+            try { el.scrollIntoView({ block: 'center', behavior: 'instant' }); } catch (_) {}
+            const r = el.getBoundingClientRect();
+            if (r.width > 0 && r.height > 0) {
+              return { x: t.ox + r.left + r.width / 2, y: t.oy + r.top + r.height / 2 };
+            }
+            try { el.click(); } catch (_) {}
+            return { x: 0, y: 0 };
+          }
+        }
+      }
+      return null;
+    })()"#;
+    let clicked_tab = cdp.click_from_point_js(click_tab_point_js).await;
+    if !clicked_tab {
+        let _ = cdp.eval_js(r#"(() => {
+          const docs = [document];
+          document.querySelectorAll('iframe').forEach(f => { try { const d = f.contentDocument || f.contentWindow?.document; if (d) docs.push(d); } catch (_) {} });
+          for (const doc of docs) {
+            const nodes = doc.querySelectorAll('a, li, span, button');
+            for (const el of nodes) {
+              if ((el.innerText || '').trim() === '空间动态') {
+                try { el.click(); return true; } catch (_) {}
+              }
+            }
+          }
+          return false;
+        })()"#).await;
+    }
+    tokio::time::sleep(Duration::from_millis(800)).await;
     let ready_js = r#"(() => {
       const docs = [document];
       document.querySelectorAll('iframe').forEach(f => { try { const d = f.contentDocument || f.contentWindow?.document; if (d) docs.push(d); } catch (_) {} });
@@ -3496,7 +3552,7 @@ fn canonical_media_key(raw_url: &str) -> String {
         None => no_scheme,
     };
     // QQ 空间 /psc?/V.../path&params、/psb?/V.../path&params、/psbe?/V.../path&params 的真实资源路径在 ? 与 & 之间
-    if let Some((path, query)) = path_and_query.split_once('?') {
+    let stable_path = if let Some((path, query)) = path_and_query.split_once('?') {
         if matches!(path, "/psc" | "/psb" | "/psbe") && query.starts_with('/') {
             let core = query.split('&').next().unwrap_or(query);
             let normalized = core
@@ -3506,9 +3562,17 @@ fn canonical_media_key(raw_url: &str) -> String {
                 .replace("/r/", "/b/");
             return format!("{}?{}", path, normalized);
         }
-        return path.to_string();
+        path
+    } else {
+        path_and_query
+    };
+    // 剥离 QQ 空间 HLS/视频直链中随每次请求变化的动态签名段（如 /dis_kt_<hash>_<ts>/1075_xxx.f300.m3u8）
+    if stable_path.starts_with("/dis_") {
+        if let Some(rest) = stable_path[1..].split_once('/').map(|(_, r)| r) {
+            return format!("/{}", rest);
+        }
     }
-    path_and_query.to_string()
+    stable_path.to_string()
 }
 
 fn fnv1a_hex(data: &str) -> String {
@@ -3668,18 +3732,14 @@ pub async fn sync_qzone_content(pool: &SqlitePool) -> Result<(usize, usize, usiz
                     }
                     let sig_key = format!("qzone_moment_sig:{}", tid);
                     let new_sig = moment_remote_sig(&m, text, parsed_ts, is_repost);
+                    let remote_media_count = m.get("media").and_then(|v| v.as_array()).map(|a| a.len()).unwrap_or(0);
                     if existing_moment_ids.contains(tid) {
-                        // 已入库且所有媒体均已本地化的说说直接跳过（QQ 空间说说不可编辑，绝不重复拉取图片/视频）
-                        if content_db::is_qzone_moment_localized(pool, tid).await {
+                        // 只有确实缺失图片/视频时才重新拉取；本地文件完备且数量不少于远端时直接跳过
+                        if content_db::is_qzone_moment_complete(pool, tid, remote_media_count).await {
                             if content_db::get_sync_state(pool, &sig_key).await.as_deref() != Some(new_sig.as_str()) {
                                 let _ = content_db::set_sync_state(pool, &sig_key, &new_sig).await;
                             }
                             continue;
-                        }
-                        if let Some(prev_sig) = content_db::get_sync_state(pool, &sig_key).await {
-                            if prev_sig == new_sig {
-                                continue;
-                            }
                         }
                     }
                     let ts = if parsed_ts > 0 { parsed_ts } else { now };
@@ -4063,26 +4123,33 @@ pub async fn sync_qzone_content(pool: &SqlitePool) -> Result<(usize, usize, usiz
                     let already_exists = existing_album_ids.contains(aid);
 
                     if already_exists {
-                        if let Some(prev_sig) = content_db::get_sync_state(pool, &sig_key).await {
-                            let sig_matches = if prev_sig == new_sig {
-                                true
-                            } else if let Ok(old_keys) = serde_json::from_str::<Vec<String>>(&prev_sig) {
-                                // 兼容旧版带域名的签名格式：按新 canonical_media_key 归一化后若一致则原地升级，不重下照片
-                                let mut migrated: Vec<String> = old_keys.iter().map(|k| canonical_media_key(k)).collect();
-                                migrated.sort();
-                                serde_json::to_string(&migrated).ok().as_deref() == Some(new_sig.as_str())
-                            } else {
-                                false
-                            };
-                            if sig_matches {
-                                if prev_sig != new_sig {
-                                    let _ = content_db::set_sync_state(pool, &sig_key, &new_sig).await;
+                        let prev_sig_opt = content_db::get_sync_state(pool, &sig_key).await;
+                        let sig_matches = match prev_sig_opt.as_deref() {
+                            Some(prev_sig) if prev_sig == new_sig => true,
+                            Some(prev_sig) => {
+                                if let Ok(old_keys) = serde_json::from_str::<Vec<String>>(prev_sig) {
+                                    let mut migrated: Vec<String> = old_keys.iter().map(|k| canonical_media_key(k)).collect();
+                                    migrated.sort();
+                                    serde_json::to_string(&migrated).ok().as_deref() == Some(new_sig.as_str())
+                                } else {
+                                    false
                                 }
-                                if !meta_sig.is_empty() {
-                                    let _ = content_db::set_sync_state(pool, &meta_sig_key, meta_sig).await;
-                                }
-                                continue;
                             }
+                            None => false,
+                        };
+                        // 只有当相册确实缺失图片/视频（本地文件缺失或本地数量少于远端）时才重新拉取
+                        let local_complete_count = content_db::get_qzone_album_localized_count(pool, aid).await;
+                        let album_media_intact = local_complete_count
+                            .map(|cnt| cnt == remote_keys.len())
+                            .unwrap_or(false);
+                        if (sig_matches && local_complete_count.is_some()) || album_media_intact {
+                            if prev_sig_opt.as_deref() != Some(new_sig.as_str()) {
+                                let _ = content_db::set_sync_state(pool, &sig_key, &new_sig).await;
+                            }
+                            if !meta_sig.is_empty() {
+                                let _ = content_db::set_sync_state(pool, &meta_sig_key, meta_sig).await;
+                            }
+                            continue;
                         }
                     }
 
