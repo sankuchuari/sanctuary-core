@@ -1810,68 +1810,111 @@ async fn scrape_moments(
     // 直接从 /{qq}/1 页面进入：默认打开「个人资料」，需先点击「空间动态」标签页再读取动态流
     let feed_url = qzone_tab_url(base_url, qq, QZONE_TAB_MOMENT);
     cdp.navigate(&feed_url).await?;
-    let tab_ready_js = r#"(() => {
-      const docs = [document];
-      document.querySelectorAll('iframe').forEach(f => { try { const d = f.contentDocument || f.contentWindow?.document; if (d) docs.push(d); } catch (_) {} });
-      for (const doc of docs) {
-        const nodes = doc.querySelectorAll('a, li, span, button');
-        for (const el of nodes) {
-          if ((el.innerText || '').trim() === '空间动态') return true;
-        }
-      }
-      return false;
-    })()"#;
-    let _ = cdp.wait_for_js_truthy(tab_ready_js, 12).await;
-    let click_tab_point_js = r#"(() => {
-      const targets = [{ doc: document, ox: 0, oy: 0 }];
-      document.querySelectorAll('iframe').forEach(f => {
-        try {
-          const d = f.contentDocument || f.contentWindow?.document;
-          if (d) {
-            const fr = f.getBoundingClientRect();
-            targets.push({ doc: d, ox: fr.left, oy: fr.top });
-          }
-        } catch (_) {}
-      });
-      for (const t of targets) {
-        const nodes = t.doc.querySelectorAll('a, li, span, button');
-        for (const el of nodes) {
-          if ((el.innerText || '').trim() === '空间动态') {
-            try { el.scrollIntoView({ block: 'center', behavior: 'instant' }); } catch (_) {}
-            const r = el.getBoundingClientRect();
-            if (r.width > 0 && r.height > 0) {
-              return { x: t.ox + r.left + r.width / 2, y: t.oy + r.top + r.height / 2 };
-            }
-            try { el.click(); } catch (_) {}
-            return { x: 0, y: 0 };
-          }
-        }
-      }
-      return null;
-    })()"#;
-    let clicked_tab = cdp.click_from_point_js(click_tab_point_js).await;
-    if !clicked_tab {
-        let _ = cdp.eval_js(r#"(() => {
-          const docs = [document];
-          document.querySelectorAll('iframe').forEach(f => { try { const d = f.contentDocument || f.contentWindow?.document; if (d) docs.push(d); } catch (_) {} });
-          for (const doc of docs) {
-            const nodes = doc.querySelectorAll('a, li, span, button');
-            for (const el of nodes) {
-              if ((el.innerText || '').trim() === '空间动态') {
-                try { el.click(); return true; } catch (_) {}
+    // 递归收集页面及所有多层嵌套 iframe 的 document（/1 的空间动态位于 #ttinfo -> #frameFeedList 第二层 iframe）
+    const COLLECT_NESTED_DOCS_JS: &str = r#"
+      const collectAllFrames = () => {
+        const out = [];
+        const visited = new Set();
+        const walk = (doc, win, ox, oy) => {
+          if (!doc || visited.has(doc)) return;
+          visited.add(doc);
+          out.push({ doc, win, ox, oy });
+          doc.querySelectorAll('iframe').forEach(f => {
+            try {
+              const cw = f.contentWindow;
+              const cd = f.contentDocument || cw?.document;
+              if (cd) {
+                const fr = f.getBoundingClientRect();
+                walk(cd, cw, ox + fr.left, oy + fr.top);
               }
-            }
-          }
-          return false;
-        })()"#).await;
+            } catch (_) {}
+          });
+        };
+        walk(document, window, 0, 0);
+        return out;
+      };
+    "#;
+
+    let tab_ready_js = format!(
+        r#"(() => {{
+      {COLLECT_NESTED_DOCS_JS}
+      for (const f of collectAllFrames()) {{
+        if (f.doc.getElementById('feed_link')) return true;
+        for (const el of f.doc.querySelectorAll('a, button, span, li')) {{
+          if ((el.innerText || '').trim() === '空间动态') return true;
+        }}
+      }}
+      return false;
+    }})()"#
+    );
+    let _ = cdp.wait_for_js_truthy(&tab_ready_js, 12).await;
+    // 优先精准点击 #ttinfo 内的 A#feed_link（「空间动态」标签）
+    let click_tab_point_js = format!(
+        r#"(() => {{
+      {COLLECT_NESTED_DOCS_JS}
+      for (const f of collectAllFrames()) {{
+        const a = f.doc.getElementById('feed_link');
+        if (a) {{
+          try {{ a.scrollIntoView({{ block: 'center', behavior: 'instant' }}); }} catch (_) {{}}
+          const r = a.getBoundingClientRect();
+          if (r.width > 0 && r.height > 0) {{
+            return {{ x: f.ox + r.left + r.width / 2, y: f.oy + r.top + r.height / 2 }};
+          }}
+          try {{ a.click(); }} catch (_) {{}}
+          return {{ x: 0, y: 0 }};
+        }}
+      }}
+      for (const f of collectAllFrames()) {{
+        for (const el of f.doc.querySelectorAll('a, button, span, li')) {{
+          if ((el.innerText || '').trim() === '空间动态') {{
+            try {{ el.scrollIntoView({{ block: 'center', behavior: 'instant' }}); }} catch (_) {{}}
+            const r = el.getBoundingClientRect();
+            if (r.width > 0 && r.height > 0) {{
+              return {{ x: f.ox + r.left + r.width / 2, y: f.oy + r.top + r.height / 2 }};
+            }}
+            try {{ el.click(); }} catch (_) {{}}
+            return {{ x: 0, y: 0 }};
+          }}
+        }}
+      }}
+      return null;
+    }})()"#
+    );
+    let clicked_tab = cdp.click_from_point_js(&click_tab_point_js).await;
+    let click_tab_direct_js = format!(
+        r#"(() => {{
+      {COLLECT_NESTED_DOCS_JS}
+      for (const f of collectAllFrames()) {{
+        const tab = f.doc.getElementById('feed_tab');
+        if (tab && tab.classList.contains('nowtag')) return true;
+        const a = f.doc.getElementById('feed_link');
+        if (a) {{ try {{ a.click(); return true; }} catch (_) {{}} }}
+      }}
+      for (const f of collectAllFrames()) {{
+        for (const el of f.doc.querySelectorAll('a, button, span, li')) {{
+          if ((el.innerText || '').trim() === '空间动态') {{
+            try {{ el.click(); return true; }} catch (_) {{}}
+          }}
+        }}
+      }}
+      return false;
+    }})()"#
+    );
+    if !clicked_tab {
+        let _ = cdp.eval_js(&click_tab_direct_js).await;
+    } else {
+        // 若坐标点击未成功切换（例如元素被遮挡），再补一次直接 DOM click
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let _ = cdp.eval_js(&click_tab_direct_js).await;
     }
     tokio::time::sleep(Duration::from_millis(800)).await;
-    let ready_js = r#"(() => {
-      const docs = [document];
-      document.querySelectorAll('iframe').forEach(f => { try { const d = f.contentDocument || f.contentWindow?.document; if (d) docs.push(d); } catch (_) {} });
-      return docs.some(d => d.querySelectorAll('#feed_me_list > li, #host_home_feeds > li, .f-single, #msgList > li, .feed_list > li, [data-tid]').length > 0);
-    })()"#;
-    let _ = cdp.wait_for_js_truthy(ready_js, 15).await;
+    let ready_js = format!(
+        r#"(() => {{
+      {COLLECT_NESTED_DOCS_JS}
+      return collectAllFrames().some(f => f.doc.querySelectorAll('#feed_me_list > li, #host_home_feeds > li, li.f-single, .f-single, #msgList > li, .feed_list > li').length > 0);
+    }})()"#
+    );
+    let _ = cdp.wait_for_js_truthy(&ready_js, 15).await;
 
     // 滚动加载空间动态（增量模式遇到连续已同步条目提前停止，全量模式滚动到 since_ts 或底部）
     let max_scrolls: usize = if incremental {
@@ -1891,17 +1934,17 @@ async fn scrape_moments(
     let probe_js = format!(
         r#"(() => {{
       {PARSE_CN_TS_JS}
-      const docs = [document];
-      document.querySelectorAll('iframe').forEach(f => {{ try {{ const d = f.contentDocument || f.contentWindow?.document; if (d) docs.push(d); }} catch (_) {{}} }});
+      {COLLECT_NESTED_DOCS_JS}
       const ids = [];
       let oldestTs = 0;
-      for (const doc of docs) {{
-        const nodes = doc.querySelectorAll('#feed_me_list > li, #host_home_feeds > li, .f-single, #msgList > li, .feed_list > li, [data-tid]');
+      for (const f of collectAllFrames()) {{
+        const doc = f.doc;
+        const nodes = doc.querySelectorAll('#feed_me_list > li, #host_home_feeds > li, li.f-single, .f-single, #msgList > li, .feed_list > li');
         nodes.forEach(el => {{
-          if (el.parentElement && el.parentElement.closest('#feed_me_list > li, #host_home_feeds > li, .f-single, #msgList > li, .feed_list > li')) return;
-          const tid = (el.getAttribute('data-tid') || el.getAttribute('data-fkey') || el.querySelector('[data-tid]')?.getAttribute('data-tid') || el.querySelector('[data-fkey]')?.getAttribute('data-fkey') || el.id?.replace(/^fct_|^msg_|^feed_/, '') || '').trim();
+          if (el.parentElement && el.parentElement.closest('#feed_me_list > li, #host_home_feeds > li, li.f-single, .f-single, #msgList > li, .feed_list > li')) return;
+          const tid = (el.getAttribute('data-tid') || el.getAttribute('data-fkey') || el.querySelector('[data-tid]:not([data-tid=""])')?.getAttribute('data-tid') || el.querySelector('[data-fkey]:not([data-fkey=""])')?.getAttribute('data-fkey') || el.querySelector('[data-key]:not([data-key=""])')?.getAttribute('data-key') || el.id?.replace(/^fct_|^msg_|^feed_/, '') || '').trim();
           if (tid) ids.push(tid);
-          const abs = parseInt(el.getAttribute('data-abstime') || el.querySelector('[data-abstime]')?.getAttribute('data-abstime') || '0', 10) || 0;
+          const abs = parseInt(el.getAttribute('data-abstime') || el.querySelector('[data-abstime]:not([data-abstime=""])')?.getAttribute('data-abstime') || '0', 10) || 0;
           let ts = abs > 1000000000 ? abs : 0;
           if (!ts) {{
             const tn = el.querySelector('.info-detail, .ui-mr8.state, .f-single-head .state, .state, .goDetail, .c_tx3.goDetail, .info .c_tx3, time, .ft .c_tx3');
@@ -1914,29 +1957,25 @@ async fn scrape_moments(
     }})()"#
     );
 
-    let scroll_js = r#"(() => {
-      window.scrollTo(0, document.body.scrollHeight);
-      const docs = [document];
-      document.querySelectorAll('iframe').forEach(f => {
-        try {
-          const w = f.contentWindow;
-          const d = f.contentDocument || w?.document;
-          if (w && d) {
-            w.scrollTo(0, d.body.scrollHeight);
-            docs.push(d);
-          }
-        } catch (_) {}
-      });
-      for (const doc of docs) {
-        doc.querySelectorAll('a, button').forEach(btn => {
+    let scroll_js = format!(
+        r#"(() => {{
+      {COLLECT_NESTED_DOCS_JS}
+      for (const f of collectAllFrames()) {{
+        const d = f.doc;
+        try {{
+          const h = Math.max(d.documentElement?.scrollHeight || 0, d.body?.scrollHeight || 0);
+          if (f.win && h > 0) f.win.scrollTo(0, h);
+        }} catch (_) {{}}
+        d.querySelectorAll('a, button').forEach(btn => {{
           const t = (btn.innerText || '').trim();
-          if (t === '查看更多' || t === '加载更多' || t === '点击查看更多') {
-            try { btn.click(); } catch (_) {}
-          }
-        });
-      }
+          if (t === '查看更多' || t === '加载更多' || t === '点击查看更多') {{
+            try {{ btn.click(); }} catch (_) {{}}
+          }}
+        }});
+      }}
       return true;
-    })()"#;
+    }})()"#
+    );
 
     for round in 0..max_scrolls {
         if let Ok(val) = cdp.eval_js(&probe_js).await {
@@ -1989,26 +2028,27 @@ async fn scrape_moments(
                 prev_dom_count = total;
             }
         }
-        let _ = cdp.eval_js(scroll_js).await;
+        let _ = cdp.eval_js(&scroll_js).await;
         tokio::time::sleep(Duration::from_millis(900)).await;
     }
 
     // 先展开所有“展开查看全文”，再抓取完整正文
-    let expand_js = r#"(() => {
+    let expand_js = format!(
+        r#"(() => {{
+      {COLLECT_NESTED_DOCS_JS}
       let clicked = 0;
-      const docs = [document];
-      document.querySelectorAll('iframe').forEach(f => { try { const d = f.contentDocument || f.contentWindow?.document; if (d) docs.push(d); } catch (_) {} });
-      for (const doc of docs) {
-        doc.querySelectorAll('a, button, span').forEach(el => {
+      for (const f of collectAllFrames()) {{
+        f.doc.querySelectorAll('a, button, span').forEach(el => {{
           const t = (el.innerText || '').trim();
-          if (t === '展开查看全文' || t === '展开全文') {
-            try { el.click(); clicked++; } catch (_) {}
-          }
-        });
-      }
+          if (t === '展开查看全文' || t === '展开全文') {{
+            try {{ el.click(); clicked++; }} catch (_) {{}}
+          }}
+        }});
+      }}
       return clicked;
-    })()"#;
-    if let Ok(Value::Number(n)) = cdp.eval_js(expand_js).await {
+    }})()"#
+    );
+    if let Ok(Value::Number(n)) = cdp.eval_js(&expand_js).await {
         if n.as_i64().unwrap_or(0) > 0 {
             tokio::time::sleep(Duration::from_millis(700)).await;
         }
@@ -2017,8 +2057,9 @@ async fn scrape_moments(
     let js = format!(
         r#"(() => {{
       {PARSE_CN_TS_JS}
-      const results = [], seen = new Set(), docs = [document];
-      document.querySelectorAll('iframe').forEach(f => {{ try {{ const d = f.contentDocument || f.contentWindow?.document; if (d) docs.push(d); }} catch (_) {{}} }});
+      {COLLECT_NESTED_DOCS_JS}
+      const results = [], seen = new Set();
+      const docs = collectAllFrames().map(f => f.doc);
       const unesc = (s) => (s || '').replace(/\\\//g, '/').replace(/&amp;/g, '&').replace(/\\u0026/g, '&');
       const VIDEO_SEL = '.video-box, .video_box, .f-video, .video-player, .video-wrap, .js-video-box, [data-video-url], [data-mp4], [data-videourl]';
       const isVideoTile = (node) => {{
@@ -2030,13 +2071,14 @@ async fn scrape_moments(
         return !!(node.querySelector && node.querySelector('video, .play-btn, .icon-play, .video_play, .icon-video, [class*="video-play"], [class*="play-icon"], [class*="btn-play"]'));
       }};
       for (const doc of docs) {{
-        doc.querySelectorAll('#feed_me_list > li, #host_home_feeds > li, .f-single, #msgList > li, .feed_list > li, [data-tid]').forEach(el => {{
-          if (el.parentElement && el.parentElement.closest('#feed_me_list > li, #host_home_feeds > li, .f-single, #msgList > li, .feed_list > li')) return;
+        doc.querySelectorAll('#feed_me_list > li, #host_home_feeds > li, li.f-single, .f-single, #msgList > li, .feed_list > li').forEach(el => {{
+          if (el.parentElement && el.parentElement.closest('#feed_me_list > li, #host_home_feeds > li, li.f-single, .f-single, #msgList > li, .feed_list > li')) return;
           if (/仅自己可见|私密说说|部分好友可见/.test(el.innerText || '')) return;
-          const appid = (el.getAttribute('data-appid') || el.querySelector('[data-appid]')?.getAttribute('data-appid') || '').trim();
+          const idAppMatch = (el.id || '').match(/^fct_\d+_(\d+)_/);
+          const appid = (el.getAttribute('data-appid') || el.querySelector('[data-appid]:not([data-appid=""])')?.getAttribute('data-appid') || (idAppMatch ? idAppMatch[1] : '') || '').trim();
           const headText = (el.querySelector('.f-single-head, .f-nick, .user-info')?.innerText || '').trim();
-          if (appid === '2' || appid === '4' || /上传了.*照片到|新建了相册|创建了相册|发表了日志|转载了日志/.test(headText)) return;
-          const tid = (el.getAttribute('data-tid') || el.getAttribute('data-fkey') || el.querySelector('[data-tid]')?.getAttribute('data-tid') || el.querySelector('[data-fkey]')?.getAttribute('data-fkey') || el.id?.replace(/^fct_|^msg_|^feed_/, '') || '').trim();
+          if (appid === '2' || appid === '4' || appid === '334' || /上传了.*照片到|新建了相册|创建了相册|发表了日志|转载了日志/.test(headText)) return;
+          const tid = (el.getAttribute('data-tid') || el.getAttribute('data-fkey') || el.querySelector('[data-tid]:not([data-tid=""])')?.getAttribute('data-tid') || el.querySelector('[data-fkey]:not([data-fkey=""])')?.getAttribute('data-fkey') || el.querySelector('[data-key]:not([data-key=""])')?.getAttribute('data-key') || el.id?.replace(/^fct_|^msg_|^feed_/, '') || '').trim();
           if (!tid || seen.has(tid)) return;
           const rtBox = el.querySelector('.txt-box, .f-reprint, .f-ct-forward');
           const contentEl = el.querySelector('.f-info, .f-ct-txt, .content, .bd .content, pre.content');
@@ -2198,26 +2240,27 @@ async fn scrape_moments(
             let Some(trigger_id) = task.get("trigger_id").and_then(|v| v.as_str()) else { continue };
             let trig_json = serde_json::to_string(trigger_id).unwrap_or_else(|_| "\"\"".into());
 
-            // 点击前先快照当前页面已知的所有视频 URL，避免重复匹配前一个视频
-            let snap_js = r#"(() => {
+            // 点击前先快照当前页面及嵌套 iframe 已知的所有视频 URL，避免重复匹配前一个视频
+            let snap_js = format!(
+                r#"(() => {{
+              {COLLECT_NESTED_DOCS_JS}
               const s = [];
-              const docs = [document];
-              document.querySelectorAll('iframe').forEach(f => { try { const d = f.contentDocument || f.contentWindow?.document; if (d) docs.push(d); } catch (_) {} });
-              for (const doc of docs) {
-                doc.querySelectorAll('video, video source').forEach(v => {
+              for (const f of collectAllFrames()) {{
+                f.doc.querySelectorAll('video, video source').forEach(v => {{
                   const u = v.currentSrc || v.getAttribute('src') || '';
                   if (u) s.push(u.startsWith('//') ? 'https:' + u : u);
-                });
-              }
-              try {
-                performance.getEntriesByType('resource').forEach(e => {
-                  const n = e.name || '';
-                  if (/\.mp4|ugcbsy\.qq\.com|video\.qq\.com.*mp4/i.test(n)) s.push(n.startsWith('//') ? 'https:' + n : n);
-                });
-              } catch (_) {}
+                }});
+                try {{
+                  f.win?.performance?.getEntriesByType('resource')?.forEach(e => {{
+                    const n = e.name || '';
+                    if (/\.mp4|ugcbsy\.qq\.com|video\.qq\.com.*mp4/i.test(n)) s.push(n.startsWith('//') ? 'https:' + n : n);
+                  }});
+                }} catch (_) {{}}
+              }}
               return s;
-            })()"#;
-            if let Ok(Value::Array(arr)) = cdp.eval_js(snap_js).await {
+            }})()"#
+            );
+            if let Ok(Value::Array(arr)) = cdp.eval_js(&snap_js).await {
                 for v in arr {
                     if let Some(u) = v.as_str() { known_urls.insert(u.to_string()); }
                 }
@@ -2225,18 +2268,9 @@ async fn scrape_moments(
 
             let point_js = format!(
                 r#"(() => {{
+                  {COLLECT_NESTED_DOCS_JS}
                   const id = {trig_json};
-                  const targets = [{{ doc: document, ox: 0, oy: 0 }}];
-                  document.querySelectorAll('iframe').forEach(f => {{
-                    try {{
-                      const d = f.contentDocument || f.contentWindow?.document;
-                      if (d) {{
-                        const fr = f.getBoundingClientRect();
-                        targets.push({{ doc: d, ox: fr.left, oy: fr.top }});
-                      }}
-                    }} catch (_) {{}}
-                  }});
-                  for (const t of targets) {{
+                  for (const t of collectAllFrames()) {{
                     const el = t.doc.querySelector(`[data-qz-vid-trigger="${{id}}"]`);
                     if (el) {{
                       const btn = el.querySelector('.play-btn, .icon-play, .video_play, [class*="video-play"], [class*="play-icon"], [class*="btn-play"]') || el;
@@ -2259,7 +2293,7 @@ async fn scrape_moments(
             let mut captured = String::new();
             for _ in 0..8 {
                 tokio::time::sleep(Duration::from_millis(350)).await;
-                if let Ok(Value::Array(arr)) = cdp.eval_js(snap_js).await {
+                if let Ok(Value::Array(arr)) = cdp.eval_js(&snap_js).await {
                     for v in arr {
                         if let Some(u) = v.as_str() {
                             if u.starts_with("http") && !known_urls.contains(u) {
@@ -2276,15 +2310,17 @@ async fn scrape_moments(
             }
 
             // 关闭可能弹出的视频浮层
-            let _ = cdp.eval_js(r#"(() => {
-              const docs = [document];
-              document.querySelectorAll('iframe').forEach(f => { try { const d = f.contentDocument || f.contentWindow?.document; if (d) docs.push(d); } catch (_) {} });
-              for (const doc of docs) {
-                doc.querySelectorAll('video').forEach(v => { try { v.pause(); } catch (_) {} });
-                const closeBtn = doc.querySelector('.qz_dialog_layer_close, .ui_dialog_close, .close-btn, .dialog-close, button[aria-label="关闭"], .j-pl-close');
-                if (closeBtn) { try { closeBtn.click(); } catch (_) {} }
-              }
-            })()"#).await;
+            let close_dialog_js = format!(
+                r#"(() => {{
+              {COLLECT_NESTED_DOCS_JS}
+              for (const f of collectAllFrames()) {{
+                f.doc.querySelectorAll('video').forEach(v => {{ try {{ v.pause(); }} catch (_) {{}} }});
+                const closeBtn = f.doc.querySelector('.qz_dialog_layer_close, .ui_dialog_close, .close-btn, .dialog-close, button[aria-label="关闭"], .j-pl-close');
+                if (closeBtn) {{ try {{ closeBtn.click(); }} catch (_) {{}} }}
+              }}
+            }})()"#
+            );
+            let _ = cdp.eval_js(&close_dialog_js).await;
 
             if !captured.is_empty() {
                 if let Some(media_arr) = item.get_mut("media").and_then(|v| v.as_array_mut()) {
