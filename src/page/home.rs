@@ -697,13 +697,13 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
                         const start = video.buffered.start(last);
                         const end = video.buffered.end(last);
                         const lag = end - video.currentTime;
-                        if (!jumpedInitial || video.currentTime < start || lag > 1.0) {{
+                        if (!jumpedInitial || video.currentTime < start || lag > 0.35) {{
                           jumpedInitial = true;
-                          video.currentTime = Math.max(start, end - 0.15);
+                          video.currentTime = Math.max(start, end - 0.05);
                           if (video.playbackRate !== 1.0) video.playbackRate = 1.0;
-                        }} else if (lag > 0.45) {{
-                          if (video.playbackRate !== 1.08) video.playbackRate = 1.08;
-                        }} else if (lag <= 0.30 && video.playbackRate !== 1.0) {{
+                        }} else if (lag > 0.15) {{
+                          if (video.playbackRate !== 1.12) video.playbackRate = 1.12;
+                        }} else if (lag <= 0.08 && video.playbackRate !== 1.0) {{
                           video.playbackRate = 1.0;
                         }}
                         if (video.paused) video.play().catch(() => {{}});

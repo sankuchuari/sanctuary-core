@@ -36,8 +36,8 @@ const MAX_INIT_SEGMENT_BYTES: usize = 512 * 1024;
 const MAX_PENDING_BYTES: usize = 6 * 1024 * 1024;
 /// 最近完整分片缓存总字节上限（3 MiB）。
 const MAX_CACHED_SEGMENTS_BYTES: usize = 3 * 1024 * 1024;
-/// fMP4 仅保留最近 1 个完整关键帧分片（~333ms，兼顾新观众秒开与极低局域网延迟）；WebM 最多保留 4 个 Cluster。
-const MAX_CACHED_FMP4_COUNT: usize = 1;
+/// fMP4 按最近 1 个 GOP 缓存（每收到新的 IDR 关键帧自动清空旧分片，上限 16 个 80ms 分片）；WebM 最多保留 4 个 Cluster。
+const MAX_CACHED_FMP4_COUNT: usize = 16;
 const MAX_CACHED_WEBM_COUNT: usize = 4;
 
 /// 当前进行中的直播会话元数据。
@@ -211,6 +211,61 @@ fn peek_mp4_box(buf: &[u8]) -> Option<(usize, [u8; 4])> {
     Some((total_size, btype))
 }
 
+/// 解析 fMP4 `moof` 盒子中视频轨道（`track_id == 1`）的首帧是否为 IDR 关键帧。
+///
+/// 返回 `Some(true)` 表示包含视频 IDR 关键帧，`Some(false)` 表示非关键帧，`None` 表示纯音频或无 `traf`。
+fn mp4_moof_is_video_keyframe(moof: &[u8]) -> Option<bool> {
+    let mut p = 8usize;
+    while p + 8 <= moof.len() {
+        let sz = u32::from_be_bytes([moof[p], moof[p + 1], moof[p + 2], moof[p + 3]]) as usize;
+        if sz < 8 || p + sz > moof.len() {
+            break;
+        }
+        if &moof[p + 4..p + 8] == b"traf" {
+            let mut track_id: Option<u32> = None;
+            let mut default_flags: u32 = 0;
+            let mut first_sample_flags: Option<u32> = None;
+            let mut o = p + 8;
+            let end = p + sz;
+            while o + 8 <= end {
+                let csz = u32::from_be_bytes([moof[o], moof[o + 1], moof[o + 2], moof[o + 3]]) as usize;
+                if csz < 8 || o + csz > end {
+                    break;
+                }
+                let ctp = &moof[o + 4..o + 8];
+                let b = &moof[o + 8..o + csz];
+                if ctp == b"tfhd" && b.len() >= 8 {
+                    let fl = ((b[1] as u32) << 16) | ((b[2] as u32) << 8) | (b[3] as u32);
+                    track_id = Some(u32::from_be_bytes([b[4], b[5], b[6], b[7]]));
+                    let mut k = 8usize;
+                    if fl & 0x01 != 0 { k += 8; }
+                    if fl & 0x02 != 0 { k += 4; }
+                    if fl & 0x08 != 0 { k += 4; }
+                    if fl & 0x10 != 0 { k += 4; }
+                    if fl & 0x20 != 0 && k + 4 <= b.len() {
+                        default_flags = u32::from_be_bytes([b[k], b[k + 1], b[k + 2], b[k + 3]]);
+                    }
+                } else if ctp == b"trun" && b.len() >= 8 {
+                    let fl = ((b[1] as u32) << 16) | ((b[2] as u32) << 8) | (b[3] as u32);
+                    let mut k = 8usize;
+                    if fl & 0x01 != 0 { k += 4; }
+                    if fl & 0x04 != 0 && k + 4 <= b.len() {
+                        first_sample_flags = Some(u32::from_be_bytes([b[k], b[k + 1], b[k + 2], b[k + 3]]));
+                    }
+                }
+                o += csz;
+            }
+            if track_id == Some(1) {
+                let sf = first_sample_flags.unwrap_or(default_flags);
+                // ISO-BMFF sample_is_non_sync_sample 位（0x0001_0000）为 0 即为同步关键帧
+                return Some((sf & 0x0001_0000) == 0);
+            }
+        }
+        p += sz;
+    }
+    None
+}
+
 impl LiveHub {
     pub fn new() -> Self {
         let (chunk_tx, _) = broadcast::channel(64);
@@ -334,6 +389,12 @@ impl LiveHub {
                             }
                             b"mdat" => {
                                 if st.init_ready && !st.fmp4_moof.is_empty() {
+                                    let is_kf = mp4_moof_is_video_keyframe(&st.fmp4_moof) == Some(true);
+                                    if is_kf {
+                                        // 新的 IDR 关键帧到达，立即清空上一个 GOP 缓存，保证新观众永远从最新关键帧极低延迟起播
+                                        st.recent_clusters.clear();
+                                        st.recent_bytes = 0;
+                                    }
                                     let mut seg = std::mem::take(&mut st.fmp4_moof);
                                     seg.extend_from_slice(&box_bytes);
                                     st.push_complete_segment(
