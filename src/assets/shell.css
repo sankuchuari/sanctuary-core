@@ -527,6 +527,7 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {
 .qz-media-grid.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .qz-media-item {
   width: 100%;
+  height: auto;
   aspect-ratio: 1 / 1;
   object-fit: cover;
   cursor: zoom-in;
@@ -1213,6 +1214,7 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {
   }
   .img-grid img {
     width: 100%;
+    height: auto;
     aspect-ratio: 1 / 1;
     object-fit: cover;
     display: block;

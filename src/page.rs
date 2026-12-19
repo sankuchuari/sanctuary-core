@@ -1066,7 +1066,7 @@ fn render_media_grid(urls: &[String]) -> String {
                 }
             } else {
                 let thumb = feed_image_thumb_url(url);
-                format!(r#"<img src="{thumb}" data-lb-src="{u}" data-lb-video="0" loading="lazy" decoding="async" alt="动态配图" width="480" height="360" onclick="openFeedLightbox(this)" style="cursor:zoom-in;background:var(--md-sys-color-surface-container-high);">"#, thumb = thumb, u = esc)
+                format!(r#"<img src="{thumb}" data-lb-src="{u}" data-lb-video="0" loading="lazy" decoding="async" alt="动态配图" width="360" height="360" onclick="openFeedLightbox(this)" style="cursor:zoom-in;background:var(--md-sys-color-surface-container-high);">"#, thumb = thumb, u = esc)
             }
         })
         .collect();
