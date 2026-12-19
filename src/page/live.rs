@@ -385,17 +385,19 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                               const end = video.buffered.end(last);
                               const lag = end - video.currentTime;
                               if (!jumpedInitial) {{
-                                if (end - start >= 0.18 || lag >= 0.18) {{
+                                if (end - start >= 0.08 || lag >= 0.08) {{
                                   jumpedInitial = true;
-                                  video.currentTime = Math.max(start, end - 0.22);
+                                  video.currentTime = Math.max(start, end - 0.10);
                                   if (video.playbackRate !== 1.0) video.playbackRate = 1.0;
                                 }}
-                              }} else if (video.currentTime < start || lag > 1.5) {{
-                                video.currentTime = Math.max(start, end - 0.25);
+                              }} else if (video.currentTime < start || lag > 0.90) {{
+                                video.currentTime = Math.max(start, end - 0.12);
                                 if (video.playbackRate !== 1.0) video.playbackRate = 1.0;
-                              }} else if (lag > 0.55) {{
-                                if (video.playbackRate !== 1.05) video.playbackRate = 1.05;
-                              }} else if (lag <= 0.28 && video.playbackRate !== 1.0) {{
+                              }} else if (lag > 0.32) {{
+                                if (video.playbackRate !== 1.12) video.playbackRate = 1.12;
+                              }} else if (lag > 0.18) {{
+                                if (video.playbackRate !== 1.04) video.playbackRate = 1.04;
+                              }} else if (lag <= 0.13 && video.playbackRate !== 1.0) {{
                                 video.playbackRate = 1.0;
                               }}
                               if (video.paused && jumpedInitial) video.play().catch(() => {{}});
