@@ -7,11 +7,15 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    io::SeekFrom,
     path::{Path as StdPath, PathBuf},
     process::Command,
     time::{SystemTime, UNIX_EPOCH},
 };
-use tokio::fs;
+use tokio::{
+    fs,
+    io::{AsyncReadExt, AsyncSeekExt},
+};
 
 use crate::{AppState, config::ZONE_SOURCE_DIR, verify_web_owner};
 
@@ -635,14 +639,66 @@ pub async fn api_music_cover(Path(filename): Path<String>) -> Response {
     }
 }
 
+fn parse_music_byte_range(range_header: &str, file_size: u64) -> Option<(u64, u64)> {
+    if file_size == 0 {
+        return None;
+    }
+    let spec = range_header.trim().strip_prefix("bytes=")?;
+    let first = spec.split(',').next()?.trim();
+    let (start_s, end_s) = first.split_once('-')?;
+    if start_s.is_empty() {
+        let suffix: u64 = end_s.parse().ok()?;
+        if suffix == 0 {
+            return None;
+        }
+        let start = file_size.saturating_sub(suffix);
+        return Some((start, file_size - 1));
+    }
+    let start: u64 = start_s.parse().ok()?;
+    if start >= file_size {
+        return None;
+    }
+    // 首包（start == 0）限制 512KB，后续分片限制 1MB，确保长音频点击后毫秒级起播且拖动流畅
+    const FIRST_CHUNK_CAP: u64 = 512 * 1024;
+    const NEXT_CHUNK_CAP: u64 = 1024 * 1024;
+    const EXPLICIT_RANGE_CAP: u64 = 4 * 1024 * 1024;
+    let end = if end_s.is_empty() {
+        let cap = if start == 0 {
+            FIRST_CHUNK_CAP
+        } else {
+            NEXT_CHUNK_CAP
+        };
+        start.saturating_add(cap - 1).min(file_size - 1)
+    } else {
+        let req_end = end_s.parse::<u64>().ok()?.min(file_size - 1);
+        req_end.min(start.saturating_add(EXPLICIT_RANGE_CAP - 1))
+    };
+    if start > end {
+        return None;
+    }
+    Some((start, end))
+}
+
 pub async fn api_music_stream(Path(filename): Path<String>, headers: HeaderMap) -> Response {
     if filename.contains("..") || filename.contains('/') || filename.contains('\\') {
         return StatusCode::BAD_REQUEST.into_response();
     }
     let path = music_dir().join(&filename);
-    let Ok(audio_bytes) = fs::read(&path).await else {
+    let Ok(mut file) = fs::File::open(&path).await else {
         return StatusCode::NOT_FOUND.into_response();
     };
+    let Ok(meta) = file.metadata().await else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let total = meta.len();
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let etag = format!("\"music-{}-{}\"", total, mtime);
+    let cache_ctrl = "public, max-age=86400";
 
     let lower = filename.to_lowercase();
     let mime = match lower.rsplit('.').next() {
@@ -656,43 +712,63 @@ pub async fn api_music_stream(Path(filename): Path<String>, headers: HeaderMap) 
         _ => "application/octet-stream",
     };
 
-    let total = audio_bytes.len();
     if let Some(range_val) = headers.get(header::RANGE).and_then(|v| v.to_str().ok()) {
-        if let Some(spec) = range_val.strip_prefix("bytes=") {
-            let mut parts = spec.split('-');
-            let start_str = parts.next().unwrap_or("");
-            let end_str = parts.next().unwrap_or("");
-            let start = start_str.parse::<usize>().unwrap_or(0);
-            let end = if end_str.is_empty() {
-                total.saturating_sub(1)
-            } else {
-                end_str.parse::<usize>().unwrap_or(total.saturating_sub(1)).min(total.saturating_sub(1))
-            };
-            if start <= end && end < total {
-                let slice = audio_bytes[start..=end].to_vec();
-                let len = slice.len();
-                return Response::builder()
-                    .status(StatusCode::PARTIAL_CONTENT)
-                    .header(header::CONTENT_TYPE, mime)
-                    .header(header::ACCEPT_RANGES, "bytes")
-                    .header(header::CONTENT_LENGTH, len.to_string())
-                    .header(
-                        header::CONTENT_RANGE,
-                        format!("bytes {}-{}/{}", start, end, total),
-                    )
-                    .header(header::CACHE_CONTROL, "public, max-age=3600")
-                    .body(Body::from(slice))
-                    .unwrap();
-            }
+        let Some((start, end)) = parse_music_byte_range(range_val, total) else {
+            return Response::builder()
+                .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                .header(header::CONTENT_RANGE, format!("bytes */{}", total))
+                .header(header::ACCEPT_RANGES, "bytes")
+                .body(Body::empty())
+                .unwrap();
+        };
+        let chunk_len = end - start + 1;
+        if file.seek(SeekFrom::Start(start)).await.is_err() {
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
+        let mut buf = vec![0u8; chunk_len as usize];
+        if file.read_exact(&mut buf).await.is_err() {
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+        return Response::builder()
+            .status(StatusCode::PARTIAL_CONTENT)
+            .header(header::CONTENT_TYPE, mime)
+            .header(header::ACCEPT_RANGES, "bytes")
+            .header(header::CONTENT_LENGTH, chunk_len.to_string())
+            .header(
+                header::CONTENT_RANGE,
+                format!("bytes {}-{}/{}", start, end, total),
+            )
+            .header(header::ETAG, &etag)
+            .header(header::CACHE_CONTROL, cache_ctrl)
+            .body(Body::from(buf))
+            .unwrap();
     }
 
+    if headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v.trim() == etag)
+        .unwrap_or(false)
+    {
+        return Response::builder()
+            .status(StatusCode::NOT_MODIFIED)
+            .header(header::ETAG, &etag)
+            .header(header::CACHE_CONTROL, cache_ctrl)
+            .body(Body::empty())
+            .unwrap();
+    }
+
+    let mut audio_bytes = Vec::with_capacity(total.min(64 * 1024 * 1024) as usize);
+    if file.read_to_end(&mut audio_bytes).await.is_err() {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
     Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, mime)
         .header(header::ACCEPT_RANGES, "bytes")
         .header(header::CONTENT_LENGTH, total.to_string())
-        .header(header::CACHE_CONTROL, "public, max-age=3600")
+        .header(header::ETAG, &etag)
+        .header(header::CACHE_CONTROL, cache_ctrl)
         .body(Body::from(audio_bytes))
         .unwrap()
 }
