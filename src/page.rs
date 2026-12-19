@@ -492,7 +492,6 @@ fn m3_shell_with_seo(
 <link rel="icon" href="/favicon-96.png" sizes="96x96" type="image/png">
 <link rel="shortcut icon" href="/favicon.ico" type="image/x-icon">
 <link rel="apple-touch-icon" href="/owner_source/avatar.jpg">
-<link rel="dns-prefetch" href="https://pbs.twimg.com">
 <link rel="canonical" href="{seo_url}">
 <title>{seo_title}</title>
 <meta name="description" content="{seo_desc}">
@@ -680,8 +679,10 @@ fn render_text_with_qzone_em(raw: &str) -> String {
                 && code.len() <= 16
                 && code.chars().all(|c| c.is_ascii_alphanumeric())
             {
+                let em_remote = format!("https://qzonestyle.gtimg.cn/qzone/em/{code}.gif");
+                let em_src = ext_img_proxy_url(&em_remote);
                 out.push_str(&format!(
-                    r#"<img class="qz-emoji" src="https://qzonestyle.gtimg.cn/qzone/em/{code}.gif" alt="" aria-hidden="true" width="22" height="22" loading="lazy" decoding="async" referrerpolicy="no-referrer" style="width:1.35em;height:1.35em;vertical-align:-0.25em;display:inline-block;margin:0 1px;" onerror="this.remove()">"#
+                    r#"<img class="qz-emoji" src="{em_src}" alt="" aria-hidden="true" width="22" height="22" loading="lazy" decoding="async" style="width:1.35em;height:1.35em;vertical-align:-0.25em;display:inline-block;margin:0 1px;" onerror="this.remove()">"#
                 ));
             } else {
                 out.push_str("[em]");
@@ -990,8 +991,43 @@ fn owner_avatar_thumb_url(filename: &str) -> String {
     format!("/api/thumb?src=%2Fowner_source%2F{}&w=168", enc)
 }
 
+fn url_encode_component(raw: &str) -> String {
+    let mut enc = String::with_capacity(raw.len() + 16);
+    for b in raw.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => enc.push(b as char),
+            _ => enc.push_str(&format!("%{:02X}", b)),
+        }
+    }
+    enc
+}
+
+fn ext_img_proxy_url(url: &str) -> String {
+    let trimmed = url.trim();
+    if crate::is_allowed_ext_img_url(trimmed) {
+        return format!("/api/ext_img?url={}", url_encode_component(trimmed));
+    }
+    escape_html(trimmed)
+}
+
+fn feed_image_full_url(url: &str) -> String {
+    let trimmed = url.trim();
+    if crate::is_allowed_ext_img_url(trimmed) {
+        return format!("/api/ext_img?url={}", url_encode_component(trimmed));
+    }
+    escape_html(trimmed)
+}
+
 fn feed_image_thumb_url(url: &str) -> String {
     let trimmed = url.trim();
+    if crate::is_allowed_ext_img_url(trimmed) {
+        let lower = trimmed.to_ascii_lowercase();
+        let path_part = lower.split('?').next().unwrap_or(&lower);
+        if path_part.ends_with(".gif") || path_part.ends_with(".svg") {
+            return format!("/api/ext_img?url={}", url_encode_component(trimmed));
+        }
+        return format!("/api/thumb?src={}&v=3", url_encode_component(trimmed));
+    }
     if !trimmed.starts_with("/zone_source/") {
         return escape_html(trimmed);
     }
@@ -1007,14 +1043,7 @@ fn feed_image_thumb_url(url: &str) -> String {
         return escape_html(trimmed);
     }
     let clean = trimmed.split('#').next().unwrap_or(trimmed).split('?').next().unwrap_or(trimmed).trim();
-    let mut enc = String::with_capacity(clean.len() + 16);
-    for b in clean.bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => enc.push(b as char),
-            _ => enc.push_str(&format!("%{:02X}", b)),
-        }
-    }
-    format!("/api/thumb?src={}&v=3", enc)
+    format!("/api/thumb?src={}&v=3", url_encode_component(clean))
 }
 
 fn render_media_grid(urls: &[String]) -> String {
@@ -1039,10 +1068,11 @@ fn render_media_grid(urls: &[String]) -> String {
             }
         } else {
             let thumb = feed_image_thumb_url(url);
+            let full = feed_image_full_url(url);
             format!(
                 r#"<img src="{thumb}" data-lb-src="{u}" data-lb-video="0" loading="lazy" decoding="async" alt="动态配图" width="480" height="360" onclick="openFeedLightbox(this)" style="max-width:100%;max-height:480px;width:auto;height:auto;border-radius:16px;border:1px solid var(--md-sys-color-outline-variant);display:block;cursor:zoom-in;background:var(--md-sys-color-surface-container-high);">"#,
                 thumb = thumb,
-                u = esc
+                u = full
             )
         };
         return format!(r#"<div style="margin-top:12px;">{}</div>"#, inner);
@@ -1066,7 +1096,8 @@ fn render_media_grid(urls: &[String]) -> String {
                 }
             } else {
                 let thumb = feed_image_thumb_url(url);
-                format!(r#"<img src="{thumb}" data-lb-src="{u}" data-lb-video="0" loading="lazy" decoding="async" alt="动态配图" width="360" height="360" onclick="openFeedLightbox(this)" style="cursor:zoom-in;background:var(--md-sys-color-surface-container-high);">"#, thumb = thumb, u = esc)
+                let full = feed_image_full_url(url);
+                format!(r#"<img src="{thumb}" data-lb-src="{u}" data-lb-video="0" loading="lazy" decoding="async" alt="动态配图" width="360" height="360" onclick="openFeedLightbox(this)" style="cursor:zoom-in;background:var(--md-sys-color-surface-container-high);">"#, thumb = thumb, u = full)
             }
         })
         .collect();
@@ -1148,9 +1179,14 @@ fn render_quoted_tweet_node(q: &content_db::QuotedTweet, depth: usize, is_qzone:
     };
 
     let avatar_html = if !q.author_avatar.trim().is_empty() {
-        format!(
-            r#"<img class="x-quote-avatar" src="{}" onerror="this.style.display='none'" alt="引用作者头像" width="20" height="20" loading="lazy" decoding="async" referrerpolicy="no-referrer">"#,
+        let av_src = if crate::is_allowed_ext_img_url(q.author_avatar.trim()) {
+            format!("/api/thumb?src={}&w=64", url_encode_component(q.author_avatar.trim()))
+        } else {
             escape_html(q.author_avatar.trim())
+        };
+        format!(
+            r#"<img class="x-quote-avatar" src="{}" onerror="this.style.display='none'" alt="引用作者头像" width="20" height="20" loading="lazy" decoding="async">"#,
+            av_src
         )
     } else {
         String::new()
@@ -1300,10 +1336,11 @@ fn render_moment_card(
                     }
                 } else {
                     let thumb = feed_image_thumb_url(url);
+                    let full = feed_image_full_url(url);
                     format!(
                         r#"<img src="{thumb}" data-lb-src="{u}" data-lb-video="0" class="qz-media-item" width="360" height="360" loading="lazy" decoding="async" onclick="openFeedLightbox(this)" alt="说说配图">"#,
                         thumb = thumb,
-                        u = esc
+                        u = full
                     )
                 }
             })
@@ -3857,9 +3894,11 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
         .map(|s| {
             let auto_name = crate::config::resolve_social_name_from_url(&s.url);
             if auto_name == "AcFun" {
+                let acfun_logo = ext_img_proxy_url("https://ali-imgs.acfun.cn/kos/nlav10360/static/common/widget/header/img/acfunlogo.11a9841251f31e1a3316.svg");
                 return format!(
-                    r#"<a href="{}" target="_blank" rel="noopener" class="social-chip social-chip-acfun" title="AcFun" aria-label="AcFun"><img src="https://ali-imgs.acfun.cn/kos/nlav10360/static/common/widget/header/img/acfunlogo.11a9841251f31e1a3316.svg" alt="AcFun" class="social-logo-acfun" loading="lazy" decoding="async"></a>"#,
+                    r#"<a href="{}" target="_blank" rel="noopener" class="social-chip social-chip-acfun" title="AcFun" aria-label="AcFun"><img src="{}" alt="AcFun" class="social-logo-acfun" loading="lazy" decoding="async"></a>"#,
                     escape_html(&s.url),
+                    acfun_logo,
                 );
             }
             let icon_html = social_icon_svg_or_m3(&s.url);
@@ -5789,7 +5828,7 @@ fn render_inline_markdown_ssr(raw: &str) -> String {
                         };
                         out.push_str(&format!(
                             r#"<img src="{}" alt="{}" loading="lazy" decoding="async" style="{}">"#,
-                            escape_html(&img_url),
+                            ext_img_proxy_url(&img_url),
                             escape_html(alt),
                             style,
                         ));
