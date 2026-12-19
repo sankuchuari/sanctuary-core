@@ -16,7 +16,7 @@ mod qzone_sync;
 use auth::require_owner;
 use axum::{
     Json, Router,
-    body::Body,
+    body::{Body, HttpBody},
     extract::{
         DefaultBodyLimit, Multipart, Path, Query, State,
         ws::{Message, WebSocket, WebSocketUpgrade},
@@ -42,6 +42,7 @@ use std::{
 };
 use axum::routing::delete;
 use tokio::{fs, net::{TcpListener, UdpSocket}};
+use tower_http::compression::{CompressionLayer, Predicate};
 
 static TIME_OFFSET_MS: AtomicI64 = AtomicI64::new(0);
 static TIME_SYNCED: AtomicBool = AtomicBool::new(false);
@@ -492,6 +493,12 @@ async fn main() {
         .merge(admin::router())
         .merge(deck_routes)
         .layer(middleware::from_fn(security_and_minify_middleware))
+        .layer(
+            CompressionLayer::new()
+                .br(true)
+                .gzip(true)
+                .compress_when(TextOnlyCompressionPredicate),
+        )
         .layer(middleware::from_fn(ddos::anti_ddos_middleware))
         .layer(DefaultBodyLimit::max(10 * 1024 * 1024))
         .with_state(state);
@@ -646,6 +653,56 @@ fn ensure_within_dir(base: &std::path::Path, candidate: &std::path::Path) -> boo
         return false;
     };
     cand_canon.starts_with(&base_canon)
+}
+
+#[derive(Clone, Copy)]
+struct TextOnlyCompressionPredicate;
+
+impl Predicate for TextOnlyCompressionPredicate {
+    fn should_compress<B>(&self, response: &axum::http::Response<B>) -> bool
+    where
+        B: HttpBody,
+    {
+        if response.status() != StatusCode::OK {
+            return false;
+        }
+        let headers = response.headers();
+        if headers.contains_key(header::CONTENT_ENCODING)
+            || headers.contains_key(header::CONTENT_RANGE)
+        {
+            return false;
+        }
+        if let Some(len) = headers
+            .get(header::CONTENT_LENGTH)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.trim().parse::<u64>().ok())
+        {
+            if len < 256 {
+                return false;
+            }
+        } else if let Some(exact) = response.body().size_hint().exact() {
+            if exact < 256 {
+                return false;
+            }
+        }
+        let Some(ct) = headers
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+        else {
+            return false;
+        };
+        let mime = ct.split(';').next().unwrap_or("").trim();
+        mime.eq_ignore_ascii_case("text/html")
+            || mime.eq_ignore_ascii_case("text/css")
+            || mime.eq_ignore_ascii_case("text/javascript")
+            || mime.eq_ignore_ascii_case("application/javascript")
+            || mime.eq_ignore_ascii_case("application/json")
+            || mime.eq_ignore_ascii_case("image/svg+xml")
+            || mime.eq_ignore_ascii_case("text/plain")
+            || mime.eq_ignore_ascii_case("application/xml")
+            || mime.eq_ignore_ascii_case("text/xml")
+            || mime.eq_ignore_ascii_case("text/markdown")
+    }
 }
 
 async fn security_and_minify_middleware(
