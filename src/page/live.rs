@@ -59,10 +59,15 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                     <h2 style="font-size:18px;font-weight:700;">{title}</h2>
                   </div>
 
-                  <div style="position:relative;width:100%;aspect-ratio:16/9;background:#111310;border-radius:16px;overflow:hidden;">
-                    <video id="liveVideo" controls autoplay muted playsinline style="width:100%;height:100%;object-fit:contain;"></video>
-                    <div id="streamStatus" style="position:absolute;left:12px;bottom:12px;padding:4px 10px;border-radius:999px;background:rgba(0,0,0,0.65);color:#fff;font-size:12px;pointer-events:none;">
-                      正在连接画面流...
+                  <div id="liveStage" class="live-room-stage">
+                    <video id="liveVideo" autoplay muted playsinline></video>
+                    <div class="live-preview-topbar">
+                      <span class="live-preview-tag" id="streamStatus"><span class="live-dot" style="width:6px;height:6px;margin-right:0;"></span>正在连接画面流…</span>
+                      <button type="button" id="liveMuteBtn" class="live-ctrl-btn" aria-label="切换声音">🔇 开启声音</button>
+                    </div>
+                    <div class="live-room-controls-bottom">
+                      <button type="button" id="livePipBtn" class="live-ctrl-btn" aria-label="画中画" style="display:none;">画中画</button>
+                      <button type="button" id="liveFullscreenBtn" class="live-ctrl-btn" aria-label="全屏">⛶ 全屏</button>
                     </div>
                   </div>
 
@@ -80,8 +85,12 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
 
                 <script>
                 (() => {{
+                  const stage = document.getElementById('liveStage');
                   const video = document.getElementById('liveVideo');
                   const statusEl = document.getElementById('streamStatus');
+                  const muteBtn = document.getElementById('liveMuteBtn');
+                  const pipBtn = document.getElementById('livePipBtn');
+                  const fullscreenBtn = document.getElementById('liveFullscreenBtn');
                   const chatList = document.getElementById('liveChatList');
                   const chatForm = document.getElementById('liveChatForm');
                   const chatInput = document.getElementById('liveChatInput');
@@ -92,7 +101,71 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                   let ws = null;
                   let objectUrl = null;
                   let statusTimer = null;
+                  let waitTimer = null;
                   let disposed = false;
+                  let gotMediaChunk = false;
+
+                  function setStatus(text, isLive) {{
+                    if (!statusEl) return;
+                    statusEl.innerHTML = '';
+                    const dot = document.createElement('span');
+                    dot.className = 'live-dot';
+                    dot.style.width = '6px';
+                    dot.style.height = '6px';
+                    dot.style.marginRight = '0';
+                    if (isLive === false) dot.style.background = '#9ca3af';
+                    statusEl.appendChild(dot);
+                    statusEl.appendChild(document.createTextNode(text));
+                  }}
+
+                  function syncMuteUi() {{
+                    if (!muteBtn || !video) return;
+                    muteBtn.textContent = video.muted ? '🔇 开启声音' : '🔊 静音';
+                  }}
+
+                  function toggleMute() {{
+                    if (!video) return;
+                    video.muted = !video.muted;
+                    video.play().catch(() => {{}});
+                    syncMuteUi();
+                  }}
+
+                  if (muteBtn) {{
+                    muteBtn.addEventListener('click', (e) => {{
+                      e.stopPropagation();
+                      toggleMute();
+                    }});
+                  }}
+                  if (video) {{
+                    video.addEventListener('click', () => toggleMute());
+                  }}
+                  if (pipBtn && video && document.pictureInPictureEnabled) {{
+                    pipBtn.style.display = 'inline-flex';
+                    pipBtn.addEventListener('click', async (e) => {{
+                      e.stopPropagation();
+                      try {{
+                        if (document.pictureInPictureElement) {{
+                          await document.exitPictureInPicture();
+                        }} else {{
+                          await video.requestPictureInPicture();
+                        }}
+                      }} catch (_) {{}}
+                    }});
+                  }}
+                  if (fullscreenBtn && stage) {{
+                    fullscreenBtn.addEventListener('click', async (e) => {{
+                      e.stopPropagation();
+                      try {{
+                        if (document.fullscreenElement) {{
+                          await document.exitFullscreen();
+                        }} else if (stage.requestFullscreen) {{
+                          await stage.requestFullscreen();
+                        }} else if (video && video.webkitEnterFullscreen) {{
+                          video.webkitEnterFullscreen();
+                        }}
+                      }} catch (_) {{}}
+                    }});
+                  }}
 
                   function appendChat(msg) {{
                     if (!chatList || !msg || !msg.content) return;
@@ -133,7 +206,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                   if (externalUrl) {{
                     video.src = externalUrl;
                     video.play().catch(() => {{}});
-                    statusEl.textContent = '已连接外部直播流';
+                    setStatus('LIVE · 外部直播流', true);
                   }} else {{
                     const mimes = [
                       'video/webm; codecs="vp8, opus"',
@@ -144,7 +217,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                       ? mimes.find((m) => MediaSource.isTypeSupported(m))
                       : null;
                     if (!chosenMime) {{
-                      statusEl.textContent = '当前浏览器不支持内置 MSE 实时流解码';
+                      setStatus('当前浏览器不支持内置 MSE 实时解码', false);
                     }} else {{
                       const ms = new MediaSource();
                       objectUrl = URL.createObjectURL(ms);
@@ -161,13 +234,14 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                                 if (end - video.currentTime > 3.5) {{
                                   video.currentTime = Math.max(0, end - 0.6);
                                 }}
+                                if (video.paused) video.play().catch(() => {{}});
                               }}
                             }} catch (_) {{}}
                             flushQueue();
                           }});
                           flushQueue();
                         }} catch (_) {{
-                          statusEl.textContent = '初始化实时流解码器失败';
+                          setStatus('初始化实时流解码器失败', false);
                         }}
                       }});
                     }}
@@ -175,7 +249,12 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
 
                   ws.onopen = () => {{
                     if (!externalUrl) {{
-                      statusEl.textContent = 'LIVE · 实时传输中（点击播放器可取消静音）';
+                      setStatus('等待主播推流画面…', true);
+                      waitTimer = setTimeout(() => {{
+                        if (!disposed && !gotMediaChunk) {{
+                          setStatus('暂未收到音视频流（请检查推流端权限或 ffmpeg）', false);
+                        }}
+                      }}, 4500);
                     }}
                     video.play().catch(() => {{}});
                   }};
@@ -183,6 +262,10 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                   ws.onmessage = (ev) => {{
                     if (ev.data instanceof ArrayBuffer) {{
                       if (!externalUrl) {{
+                        if (!gotMediaChunk) {{
+                          gotMediaChunk = true;
+                          setStatus('LIVE · 实时传输中', true);
+                        }}
                         queue.push(new Uint8Array(ev.data));
                         if (queue.length > 24) queue.splice(0, queue.length - 12);
                         flushQueue();
@@ -195,7 +278,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                   }};
 
                   ws.onclose = () => {{
-                    if (!disposed) statusEl.textContent = '直播信号已断开';
+                    if (!disposed) setStatus('直播信号已断开', false);
                   }};
 
                   if (chatForm && chatInput) {{
@@ -228,7 +311,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                         viewersEl.textContent = String(d.viewers);
                       }}
                       if (!d.active) {{
-                        statusEl.textContent = '主播已结束本次直播';
+                        setStatus('主播已结束本次直播', false);
                       }}
                     }} catch (_) {{}}
                   }}, 6000);
@@ -236,6 +319,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                   const cleanup = () => {{
                     disposed = true;
                     if (statusTimer) {{ clearInterval(statusTimer); statusTimer = null; }}
+                    if (waitTimer) {{ clearTimeout(waitTimer); waitTimer = null; }}
                     if (ws) {{ try {{ ws.close(); }} catch (_) {{}} ws = null; }}
                     if (objectUrl) {{ try {{ URL.revokeObjectURL(objectUrl); }} catch (_) {{}} objectUrl = null; }}
                   }};

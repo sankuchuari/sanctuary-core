@@ -630,6 +630,7 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
                       if (end - video.currentTime > 3.0) {{
                         video.currentTime = Math.max(0, end - 0.5);
                       }}
+                      if (video.paused) video.play().catch(() => {{}});
                     }}
                   }} catch (_) {{}}
                   flushQueue();
