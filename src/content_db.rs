@@ -3156,8 +3156,25 @@ pub async fn delete_sync_state(pool: &SqlitePool, key: &str) {
         .await;
 }
 
-/// 检查已有 QQ 空间说说是否已完成本地化（不包含未本地化的外链媒体 URL）
-pub async fn is_qzone_moment_localized(pool: &SqlitePool, external_id: &str) -> bool {
+fn local_media_url_exists_on_disk(url: &str, allowed_subdir: &str) -> bool {
+    let trimmed = url.trim();
+    let prefix = format!("/{}/{}/", ZONE_SOURCE_DIR, allowed_subdir);
+    let Some(rel) = trimmed.strip_prefix(&prefix) else {
+        return false;
+    };
+    if rel.is_empty() || rel.contains("..") {
+        return false;
+    }
+    let file_path = PathBuf::from(ZONE_SOURCE_DIR).join(allowed_subdir).join(rel);
+    std::fs::metadata(&file_path).map(|m| m.is_file() && m.len() > 0).unwrap_or(false)
+}
+
+/// 检查已有 QQ 空间说说是否已完备（无外链、所有本地媒体文件存在且不少于远端媒体数）
+pub async fn is_qzone_moment_complete(
+    pool: &SqlitePool,
+    external_id: &str,
+    expected_media_count: usize,
+) -> bool {
     let ext_id = external_id.trim();
     if ext_id.is_empty() {
         return false;
@@ -3170,15 +3187,51 @@ pub async fn is_qzone_moment_localized(pool: &SqlitePool, external_id: &str) -> 
     .await
     .ok()
     .flatten();
-    match row {
-        Some((imgs, quoted)) => {
-            !imgs.contains("http://")
-                && !imgs.contains("https://")
-                && !quoted.contains("http://")
-                && !quoted.contains("https://")
-        }
-        None => false,
+    let Some((imgs_json, quoted_json)) = row else {
+        return false;
+    };
+    if imgs_json.contains("http://")
+        || imgs_json.contains("https://")
+        || quoted_json.contains("http://")
+        || quoted_json.contains("https://")
+    {
+        return false;
     }
+    let mut urls = serde_json::from_str::<Vec<String>>(&imgs_json).unwrap_or_default();
+    if !quoted_json.trim().is_empty() {
+        if let Ok(qval) = serde_json::from_str::<serde_json::Value>(&quoted_json) {
+            collect_quoted_media_urls(&qval, &mut urls);
+        }
+    }
+    if urls.len() < expected_media_count {
+        return false;
+    }
+    urls.iter().all(|u| local_media_url_exists_on_disk(u, "text"))
+}
+
+/// 检查已有 QQ 空间相册是否已完备（无外链且全部本地文件存在），若完备则返回本地媒体数量
+pub async fn get_qzone_album_localized_count(pool: &SqlitePool, external_id: &str) -> Option<usize> {
+    let ext_id = external_id.trim();
+    if ext_id.is_empty() {
+        return None;
+    }
+    let row: Option<(String,)> = sqlx::query_as(
+        "SELECT images_json FROM albums WHERE source = 'qzone' AND external_id = ?1 AND deleted_at IS NULL LIMIT 1",
+    )
+    .bind(ext_id)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten();
+    let (imgs_json,) = row?;
+    if imgs_json.contains("http://") || imgs_json.contains("https://") {
+        return None;
+    }
+    let urls = serde_json::from_str::<Vec<String>>(&imgs_json).ok()?;
+    if !urls.iter().all(|u| local_media_url_exists_on_disk(u, "image")) {
+        return None;
+    }
+    Some(urls.len())
 }
 
 /// 列出本地已同步的全部 QQ 空间说说 (id, external_id, created_at)
