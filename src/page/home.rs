@@ -684,6 +684,8 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
               ms = new MediaSource();
               objectUrl = URL.createObjectURL(ms);
               video.src = objectUrl;
+              video.preservesPitch = true;
+              video.webkitPreservesPitch = true;
               let jumpedInitial = false;
               ms.addEventListener('sourceopen', () => {{
                 if (disposed || activeStreamKey !== streamKey || ms.readyState !== 'open') return;
@@ -697,18 +699,23 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
                         const start = video.buffered.start(last);
                         const end = video.buffered.end(last);
                         const lag = end - video.currentTime;
-                        if (!jumpedInitial || video.currentTime < start || lag > 0.35) {{
-                          jumpedInitial = true;
-                          video.currentTime = Math.max(start, end - 0.05);
+                        if (!jumpedInitial) {{
+                          if (end - start >= 0.18 || lag >= 0.18) {{
+                            jumpedInitial = true;
+                            video.currentTime = Math.max(start, end - 0.22);
+                            if (video.playbackRate !== 1.0) video.playbackRate = 1.0;
+                          }}
+                        }} else if (video.currentTime < start || lag > 1.5) {{
+                          video.currentTime = Math.max(start, end - 0.25);
                           if (video.playbackRate !== 1.0) video.playbackRate = 1.0;
-                        }} else if (lag > 0.15) {{
-                          if (video.playbackRate !== 1.12) video.playbackRate = 1.12;
-                        }} else if (lag <= 0.08 && video.playbackRate !== 1.0) {{
+                        }} else if (lag > 0.55) {{
+                          if (video.playbackRate !== 1.05) video.playbackRate = 1.05;
+                        }} else if (lag <= 0.28 && video.playbackRate !== 1.0) {{
                           video.playbackRate = 1.0;
                         }}
-                        if (video.paused) video.play().catch(() => {{}});
-                        if (!sourceBuffer.updating && end - start > 10) {{
-                          sourceBuffer.remove(0, end - 5);
+                        if (video.paused && jumpedInitial) video.play().catch(() => {{}});
+                        if (!sourceBuffer.updating && end - start > 15) {{
+                          sourceBuffer.remove(0, end - 8);
                           return;
                         }}
                       }}
