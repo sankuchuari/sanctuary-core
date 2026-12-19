@@ -7797,7 +7797,7 @@ fn render_marquee_wall(entries: &[db::GuestbookEntry], owner_name: &str) -> Stri
 
     format!(
         r#"
-        <div class="gb-wall-stage" data-entries="{data_attr}" style="position:relative;width:100%;height:112px;overflow:hidden;margin-top:4px;"></div>
+        <div class="gb-wall-stage" data-entries="{data_attr}" style="position:relative;width:100%;height:112px;overflow:hidden;margin-top:4px;contain:layout style paint;"></div>
         <style>
           .gb-danmaku-pill {{
             position: absolute;
@@ -7917,8 +7917,24 @@ fn render_marquee_wall(entries: &[db::GuestbookEntry], owner_name: &str) -> Stri
 
             let lastTime = performance.now();
             let spawnCooldown = 0;
+            let rafId = 0;
+            let inView = true;
+
+            function startLoop() {{
+              if (rafId || !inView || document.hidden || !stage.isConnected) return;
+              lastTime = performance.now();
+              rafId = requestAnimationFrame(tick);
+            }}
+            function stopLoop() {{
+              if (rafId) {{
+                cancelAnimationFrame(rafId);
+                rafId = 0;
+              }}
+            }}
 
             function tick(now) {{
+              rafId = 0;
+              if (!inView || document.hidden || !stage.isConnected) return;
               const dt = Math.min(0.05, (now - lastTime) / 1000);
               lastTime = now;
 
@@ -7959,10 +7975,21 @@ fn render_marquee_wall(entries: &[db::GuestbookEntry], owner_name: &str) -> Stri
                 }}
               }}
 
-              requestAnimationFrame(tick);
+              rafId = requestAnimationFrame(tick);
             }}
 
-            requestAnimationFrame(tick);
+            if (typeof IntersectionObserver !== 'undefined') {{
+              const io = new IntersectionObserver((entries) => {{
+                const entry = entries[0];
+                inView = !!(entry && entry.isIntersecting);
+                if (inView) startLoop(); else stopLoop();
+              }}, {{ rootMargin: '80px 0px' }});
+              io.observe(stage);
+            }}
+            document.addEventListener('visibilitychange', () => {{
+              if (document.hidden) stopLoop(); else startLoop();
+            }});
+            startLoop();
           }});
         }})();
         </script>

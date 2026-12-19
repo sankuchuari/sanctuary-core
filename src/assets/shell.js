@@ -2506,16 +2506,19 @@
       });
     };
 
-    document.querySelectorAll(INTERACTIVE_SELECTOR).forEach(initDirectionalRipple);
-    new MutationObserver((mutations) => {
-      mutations.forEach((m) => {
-        m.addedNodes.forEach((node) => {
-          if (node.nodeType !== 1) return;
-          if (node.matches && node.matches(INTERACTIVE_SELECTOR)) initDirectionalRipple(node);
-          if (node.querySelectorAll) node.querySelectorAll(INTERACTIVE_SELECTOR).forEach(initDirectionalRipple);
+    const isCoarseTouch = !!(window.matchMedia && window.matchMedia('(hover: none), (pointer: coarse)').matches);
+    if (!isCoarseTouch) {
+      document.querySelectorAll(INTERACTIVE_SELECTOR).forEach(initDirectionalRipple);
+      new MutationObserver((mutations) => {
+        mutations.forEach((m) => {
+          m.addedNodes.forEach((node) => {
+            if (node.nodeType !== 1) return;
+            if (node.matches && node.matches(INTERACTIVE_SELECTOR)) initDirectionalRipple(node);
+            if (node.querySelectorAll) node.querySelectorAll(INTERACTIVE_SELECTOR).forEach(initDirectionalRipple);
+          });
         });
-      });
-    }).observe(document.body, { childList: true, subtree: true });
+      }).observe(document.body, { childList: true, subtree: true });
+    }
 
     (() => {
       const splash = document.getElementById('sanctuarySplash');
