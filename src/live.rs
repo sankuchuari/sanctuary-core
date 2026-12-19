@@ -18,13 +18,15 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::VecDeque,
     sync::{
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
         Arc, RwLock as StdRwLock,
     },
     time::{SystemTime, UNIX_EPOCH},
 };
 use tokio::sync::{broadcast, RwLock};
 
+/// WebM EBML 文件头魔数（`0x1A45DFA3`），用于检测推流端重启后的新流边界。
+const WEBM_EBML_ID: [u8; 4] = [0x1A, 0x45, 0xDF, 0xA3];
 /// WebM Cluster 元素魔数（`0x1F43B675`），用于划分初始化头与完整媒体 Cluster 边界。
 const WEBM_CLUSTER_ID: [u8; 4] = [0x1F, 0x43, 0xB6, 0x75];
 /// 单个 WebM 初始化头最大缓存字节数（512 KiB）。
@@ -61,6 +63,8 @@ impl LiveSession {
 /// 直播间实时评论消息。
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct LiveChatMessage {
+    #[serde(default)]
+    pub id: u64,
     pub username: String,
     pub content: String,
     pub ts: i64,
@@ -109,17 +113,22 @@ pub struct LiveHub {
     /// 内存保留最近 100 条直播间评论。
     pub recent_chat: Arc<RwLock<VecDeque<LiveChatMessage>>>,
     pub viewers: Arc<AtomicUsize>,
+    next_chat_id: Arc<AtomicU64>,
     media: Arc<StdRwLock<WebmStreamState>>,
 }
 
-fn find_webm_cluster(buf: &[u8], from: usize) -> Option<usize> {
-    if from + WEBM_CLUSTER_ID.len() > buf.len() {
+fn find_magic(buf: &[u8], from: usize, magic: &[u8; 4]) -> Option<usize> {
+    if from + magic.len() > buf.len() {
         return None;
     }
     buf[from..]
-        .windows(WEBM_CLUSTER_ID.len())
-        .position(|w| w == WEBM_CLUSTER_ID)
+        .windows(magic.len())
+        .position(|w| w == magic)
         .map(|off| from + off)
+}
+
+fn find_webm_cluster(buf: &[u8], from: usize) -> Option<usize> {
+    find_magic(buf, from, &WEBM_CLUSTER_ID)
 }
 
 impl LiveHub {
@@ -132,6 +141,7 @@ impl LiveHub {
             chat_tx,
             recent_chat: Arc::new(RwLock::new(VecDeque::with_capacity(100))),
             viewers: Arc::new(AtomicUsize::new(0)),
+            next_chat_id: Arc::new(AtomicU64::new(1)),
             media: Arc::new(StdRwLock::new(WebmStreamState::default())),
         }
     }
@@ -158,14 +168,19 @@ impl LiveHub {
             .unwrap_or_default()
             .as_secs() as i64;
         self.reset_media_cache();
-        *self.current.write().await = Some(LiveSession {
+        let mut cur = self.current.write().await;
+        let was_active = cur.is_some();
+        *cur = Some(LiveSession {
             title,
             stream_url,
             started_at,
             has_video,
             has_audio,
         });
-        self.recent_chat.write().await.clear();
+        drop(cur);
+        if !was_active {
+            self.recent_chat.write().await.clear();
+        }
     }
 
     pub async fn stop(&self) {
@@ -181,7 +196,21 @@ impl LiveHub {
         let mut ready_to_broadcast: Vec<SequencedCluster> = Vec::new();
 
         if let Ok(mut st) = self.media.write() {
-            st.pending.extend_from_slice(&data);
+            // 若推流端重载采集管线并发送了全新的 EBML 头，立即重置旧流缓存，避免新旧流拼接损坏
+            if st.init_ready {
+                if let Some(ebml_pos) = find_magic(&data, 0, &WEBM_EBML_ID) {
+                    st.init_segment.clear();
+                    st.init_ready = false;
+                    st.pending.clear();
+                    st.recent_clusters.clear();
+                    st.recent_bytes = 0;
+                    st.pending.extend_from_slice(&data[ebml_pos..]);
+                } else {
+                    st.pending.extend_from_slice(&data);
+                }
+            } else {
+                st.pending.extend_from_slice(&data);
+            }
 
             // 1. 尚未提取到 WebM 初始化头：找到第一个 Cluster 魔数，其之前即为完整 Init Segment
             if !st.init_ready {
@@ -279,7 +308,9 @@ impl LiveHub {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs() as i64;
+        let id = self.next_chat_id.fetch_add(1, Ordering::Relaxed);
         let msg = LiveChatMessage {
+            id,
             username: clean_user,
             content: clean_content,
             ts,

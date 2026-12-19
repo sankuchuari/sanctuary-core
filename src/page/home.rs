@@ -580,6 +580,24 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
             activeStreamKey = null;
           }}
 
+          function isEbmlHeader(bytes) {{
+            return bytes && bytes.length >= 4
+              && bytes[0] === 0x1A && bytes[1] === 0x45
+              && bytes[2] === 0xDF && bytes[3] === 0xA3;
+          }}
+
+          function bytesContainAscii(bytes, text) {{
+            if (!bytes || bytes.length < text.length) return false;
+            for (let i = 0; i <= bytes.length - text.length; i++) {{
+              let ok = true;
+              for (let j = 0; j < text.length; j++) {{
+                if (bytes[i + j] !== text.charCodeAt(j)) {{ ok = false; break; }}
+              }}
+              if (ok) return true;
+            }}
+            return false;
+          }}
+
           function startPreviewStream(externalUrl, preferredMime) {{
             if (!video || disposed) return;
             const streamKey = externalUrl ? ('ext:' + externalUrl) : ('ws:live:' + (preferredMime || 'default'));
@@ -594,30 +612,19 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
               return;
             }}
 
-            const mimes = [];
-            if (preferredMime) mimes.push(preferredMime);
-            mimes.push(
-              'video/webm; codecs="vp8, opus"',
-              'video/webm; codecs="vp8"',
-              'audio/webm; codecs="opus"',
-              'video/webm'
-            );
-            const chosenMime = window.MediaSource
-              ? mimes.find((m) => MediaSource.isTypeSupported(m))
-              : null;
-            if (!chosenMime) {{
+            if (!window.MediaSource) {{
               if (statusEl) statusEl.textContent = '当前浏览器不支持页内预览，点击直接进入直播间';
               return;
             }}
 
-            const ms = new MediaSource();
-            objectUrl = URL.createObjectURL(ms);
-            video.src = objectUrl;
+            let ms = null;
             let sourceBuffer = null;
+            let mseStarted = false;
             const queue = [];
 
             const flushQueue = () => {{
-              if (!sourceBuffer || sourceBuffer.updating || queue.length === 0) return;
+              if (disposed || activeStreamKey !== streamKey) return;
+              if (!ms || ms.readyState !== 'open' || !sourceBuffer || sourceBuffer.updating || queue.length === 0) return;
               const chunk = queue.shift();
               try {{
                 sourceBuffer.appendBuffer(chunk);
@@ -636,34 +643,55 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
               }}
             }};
 
-            ms.addEventListener('sourceopen', () => {{
-              if (disposed || activeStreamKey !== streamKey || ms.readyState !== 'open') return;
-              try {{
-                sourceBuffer = ms.addSourceBuffer(chosenMime);
-                sourceBuffer.addEventListener('updateend', () => {{
-                  if (disposed || activeStreamKey !== streamKey || !sourceBuffer) return;
-                  try {{
-                    if (video.buffered && video.buffered.length > 0) {{
-                      const last = video.buffered.length - 1;
-                      const start = video.buffered.start(last);
-                      const end = video.buffered.end(last);
-                      if (video.currentTime < start || end - video.currentTime > 3.0) {{
-                        video.currentTime = Math.max(start, end - 0.35);
-                      }}
-                      if (video.paused) video.play().catch(() => {{}});
-                      if (!sourceBuffer.updating && end - start > 18) {{
-                        sourceBuffer.remove(0, end - 10);
-                        return;
-                      }}
-                    }}
-                  }} catch (_) {{}}
-                  flushQueue();
-                }});
-                flushQueue();
-              }} catch (_) {{
-                if (statusEl) statusEl.textContent = '点击进入直播间观看实时画面';
+            const initMse = (initBytes) => {{
+              const hasVp8 = bytesContainAscii(initBytes, 'V_VP8');
+              const hasVp9 = bytesContainAscii(initBytes, 'V_VP9');
+              const hasOpus = bytesContainAscii(initBytes, 'A_OPUS');
+              const mimes = [];
+              if (hasVp8 && hasOpus) mimes.push('video/webm; codecs="vp8, opus"');
+              else if (hasVp9 && hasOpus) mimes.push('video/webm; codecs="vp9, opus"');
+              else if (hasVp8) mimes.push('video/webm; codecs="vp8"');
+              else if (hasVp9) mimes.push('video/webm; codecs="vp9"');
+              else if (hasOpus) mimes.push('audio/webm; codecs="opus"');
+              if (preferredMime) mimes.push(preferredMime);
+              mimes.push('video/webm; codecs="vp8, opus"', 'video/webm; codecs="vp8"', 'video/webm');
+              const chosenMime = mimes.find((m) => MediaSource.isTypeSupported(m));
+              if (!chosenMime) {{
+                if (statusEl) statusEl.textContent = '当前浏览器不支持页内预览，点击直接进入直播间';
+                return;
               }}
-            }});
+              ms = new MediaSource();
+              objectUrl = URL.createObjectURL(ms);
+              video.src = objectUrl;
+              ms.addEventListener('sourceopen', () => {{
+                if (disposed || activeStreamKey !== streamKey || ms.readyState !== 'open') return;
+                try {{
+                  sourceBuffer = ms.addSourceBuffer(chosenMime);
+                  sourceBuffer.addEventListener('updateend', () => {{
+                    if (disposed || activeStreamKey !== streamKey || !sourceBuffer || !ms || ms.readyState !== 'open') return;
+                    try {{
+                      if (video.buffered && video.buffered.length > 0) {{
+                        const last = video.buffered.length - 1;
+                        const start = video.buffered.start(last);
+                        const end = video.buffered.end(last);
+                        if (video.currentTime < start || end - video.currentTime > 3.0) {{
+                          video.currentTime = Math.max(start, end - 0.35);
+                        }}
+                        if (video.paused) video.play().catch(() => {{}});
+                        if (!sourceBuffer.updating && end - start > 18) {{
+                          sourceBuffer.remove(0, end - 10);
+                          return;
+                        }}
+                      }}
+                    }} catch (_) {{}}
+                    flushQueue();
+                  }});
+                  flushQueue();
+                }} catch (_) {{
+                  if (statusEl) statusEl.textContent = '点击进入直播间观看实时画面';
+                }}
+              }});
+            }};
 
             video.onplaying = () => {{
               if (!disposed && statusEl) statusEl.textContent = 'LIVE · 实时画面预览中';
@@ -680,11 +708,18 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
             ws.binaryType = 'arraybuffer';
             ws.onopen = () => {{
               if (statusEl) statusEl.textContent = 'LIVE · 正在缓冲预览画面…';
-              video.play().catch(() => {{}});
             }};
             ws.onmessage = (ev) => {{
               if (ev.data instanceof ArrayBuffer) {{
-                queue.push(new Uint8Array(ev.data));
+                const bytes = new Uint8Array(ev.data);
+                if (!mseStarted) {{
+                  if (!isEbmlHeader(bytes)) return;
+                  mseStarted = true;
+                  queue.push(bytes);
+                  initMse(bytes);
+                  return;
+                }}
+                queue.push(bytes);
                 if (queue.length > 18) queue.splice(0, queue.length - 8);
                 flushQueue();
               }}
