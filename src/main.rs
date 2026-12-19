@@ -1546,7 +1546,7 @@ pub(crate) fn is_allowed_ext_img_host(host: &str) -> bool {
 
 pub(crate) fn is_allowed_ext_img_url(raw: &str) -> bool {
     let trimmed = raw.trim();
-    if trimmed.len() > 2048 {
+    if trimmed.is_empty() || trimmed.len() > 2048 || trimmed.chars().any(|c| c.is_control()) {
         return false;
     }
     let Some((scheme, rest)) = trimmed.split_once("://") else {
@@ -1555,11 +1555,16 @@ pub(crate) fn is_allowed_ext_img_url(raw: &str) -> bool {
     if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
         return false;
     }
-    let host = rest.split('/').next().unwrap_or("");
-    if host.is_empty() || host.contains('@') || host.contains(' ') {
+    let authority = rest.split('/').next().unwrap_or("").trim();
+    if authority.is_empty()
+        || authority.contains('@')
+        || authority.contains(' ')
+        || authority.contains("..")
+        || authority.contains(':')
+    {
         return false;
     }
-    is_allowed_ext_img_host(host) && is_safe_public_url(trimmed)
+    is_allowed_ext_img_host(authority)
 }
 
 fn sniff_image_ext(bytes: &[u8]) -> Option<&'static str> {
