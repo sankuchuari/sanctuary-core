@@ -500,7 +500,6 @@ pub async fn run() {
         .route("/live", get(page::live_page))
         .route("/ws/live", get(live::viewer_ws_handler))
         .route("/api/live/chat", post(api_live_chat))
-        .route("/api/live/chat", post(api_live_chat))
         .route("/login", get(page::login_page).post(login_submit))
         .route("/api/auth/x", post(api_auth_x))
         .route("/api/user/bind_x", post(api_bind_x))
@@ -2647,12 +2646,7 @@ async fn api_owner_upload_media(
     headers: HeaderMap,
     mut multipart: axum::extract::Multipart,
 ) -> impl IntoResponse {
-    let cookie = headers.get(header::COOKIE).and_then(|v| v.to_str().ok());
-    let is_owner = matches!(
-        db::get_user_by_cookie(&state.pool, cookie).await,
-        Some(u) if config::is_owner_username(&u.username)
-    );
-    if !is_owner {
+    if !verify_web_owner(&state, &headers).await {
         return (StatusCode::FORBIDDEN, "无权限").into_response();
     }
 
