@@ -1830,7 +1830,9 @@
         curIdx = ((idx % tracks.length) + tracks.length) % tracks.length;
         const t = tracks[curIdx];
         const nextSrc = streamUrl(t);
-        if (!audio.src || !audio.src.endsWith(nextSrc)) {
+        const sameSrc = !!audio.src && audio.src.endsWith(nextSrc);
+        audio.preload = autoPlay ? 'auto' : 'metadata';
+        if (!sameSrc) {
           audio.src = nextSrc;
         }
         updateCoverView();
@@ -1848,6 +1850,7 @@
         if (!tracks.length) return;
         if (!audio.src) loadTrack(curIdx, true);
         else if (audio.paused) {
+          audio.preload = 'auto';
           wrap.classList.add('expanded');
           audio.play().then(updatePlayStateUi).catch(() => updatePlayStateUi());
         } else {
@@ -2239,6 +2242,9 @@
           }
           wrap.classList.add('ready');
           curIdx = 0;
+          // 预先挂载首曲并仅拉取 metadata/首片(512KB)，点击播放时无需重新握手等待
+          audio.preload = 'metadata';
+          audio.src = streamUrl(tracks[0]);
           updateCoverView();
           updateTimeUi();
           renderPlaylist();
