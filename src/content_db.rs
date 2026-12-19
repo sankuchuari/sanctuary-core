@@ -2577,17 +2577,62 @@ pub async fn restore_album(pool: &SqlitePool, album_id: i64) -> Result<(), Strin
     Ok(())
 }
 
-/// 彻底删除相册（清理磁盘目录、关联动态与评论）
-pub async fn permanently_delete_album(pool: &SqlitePool, album_id: i64) -> Result<(), String> {
-    let row: Option<(String,)> = sqlx::query_as("SELECT ts_dir FROM albums WHERE id = ?1")
-        .bind(album_id)
-        .fetch_optional(pool)
-        .await
-        .map_err(|e| e.to_string())?;
+/// 清理本地媒体 URL 对应的磁盘文件，若其所在的 UUID 媒体目录已空则一并移除
+async fn cleanup_local_media_urls(urls: &[String], allowed_subdir: &str) {
+    let prefix = format!("/{}/{}/", ZONE_SOURCE_DIR, allowed_subdir);
+    let base_dir = PathBuf::from(ZONE_SOURCE_DIR).join(allowed_subdir);
+    let mut candidate_dirs = std::collections::HashSet::new();
+    for u in urls {
+        let trimmed = u.trim();
+        let Some(rel) = trimmed.strip_prefix(&prefix) else {
+            continue;
+        };
+        if rel.is_empty() || rel.contains("..") {
+            continue;
+        }
+        let file_path = base_dir.join(rel);
+        let _ = fs::remove_file(&file_path).await;
+        if let Some(parent) = file_path.parent() {
+            if parent.parent() == Some(base_dir.as_path()) {
+                candidate_dirs.insert(parent.to_path_buf());
+            }
+        }
+    }
+    for dir in candidate_dirs {
+        let _ = fs::remove_dir(dir).await;
+    }
+}
 
-    if let Some((ts_dir,)) = row {
+fn collect_quoted_media_urls(val: &serde_json::Value, out: &mut Vec<String>) {
+    if let Some(arr) = val.get("media_urls").and_then(|v| v.as_array()) {
+        for item in arr {
+            if let Some(s) = item.as_str() {
+                if !s.trim().is_empty() {
+                    out.push(s.trim().to_string());
+                }
+            }
+        }
+    }
+    if let Some(nested) = val.get("quoted") {
+        collect_quoted_media_urls(nested, out);
+    }
+}
+
+/// 彻底删除相册（清理磁盘目录、媒体文件、关联动态与评论）
+pub async fn permanently_delete_album(pool: &SqlitePool, album_id: i64) -> Result<(), String> {
+    let row: Option<(String, String)> =
+        sqlx::query_as("SELECT ts_dir, images_json FROM albums WHERE id = ?1")
+            .bind(album_id)
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| e.to_string())?;
+
+    if let Some((ts_dir, images_json)) = row {
         let dir = PathBuf::from(ZONE_SOURCE_DIR).join("image").join(ts_dir);
         let _ = fs::remove_dir_all(dir).await;
+        if let Ok(imgs) = serde_json::from_str::<Vec<String>>(&images_json) {
+            cleanup_local_media_urls(&imgs, "image").await;
+        }
     }
 
     sqlx::query("DELETE FROM comments WHERE target_type = 'album' AND target_id = ?1")
@@ -2733,17 +2778,25 @@ pub async fn delete_diary_by_id(pool: &SqlitePool, diary_id: i64) -> Result<(), 
     Ok(())
 }
 
-/// 按 moment.id 删除说说及关联动态、评论
+/// 按 moment.id 删除说说及关联媒体文件、动态、评论
 pub async fn delete_moment_by_id(pool: &SqlitePool, moment_id: i64) -> Result<(), String> {
-    let row: Option<(String,)> = sqlx::query_as("SELECT ts_dir FROM moments WHERE id = ?1")
-        .bind(moment_id)
-        .fetch_optional(pool)
-        .await
-        .map_err(|e| e.to_string())?;
+    let row: Option<(String, String, String)> =
+        sqlx::query_as("SELECT ts_dir, images_json, quoted_json FROM moments WHERE id = ?1")
+            .bind(moment_id)
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| e.to_string())?;
 
-    if let Some((ts_dir,)) = row {
+    if let Some((ts_dir, images_json, quoted_json)) = row {
         let dir = PathBuf::from(ZONE_SOURCE_DIR).join("text").join(ts_dir);
         let _ = fs::remove_dir_all(dir).await;
+        let mut media_urls = serde_json::from_str::<Vec<String>>(&images_json).unwrap_or_default();
+        if !quoted_json.trim().is_empty() {
+            if let Ok(qval) = serde_json::from_str::<serde_json::Value>(&quoted_json) {
+                collect_quoted_media_urls(&qval, &mut media_urls);
+            }
+        }
+        cleanup_local_media_urls(&media_urls, "text").await;
     }
 
     sqlx::query(
@@ -3101,6 +3154,31 @@ pub async fn delete_sync_state(pool: &SqlitePool, key: &str) {
         .bind(key)
         .execute(pool)
         .await;
+}
+
+/// 检查已有 QQ 空间说说是否已完成本地化（不包含未本地化的外链媒体 URL）
+pub async fn is_qzone_moment_localized(pool: &SqlitePool, external_id: &str) -> bool {
+    let ext_id = external_id.trim();
+    if ext_id.is_empty() {
+        return false;
+    }
+    let row: Option<(String, String)> = sqlx::query_as(
+        "SELECT images_json, quoted_json FROM moments WHERE source = 'qzone' AND external_id = ?1 LIMIT 1",
+    )
+    .bind(ext_id)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten();
+    match row {
+        Some((imgs, quoted)) => {
+            !imgs.contains("http://")
+                && !imgs.contains("https://")
+                && !quoted.contains("http://")
+                && !quoted.contains("https://")
+        }
+        None => false,
+    }
 }
 
 /// 列出本地已同步的全部 QQ 空间说说 (id, external_id, created_at)
