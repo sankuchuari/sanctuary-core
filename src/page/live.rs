@@ -82,8 +82,13 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                         <a href="/" class="live-back-icon-btn" aria-label="返回主页" title="返回主页">
                           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5m7 7-7-7 7-7"/></svg>
                         </a>
-                        <span id="liveRoomDesc" class="live-room-desc" title="{desc_html}">{desc_html}</span>
-                        {owner_desc_controls}
+                        <div class="live-room-title-stack">
+                          <span class="live-owner-banner">{owner_name_html}正在直播！</span>
+                          <div class="live-room-desc-row">
+                            <span id="liveRoomDesc" class="live-room-desc" title="{desc_html}">{desc_html}</span>
+                            {owner_desc_controls}
+                          </div>
+                        </div>
                       </div>
                       <span class="live-viewers-chip" aria-label="正在观看" title="正在观看">
                         <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
@@ -388,7 +393,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                     item.textContent = text;
                     const validColor = color && /^#([0-9a-fA-F]{{3}}|[0-9a-fA-F]{{6}})$/.test(color) ? color : '#ffffff';
                     item.style.color = validColor;
-                    item.style.top = (48 + chosenLane * laneH) + 'px';
+                    item.style.top = (62 + chosenLane * laneH) + 'px';
                     danmakuLayer.appendChild(item);
 
                     const itemW = item.offsetWidth || 120;
@@ -1407,6 +1412,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                 </script>
                 "##,
                 viewers = viewers,
+                owner_name_html = escape_html(owner_name),
                 desc_html = escape_html(&display_desc),
                 owner_desc_controls = owner_desc_controls,
                 stream_url_json = serde_json::to_string(&stream_url).unwrap_or_else(|_| "\"\"".into()),

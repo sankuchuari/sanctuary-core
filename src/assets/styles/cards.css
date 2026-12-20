@@ -883,13 +883,13 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {
     top: 0;
     left: 0;
     right: 0;
-    z-index: 4;
+    z-index: 6;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    padding: 10px 12px 20px;
-    background: linear-gradient(to bottom, rgba(10, 12, 16, 0.72), rgba(10, 12, 16, 0.24) 68%, transparent);
+    padding: 10px 12px 22px;
+    background: linear-gradient(to bottom, rgba(10, 12, 16, 0.74), rgba(10, 12, 16, 0.24) 68%, transparent);
     pointer-events: none;
   }
   .live-room-header-left {
@@ -900,12 +900,36 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {
     flex: 1;
     pointer-events: auto;
   }
+  .live-room-title-stack {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    flex: 1;
+    gap: 1px;
+  }
+  .live-owner-banner {
+    font-size: 16px;
+    font-weight: 700;
+    line-height: 1.25;
+    letter-spacing: 0.01em;
+    color: hsl(var(--brand-hue, 32), 28%, 96%);
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8), 0 0 8px rgba(0, 0, 0, 0.45);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .live-room-desc-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
   .live-room-header .live-back-icon-btn,
   .live-room-header .live-viewers-chip {
     pointer-events: auto;
     background: rgba(15, 17, 22, 0.58);
     border: 1px solid rgba(255, 255, 255, 0.18);
-    color: #fff;
+    color: hsl(var(--brand-hue, 32), 28%, 96%);
     backdrop-filter: blur(8px);
     -webkit-backdrop-filter: blur(8px);
   }
@@ -913,10 +937,11 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {
     background: rgba(255, 255, 255, 0.22);
   }
   .live-room-desc {
-    font-size: 14.5px;
-    font-weight: 600;
-    color: #fff;
-    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.7);
+    font-size: 12.5px;
+    font-weight: 500;
+    color: hsl(var(--brand-hue, 32), 22%, 90%);
+    opacity: 0.88;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.72);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
