@@ -120,12 +120,15 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                   let streamGen = 0;
                   let reconnecting = false;
                   let streamHasAudio = true;
+                  let originRelayPort = 30087;
+                  let lastNet = null;
                   const seenChatIds = new Set();
 
                   function routeLabel(r) {{
                     if (r === 'deck_direct') return '直连输出端';
                     if (r === 'server_direct') return '直连服务端';
                     if (r === 'server_frp') return '内网穿透';
+                    if (r === 'origin_relay') return '源站穿透兜底';
                     return '';
                   }}
 
@@ -138,10 +141,12 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
 
                   function renderNetInfo(net) {{
                     if (!netInfoEl || !net) return;
-                    const cur = routeLabel(activeRoute) || (usingWebRtc ? '协商中' : 'MSE');
+                    lastNet = net;
+                    if (net.origin_relay_port) originRelayPort = net.origin_relay_port;
+                    const cur = routeLabel(activeRoute) || (usingWebRtc ? '协商中' : '源站穿透兜底');
                     const deckStr = fmtIpPair(net.deck_ipv4, net.deck_ipv6) + (net.deck_direct_ready ? (' :' + (net.deck_direct_port || 8190)) : ' (未启用直连)');
                     const srvStr = fmtIpPair(net.server_ipv4, net.server_ipv6) + ' :' + (net.server_direct_port || 8189);
-                    const frpStr = net.server_frp_configured ? (net.server_frp_addr || '已配置') : '未配置';
+                    const frpStr = net.server_frp_configured ? (net.server_frp_addr || '已配置') : ('源站兜底 :' + originRelayPort);
                     netInfoEl.textContent = '线路：' + cur + ' ｜ 输出端：' + deckStr + ' ｜ 服务端：' + srvStr + ' ｜ 穿透：' + frpStr;
                   }}
 
@@ -192,7 +197,13 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                       if (webrtcFallbackTimer) {{ clearTimeout(webrtcFallbackTimer); webrtcFallbackTimer = null; }}
                       if (!disposed) {{
                         const rl = routeLabel(activeRoute);
-                        setStatus(usingWebRtc ? ('LIVE · WebRTC ' + (rl || '超低延迟')) : 'LIVE · 正在播放', true);
+                        if (usingWebRtc) {{
+                          setStatus('LIVE · WebRTC ' + (rl || '超低延迟'), true);
+                        }} else if (activeRoute === 'origin_relay') {{
+                          setStatus('LIVE · 源站穿透兜底 (:' + originRelayPort + ')', true);
+                        }} else {{
+                          setStatus('LIVE · 正在播放', true);
+                        }}
                       }}
                     }});
                     video.addEventListener('error', () => {{
@@ -488,9 +499,11 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                     }};
                   }}
 
-                  function connectMseStream() {{
+                  function connectMseStream(routeId) {{
                     tearDownStream();
                     const gen = streamGen;
+                    activeRoute = routeId || 'origin_relay';
+                    if (lastNet) renderNetInfo(lastNet);
                     gotMediaChunk = false;
                     let mseStarted = false;
 
@@ -500,12 +513,12 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
 
                     ws.onopen = () => {{
                       if (disposed || gen !== streamGen) return;
-                      setStatus('等待主播推流画面…', true);
+                      setStatus(activeRoute === 'origin_relay' ? ('正在连接源站穿透兜底 (:' + originRelayPort + ')…') : '等待主播推流画面…', true);
                       waitTimer = setTimeout(() => {{
                         if (!disposed && gen === streamGen && !gotMediaChunk) {{
-                          setStatus('暂未收到音视频流（请检查推流端权限或 ffmpeg）', false);
+                          setStatus('暂未收到音视频流（请检查推流端权限或服务端 ffmpeg）', false);
                         }}
-                      }}, 5000);
+                      }}, 8000);
                     }};
 
                     ws.onmessage = (ev) => {{
@@ -690,7 +703,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                     if (net.deck_direct_ready && (isLan || hasDeckPublic)) {{
                       routes.push({{ id: 'deck_direct', label: '直连输出端', timeoutMs: 3000 }});
                     }}
-                    if (isLan || hasServerPublic || !net.server_frp_configured) {{
+                    if (isLan || hasServerPublic) {{
                       routes.push({{ id: 'server_direct', label: '直连服务端', timeoutMs: 3000 }});
                     }}
                     if (net.server_frp_configured) {{
@@ -710,11 +723,11 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                     }}
 
                     if (disposed || gen !== streamGen) return;
-                    if (statusData && !statusData.webrtc) {{
-                      connectMseStream();
+                    if (window.MediaSource) {{
+                      connectMseStream('origin_relay');
                       return;
                     }}
-                    setStatus('线路未连通(' + tried.join(' → ') + ')，重试中…', false);
+                    setStatus('线路未连通(' + (tried.length ? tried.join(' → ') : '无可用公网/穿透路由') + ')，重试中…', false);
                     scheduleReconnect();
                   }}
 

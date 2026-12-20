@@ -730,7 +730,7 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
             }};
 
             video.onplaying = () => {{
-              if (!disposed && statusEl) statusEl.textContent = 'LIVE · 实时画面预览中';
+              if (!disposed && statusEl) statusEl.textContent = 'LIVE · 源站穿透兜底预览';
             }};
             video.onerror = () => {{
               if (!disposed && activeStreamKey === streamKey) {{
@@ -874,7 +874,7 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
 
             const plan = [];
             if (net.deck_direct_ready && (isLan || hasDeckPublic)) plan.push({{ route: 'deck_direct', label: '直连输出端', timeout: 2800 }});
-            if (isLan || hasServerPublic || !net.server_frp_configured) plan.push({{ route: 'server_direct', label: '直连服务端', timeout: 2800 }});
+            if (isLan || hasServerPublic) plan.push({{ route: 'server_direct', label: '直连服务端', timeout: 2800 }});
             if (net.server_frp_configured) plan.push({{ route: 'server_frp', label: '内网穿透', timeout: 6500 }});
 
             for (const step of plan) {{
