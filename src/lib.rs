@@ -530,6 +530,7 @@ pub async fn run() {
         .route("/api/live/whep", post(live::whep_handler))
         .route("/api/live/status", get(api_live_status))
         .route("/api/live/chat", post(api_live_chat))
+        .route("/api/live/description", post(api_live_description))
         .route("/login", get(page::login_page).post(login_submit))
         .route("/api/auth/x", post(api_auth_x))
         .route("/api/user/bind_x", post(api_bind_x))
@@ -2457,6 +2458,7 @@ async fn handle_deck_socket(mut socket: WebSocket, state: AppState) {
                         }
                         DeckPacket::StartLive {
                             title,
+                            description,
                             stream_url,
                             share_screen,
                             share_system_audio,
@@ -2480,8 +2482,9 @@ async fn handle_deck_socket(mut socket: WebSocket, state: AppState) {
                             );
                             state
                                 .live
-                                .start_with_tracks(
+                                .start_with_tracks_and_desc(
                                     title.clone(),
+                                    description,
                                     stream_url,
                                     share_screen || share_camera,
                                     share_system_audio || share_mic,
@@ -2632,6 +2635,7 @@ async fn api_live_status(State(state): State<AppState>) -> Json<serde_json::Valu
             Json(serde_json::json!({
                 "active": true,
                 "title": session.title,
+                "description": session.description,
                 "stream_url": session.stream_url.unwrap_or_default(),
                 "mime": mime,
                 "has_video": session.has_video,
@@ -2651,6 +2655,7 @@ async fn api_live_status(State(state): State<AppState>) -> Json<serde_json::Valu
         None => Json(serde_json::json!({
             "active": false,
             "title": "",
+            "description": "",
             "stream_url": "",
             "mime": "",
             "has_video": false,
@@ -2670,10 +2675,47 @@ async fn api_live_status(State(state): State<AppState>) -> Json<serde_json::Valu
 }
 
 #[derive(Deserialize)]
+struct LiveDescReq {
+    #[serde(default)]
+    description: String,
+}
+
+/// 博主实时更新直播简介：`POST /api/live/description`。
+async fn api_live_description(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<LiveDescReq>,
+) -> Response {
+    let cookie = headers.get(header::COOKIE).and_then(|v| v.to_str().ok());
+    let is_owner = auth::verify_owner_headers(&headers)
+        || db::get_user_by_cookie(&state.pool, cookie)
+            .await
+            .map(|u| config::is_owner_username(&u.username))
+            .unwrap_or(false);
+    if !is_owner {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({ "ok": false, "error": "仅博主可修改直播简介" })),
+        )
+            .into_response();
+    }
+    match state.live.update_description(req.description).await {
+        Some(desc) => Json(serde_json::json!({ "ok": true, "description": desc })).into_response(),
+        None => (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "ok": false, "error": "当前未在直播" })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize)]
 struct LiveChatPostReq {
     #[serde(default)]
     username: String,
     content: String,
+    #[serde(default)]
+    color: Option<String>,
 }
 
 async fn api_live_chat(
@@ -2693,7 +2735,11 @@ async fn api_live_chat(
     } else {
         req.username
     };
-    match state.live.push_chat(sender_name, req.content).await {
+    match state
+        .live
+        .push_chat_with_color(sender_name, req.content, req.color)
+        .await
+    {
         Some(msg) => Json(serde_json::json!({ "ok": true, "message": msg })).into_response(),
         None => (
             StatusCode::BAD_REQUEST,

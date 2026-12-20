@@ -2490,3 +2490,135 @@ window.addEventListener('load', ensureHighlightAssetsAndRun);
     initPageHelpers();
   }
 })();
+
+// =========================================================================
+// 全站播放器移动端全屏重力横屏自适应
+// =========================================================================
+(() => {
+  if (window.__sanctuaryFsOrientBound) return;
+  window.__sanctuaryFsOrientBound = true;
+
+  const isMobileDevice = () => {
+    try {
+      if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) return true;
+    } catch (_) {}
+    return /Android|iPhone|iPad|iPod|Mobile|HarmonyOS/i.test(navigator.userAgent || '');
+  };
+
+  let lastLockedSide = '';
+  let gravityHandler = null;
+
+  const lockOrientationSafe = (mode) => {
+    try {
+      if (screen.orientation && typeof screen.orientation.lock === 'function') {
+        const p = screen.orientation.lock(mode);
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      }
+    } catch (_) {}
+  };
+
+  const unlockOrientationSafe = () => {
+    try {
+      if (screen.orientation && typeof screen.orientation.unlock === 'function') {
+        screen.orientation.unlock();
+      }
+    } catch (_) {}
+    lastLockedSide = '';
+  };
+
+  const detachGravity = () => {
+    if (gravityHandler) {
+      window.removeEventListener('deviceorientation', gravityHandler);
+      gravityHandler = null;
+    }
+  };
+
+  const attachGravity = () => {
+    if (gravityHandler || !isMobileDevice()) return;
+    gravityHandler = (ev) => {
+      if (!document.fullscreenElement && !document.webkitFullscreenElement) return;
+      const gamma = typeof ev.gamma === 'number' ? ev.gamma : null;
+      const beta = typeof ev.beta === 'number' ? ev.beta : null;
+      if (gamma === null || (beta !== null && Math.abs(beta) > 65)) return;
+      if (gamma > 38 && lastLockedSide !== 'landscape-secondary') {
+        lastLockedSide = 'landscape-secondary';
+        lockOrientationSafe('landscape-secondary');
+      } else if (gamma < -38 && lastLockedSide !== 'landscape-primary') {
+        lastLockedSide = 'landscape-primary';
+        lockOrientationSafe('landscape-primary');
+      }
+    };
+    window.addEventListener('deviceorientation', gravityHandler, { passive: true });
+  };
+
+  const getFullscreenEl = () => document.fullscreenElement || document.webkitFullscreenElement || null;
+
+  const hasVideoInFullscreen = (el) => {
+    if (!el) return false;
+    return el.tagName === 'VIDEO' || !!el.querySelector('video');
+  };
+
+  const onFullscreenChange = () => {
+    if (!isMobileDevice()) return;
+    const fsEl = getFullscreenEl();
+    if (fsEl && hasVideoInFullscreen(fsEl)) {
+      const curType = screen.orientation && screen.orientation.type ? String(screen.orientation.type) : '';
+      if (curType.startsWith('landscape')) {
+        lastLockedSide = curType;
+        lockOrientationSafe(curType);
+      } else {
+        lastLockedSide = 'landscape';
+        lockOrientationSafe('landscape');
+      }
+      attachGravity();
+    } else {
+      detachGravity();
+      unlockOrientationSafe();
+    }
+  };
+
+  document.addEventListener('fullscreenchange', onFullscreenChange);
+  document.addEventListener('webkitfullscreenchange', onFullscreenChange);
+
+  const findActivePlayingVideo = () => {
+    const videos = Array.from(document.querySelectorAll('video'));
+    for (const v of videos) {
+      if (v.paused || v.ended || v.readyState < 2) continue;
+      const rect = v.getBoundingClientRect();
+      if (rect.width < 80 || rect.height < 60) continue;
+      if (rect.bottom > 0 && rect.top < window.innerHeight) return v;
+    }
+    return null;
+  };
+
+  const onDeviceRotate = () => {
+    if (!isMobileDevice()) return;
+    const isLandscape = window.innerWidth > window.innerHeight
+      || (screen.orientation && String(screen.orientation.type || '').startsWith('landscape'));
+    const fsEl = getFullscreenEl();
+    if (isLandscape && !fsEl) {
+      const v = findActivePlayingVideo();
+      if (!v) return;
+      const target = v.id === 'liveVideo' ? (document.getElementById('liveStage') || v) : v;
+      try {
+        if (typeof target.requestFullscreen === 'function') {
+          const p = target.requestFullscreen();
+          if (p && typeof p.catch === 'function') p.catch(() => {});
+        } else if (typeof v.webkitEnterFullscreen === 'function') {
+          v.webkitEnterFullscreen();
+        }
+      } catch (_) {}
+    } else if (isLandscape && fsEl && hasVideoInFullscreen(fsEl)) {
+      const curType = screen.orientation && screen.orientation.type ? String(screen.orientation.type) : '';
+      if (curType === 'landscape-primary' || curType === 'landscape-secondary') {
+        lastLockedSide = curType;
+        lockOrientationSafe(curType);
+      }
+    }
+  };
+
+  window.addEventListener('orientationchange', onDeviceRotate);
+  if (screen.orientation && typeof screen.orientation.addEventListener === 'function') {
+    screen.orientation.addEventListener('change', onDeviceRotate);
+  }
+})();

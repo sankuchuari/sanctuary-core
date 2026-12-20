@@ -88,6 +88,7 @@ const MAX_CACHED_WEBM_COUNT: usize = 4;
 #[derive(Clone, Debug)]
 pub struct LiveSession {
     pub title: String,
+    pub description: String,
     pub stream_url: Option<String>,
     pub started_at: i64,
     pub has_video: bool,
@@ -106,6 +107,17 @@ impl LiveSession {
     }
 }
 
+/// 校验并规范化弹幕自定义十六进制颜色（仅允许 `#RGB` 或 `#RRGGBB`）。
+pub fn sanitize_chat_color(raw: Option<&str>) -> Option<String> {
+    let s = raw?.trim();
+    let hex = s.strip_prefix('#')?;
+    if (hex.len() == 3 || hex.len() == 6) && hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        Some(format!("#{}", hex.to_ascii_lowercase()))
+    } else {
+        None
+    }
+}
+
 /// 直播间实时评论消息。
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct LiveChatMessage {
@@ -114,6 +126,8 @@ pub struct LiveChatMessage {
     pub username: String,
     pub content: String,
     pub ts: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -122,6 +136,8 @@ struct IncomingViewerChat {
     username: String,
     #[serde(default)]
     content: String,
+    #[serde(default)]
+    color: Option<String>,
 }
 
 /// `/ws/live` 查询参数（支持 `?mode=preview` 轻量主页实时预览模式，以及 `?mode=chat` 纯弹幕模式）。
@@ -1566,6 +1582,20 @@ impl LiveHub {
         has_video: bool,
         has_audio: bool,
     ) {
+        self.start_with_tracks_and_desc(title, String::new(), stream_url, has_video, has_audio)
+            .await;
+    }
+
+    /// 开启或热更新直播会话（支持自定义直播简介 `description`）。
+    pub async fn start_with_tracks_and_desc(
+        &self,
+        title: String,
+        description: String,
+        stream_url: Option<String>,
+        has_video: bool,
+        has_audio: bool,
+    ) {
+        let clean_desc = description.trim().chars().take(160).collect::<String>();
         let started_at = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
@@ -1576,6 +1606,7 @@ impl LiveHub {
         let was_active = cur.is_some();
         *cur = Some(LiveSession {
             title,
+            description: clean_desc,
             stream_url,
             started_at,
             has_video,
@@ -1903,7 +1934,29 @@ impl LiveHub {
     }
 
     /// 推送一条直播间实时评论至所有观众和已连接的 `sanctuary-deck` 客户端。
+    /// 实时更新当前进行中直播的自定义简介，返回更新后的简介文本。若当前未开播返回 `None`。
+    pub async fn update_description(&self, description: String) -> Option<String> {
+        let clean = description.trim().chars().take(160).collect::<String>();
+        let mut cur = self.current.write().await;
+        if let Some(ref mut sess) = *cur {
+            sess.description = clean.clone();
+            Some(clean)
+        } else {
+            None
+        }
+    }
+
     pub async fn push_chat(&self, username: String, content: String) -> Option<LiveChatMessage> {
+        self.push_chat_with_color(username, content, None).await
+    }
+
+    /// 写入并广播一条带可选自定义颜色的实时弹幕。
+    pub async fn push_chat_with_color(
+        &self,
+        username: String,
+        content: String,
+        color: Option<String>,
+    ) -> Option<LiveChatMessage> {
         let clean_content = content.trim().chars().take(300).collect::<String>();
         if clean_content.is_empty() {
             return None;
@@ -1912,6 +1965,7 @@ impl LiveHub {
             let u = username.trim().chars().take(40).collect::<String>();
             if u.is_empty() { "匿名观众".to_string() } else { u }
         };
+        let clean_color = sanitize_chat_color(color.as_deref());
         let ts = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
@@ -1922,6 +1976,7 @@ impl LiveHub {
             username: clean_user,
             content: clean_content,
             ts,
+            color: clean_color,
         };
         {
             let mut q = self.recent_chat.write().await;
@@ -2400,7 +2455,9 @@ async fn handle_viewer_socket(
                 match msg {
                     Some(Ok(Message::Text(raw))) if !is_preview => {
                         if let Ok(inc) = serde_json::from_str::<IncomingViewerChat>(&raw) {
-                            let _ = hub.push_chat(inc.username, inc.content).await;
+                            let _ = hub
+                                .push_chat_with_color(inc.username, inc.content, inc.color)
+                                .await;
                         }
                     }
                     None | Some(Ok(Message::Close(_))) | Some(Err(_)) => break,
@@ -3227,5 +3284,45 @@ mod tests {
             .expect("stop() must not deadlock when closing active WebRTC peers");
         assert!(hub.current.read().await.is_none());
         let _ = client_pc.close().await;
+    }
+
+    #[test]
+    fn sanitize_chat_color_validates_hex_only() {
+        assert_eq!(sanitize_chat_color(Some(" #ff6B6b ")), Some("#ff6b6b".into()));
+        assert_eq!(sanitize_chat_color(Some("#ABC")), Some("#abc".into()));
+        assert_eq!(sanitize_chat_color(Some("red")), None);
+        assert_eq!(sanitize_chat_color(Some("#12345")), None);
+        assert_eq!(sanitize_chat_color(Some("#zzzzzz")), None);
+        assert_eq!(sanitize_chat_color(None), None);
+    }
+
+    #[tokio::test]
+    async fn live_hub_description_and_colored_chat() {
+        let hub = LiveHub::new();
+        hub.start_with_tracks_and_desc("直播标题".into(), "初始简介".into(), None, true, true)
+            .await;
+        assert_eq!(
+            hub.current.read().await.as_ref().map(|s| s.description.clone()),
+            Some("初始简介".into())
+        );
+
+        let updated = hub.update_description("  新的直播简介 🎉  ".into()).await;
+        assert_eq!(updated, Some("新的直播简介 🎉".into()));
+        assert_eq!(
+            hub.current.read().await.as_ref().map(|s| s.description.clone()),
+            Some("新的直播简介 🎉".into())
+        );
+
+        let msg = hub
+            .push_chat_with_color("观众A".into(), "你好🔥".into(), Some("#4DABF7".into()))
+            .await
+            .expect("chat message should be accepted");
+        assert_eq!(msg.color.as_deref(), Some("#4dabf7"));
+
+        let bad_color_msg = hub
+            .push_chat_with_color("观众B".into(), "测试".into(), Some("javascript:alert(1)".into()))
+            .await
+            .expect("chat message with invalid color should still be accepted");
+        assert_eq!(bad_color_msg.color, None);
     }
 }

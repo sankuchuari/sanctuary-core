@@ -29,6 +29,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
     let blog_title = zone.display_blog_name();
     let owner_name = zone.display_owner_name();
     let action_btn = user_action_btn(&state, &headers).await;
+    let is_owner = is_owner_logged_in(&state, &headers).await;
     let cookie = headers.get(header::COOKIE).and_then(|v| v.to_str().ok());
     let current_user = db::get_user_by_cookie(&state.pool, cookie).await;
     let default_chat_user = current_user
@@ -43,44 +44,141 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
         Some(session) => {
             let preferred_mime = session.mse_mime();
             let stream_url = session.stream_url.unwrap_or_default();
+            let display_desc = if !session.description.trim().is_empty() {
+                session.description.trim().to_string()
+            } else {
+                session.title.trim().to_string()
+            };
+            let owner_desc_controls = if is_owner {
+                format!(
+                    r#"
+                    <button type="button" id="liveDescEditBtn" class="live-desc-edit-btn" aria-label="编辑直播简介" title="编辑直播简介">
+                      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>
+                    </button>
+                    <form id="liveDescEditForm" class="live-desc-edit-form">
+                      <input id="liveDescEditInput" class="live-desc-edit-input" type="text" maxlength="160" value="{desc_attr}" placeholder="直播简介…" autocomplete="off">
+                      <button type="submit" class="live-desc-edit-btn" aria-label="保存简介" title="保存简介">
+                        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                      </button>
+                      <button type="button" id="liveDescCancelBtn" class="live-desc-edit-btn" aria-label="取消" title="取消">
+                        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                      </button>
+                    </form>
+                    "#,
+                    desc_attr = escape_html(&display_desc),
+                )
+            } else {
+                String::new()
+            };
+
             format!(
-                r#"
-                <div class="subpage-header">
-                  <a href="/" class="live-back-icon-btn" aria-label="返回主页" title="返回主页">
-                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5m7 7-7-7 7-7"/></svg>
-                  </a>
+                r##"
+                <div class="live-room-header">
+                  <div class="live-room-header-left">
+                    <a href="/" class="live-back-icon-btn" aria-label="返回主页" title="返回主页">
+                      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5m7 7-7-7 7-7"/></svg>
+                    </a>
+                    <span id="liveRoomDesc" class="live-room-desc" title="{desc_html}">{desc_html}</span>
+                    {owner_desc_controls}
+                  </div>
                   <span class="live-viewers-chip" aria-label="正在观看" title="正在观看">
                     <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
                     <span id="liveRoomViewers">{viewers}</span>
                   </span>
                 </div>
 
-                <section class="m3-card" style="padding:16px;">
-                  <div style="margin-bottom:12px;">
-                    <h2 style="font-size:18px;font-weight:700;margin:0;">{title}</h2>
+                <section class="live-room-shell">
+                  <div class="live-room-main">
+                    <div id="liveStage" class="live-room-stage">
+                      <video id="liveVideo" autoplay muted playsinline></video>
+                      <div id="liveDanmakuLayer" class="live-danmaku-layer" aria-hidden="true"></div>
+                      <div class="live-preview-topbar">
+                        <span class="live-status-badge" id="streamStatus" aria-label="连接中" title="连接中"><svg class="live-spin-svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.22-8.56"/></svg></span>
+                      </div>
+                      <div class="live-room-controls-bottom">
+                        <div id="liveVolControl" class="live-vol-control">
+                          <button type="button" id="liveVolBtn" class="live-icon-btn" aria-label="开启声音" title="开启声音"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5Z"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg></button>
+                          <input id="liveVolSlider" class="live-vol-slider" type="range" min="0" max="100" value="0" aria-label="音量">
+                        </div>
+                        <button type="button" id="livePipBtn" class="live-icon-btn" aria-label="画中画" title="画中画" style="display:none;"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><rect x="12" y="11" width="7" height="6" rx="1" fill="currentColor" stroke="none"/></svg></button>
+                        <button type="button" id="liveFullscreenBtn" class="live-icon-btn" aria-label="全屏" title="全屏"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg></button>
+                      </div>
+                    </div>
+
+                    <aside class="live-chat-sidebar" aria-label="弹幕列表">
+                      <div id="liveChatList" class="live-chat-list">
+                        <div id="liveChatEmpty" class="live-chat-empty-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></div>
+                        <div id="liveChatMessages" class="live-chat-messages"></div>
+                      </div>
+                    </aside>
                   </div>
 
-                  <div id="liveStage" class="live-room-stage">
-                    <video id="liveVideo" autoplay muted playsinline></video>
-                    <div class="live-preview-topbar">
-                      <span class="live-status-badge" id="streamStatus" aria-label="连接中" title="连接中"><svg class="live-spin-svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.22-8.56"/></svg></span>
-                      <button type="button" id="liveMuteBtn" class="live-icon-btn" aria-label="开启声音" title="开启声音"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5Z"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg></button>
+                  <form id="liveChatForm" class="live-chat-bar">
+                    <div class="live-tool-wrap">
+                      <button type="button" id="liveDmSettingsBtn" class="live-tool-btn" aria-label="弹幕设置" title="弹幕设置">
+                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                      </button>
+                      <div id="liveDmSettingsPopover" class="live-popover" role="dialog" aria-label="弹幕设置">
+                        <div class="live-popover-row">
+                          <div class="live-popover-head">
+                            <span style="display:inline-flex;align-items:center;gap:6px;"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3v18"/></svg><span>透明度</span></span>
+                            <span id="liveDmOpacityVal">90%</span>
+                          </div>
+                          <input id="liveDmOpacityRange" class="live-popover-range" type="range" min="20" max="100" value="90" aria-label="弹幕透明度">
+                        </div>
+                        <div class="live-popover-row">
+                          <div class="live-popover-head">
+                            <span style="display:inline-flex;align-items:center;gap:6px;"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="3" y1="12" x2="21" y2="12"/></svg><span>显示区域</span></span>
+                          </div>
+                          <div class="live-area-grid" id="liveDmAreaGrid">
+                            <button type="button" class="live-area-btn" data-area="25">1/4</button>
+                            <button type="button" class="live-area-btn is-active" data-area="50">1/2</button>
+                            <button type="button" class="live-area-btn" data-area="75">3/4</button>
+                            <button type="button" class="live-area-btn" data-area="100">全屏</button>
+                          </div>
+                        </div>
+                      </div>
                     </div>
-                    <div class="live-room-controls-bottom">
-                      <button type="button" id="livePipBtn" class="live-icon-btn" aria-label="画中画" title="画中画" style="display:none;"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><rect x="12" y="11" width="7" height="6" rx="1" fill="currentColor" stroke="none"/></svg></button>
-                      <button type="button" id="liveFullscreenBtn" class="live-icon-btn" aria-label="全屏" title="全屏"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg></button>
-                    </div>
-                  </div>
 
-                  <div class="live-chat-panel">
-                    <div id="liveChatList" class="live-chat-list">
-                      <div id="liveChatEmpty" class="live-chat-empty-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></div>
+                    <div class="live-tool-wrap">
+                      <button type="button" id="liveDmColorBtn" class="live-tool-btn" aria-label="弹幕颜色" title="弹幕颜色">
+                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.65-.75 1.65-1.69 0-.43-.18-.83-.44-1.12-.29-.29-.44-.65-.44-1.12a1.64 1.64 0 0 1 1.67-1.67h2c3.05 0 5.55-2.5 5.55-5.55C21.99 6.01 17.5 2 12 2z"/></svg>
+                        <span id="liveDmColorDot" class="live-color-dot"></span>
+                      </button>
+                      <div id="liveDmColorPopover" class="live-popover" role="dialog" aria-label="弹幕颜色">
+                        <div class="live-color-grid" id="liveDmColorGrid">
+                          <button type="button" class="live-color-swatch is-active" data-color="#ffffff" style="background:#ffffff;" aria-label="白色"></button>
+                          <button type="button" class="live-color-swatch" data-color="#ff6b6b" style="background:#ff6b6b;" aria-label="珊瑚红"></button>
+                          <button type="button" class="live-color-swatch" data-color="#ffa94d" style="background:#ffa94d;" aria-label="橙色"></button>
+                          <button type="button" class="live-color-swatch" data-color="#ffd43b" style="background:#ffd43b;" aria-label="金黄"></button>
+                          <button type="button" class="live-color-swatch" data-color="#69db7c" style="background:#69db7c;" aria-label="翠绿"></button>
+                          <button type="button" class="live-color-swatch" data-color="#38d9a9" style="background:#38d9a9;" aria-label="薄荷青"></button>
+                          <button type="button" class="live-color-swatch" data-color="#4dabf7" style="background:#4dabf7;" aria-label="天蓝"></button>
+                          <button type="button" class="live-color-swatch" data-color="#748ffc" style="background:#748ffc;" aria-label="靛蓝"></button>
+                          <button type="button" class="live-color-swatch" data-color="#b197fc" style="background:#b197fc;" aria-label="淡紫"></button>
+                          <button type="button" class="live-color-swatch" data-color="#f783ac" style="background:#f783ac;" aria-label="樱花粉"></button>
+                          <button type="button" class="live-color-swatch" data-color="#ff8787" style="background:#ff8787;" aria-label="浅红"></button>
+                          <button type="button" class="live-color-swatch" data-color="#ffe066" style="background:#ffe066;" aria-label="柠檬黄"></button>
+                        </div>
+                        <label class="live-color-picker-wrap">
+                          <span style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--md-sys-color-on-surface-variant);">
+                            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2 22 1-1h3l9-9"/><path d="M3 21v-3l9-9"/><path d="m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4Z"/></svg>
+                            <span id="liveDmColorHex">#FFFFFF</span>
+                          </span>
+                          <input id="liveDmColorNative" class="live-color-native" type="color" value="#ffffff" aria-label="自定义颜色">
+                        </label>
+                      </div>
                     </div>
-                    <form id="liveChatForm" class="live-chat-form">
+
+                    <div class="live-chat-input-wrap">
                       <input id="liveChatInput" class="live-chat-input" type="text" maxlength="300" placeholder="弹幕…" autocomplete="off">
-                      <button type="submit" class="m3-btn live-send-btn" aria-label="发送" title="发送"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4 20-7Z"/></svg></button>
-                    </form>
-                  </div>
+                      <button type="button" id="liveDmToggleBtn" class="live-dm-toggle-in-input is-on" aria-label="弹幕显示开关" title="隐藏弹幕" aria-pressed="true">
+                        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><line x1="6" y1="9" x2="14" y2="9"/><line x1="10" y1="15" x2="18" y2="15"/></svg>
+                      </button>
+                    </div>
+
+                    <button type="submit" class="m3-btn live-send-btn" aria-label="发送" title="发送"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4 20-7Z"/></svg></button>
+                  </form>
                 </section>
 
                 <script>
@@ -88,25 +186,51 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                   const stage = document.getElementById('liveStage');
                   const video = document.getElementById('liveVideo');
                   const statusEl = document.getElementById('streamStatus');
-                  const muteBtn = document.getElementById('liveMuteBtn');
+                  const volControl = document.getElementById('liveVolControl');
+                  const volBtn = document.getElementById('liveVolBtn');
+                  const volSlider = document.getElementById('liveVolSlider');
                   const pipBtn = document.getElementById('livePipBtn');
                   const fullscreenBtn = document.getElementById('liveFullscreenBtn');
+                  const danmakuLayer = document.getElementById('liveDanmakuLayer');
                   const chatList = document.getElementById('liveChatList');
+                  const chatMessages = document.getElementById('liveChatMessages');
                   const chatForm = document.getElementById('liveChatForm');
                   const chatInput = document.getElementById('liveChatInput');
                   const viewersEl = document.getElementById('liveRoomViewers');
+                  const descEl = document.getElementById('liveRoomDesc');
+                  const descEditBtn = document.getElementById('liveDescEditBtn');
+                  const descEditForm = document.getElementById('liveDescEditForm');
+                  const descEditInput = document.getElementById('liveDescEditInput');
+                  const descCancelBtn = document.getElementById('liveDescCancelBtn');
+                  const dmSettingsBtn = document.getElementById('liveDmSettingsBtn');
+                  const dmSettingsPopover = document.getElementById('liveDmSettingsPopover');
+                  const dmOpacityRange = document.getElementById('liveDmOpacityRange');
+                  const dmOpacityVal = document.getElementById('liveDmOpacityVal');
+                  const dmAreaGrid = document.getElementById('liveDmAreaGrid');
+                  const dmColorBtn = document.getElementById('liveDmColorBtn');
+                  const dmColorPopover = document.getElementById('liveDmColorPopover');
+                  const dmColorDot = document.getElementById('liveDmColorDot');
+                  const dmColorGrid = document.getElementById('liveDmColorGrid');
+                  const dmColorNative = document.getElementById('liveDmColorNative');
+                  const dmColorHex = document.getElementById('liveDmColorHex');
+                  const dmToggleBtn = document.getElementById('liveDmToggleBtn');
 
                   const SVG_LIVE_DOT = '<svg class="live-dot-svg" viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><circle cx="6" cy="6" r="5" fill="currentColor"/></svg>';
                   const SVG_SPIN = '<svg class="live-spin-svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.22-8.56"/></svg>';
                   const SVG_OFFLINE = '<svg class="live-dot-svg is-offline" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><line x1="5" y1="5" x2="19" y2="19"/></svg>';
                   const SVG_VOL_OFF = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5Z"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg>';
-                  const SVG_VOL_ON = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5Z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>';
+                  const SVG_VOL_LOW = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5Z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>';
+                  const SVG_VOL_HIGH = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5Z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>';
                   const SVG_FS_ENTER = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>';
                   const SVG_FS_EXIT = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3"/></svg>';
+                  const SVG_DM_ON = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><line x1="6" y1="9" x2="14" y2="9"/><line x1="10" y1="15" x2="18" y2="15"/></svg>';
+                  const SVG_DM_OFF = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><line x1="3" y1="3" x2="21" y2="21"/></svg>';
+
                   const externalUrl = {stream_url_json};
                   const preferredMime = {preferred_mime_json};
                   const defaultUsername = {default_user_json};
 
+                  const pageOpenedAtSec = Math.floor(Date.now() / 1000);
                   let ws = null;
                   let pc = null;
                   let usingWebRtc = false;
@@ -137,6 +261,323 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                   let lastNet = null;
                   const seenChatIds = new Set();
 
+                  // ---------- 弹幕偏好与滚动引擎 ----------
+                  function readPref(key, fallback) {{
+                    try {{
+                      const v = localStorage.getItem(key);
+                      return v === null ? fallback : v;
+                    }} catch (_) {{
+                      return fallback;
+                    }}
+                  }}
+                  function writePref(key, val) {{
+                    try {{ localStorage.setItem(key, String(val)); }} catch (_) {{}}
+                  }}
+
+                  let dmEnabled = readPref('sanctuary_dm_enabled', '1') !== '0';
+                  let dmOpacity = Math.min(1, Math.max(0.2, (parseInt(readPref('sanctuary_dm_opacity', '90'), 10) || 90) / 100));
+                  let dmArea = [25, 50, 75, 100].includes(parseInt(readPref('sanctuary_dm_area', '50'), 10))
+                    ? parseInt(readPref('sanctuary_dm_area', '50'), 10)
+                    : 50;
+                  let dmColor = /^#[0-9a-fA-F]{{6}}$/.test(readPref('sanctuary_dm_color', '#ffffff'))
+                    ? readPref('sanctuary_dm_color', '#ffffff').toLowerCase()
+                    : '#ffffff';
+                  const laneBusyUntil = [];
+
+                  function clearDanmaku() {{
+                    if (danmakuLayer) danmakuLayer.innerHTML = '';
+                    laneBusyUntil.length = 0;
+                  }}
+
+                  function syncDanmakuUi() {{
+                    if (danmakuLayer) {{
+                      danmakuLayer.classList.toggle('is-hidden', !dmEnabled);
+                      danmakuLayer.style.opacity = String(dmOpacity);
+                    }}
+                    if (dmToggleBtn) {{
+                      dmToggleBtn.classList.toggle('is-on', dmEnabled);
+                      dmToggleBtn.setAttribute('aria-pressed', dmEnabled ? 'true' : 'false');
+                      dmToggleBtn.title = dmEnabled ? '隐藏弹幕' : '开启弹幕';
+                      dmToggleBtn.innerHTML = dmEnabled ? SVG_DM_ON : SVG_DM_OFF;
+                    }}
+                    const pct = Math.round(dmOpacity * 100);
+                    if (dmOpacityRange) dmOpacityRange.value = String(pct);
+                    if (dmOpacityVal) dmOpacityVal.textContent = pct + '%';
+                    if (dmAreaGrid) {{
+                      dmAreaGrid.querySelectorAll('.live-area-btn').forEach((btn) => {{
+                        btn.classList.toggle('is-active', parseInt(btn.dataset.area || '50', 10) === dmArea);
+                      }});
+                    }}
+                    if (dmColorDot) dmColorDot.style.background = dmColor;
+                    if (dmColorNative) dmColorNative.value = dmColor;
+                    if (dmColorHex) dmColorHex.textContent = dmColor.toUpperCase();
+                    if (dmColorGrid) {{
+                      dmColorGrid.querySelectorAll('.live-color-swatch').forEach((btn) => {{
+                        btn.classList.toggle('is-active', (btn.dataset.color || '').toLowerCase() === dmColor);
+                      }});
+                    }}
+                  }}
+
+                  function emitDanmaku(text, color) {{
+                    if (!dmEnabled || !danmakuLayer || !stage || !text) return;
+                    const stageW = stage.clientWidth || 640;
+                    const stageH = stage.clientHeight || 360;
+                    const laneH = Math.max(26, Math.round(stageH * 0.08));
+                    const maxHeight = Math.max(laneH, Math.floor((stageH * dmArea) / 100));
+                    const laneCount = Math.max(1, Math.floor(maxHeight / laneH));
+                    const now = performance.now();
+
+                    let chosenLane = 0;
+                    let bestFreeAt = Infinity;
+                    for (let i = 0; i < laneCount; i++) {{
+                      const freeAt = laneBusyUntil[i] || 0;
+                      if (freeAt <= now) {{
+                        chosenLane = i;
+                        bestFreeAt = freeAt;
+                        break;
+                      }}
+                      if (freeAt < bestFreeAt) {{
+                        bestFreeAt = freeAt;
+                        chosenLane = i;
+                      }}
+                    }}
+
+                    const item = document.createElement('span');
+                    item.className = 'live-danmaku-item';
+                    item.textContent = text;
+                    const validColor = color && /^#([0-9a-fA-F]{{3}}|[0-9a-fA-F]{{6}})$/.test(color) ? color : '#ffffff';
+                    item.style.color = validColor;
+                    item.style.top = (8 + chosenLane * laneH) + 'px';
+                    danmakuLayer.appendChild(item);
+
+                    const itemW = item.offsetWidth || 120;
+                    const totalDist = stageW + itemW + 32;
+                    const durationSec = Math.max(5.8, Math.min(10.5, totalDist / 135));
+                    const enterClearMs = ((itemW + 48) / totalDist) * durationSec * 1000;
+                    laneBusyUntil[chosenLane] = now + enterClearMs;
+
+                    item.style.transform = 'translate3d(0, 0, 0)';
+                    item.style.transition = 'transform ' + durationSec.toFixed(2) + 's linear';
+                    requestAnimationFrame(() => {{
+                      if (disposed || !item.isConnected) return;
+                      item.style.transform = 'translate3d(-' + totalDist + 'px, 0, 0)';
+                    }});
+
+                    const removeTimer = setTimeout(() => {{
+                      if (item.isConnected) item.remove();
+                    }}, Math.ceil(durationSec * 1000) + 250);
+                    item.addEventListener('transitionend', () => {{
+                      clearTimeout(removeTimer);
+                      if (item.isConnected) item.remove();
+                    }}, {{ once: true }});
+                  }}
+
+                  function closePopovers(except) {{
+                    if (dmSettingsPopover && except !== dmSettingsPopover) {{
+                      dmSettingsPopover.classList.remove('is-open');
+                      if (dmSettingsBtn) dmSettingsBtn.classList.remove('is-active');
+                    }}
+                    if (dmColorPopover && except !== dmColorPopover) {{
+                      dmColorPopover.classList.remove('is-open');
+                      if (dmColorBtn) dmColorBtn.classList.remove('is-active');
+                    }}
+                  }}
+
+                  if (dmSettingsBtn && dmSettingsPopover) {{
+                    dmSettingsBtn.addEventListener('click', (e) => {{
+                      e.stopPropagation();
+                      const open = !dmSettingsPopover.classList.contains('is-open');
+                      closePopovers(open ? dmSettingsPopover : null);
+                      dmSettingsPopover.classList.toggle('is-open', open);
+                      dmSettingsBtn.classList.toggle('is-active', open);
+                    }});
+                    dmSettingsPopover.addEventListener('click', (e) => e.stopPropagation());
+                  }}
+
+                  if (dmColorBtn && dmColorPopover) {{
+                    dmColorBtn.addEventListener('click', (e) => {{
+                      e.stopPropagation();
+                      const open = !dmColorPopover.classList.contains('is-open');
+                      closePopovers(open ? dmColorPopover : null);
+                      dmColorPopover.classList.toggle('is-open', open);
+                      dmColorBtn.classList.toggle('is-active', open);
+                    }});
+                    dmColorPopover.addEventListener('click', (e) => e.stopPropagation());
+                  }}
+
+                  if (dmOpacityRange) {{
+                    dmOpacityRange.addEventListener('input', () => {{
+                      const pct = Math.min(100, Math.max(20, parseInt(dmOpacityRange.value, 10) || 90));
+                      dmOpacity = pct / 100;
+                      writePref('sanctuary_dm_opacity', pct);
+                      syncDanmakuUi();
+                    }});
+                  }}
+
+                  if (dmAreaGrid) {{
+                    dmAreaGrid.addEventListener('click', (e) => {{
+                      const btn = e.target.closest('.live-area-btn');
+                      if (!btn) return;
+                      const area = parseInt(btn.dataset.area || '50', 10);
+                      if ([25, 50, 75, 100].includes(area)) {{
+                        dmArea = area;
+                        writePref('sanctuary_dm_area', area);
+                        syncDanmakuUi();
+                      }}
+                    }});
+                  }}
+
+                  if (dmColorGrid) {{
+                    dmColorGrid.addEventListener('click', (e) => {{
+                      const btn = e.target.closest('.live-color-swatch');
+                      if (!btn || !btn.dataset.color) return;
+                      dmColor = btn.dataset.color.toLowerCase();
+                      writePref('sanctuary_dm_color', dmColor);
+                      syncDanmakuUi();
+                    }});
+                  }}
+
+                  if (dmColorNative) {{
+                    dmColorNative.addEventListener('input', () => {{
+                      if (/^#[0-9a-fA-F]{{6}}$/.test(dmColorNative.value)) {{
+                        dmColor = dmColorNative.value.toLowerCase();
+                        writePref('sanctuary_dm_color', dmColor);
+                        syncDanmakuUi();
+                      }}
+                    }});
+                  }}
+
+                  if (dmToggleBtn) {{
+                    dmToggleBtn.addEventListener('click', (e) => {{
+                      e.preventDefault();
+                      e.stopPropagation();
+                      dmEnabled = !dmEnabled;
+                      writePref('sanctuary_dm_enabled', dmEnabled ? '1' : '0');
+                      if (!dmEnabled) clearDanmaku();
+                      syncDanmakuUi();
+                    }});
+                  }}
+
+                  const onDocClick = () => {{
+                    closePopovers(null);
+                    if (volControl) volControl.classList.remove('is-open');
+                  }};
+                  document.addEventListener('click', onDocClick);
+                  syncDanmakuUi();
+
+                  // ---------- 简介编辑（仅博主） ----------
+                  if (descEditBtn && descEditForm && descEditInput && descEl) {{
+                    const closeDescEdit = () => {{
+                      descEditForm.classList.remove('is-open');
+                      descEl.style.display = '';
+                      descEditBtn.style.display = '';
+                    }};
+                    descEditBtn.addEventListener('click', () => {{
+                      descEditInput.value = descEl.textContent || '';
+                      descEl.style.display = 'none';
+                      descEditBtn.style.display = 'none';
+                      descEditForm.classList.add('is-open');
+                      descEditInput.focus();
+                      descEditInput.select();
+                    }});
+                    if (descCancelBtn) {{
+                      descCancelBtn.addEventListener('click', closeDescEdit);
+                    }}
+                    descEditForm.addEventListener('submit', async (e) => {{
+                      e.preventDefault();
+                      const nextDesc = descEditInput.value.trim();
+                      try {{
+                        const r = await fetch('/api/live/description', {{
+                          method: 'POST',
+                          headers: {{ 'Content-Type': 'application/json' }},
+                          body: JSON.stringify({{ description: nextDesc }}),
+                          signal: getFetchSignal()
+                        }});
+                        if (r.ok) {{
+                          const j = await r.json();
+                          const shown = (j && j.description ? j.description : nextDesc);
+                          descEl.textContent = shown;
+                          descEl.title = shown;
+                        }}
+                      }} catch (_) {{}}
+                      closeDescEdit();
+                    }});
+                  }}
+
+                  // ---------- 音量控制（位于画中画按钮左侧） ----------
+                  let lastNonZeroVol = Math.min(1, Math.max(0.1, (parseInt(readPref('sanctuary_live_vol', '80'), 10) || 80) / 100));
+
+                  function syncVolumeUi() {{
+                    if (!volBtn || !video) return;
+                    if (!streamHasAudio) {{
+                      volBtn.innerHTML = SVG_VOL_OFF;
+                      volBtn.disabled = true;
+                      volBtn.setAttribute('aria-label', '无音轨');
+                      volBtn.title = '无音轨';
+                      if (volSlider) {{ volSlider.value = '0'; volSlider.disabled = true; }}
+                      return;
+                    }}
+                    volBtn.disabled = false;
+                    if (volSlider) volSlider.disabled = false;
+                    const effective = video.muted ? 0 : Math.round((video.volume || 0) * 100);
+                    if (volSlider) volSlider.value = String(effective);
+                    if (effective === 0) {{
+                      volBtn.innerHTML = SVG_VOL_OFF;
+                      volBtn.setAttribute('aria-label', '开启声音');
+                      volBtn.title = '开启声音';
+                    }} else if (effective <= 50) {{
+                      volBtn.innerHTML = SVG_VOL_LOW;
+                      volBtn.setAttribute('aria-label', '静音');
+                      volBtn.title = '静音';
+                    }} else {{
+                      volBtn.innerHTML = SVG_VOL_HIGH;
+                      volBtn.setAttribute('aria-label', '静音');
+                      volBtn.title = '静音';
+                    }}
+                  }}
+
+                  function toggleMute() {{
+                    if (!video || !streamHasAudio) return;
+                    if (video.muted || video.volume === 0) {{
+                      video.muted = false;
+                      video.volume = lastNonZeroVol || 0.8;
+                    }} else {{
+                      lastNonZeroVol = video.volume || lastNonZeroVol;
+                      video.muted = true;
+                    }}
+                    video.play().catch(() => {{}});
+                    syncVolumeUi();
+                  }}
+
+                  if (volBtn) {{
+                    volBtn.addEventListener('click', (e) => {{
+                      e.stopPropagation();
+                      toggleMute();
+                    }});
+                  }}
+                  if (volSlider && video) {{
+                    volSlider.addEventListener('click', (e) => e.stopPropagation());
+                    volSlider.addEventListener('input', (e) => {{
+                      e.stopPropagation();
+                      const val = Math.min(100, Math.max(0, parseInt(volSlider.value, 10) || 0));
+                      if (val === 0) {{
+                        video.muted = true;
+                        video.volume = 0;
+                      }} else {{
+                        const v = val / 100;
+                        lastNonZeroVol = v;
+                        writePref('sanctuary_live_vol', val);
+                        video.muted = false;
+                        video.volume = v;
+                        video.play().catch(() => {{}});
+                      }}
+                      syncVolumeUi();
+                    }});
+                  }}
+                  if (volControl) {{
+                    volControl.addEventListener('click', (e) => e.stopPropagation());
+                  }}
+
                   function renderNetInfo(net) {{
                     if (!net) return;
                     lastNet = net;
@@ -162,37 +603,9 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                     }}
                   }}
 
-                  function syncMuteUi() {{
-                    if (!muteBtn || !video) return;
-                    if (!streamHasAudio) {{
-                      muteBtn.innerHTML = SVG_VOL_OFF;
-                      muteBtn.disabled = true;
-                      muteBtn.setAttribute('aria-label', '无音轨');
-                      muteBtn.title = '无音轨';
-                      return;
-                    }}
-                    muteBtn.disabled = false;
-                    muteBtn.innerHTML = video.muted ? SVG_VOL_OFF : SVG_VOL_ON;
-                    muteBtn.setAttribute('aria-label', video.muted ? '开启声音' : '静音');
-                    muteBtn.title = video.muted ? '开启声音' : '静音';
-                  }}
-
-                  function toggleMute() {{
-                    if (!video) return;
-                    video.muted = !video.muted;
-                    if (!video.muted) video.volume = 1.0;
-                    video.play().catch(() => {{}});
-                    syncMuteUi();
-                  }}
-
-                  if (muteBtn) {{
-                    muteBtn.addEventListener('click', (e) => {{
-                      e.stopPropagation();
-                      toggleMute();
-                    }});
-                  }}
                   if (video) {{
                     video.addEventListener('click', () => toggleMute());
+                    video.addEventListener('volumechange', () => syncVolumeUi());
                     video.addEventListener('loadeddata', () => {{
                       gotPlayableMedia = true;
                       if (webrtcFallbackTimer) {{ clearTimeout(webrtcFallbackTimer); webrtcFallbackTimer = null; }}
@@ -212,6 +625,8 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                       scheduleReconnect();
                     }});
                   }}
+                  syncVolumeUi();
+
                   if (pipBtn && video && document.pictureInPictureEnabled) {{
                     pipBtn.style.display = 'inline-flex';
                     pipBtn.addEventListener('click', async (e) => {{
@@ -227,20 +642,24 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                   }}
                   function syncFullscreenUi() {{
                     if (!fullscreenBtn) return;
-                    const isFs = !!document.fullscreenElement;
+                    const isFs = !!(document.fullscreenElement || document.webkitFullscreenElement);
                     fullscreenBtn.innerHTML = isFs ? SVG_FS_EXIT : SVG_FS_ENTER;
                     fullscreenBtn.setAttribute('aria-label', isFs ? '退出全屏' : '全屏');
                     fullscreenBtn.title = isFs ? '退出全屏' : '全屏';
                   }}
                   if (fullscreenBtn && stage) {{
                     document.addEventListener('fullscreenchange', syncFullscreenUi);
+                    document.addEventListener('webkitfullscreenchange', syncFullscreenUi);
                     fullscreenBtn.addEventListener('click', async (e) => {{
                       e.stopPropagation();
                       try {{
-                        if (document.fullscreenElement) {{
-                          await document.exitFullscreen();
+                        if (document.fullscreenElement || document.webkitFullscreenElement) {{
+                          if (document.exitFullscreen) await document.exitFullscreen();
+                          else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
                         }} else if (stage.requestFullscreen) {{
                           await stage.requestFullscreen();
+                        }} else if (stage.webkitRequestFullscreen) {{
+                          stage.webkitRequestFullscreen();
                         }} else if (video && video.webkitEnterFullscreen) {{
                           video.webkitEnterFullscreen();
                         }}
@@ -248,8 +667,8 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                     }});
                   }}
 
-                  function appendChat(msg) {{
-                    if (!chatList || !msg || !msg.content) return;
+                  function appendChat(msg, allowOverlay) {{
+                    if (!chatList || !chatMessages || !msg || !msg.content) return;
                     const key = msg.id
                       ? ('id:' + msg.id)
                       : ('ts:' + (msg.ts || 0) + '|' + (msg.username || '') + '|' + msg.content);
@@ -268,13 +687,21 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                     u.textContent = (msg.username || '匿名观众') + '：';
                     const c = document.createElement('span');
                     c.textContent = msg.content;
+                    if (msg.color && /^#([0-9a-fA-F]{{3}}|[0-9a-fA-F]{{6}})$/.test(msg.color) && msg.color.toLowerCase() !== '#ffffff') {{
+                      c.style.color = msg.color;
+                    }}
                     row.appendChild(u);
                     row.appendChild(c);
-                    chatList.appendChild(row);
-                    while (chatList.children.length > 120) {{
-                      chatList.removeChild(chatList.firstChild);
+                    chatMessages.appendChild(row);
+                    while (chatMessages.children.length > 150) {{
+                      chatMessages.removeChild(chatMessages.firstChild);
                     }}
                     chatList.scrollTop = chatList.scrollHeight;
+
+                    const isFresh = !msg.ts || msg.ts >= pageOpenedAtSec - 2;
+                    if (allowOverlay !== false && isFresh) {{
+                      emitDanmaku(msg.content, msg.color);
+                    }}
                   }}
 
                   function isInitHeader(bytes) {{
@@ -398,6 +825,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                     if (statusTimer) {{ clearInterval(statusTimer); statusTimer = null; }}
                     if (reconnectTimer) {{ clearTimeout(reconnectTimer); reconnectTimer = null; }}
                     reconnecting = false;
+                    clearDanmaku();
                     tearDownStream();
                     setStatus('ended', 'live_ended');
                   }}
@@ -443,7 +871,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                       return;
                     }}
                     streamHasAudio = chosenMime.includes('mp4a') || chosenMime.includes('opus');
-                    syncMuteUi();
+                    syncVolumeUi();
                     const ms = new MediaSource();
                     mediaSource = ms;
                     objectUrl = URL.createObjectURL(ms);
@@ -519,7 +947,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                             markLiveEnded();
                             return;
                           }}
-                          appendChat(parsed);
+                          appendChat(parsed, true);
                         }} catch (_) {{}}
                       }}
                     }};
@@ -596,7 +1024,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                             markLiveEnded();
                             return;
                           }}
-                          appendChat(parsed);
+                          appendChat(parsed, true);
                         }} catch (_) {{}}
                       }}
                     }};
@@ -748,7 +1176,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                     usingWebRtc = true;
                     activeRoute = '';
                     streamHasAudio = true;
-                    syncMuteUi();
+                    syncVolumeUi();
                     openChatWs(gen);
 
                     let statusData = null;
@@ -829,15 +1257,21 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                       const content = chatInput.value.trim();
                       if (!content) return;
                       chatInput.value = '';
+                      closePopovers(null);
+                      const payload = {{ username: defaultUsername, content, color: dmColor }};
                       if (ws && ws.readyState === WebSocket.OPEN) {{
-                        ws.send(JSON.stringify({{ username: defaultUsername, content }}));
+                        ws.send(JSON.stringify(payload));
                       }} else {{
                         try {{
-                          await fetch('/api/live/chat', {{
+                          const r = await fetch('/api/live/chat', {{
                             method: 'POST',
                             headers: {{ 'Content-Type': 'application/json' }},
-                            body: JSON.stringify({{ username: defaultUsername, content }})
+                            body: JSON.stringify(payload)
                           }});
+                          if (r.ok) {{
+                            const j = await r.json();
+                            if (j && j.msg) appendChat(j.msg, true);
+                          }}
                         }} catch (_) {{}}
                       }}
                     }});
@@ -852,6 +1286,15 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                       if (viewersEl && typeof d.viewers === 'number') {{
                         viewersEl.textContent = String(d.viewers);
                       }}
+                      if (descEl && (!descEditForm || !descEditForm.classList.contains('is-open'))) {{
+                        const liveDesc = (typeof d.description === 'string' && d.description.trim())
+                          ? d.description.trim()
+                          : (typeof d.title === 'string' ? d.title.trim() : '');
+                        if (liveDesc && descEl.textContent !== liveDesc) {{
+                          descEl.textContent = liveDesc;
+                          descEl.title = liveDesc;
+                        }}
+                      }}
                       if (d.network) {{
                         renderNetInfo(d.network);
                       }}
@@ -864,8 +1307,11 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                   const cleanup = () => {{
                     disposed = true;
                     document.removeEventListener('fullscreenchange', syncFullscreenUi);
+                    document.removeEventListener('webkitfullscreenchange', syncFullscreenUi);
+                    document.removeEventListener('click', onDocClick);
                     if (statusTimer) {{ clearInterval(statusTimer); statusTimer = null; }}
                     if (reconnectTimer) {{ clearTimeout(reconnectTimer); reconnectTimer = null; }}
+                    clearDanmaku();
                     tearDownStream();
                   }};
                   window.__pjaxBeforeNavigate = cleanup;
@@ -873,9 +1319,10 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                   window.addEventListener('pagehide', cleanup, {{ once: true }});
                 }})();
                 </script>
-                "#,
+                "##,
                 viewers = viewers,
-                title = escape_html(&session.title),
+                desc_html = escape_html(&display_desc),
+                owner_desc_controls = owner_desc_controls,
                 stream_url_json = serde_json::to_string(&stream_url).unwrap_or_else(|_| "\"\"".into()),
                 preferred_mime_json = serde_json::to_string(preferred_mime).unwrap_or_else(|_| "\"\"".into()),
                 default_user_json = serde_json::to_string(&default_chat_user).unwrap_or_else(|_| "\"访客\"".into()),

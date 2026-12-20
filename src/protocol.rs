@@ -73,6 +73,8 @@ pub enum DeckPacket {
     StartLive {
         title: String,
         #[serde(default)]
+        description: String,
+        #[serde(default)]
         stream_url: Option<String>,
         #[serde(default)]
         share_screen: bool,
