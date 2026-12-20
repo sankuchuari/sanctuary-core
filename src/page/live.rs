@@ -44,10 +44,16 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
         Some(session) => {
             let preferred_mime = session.mse_mime();
             let stream_url = session.stream_url.unwrap_or_default();
-            let display_desc = if !session.description.trim().is_empty() {
-                session.description.trim().to_string()
+            let display_desc = session.description.trim().to_string();
+            let desc_row_style = if display_desc.is_empty() && !is_owner {
+                " style=\"display:none;\""
             } else {
-                session.title.trim().to_string()
+                ""
+            };
+            let desc_span_style = if display_desc.is_empty() {
+                " style=\"display:none;\""
+            } else {
+                ""
             };
             let owner_desc_controls = if is_owner {
                 format!(
@@ -84,8 +90,8 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                         </a>
                         <div class="live-room-title-stack">
                           <span class="live-owner-banner">{owner_name_html}正在直播！</span>
-                          <div class="live-room-desc-row">
-                            <span id="liveRoomDesc" class="live-room-desc" title="{desc_html}">{desc_html}</span>
+                          <div id="liveRoomDescRow" class="live-room-desc-row"{desc_row_style}>
+                            <span id="liveRoomDesc" class="live-room-desc" title="{desc_html}"{desc_span_style}>{desc_html}</span>
                             {owner_desc_controls}
                           </div>
                         </div>
@@ -97,6 +103,15 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                     </div>
                     <div class="live-status-center">
                       <span class="live-status-badge" id="streamStatus" aria-label="连接中" title="连接中"><svg class="live-spin-svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.22-8.56"/></svg></span>
+                    </div>
+                    <div class="live-room-controls-left">
+                      <button type="button" id="livePlayPauseBtn" class="live-icon-btn" aria-label="暂停" title="暂停">
+                        <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
+                      </button>
+                      <button type="button" id="liveSyncBtn" class="live-icon-btn" aria-label="同步直播" title="同步直播">
+                        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+                      </button>
+                      <span id="liveDuration" class="live-duration-chip" aria-label="直播时长" title="直播时长">00:00</span>
                     </div>
                     <div class="live-room-controls-bottom">
                       <div id="liveVolControl" class="live-vol-control">
@@ -227,6 +242,9 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                   const stage = document.getElementById('liveStage');
                   const video = document.getElementById('liveVideo');
                   const statusEl = document.getElementById('streamStatus');
+                  const playPauseBtn = document.getElementById('livePlayPauseBtn');
+                  const syncBtn = document.getElementById('liveSyncBtn');
+                  const durationEl = document.getElementById('liveDuration');
                   const volControl = document.getElementById('liveVolControl');
                   const volBtn = document.getElementById('liveVolBtn');
                   const volSlider = document.getElementById('liveVolSlider');
@@ -238,6 +256,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                   const chatForm = document.getElementById('liveChatForm');
                   const chatInput = document.getElementById('liveChatInput');
                   const viewersEl = document.getElementById('liveRoomViewers');
+                  const descRowEl = document.getElementById('liveRoomDescRow');
                   const descEl = document.getElementById('liveRoomDesc');
                   const descEditBtn = document.getElementById('liveDescEditBtn');
                   const descEditForm = document.getElementById('liveDescEditForm');
@@ -259,7 +278,8 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                   const emojiPopover = document.getElementById('liveEmojiPopover');
                   const emojiGrid = document.getElementById('liveEmojiGrid');
 
-                  const SVG_LIVE_DOT = '<svg class="live-dot-svg" viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><circle cx="6" cy="6" r="5" fill="currentColor"/></svg>';
+                  const SVG_PLAY = '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><polygon points="7 4 20 12 7 20 7 4"/></svg>';
+                  const SVG_PAUSE = '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>';
                   const SVG_SPIN = '<svg class="live-spin-svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.22-8.56"/></svg>';
                   const SVG_OFFLINE = '<svg class="live-dot-svg is-offline" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><line x1="5" y1="5" x2="19" y2="19"/></svg>';
                   const SVG_VOL_OFF = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5Z"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg>';
@@ -267,12 +287,12 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                   const SVG_VOL_HIGH = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5Z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>';
                   const SVG_FS_ENTER = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>';
                   const SVG_FS_EXIT = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3"/></svg>';
-                  const SVG_DM_ON = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><line x1="6" y1="9" x2="14" y2="9"/><line x1="10" y1="15" x2="18" y2="15"/></svg>';
-                  const SVG_DM_OFF = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><line x1="3" y1="3" x2="21" y2="21"/></svg>';
 
                   const externalUrl = {stream_url_json};
                   const preferredMime = {preferred_mime_json};
                   const defaultUsername = {default_user_json};
+                  const liveStartedAt = {live_started_at};
+                  let durationTimer = null;
 
                   const pageOpenedAtSec = Math.floor(Date.now() / 1000);
                   let ws = null;
@@ -571,14 +591,73 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                         }});
                         if (r.ok) {{
                           const j = await r.json();
-                          const shown = (j && j.description ? j.description : nextDesc);
+                          const shown = (j && typeof j.description === 'string' ? j.description.trim() : nextDesc);
                           descEl.textContent = shown;
                           descEl.title = shown;
+                          descEl.style.display = shown ? '' : 'none';
                         }}
                       }} catch (_) {{}}
                       closeDescEdit();
                     }});
                   }}
+
+                  // ---------- 左下角：播放/暂停、同步、直播时长 (mm:ss) ----------
+                  function syncPlayPauseUi() {{
+                    if (!playPauseBtn || !video) return;
+                    const paused = !!video.paused;
+                    playPauseBtn.innerHTML = paused ? SVG_PLAY : SVG_PAUSE;
+                    playPauseBtn.setAttribute('aria-label', paused ? '播放' : '暂停');
+                    playPauseBtn.title = paused ? '播放' : '暂停';
+                  }}
+
+                  if (playPauseBtn && video) {{
+                    playPauseBtn.addEventListener('click', (e) => {{
+                      e.stopPropagation();
+                      if (video.paused) {{ video.play().catch(() => {{}}); }}
+                      else {{ video.pause(); }}
+                      syncPlayPauseUi();
+                    }});
+                    video.addEventListener('play', syncPlayPauseUi);
+                    video.addEventListener('pause', syncPlayPauseUi);
+                    syncPlayPauseUi();
+                  }}
+
+                  if (syncBtn && video) {{
+                    syncBtn.addEventListener('click', (e) => {{
+                      e.stopPropagation();
+                      if (liveEnded) return;
+                      const icon = syncBtn.querySelector('svg');
+                      if (icon) {{
+                        icon.classList.add('live-spin-svg');
+                        setTimeout(() => icon.classList.remove('live-spin-svg'), 650);
+                      }}
+                      if (!usingWebRtc && video.buffered && video.buffered.length > 0) {{
+                        try {{
+                          const last = video.buffered.length - 1;
+                          const start = video.buffered.start(last);
+                          const end = video.buffered.end(last);
+                          video.currentTime = Math.max(start, end - 0.10);
+                          video.playbackRate = 1.0;
+                          video.play().catch(() => {{}});
+                          return;
+                        }} catch (_) {{}}
+                      }}
+                      connectStream();
+                    }});
+                  }}
+
+                  function updateLiveDuration() {{
+                    if (!durationEl) return;
+                    const nowSec = Math.floor(Date.now() / 1000);
+                    const elapsed = Math.max(0, liveStartedAt > 0 ? (nowSec - liveStartedAt) : 0);
+                    const mm = String(Math.floor(elapsed / 60)).padStart(2, '0');
+                    const ss = String(elapsed % 60).padStart(2, '0');
+                    durationEl.textContent = mm + ':' + ss;
+                  }}
+                  updateLiveDuration();
+                  durationTimer = setInterval(() => {{
+                    if (!disposed && !liveEnded) updateLiveDuration();
+                  }}, 1000);
 
                   // ---------- 音量控制（位于画中画按钮左侧） ----------
                   let lastNonZeroVol = Math.min(1, Math.max(0.1, (parseInt(readPref('sanctuary_live_vol', '80'), 10) || 80) / 100));
@@ -900,6 +979,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                     if (liveEnded) return;
                     liveEnded = true;
                     if (statusTimer) {{ clearInterval(statusTimer); statusTimer = null; }}
+                    if (durationTimer) {{ clearInterval(durationTimer); durationTimer = null; }}
                     if (reconnectTimer) {{ clearTimeout(reconnectTimer); reconnectTimer = null; }}
                     reconnecting = false;
                     clearDanmaku();
@@ -1378,12 +1458,14 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                         viewersEl.textContent = String(d.viewers);
                       }}
                       if (descEl && (!descEditForm || !descEditForm.classList.contains('is-open'))) {{
-                        const liveDesc = (typeof d.description === 'string' && d.description.trim())
-                          ? d.description.trim()
-                          : (typeof d.title === 'string' ? d.title.trim() : '');
-                        if (liveDesc && descEl.textContent !== liveDesc) {{
+                        const liveDesc = (typeof d.description === 'string') ? d.description.trim() : '';
+                        if (descEl.textContent !== liveDesc) {{
                           descEl.textContent = liveDesc;
                           descEl.title = liveDesc;
+                        }}
+                        descEl.style.display = liveDesc ? '' : 'none';
+                        if (descRowEl && !descEditBtn) {{
+                          descRowEl.style.display = liveDesc ? '' : 'none';
                         }}
                       }}
                       if (d.network) {{
@@ -1401,6 +1483,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                     document.removeEventListener('webkitfullscreenchange', syncFullscreenUi);
                     document.removeEventListener('click', onDocClick);
                     if (statusTimer) {{ clearInterval(statusTimer); statusTimer = null; }}
+                    if (durationTimer) {{ clearInterval(durationTimer); durationTimer = null; }}
                     if (reconnectTimer) {{ clearTimeout(reconnectTimer); reconnectTimer = null; }}
                     clearDanmaku();
                     tearDownStream();
@@ -1414,7 +1497,10 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                 viewers = viewers,
                 owner_name_html = escape_html(owner_name),
                 desc_html = escape_html(&display_desc),
+                desc_row_style = desc_row_style,
+                desc_span_style = desc_span_style,
                 owner_desc_controls = owner_desc_controls,
+                live_started_at = session.started_at,
                 stream_url_json = serde_json::to_string(&stream_url).unwrap_or_else(|_| "\"\"".into()),
                 preferred_mime_json = serde_json::to_string(preferred_mime).unwrap_or_else(|_| "\"\"".into()),
                 default_user_json = serde_json::to_string(&default_chat_user).unwrap_or_else(|_| "\"访客\"".into()),
