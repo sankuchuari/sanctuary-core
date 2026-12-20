@@ -981,7 +981,8 @@ impl LiveHub {
     /// 停止并清理源站端口（`/ws/live` fMP4）兜底转封装后台任务。
     async fn stop_origin_relay(&self) {
         self.origin_relay_active.store(false, Ordering::Relaxed);
-        if let Some(handle) = self.origin_relay_task.lock().await.take() {
+        let handle = self.origin_relay_task.lock().await.take();
+        if let Some(handle) = handle {
             handle.abort();
         }
         if let Ok(mut f) = self.origin_relay_feeder.write() {
@@ -1136,7 +1137,11 @@ impl LiveHub {
                 std::process::id()
             ));
             let mut prefer_h264_pipe = false;
-            while let Some(cur_sess) = hub.current.read().await.clone() {
+            loop {
+                let cur_sess = { hub.current.read().await.clone() };
+                let Some(cur_sess) = cur_sess else {
+                    break;
+                };
                 // 1. 等待推流端至少送出有效 SPS+PPS（视频）或音频 RTP 包，避免空轨道导致 ffmpeg 挂起
                 let mut waited_after_sps_ms = 0u64;
                 let (sps_opt, pps_opt, v_pt, a_pt, use_video, use_audio) = loop {

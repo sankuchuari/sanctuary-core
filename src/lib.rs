@@ -2625,7 +2625,8 @@ async fn api_live_status(State(state): State<AppState>) -> Json<serde_json::Valu
     let (webrtc_video_sent, webrtc_audio_sent) = state.live.webrtc_sent_counts();
     let webrtc_server_state = state.live.webrtc_server_state();
     let network = state.live.network_snapshot();
-    match state.live.current.read().await.clone() {
+    let current = state.live.current.read().await.clone();
+    match current {
         Some(session) => {
             let mime = session.mse_mime();
             Json(serde_json::json!({
