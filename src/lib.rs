@@ -499,6 +499,7 @@ pub async fn run() {
         .route("/guestbook", get(page::guestbook_page).post(guestbook_submit))
         .route("/live", get(page::live_page))
         .route("/ws/live", get(live::viewer_ws_handler))
+        .route("/api/live/whep", post(live::whep_handler))
         .route("/api/live/status", get(api_live_status))
         .route("/api/live/chat", post(api_live_chat))
         .route("/login", get(page::login_page).post(login_submit))
@@ -2436,7 +2437,7 @@ async fn handle_deck_socket(mut socket: WebSocket, state: AppState) {
                 }
             }
             Message::Binary(chunk) => {
-                state.live.push_chunk(chunk);
+                state.live.push_chunk_async(chunk).await;
             }
             _ => {}
         }
@@ -2519,6 +2520,7 @@ async fn api_live_status(State(state): State<AppState>) -> Json<serde_json::Valu
                 "mime": mime,
                 "has_video": session.has_video,
                 "has_audio": session.has_audio,
+                "webrtc": state.live.is_webrtc_active(),
                 "viewers": viewers,
                 "owner_name": owner_name,
                 "started_at": session.started_at,
@@ -2531,6 +2533,7 @@ async fn api_live_status(State(state): State<AppState>) -> Json<serde_json::Valu
             "mime": "",
             "has_video": false,
             "has_audio": false,
+            "webrtc": false,
             "viewers": 0,
             "owner_name": owner_name,
             "started_at": 0,

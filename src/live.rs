@@ -1,30 +1,59 @@
 //! # 实时直播广播模块
 //!
-//! 提供 [`LiveHub`] 状态管理与 `/ws/live` 观众 WebSocket 处理器：
-//! - 原生支持 **fMP4（ISO-BMFF：`ftyp+moov` 初始化头 + 精确长度解析的 `moof+mdat` 关键帧分片）**
-//!   与 **WebM（`EBML` 初始化头 + 完整 `Cluster` 分片）** 双容器自动识别与重组；
-//! - 缓存初始化头与最近若干个完整关键帧分片，确保主页实时预览（`/ws/live?mode=preview`）
-//!   与中途进房观众都能无断层秒开解码；
+//! 提供 [`LiveHub`] 状态管理、内置纯 Rust **WebRTC WHEP 超低延迟分发**（`/api/live/whep`）
+//! 以及 `/ws/live` 观众 WebSocket 处理器：
+//! - **WebRTC 超低延迟主通道（局域网 < 150ms）**：接收 `sanctuary-deck` 通过 `/ws/deck`
+//!   推送的 `SRTP` 帧（H.264 Baseline + 20ms 低延迟 Opus 原始 RTP 包），零重封装直接写入
+//!   [`TrackLocalStaticRTP`] 向所有在线观众扇出；
+//! - **MSE 自动兜底通道**：完整保留 fMP4（`ftyp+moov` + `moof+mdat`）与 WebM（`EBML` + `Cluster`）
+//!   重组与关键帧缓存，供不支持 WebRTC 或 UDP 受限的环境无缝回退；
 //! - 统计实时观看人数，并在观众与 `sanctuary-deck` 博主端之间双向同步带唯一序号的实时评论。
 
 use crate::AppState;
 use axum::{
+    Json,
     extract::{
-        ws::{Message, WebSocket, WebSocketUpgrade},
         Query, State,
+        ws::{Message, WebSocket, WebSocketUpgrade},
     },
+    http::StatusCode,
     response::IntoResponse,
 };
 use serde::{Deserialize, Serialize};
 use std::{
     collections::VecDeque,
     sync::{
-        atomic::{AtomicU64, AtomicUsize, Ordering},
         Arc, RwLock as StdRwLock,
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use tokio::sync::{broadcast, RwLock};
+use tokio::sync::{Mutex as TokioMutex, RwLock, broadcast};
+use webrtc::{
+    api::{
+        APIBuilder,
+        interceptor_registry::register_default_interceptors,
+        media_engine::{MIME_TYPE_H264, MIME_TYPE_OPUS, MediaEngine},
+    },
+    interceptor::registry::Registry,
+    peer_connection::{
+        RTCPeerConnection,
+        configuration::RTCConfiguration,
+        peer_connection_state::RTCPeerConnectionState,
+        sdp::session_description::RTCSessionDescription,
+    },
+    rtp_transceiver::rtp_codec::RTCRtpCodecCapability,
+    track::track_local::{
+        TrackLocal, TrackLocalWriter, track_local_static_rtp::TrackLocalStaticRTP,
+    },
+};
+
+/// `sanctuary-deck` 推送至 `/ws/deck` 的原始 RTP 帧前缀魔数：`b"SRTP"` + `track_kind(1=video, 2=audio)` + RTP 包体。
+pub const SRTP_FRAME_MAGIC: &[u8; 4] = b"SRTP";
+/// RTP 轨道类型：视频（H.264）。
+pub const SRTP_KIND_VIDEO: u8 = 1;
+/// RTP 轨道类型：音频（Opus）。
+pub const SRTP_KIND_AUDIO: u8 = 2;
 
 /// WebM EBML 文件头魔数（`0x1A45DFA3`），用于识别 WebM 流及检测新流重置。
 const WEBM_EBML_ID: [u8; 4] = [0x1A, 0x45, 0xDF, 0xA3];
@@ -80,11 +109,18 @@ struct IncomingViewerChat {
     content: String,
 }
 
-/// `/ws/live` 查询参数（支持 `?mode=preview` 轻量主页实时预览模式）。
+/// `/ws/live` 查询参数（支持 `?mode=preview` 轻量主页实时预览模式，以及 `?mode=chat` 纯弹幕模式）。
 #[derive(Deserialize, Default)]
 pub struct ViewerWsQuery {
     #[serde(default)]
     pub mode: Option<String>,
+}
+
+/// `POST /api/live/whep` 观众端 WebRTC SDP Offer 请求体。
+#[derive(Deserialize)]
+pub struct WhepOfferReq {
+    /// 浏览器生成的 WebRTC SDP Offer。
+    pub sdp: String,
 }
 
 /// 带单调递增序号的完整媒体分片（fMP4 `moof+mdat` 或 WebM `Cluster`）。
@@ -156,11 +192,38 @@ impl StreamAssemblyState {
     }
 }
 
-/// 直播状态、完整媒体分片广播与实时评论中心。
+fn new_webrtc_tracks() -> (Arc<TrackLocalStaticRTP>, Arc<TrackLocalStaticRTP>) {
+    let video = Arc::new(TrackLocalStaticRTP::new(
+        RTCRtpCodecCapability {
+            mime_type: MIME_TYPE_H264.to_owned(),
+            clock_rate: 90000,
+            channels: 0,
+            sdp_fmtp_line:
+                "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f".to_owned(),
+            rtcp_feedback: vec![],
+        },
+        "video".to_owned(),
+        "sanctuary-live".to_owned(),
+    ));
+    let audio = Arc::new(TrackLocalStaticRTP::new(
+        RTCRtpCodecCapability {
+            mime_type: MIME_TYPE_OPUS.to_owned(),
+            clock_rate: 48000,
+            channels: 2,
+            sdp_fmtp_line: "minptime=10;useinbandfec=1".to_owned(),
+            rtcp_feedback: vec![],
+        },
+        "audio".to_owned(),
+        "sanctuary-live".to_owned(),
+    ));
+    (video, audio)
+}
+
+/// 直播状态、WebRTC 实时 RTP 扇出、MSE 分片广播与实时评论中心。
 #[derive(Clone)]
 pub struct LiveHub {
     pub current: Arc<RwLock<Option<LiveSession>>>,
-    /// 向所有在线观众广播完整的媒体分片（按序号去重，避免半截分片破坏 MSE 解码）。
+    /// 向所有在线观众广播完整的媒体分片（按序号去重，供 MSE 兜底通道使用）。
     pub chunk_tx: broadcast::Sender<SequencedCluster>,
     /// 广播直播间实时评论给在线观众与 `sanctuary-deck` 博主端。
     pub chat_tx: broadcast::Sender<LiveChatMessage>,
@@ -169,6 +232,14 @@ pub struct LiveHub {
     pub viewers: Arc<AtomicUsize>,
     next_chat_id: Arc<AtomicU64>,
     media: Arc<StdRwLock<StreamAssemblyState>>,
+    /// 共享 WebRTC 视频轨道（H.264 Baseline RTP）。
+    webrtc_video: Arc<TrackLocalStaticRTP>,
+    /// 共享 WebRTC 音频轨道（Opus 48kHz RTP）。
+    webrtc_audio: Arc<TrackLocalStaticRTP>,
+    /// 标记当前推流端是否正在推送低延迟 RTP 帧。
+    webrtc_active: Arc<AtomicBool>,
+    /// 当前活跃的观众 WebRTC PeerConnection 列表（下播时统一关闭）。
+    webrtc_peers: Arc<TokioMutex<Vec<Arc<RTCPeerConnection>>>>,
 }
 
 fn find_magic(buf: &[u8], from: usize, magic: &[u8; 4]) -> Option<usize> {
@@ -212,8 +283,6 @@ fn peek_mp4_box(buf: &[u8]) -> Option<(usize, [u8; 4])> {
 }
 
 /// 解析 fMP4 `moof` 盒子中视频轨道（`track_id == 1`）的首帧是否为 IDR 关键帧。
-///
-/// 返回 `Some(true)` 表示包含视频 IDR 关键帧，`Some(false)` 表示非关键帧，`None` 表示纯音频或无 `traf`。
 fn mp4_moof_is_video_keyframe(moof: &[u8]) -> Option<bool> {
     let mut p = 8usize;
     while p + 8 <= moof.len() {
@@ -257,7 +326,6 @@ fn mp4_moof_is_video_keyframe(moof: &[u8]) -> Option<bool> {
             }
             if track_id == Some(1) {
                 let sf = first_sample_flags.unwrap_or(default_flags);
-                // ISO-BMFF sample_is_non_sync_sample 位（0x0001_0000）为 0 即为同步关键帧
                 return Some((sf & 0x0001_0000) == 0);
             }
         }
@@ -270,6 +338,7 @@ impl LiveHub {
     pub fn new() -> Self {
         let (chunk_tx, _) = broadcast::channel(64);
         let (chat_tx, _) = broadcast::channel(128);
+        let (webrtc_video, webrtc_audio) = new_webrtc_tracks();
         Self {
             current: Arc::new(RwLock::new(None)),
             chunk_tx,
@@ -278,12 +347,32 @@ impl LiveHub {
             viewers: Arc::new(AtomicUsize::new(0)),
             next_chat_id: Arc::new(AtomicU64::new(1)),
             media: Arc::new(StdRwLock::new(StreamAssemblyState::default())),
+            webrtc_video,
+            webrtc_audio,
+            webrtc_active: Arc::new(AtomicBool::new(false)),
+            webrtc_peers: Arc::new(TokioMutex::new(Vec::new())),
         }
     }
 
+    /// 当前直播会话是否正在使用 WebRTC RTP 超低延迟推流。
+    pub fn is_webrtc_active(&self) -> bool {
+        self.webrtc_active.load(Ordering::Relaxed)
+    }
+
     fn reset_media_cache(&self) {
+        self.webrtc_active.store(false, Ordering::Relaxed);
         if let Ok(mut g) = self.media.write() {
             g.reset_keep_seq();
+        }
+    }
+
+    async fn close_all_webrtc_peers(&self) {
+        let peers = {
+            let mut guard = self.webrtc_peers.lock().await;
+            std::mem::take(&mut *guard)
+        };
+        for pc in peers {
+            let _ = pc.close().await;
         }
     }
 
@@ -321,6 +410,29 @@ impl LiveHub {
     pub async fn stop(&self) {
         *self.current.write().await = None;
         self.reset_media_cache();
+        self.close_all_webrtc_peers().await;
+    }
+
+    /// 异步接收来自 `sanctuary-deck` 的二进制推流帧：
+    /// - 以 `SRTP` 开头的 RTP 帧直接零拷贝写入 WebRTC 共享轨道（超低延迟）；
+    /// - 其余 fMP4/WebM 字节流走传统 MSE 分片重组与广播通道。
+    pub async fn push_chunk_async(&self, data: Vec<u8>) {
+        if data.len() > 5 && &data[0..4] == SRTP_FRAME_MAGIC {
+            let kind = data[4];
+            let payload = &data[5..];
+            self.webrtc_active.store(true, Ordering::Relaxed);
+            match kind {
+                SRTP_KIND_VIDEO => {
+                    let _ = self.webrtc_video.write(payload).await;
+                }
+                SRTP_KIND_AUDIO => {
+                    let _ = self.webrtc_audio.write(payload).await;
+                }
+                _ => {}
+            }
+            return;
+        }
+        self.push_chunk(data);
     }
 
     /// 接收来自 `sanctuary-deck` 的原始 fMP4 或 WebM 字节流，按完整自包含分片切分后广播给在线观众。
@@ -391,7 +503,6 @@ impl LiveHub {
                                 if st.init_ready && !st.fmp4_moof.is_empty() {
                                     let is_kf = mp4_moof_is_video_keyframe(&st.fmp4_moof) == Some(true);
                                     if is_kf {
-                                        // 新的 IDR 关键帧到达，立即清空上一个 GOP 缓存，保证新观众永远从最新关键帧极低延迟起播
                                         st.recent_clusters.clear();
                                         st.recent_bytes = 0;
                                     }
@@ -528,40 +639,212 @@ impl LiveHub {
     }
 }
 
-/// 访客观看直播流与实时评论 WebSocket：`/ws/live`（支持 `?mode=preview` 主页实时预览）
+/// WebRTC WHEP 信令接口：`POST /api/live/whep`（接收浏览器 SDP Offer，返回带局域网/公网 ICE 候选的 SDP Answer）。
+pub async fn whep_handler(
+    State(state): State<AppState>,
+    Json(req): Json<WhepOfferReq>,
+) -> impl IntoResponse {
+    let session_opt = state.live.current.read().await.clone();
+    let Some(session) = session_opt else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": "当前没有进行中的直播" })),
+        )
+            .into_response();
+    };
+    if req.sdp.trim().is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": "缺少 SDP Offer" })),
+        )
+            .into_response();
+    }
+
+    let mut media_engine = MediaEngine::default();
+    if let Err(e) = media_engine.register_default_codecs() {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": format!("注册 WebRTC 编解码器失败: {}", e) })),
+        )
+            .into_response();
+    }
+    let registry = Registry::new();
+    let Ok(registry) = register_default_interceptors(registry, &mut media_engine) else {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": "初始化 WebRTC 拦截器失败" })),
+        )
+            .into_response();
+    };
+    let api = APIBuilder::new()
+        .with_media_engine(media_engine)
+        .with_interceptor_registry(registry)
+        .build();
+
+    let pc = match api.new_peer_connection(RTCConfiguration::default()).await {
+        Ok(pc) => Arc::new(pc),
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": format!("创建 PeerConnection 失败: {}", e) })),
+            )
+                .into_response();
+        }
+    };
+
+    if session.has_video {
+        if let Ok(sender) = pc
+            .add_track(Arc::clone(&state.live.webrtc_video) as Arc<dyn TrackLocal + Send + Sync>)
+            .await
+        {
+            tokio::spawn(async move {
+                let mut rtcp_buf = vec![0u8; 1500];
+                while sender.read(&mut rtcp_buf).await.is_ok() {}
+            });
+        }
+    }
+    if session.has_audio {
+        if let Ok(sender) = pc
+            .add_track(Arc::clone(&state.live.webrtc_audio) as Arc<dyn TrackLocal + Send + Sync>)
+            .await
+        {
+            tokio::spawn(async move {
+                let mut rtcp_buf = vec![0u8; 1500];
+                while sender.read(&mut rtcp_buf).await.is_ok() {}
+            });
+        }
+    }
+
+    let pc_weak = Arc::downgrade(&pc);
+    pc.on_peer_connection_state_change(Box::new(move |s: RTCPeerConnectionState| {
+        let pc_w = pc_weak.clone();
+        Box::pin(async move {
+            if matches!(
+                s,
+                RTCPeerConnectionState::Failed | RTCPeerConnectionState::Closed
+            ) {
+                if let Some(p) = pc_w.upgrade() {
+                    let _ = p.close().await;
+                }
+            }
+        })
+    }));
+
+    let offer = match RTCSessionDescription::offer(req.sdp) {
+        Ok(o) => o,
+        Err(e) => {
+            let _ = pc.close().await;
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "error": format!("无效的 SDP Offer: {}", e) })),
+            )
+                .into_response();
+        }
+    };
+    if let Err(e) = pc.set_remote_description(offer).await {
+        let _ = pc.close().await;
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": format!("设置远端 SDP 失败: {}", e) })),
+        )
+            .into_response();
+    }
+
+    let answer = match pc.create_answer(None).await {
+        Ok(a) => a,
+        Err(e) => {
+            let _ = pc.close().await;
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": format!("生成 SDP Answer 失败: {}", e) })),
+            )
+                .into_response();
+        }
+    };
+    let mut gather_complete = pc.gathering_complete_promise().await;
+    if let Err(e) = pc.set_local_description(answer).await {
+        let _ = pc.close().await;
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": format!("设置本地 SDP 失败: {}", e) })),
+        )
+            .into_response();
+    }
+    let _ = tokio::time::timeout(Duration::from_millis(600), gather_complete.recv()).await;
+
+    let Some(local_desc) = pc.local_description().await else {
+        let _ = pc.close().await;
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": "无法获取本地 ICE SDP" })),
+        )
+            .into_response();
+    };
+
+    {
+        let mut peers = state.live.webrtc_peers.lock().await;
+        peers.retain(|p| {
+            !matches!(
+                p.connection_state(),
+                RTCPeerConnectionState::Closed | RTCPeerConnectionState::Failed
+            )
+        });
+        peers.push(pc);
+    }
+
+    Json(serde_json::json!({
+        "sdp": local_desc.sdp,
+        "has_video": session.has_video,
+        "has_audio": session.has_audio,
+    }))
+    .into_response()
+}
+
+/// 访客观看直播流与实时评论 WebSocket：`/ws/live`（支持 `?mode=preview` 主页预览与 `?mode=chat` 纯弹幕模式）
 pub async fn viewer_ws_handler(
     ws: WebSocketUpgrade,
     State(state): State<AppState>,
     Query(q): Query<ViewerWsQuery>,
 ) -> impl IntoResponse {
-    let is_preview = q.mode.as_deref() == Some("preview");
-    ws.on_upgrade(move |socket| handle_viewer_socket(socket, state.live, is_preview))
+    let mode = q.mode.unwrap_or_default();
+    let is_preview = mode == "preview";
+    let chat_only = mode == "chat";
+    ws.on_upgrade(move |socket| handle_viewer_socket(socket, state.live, is_preview, chat_only))
 }
 
-async fn handle_viewer_socket(mut socket: WebSocket, hub: LiveHub, is_preview: bool) {
+async fn handle_viewer_socket(
+    mut socket: WebSocket,
+    hub: LiveHub,
+    is_preview: bool,
+    chat_only: bool,
+) {
     if !is_preview {
         hub.viewers.fetch_add(1, Ordering::Relaxed);
     }
     let mut chunk_rx = hub.chunk_tx.subscribe();
     let mut chat_rx = hub.chat_tx.subscribe();
 
-    // 1. 原子获取初始化头与完整关键帧分片快照，按序号严格去重
-    let (init_seg, cached_clusters, mut last_sent_seq) = hub.bootstrap_snapshot();
+    // 1. 非纯弹幕模式：原子获取 MSE 初始化头与完整关键帧分片快照，按序号严格去重
+    let mut last_sent_seq = 0u64;
     let mut sent_init = false;
-    if let Some(init_bytes) = init_seg {
-        if socket.send(Message::Binary(init_bytes)).await.is_err() {
-            if !is_preview {
-                hub.viewers.fetch_sub(1, Ordering::Relaxed);
-            }
-            return;
-        }
-        sent_init = true;
-        for c in cached_clusters {
-            if socket.send(Message::Binary((*c.data).clone())).await.is_err() {
+    if !chat_only {
+        let (init_seg, cached_clusters, seq) = hub.bootstrap_snapshot();
+        last_sent_seq = seq;
+        if let Some(init_bytes) = init_seg {
+            if socket.send(Message::Binary(init_bytes)).await.is_err() {
                 if !is_preview {
                     hub.viewers.fetch_sub(1, Ordering::Relaxed);
                 }
                 return;
+            }
+            sent_init = true;
+            for c in cached_clusters {
+                if socket.send(Message::Binary((*c.data).clone())).await.is_err() {
+                    if !is_preview {
+                        hub.viewers.fetch_sub(1, Ordering::Relaxed);
+                    }
+                    return;
+                }
             }
         }
     }
@@ -580,7 +863,7 @@ async fn handle_viewer_socket(mut socket: WebSocket, hub: LiveHub, is_preview: b
 
     loop {
         tokio::select! {
-            res = chunk_rx.recv() => {
+            res = chunk_rx.recv(), if !chat_only => {
                 match res {
                     Ok(cluster) => {
                         if !sent_init {
@@ -649,6 +932,23 @@ mod tests {
         out.extend_from_slice(btype);
         out.extend_from_slice(payload);
         out
+    }
+
+    #[tokio::test]
+    async fn live_hub_routes_srtp_frames_to_webrtc_without_touching_mse_cache() {
+        let hub = LiveHub::new();
+        assert!(!hub.is_webrtc_active());
+        let mut pkt = Vec::from(SRTP_FRAME_MAGIC.as_slice());
+        pkt.push(SRTP_KIND_VIDEO);
+        // 最小合法 12 字节 RTP 头部（V=2, PT=96, seq=1, ts=3000, ssrc=1）
+        pkt.extend_from_slice(&[
+            0x80, 96, 0x00, 0x01, 0x00, 0x00, 0x0B, 0xB8, 0x00, 0x00, 0x00, 0x01, 0x65,
+        ]);
+        hub.push_chunk_async(pkt).await;
+        assert!(hub.is_webrtc_active());
+        let (init, seg) = hub.bootstrap_media_chunks();
+        assert!(init.is_none());
+        assert!(seg.is_none());
     }
 
     #[test]

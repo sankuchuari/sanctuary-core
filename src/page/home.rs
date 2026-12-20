@@ -501,6 +501,7 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
     let live_session_opt: Option<LiveSession> = state.live.current.read().await.clone();
     let live_viewers = state.live.viewer_count();
     let initial_live_active = live_session_opt.is_some();
+    let initial_live_webrtc = state.live.is_webrtc_active();
     let initial_live_title = live_session_opt
         .as_ref()
         .map(|s| s.title.clone())
@@ -516,7 +517,7 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
 
     let live_entry_slot = format!(
         r#"
-        <div id="homeLiveEntrySlot" data-active="{active_flag}" data-title="{title_attr}" data-stream-url="{stream_attr}" data-mime="{mime_attr}" data-viewers="{viewers}" data-owner="{owner_attr}" style="display:{display};">
+        <div id="homeLiveEntrySlot" data-active="{active_flag}" data-webrtc="{webrtc_flag}" data-title="{title_attr}" data-stream-url="{stream_attr}" data-mime="{mime_attr}" data-viewers="{viewers}" data-owner="{owner_attr}" style="display:{display};">
           <section class="m3-card live-entry-card">
             <div class="live-entry-head">
               <div class="live-entry-head-left">
@@ -556,12 +557,21 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
           const muteBtn = document.getElementById('homeLiveMuteBtn');
 
           let ws = null;
+          let pc = null;
           let objectUrl = null;
           let pollTimer = null;
           let disposed = false;
           let activeStreamKey = null;
 
           function stopPreviewStream() {{
+            if (pc) {{
+              try {{
+                pc.ontrack = null;
+                pc.oniceconnectionstatechange = null;
+                pc.close();
+              }} catch (_) {{}}
+              pc = null;
+            }}
             if (ws) {{
               try {{ ws.onclose = null; ws.close(); }} catch (_) {{}}
               ws = null;
@@ -573,6 +583,7 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
             if (video) {{
               try {{
                 video.pause();
+                video.srcObject = null;
                 video.removeAttribute('src');
                 video.load();
               }} catch (_) {{}}
@@ -598,20 +609,7 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
             return -1;
           }}
 
-          function startPreviewStream(externalUrl, preferredMime) {{
-            if (!video || disposed) return;
-            const streamKey = externalUrl ? ('ext:' + externalUrl) : ('ws:live:' + (preferredMime || 'default'));
-            if (activeStreamKey === streamKey) return;
-            stopPreviewStream();
-            activeStreamKey = streamKey;
-
-            if (externalUrl) {{
-              video.src = externalUrl;
-              video.play().catch(() => {{}});
-              if (statusEl) statusEl.textContent = '实时画面预览中 · 点击进入直播间';
-              return;
-            }}
-
+          function startMsePreview(streamKey, preferredMime) {{
             if (!window.MediaSource) {{
               if (statusEl) statusEl.textContent = '当前浏览器不支持页内预览，点击直接进入直播间';
               return;
@@ -770,16 +768,110 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
             }};
           }}
 
+          async function startWebRtcPreview(streamKey, preferredMime) {{
+            if (statusEl) statusEl.textContent = 'LIVE · 正在建立 WebRTC 预览…';
+            try {{
+              const peer = new RTCPeerConnection({{ iceServers: [] }});
+              pc = peer;
+              peer.addTransceiver('video', {{ direction: 'recvonly' }});
+              peer.addTransceiver('audio', {{ direction: 'recvonly' }});
+              const remoteStream = new MediaStream();
+              peer.ontrack = (ev) => {{
+                if (disposed || activeStreamKey !== streamKey) return;
+                if (ev.receiver) {{
+                  try {{
+                    if ('playoutDelayHint' in ev.receiver) ev.receiver.playoutDelayHint = 0;
+                    if ('jitterBufferTarget' in ev.receiver) ev.receiver.jitterBufferTarget = 0;
+                  }} catch (_) {{}}
+                }}
+                if (!remoteStream.getTracks().includes(ev.track)) {{
+                  remoteStream.addTrack(ev.track);
+                }}
+                if (video.srcObject !== remoteStream) {{
+                  video.srcObject = remoteStream;
+                }}
+                video.play().catch(() => {{}});
+              }};
+              peer.oniceconnectionstatechange = () => {{
+                if (disposed || activeStreamKey !== streamKey) return;
+                if (peer.iceConnectionState === 'failed' || peer.iceConnectionState === 'disconnected') {{
+                  activeStreamKey = null;
+                  if (statusEl) statusEl.textContent = '预览重连中…';
+                }}
+              }};
+              video.onplaying = () => {{
+                if (!disposed && statusEl) statusEl.textContent = 'LIVE · WebRTC 超低延迟预览';
+              }};
+              const offer = await peer.createOffer();
+              await peer.setLocalDescription(offer);
+              await new Promise((resolve) => {{
+                if (peer.iceGatheringState === 'complete') return resolve();
+                const done = () => {{
+                  peer.removeEventListener('icegatheringstatechange', onState);
+                  clearTimeout(t);
+                  resolve();
+                }};
+                const onState = () => {{ if (peer.iceGatheringState === 'complete') done(); }};
+                const t = setTimeout(done, 500);
+                peer.addEventListener('icegatheringstatechange', onState);
+              }});
+              if (disposed || activeStreamKey !== streamKey) return;
+              const resp = await fetch('/api/live/whep', {{
+                method: 'POST',
+                headers: {{ 'Content-Type': 'application/json' }},
+                body: JSON.stringify({{ sdp: peer.localDescription.sdp }})
+              }});
+              if (!resp.ok) throw new Error('WHEP HTTP ' + resp.status);
+              const ans = await resp.json();
+              if (!ans || !ans.sdp) throw new Error('Empty SDP answer');
+              if (disposed || activeStreamKey !== streamKey) return;
+              await peer.setRemoteDescription({{ type: 'answer', sdp: ans.sdp }});
+            }} catch (_) {{
+              if (!disposed && activeStreamKey === streamKey) {{
+                stopPreviewStream();
+                const fallbackKey = 'ws:live:' + (preferredMime || 'default');
+                activeStreamKey = fallbackKey;
+                startMsePreview(fallbackKey, preferredMime);
+              }}
+            }}
+          }}
+
+          function startPreviewStream(externalUrl, preferredMime, useWebRtc) {{
+            if (!video || disposed) return;
+            const streamKey = externalUrl
+              ? ('ext:' + externalUrl)
+              : (useWebRtc && window.RTCPeerConnection
+                ? 'webrtc:live'
+                : ('ws:live:' + (preferredMime || 'default')));
+            if (activeStreamKey === streamKey) return;
+            stopPreviewStream();
+            activeStreamKey = streamKey;
+
+            if (externalUrl) {{
+              video.src = externalUrl;
+              video.play().catch(() => {{}});
+              if (statusEl) statusEl.textContent = '实时画面预览中 · 点击进入直播间';
+              return;
+            }}
+
+            if (useWebRtc && window.RTCPeerConnection) {{
+              startWebRtcPreview(streamKey, preferredMime);
+            }} else {{
+              startMsePreview(streamKey, preferredMime);
+            }}
+          }}
+
           function syncLiveState(data) {{
             if (disposed || !data) return;
             const isActive = !!data.active;
             slot.dataset.active = isActive ? '1' : '0';
+            slot.dataset.webrtc = data.webrtc ? '1' : '0';
             if (isActive) {{
               if (titleEl) titleEl.textContent = data.title || '博主直播中';
               if (viewersEl && typeof data.viewers === 'number') viewersEl.textContent = String(data.viewers);
               if (ownerEl && data.owner_name) ownerEl.textContent = data.owner_name;
               slot.style.display = '';
-              startPreviewStream(data.stream_url || '', data.mime || '');
+              startPreviewStream(data.stream_url || '', data.mime || '', data.webrtc !== false);
             }} else {{
               slot.style.display = 'none';
               stopPreviewStream();
@@ -797,7 +889,7 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
           }}
 
           if (slot.dataset.active === '1') {{
-            startPreviewStream(slot.dataset.streamUrl || '', slot.dataset.mime || '');
+            startPreviewStream(slot.dataset.streamUrl || '', slot.dataset.mime || '', slot.dataset.webrtc === '1');
           }}
 
           async function pollStatus() {{
@@ -828,6 +920,7 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
         </script>
         "#,
         active_flag = if initial_live_active { "1" } else { "0" },
+        webrtc_flag = if initial_live_webrtc { "1" } else { "0" },
         title_attr = escape_html(&initial_live_title),
         stream_attr = escape_html(&initial_live_stream_url),
         mime_attr = escape_html(initial_live_mime),

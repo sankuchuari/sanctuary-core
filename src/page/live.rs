@@ -101,13 +101,17 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                   const defaultUsername = {default_user_json};
 
                   let ws = null;
+                  let pc = null;
+                  let usingWebRtc = false;
                   let mediaSource = null;
                   let objectUrl = null;
                   let statusTimer = null;
                   let waitTimer = null;
+                  let webrtcFallbackTimer = null;
                   let reconnectTimer = null;
                   let disposed = false;
                   let gotMediaChunk = false;
+                  let gotPlayableMedia = false;
                   let sourceBuffer = null;
                   let queue = [];
                   let streamGen = 0;
@@ -153,8 +157,16 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                   }}
                   if (video) {{
                     video.addEventListener('click', () => toggleMute());
+                    video.addEventListener('loadeddata', () => {{
+                      gotPlayableMedia = true;
+                      if (webrtcFallbackTimer) {{ clearTimeout(webrtcFallbackTimer); webrtcFallbackTimer = null; }}
+                    }});
                     video.addEventListener('playing', () => {{
-                      if (!disposed) setStatus('LIVE · 正在播放', true);
+                      gotPlayableMedia = true;
+                      if (webrtcFallbackTimer) {{ clearTimeout(webrtcFallbackTimer); webrtcFallbackTimer = null; }}
+                      if (!disposed) {{
+                        setStatus(usingWebRtc ? 'LIVE · WebRTC 超低延迟' : 'LIVE · 正在播放', true);
+                      }}
                     }});
                     video.addEventListener('error', () => {{
                       if (disposed || externalUrl || reconnecting) return;
@@ -290,7 +302,19 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
 
                   function tearDownStream() {{
                     streamGen++;
+                    usingWebRtc = false;
+                    gotMediaChunk = false;
+                    gotPlayableMedia = false;
                     if (waitTimer) {{ clearTimeout(waitTimer); waitTimer = null; }}
+                    if (webrtcFallbackTimer) {{ clearTimeout(webrtcFallbackTimer); webrtcFallbackTimer = null; }}
+                    if (pc) {{
+                      try {{
+                        pc.ontrack = null;
+                        pc.oniceconnectionstatechange = null;
+                        pc.close();
+                      }} catch (_) {{}}
+                      pc = null;
+                    }}
                     if (ws) {{
                       try {{ ws.onopen = null; ws.onmessage = null; ws.onclose = null; ws.close(); }} catch (_) {{}}
                       ws = null;
@@ -301,6 +325,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                     if (video) {{
                       try {{
                         video.pause();
+                        video.srcObject = null;
                         video.removeAttribute('src');
                         video.load();
                       }} catch (_) {{}}
@@ -416,17 +441,31 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                     }});
                   }}
 
-                  function connectStream() {{
+                  function openChatWs(gen) {{
+                    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+                    ws = new WebSocket(proto + '//' + location.host + '/ws/live?mode=chat');
+                    ws.onmessage = (ev) => {{
+                      if (disposed || gen !== streamGen) return;
+                      if (typeof ev.data === 'string') {{
+                        try {{ appendChat(JSON.parse(ev.data)); }} catch (_) {{}}
+                      }}
+                    }};
+                    ws.onclose = () => {{
+                      if (!disposed && gen === streamGen && !reconnecting) {{
+                        setTimeout(() => {{
+                          if (!disposed && gen === streamGen && (!ws || ws.readyState === WebSocket.CLOSED)) {{
+                            openChatWs(gen);
+                          }}
+                        }}, 2000);
+                      }}
+                    }};
+                  }}
+
+                  function connectMseStream() {{
                     tearDownStream();
                     const gen = streamGen;
                     gotMediaChunk = false;
                     let mseStarted = false;
-
-                    if (externalUrl) {{
-                      video.src = externalUrl;
-                      video.play().catch(() => {{}});
-                      setStatus('LIVE · 外部直播流', true);
-                    }}
 
                     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
                     ws = new WebSocket(proto + '//' + location.host + '/ws/live');
@@ -434,34 +473,30 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
 
                     ws.onopen = () => {{
                       if (disposed || gen !== streamGen) return;
-                      if (!externalUrl) {{
-                        setStatus('等待主播推流画面…', true);
-                        waitTimer = setTimeout(() => {{
-                          if (!disposed && gen === streamGen && !gotMediaChunk) {{
-                            setStatus('暂未收到音视频流（请检查推流端权限或 ffmpeg）', false);
-                          }}
-                        }}, 5000);
-                      }}
+                      setStatus('等待主播推流画面…', true);
+                      waitTimer = setTimeout(() => {{
+                        if (!disposed && gen === streamGen && !gotMediaChunk) {{
+                          setStatus('暂未收到音视频流（请检查推流端权限或 ffmpeg）', false);
+                        }}
+                      }}, 5000);
                     }};
 
                     ws.onmessage = (ev) => {{
                       if (disposed || gen !== streamGen) return;
                       if (ev.data instanceof ArrayBuffer) {{
-                        if (!externalUrl) {{
-                          const bytes = new Uint8Array(ev.data);
-                          if (!mseStarted) {{
-                            if (!isInitHeader(bytes)) return;
-                            mseStarted = true;
-                            gotMediaChunk = true;
-                            setStatus('LIVE · 正在缓冲首帧…', true);
-                            queue.push(bytes);
-                            initMseWithHeader(gen, bytes);
-                            return;
-                          }}
+                        const bytes = new Uint8Array(ev.data);
+                        if (!mseStarted) {{
+                          if (!isInitHeader(bytes)) return;
+                          mseStarted = true;
+                          gotMediaChunk = true;
+                          setStatus('LIVE · 正在缓冲首帧…', true);
                           queue.push(bytes);
-                          if (queue.length > 24) queue.splice(0, queue.length - 12);
-                          flushQueue(gen);
+                          initMseWithHeader(gen, bytes);
+                          return;
                         }}
+                        queue.push(bytes);
+                        if (queue.length > 24) queue.splice(0, queue.length - 12);
+                        flushQueue(gen);
                       }} else if (typeof ev.data === 'string') {{
                         try {{
                           appendChat(JSON.parse(ev.data));
@@ -475,6 +510,121 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                         scheduleReconnect();
                       }}
                     }};
+                  }}
+
+                  async function connectWebRtcStream() {{
+                    tearDownStream();
+                    const gen = streamGen;
+                    usingWebRtc = true;
+                    streamHasAudio = true;
+                    syncMuteUi();
+                    setStatus('正在建立 WebRTC 超低延迟连接…', true);
+
+                    try {{
+                      const peer = new RTCPeerConnection({{ iceServers: [] }});
+                      pc = peer;
+                      peer.addTransceiver('video', {{ direction: 'recvonly' }});
+                      peer.addTransceiver('audio', {{ direction: 'recvonly' }});
+
+                      const remoteStream = new MediaStream();
+                      peer.ontrack = (ev) => {{
+                        if (disposed || gen !== streamGen) return;
+                        if (ev.receiver) {{
+                          try {{
+                            if ('playoutDelayHint' in ev.receiver) ev.receiver.playoutDelayHint = 0;
+                            if ('jitterBufferTarget' in ev.receiver) ev.receiver.jitterBufferTarget = 0;
+                          }} catch (_) {{}}
+                        }}
+                        if (!remoteStream.getTracks().includes(ev.track)) {{
+                          remoteStream.addTrack(ev.track);
+                        }}
+                        if (video.srcObject !== remoteStream) {{
+                          video.srcObject = remoteStream;
+                        }}
+                        video.play().catch(() => {{}});
+                      }};
+
+                      peer.oniceconnectionstatechange = () => {{
+                        if (disposed || gen !== streamGen || reconnecting) return;
+                        const st = peer.iceConnectionState;
+                        if (st === 'connected' || st === 'completed') {{
+                          if (!gotPlayableMedia) {{
+                            setStatus('LIVE · WebRTC 已连通，等待首帧…', true);
+                          }}
+                        }} else if (st === 'failed' || st === 'disconnected' || st === 'closed') {{
+                          setStatus('WebRTC 连接断开，正在重连…', false);
+                          scheduleReconnect();
+                        }}
+                      }};
+
+                      const offer = await peer.createOffer();
+                      await peer.setLocalDescription(offer);
+
+                      await new Promise((resolve) => {{
+                        if (peer.iceGatheringState === 'complete') return resolve();
+                        const done = () => {{
+                          peer.removeEventListener('icegatheringstatechange', onState);
+                          clearTimeout(t);
+                          resolve();
+                        }};
+                        const onState = () => {{
+                          if (peer.iceGatheringState === 'complete') done();
+                        }};
+                        const t = setTimeout(done, 500);
+                        peer.addEventListener('icegatheringstatechange', onState);
+                      }});
+
+                      if (disposed || gen !== streamGen) return;
+
+                      const resp = await fetch('/api/live/whep', {{
+                        method: 'POST',
+                        headers: {{ 'Content-Type': 'application/json' }},
+                        body: JSON.stringify({{ sdp: peer.localDescription.sdp }})
+                      }});
+                      if (!resp.ok) throw new Error('WHEP HTTP ' + resp.status);
+                      const ans = await resp.json();
+                      if (!ans || !ans.sdp) throw new Error('Empty SDP answer');
+                      if (disposed || gen !== streamGen) return;
+
+                      await peer.setRemoteDescription({{ type: 'answer', sdp: ans.sdp }});
+                      openChatWs(gen);
+
+                      webrtcFallbackTimer = setTimeout(async () => {{
+                        if (disposed || gen !== streamGen || gotPlayableMedia) return;
+                        try {{
+                          const r = await fetch('/api/live/status', {{ cache: 'no-store' }});
+                          if (r.ok) {{
+                            const d = await r.json();
+                            if (!d.webrtc) {{
+                              connectMseStream();
+                              return;
+                            }}
+                          }}
+                        }} catch (_) {{}}
+                        setStatus('暂未收到音视频流（请检查推流端权限或 ffmpeg）', false);
+                      }}, 4500);
+                    }} catch (_) {{
+                      if (!disposed && gen === streamGen) {{
+                        connectMseStream();
+                      }}
+                    }}
+                  }}
+
+                  function connectStream() {{
+                    if (externalUrl) {{
+                      tearDownStream();
+                      const gen = streamGen;
+                      video.src = externalUrl;
+                      video.play().catch(() => {{}});
+                      setStatus('LIVE · 外部直播流', true);
+                      openChatWs(gen);
+                      return;
+                    }}
+                    if (window.RTCPeerConnection) {{
+                      connectWebRtcStream();
+                    }} else {{
+                      connectMseStream();
+                    }}
                   }}
 
                   connectStream();
