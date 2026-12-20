@@ -73,22 +73,22 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
 
             format!(
                 r##"
-                <div class="live-room-header">
-                  <div class="live-room-header-left">
-                    <a href="/" class="live-back-icon-btn" aria-label="返回主页" title="返回主页">
-                      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5m7 7-7-7 7-7"/></svg>
-                    </a>
-                    <span id="liveRoomDesc" class="live-room-desc" title="{desc_html}">{desc_html}</span>
-                    {owner_desc_controls}
-                  </div>
-                  <span class="live-viewers-chip" aria-label="正在观看" title="正在观看">
-                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
-                    <span id="liveRoomViewers">{viewers}</span>
-                  </span>
-                </div>
-
                 <section class="live-room-shell">
-                  <div class="live-room-main">
+                  <div class="live-room-primary">
+                    <div class="live-room-header">
+                      <div class="live-room-header-left">
+                        <a href="/" class="live-back-icon-btn" aria-label="返回主页" title="返回主页">
+                          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5m7 7-7-7 7-7"/></svg>
+                        </a>
+                        <span id="liveRoomDesc" class="live-room-desc" title="{desc_html}">{desc_html}</span>
+                        {owner_desc_controls}
+                      </div>
+                      <span class="live-viewers-chip" aria-label="正在观看" title="正在观看">
+                        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+                        <span id="liveRoomViewers">{viewers}</span>
+                      </span>
+                    </div>
+
                     <div id="liveStage" class="live-room-stage">
                       <video id="liveVideo" autoplay muted playsinline></video>
                       <div id="liveDanmakuLayer" class="live-danmaku-layer" aria-hidden="true"></div>
@@ -104,14 +104,13 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                         <button type="button" id="liveFullscreenBtn" class="live-icon-btn" aria-label="全屏" title="全屏"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg></button>
                       </div>
                     </div>
-
-                    <aside class="live-chat-sidebar" aria-label="弹幕列表">
-                      <div id="liveChatList" class="live-chat-list">
-                        <div id="liveChatEmpty" class="live-chat-empty-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></div>
-                        <div id="liveChatMessages" class="live-chat-messages"></div>
-                      </div>
-                    </aside>
                   </div>
+
+                  <aside class="live-chat-sidebar" aria-label="弹幕列表">
+                    <div id="liveChatList" class="live-chat-list">
+                      <div id="liveChatEmpty" class="live-chat-empty-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></div>
+                      <div id="liveChatMessages" class="live-chat-messages"></div>
+                    </div>
 
                   <form id="liveChatForm" class="live-chat-bar" action="javascript:void(0)">
                     <div class="live-chat-pill">
@@ -218,6 +217,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
 
                     <button type="submit" class="live-hidden-submit" tabindex="-1" aria-hidden="true"></button>
                   </form>
+                  </aside>
                 </section>
 
                 <script>
