@@ -74,20 +74,22 @@ impl MediaMtxConfig {
     /// 生成供自托管 `mediamtx` 进程使用的最小 YAML 配置。
     pub fn render_yaml(&self) -> String {
         format!(
-            "logLevel: warn\n\
-rtsp: yes\n\
-rtspAddress: {rtsp}\n\
-rtmp: no\n\
-hls: no\n\
-srt: no\n\
-webrtc: yes\n\
-webrtcAddress: {whep}\n\
-webrtcLocalUDPAddress: :{port}\n\
-webrtcLocalTCPAddress: :{port}\n\
-webrtcIPsFromInterfaces: yes\n\
-paths:\n\
-  {path}:\n\
-    overridePublisher: yes\n",
+            concat!(
+                "logLevel: warn\n",
+                "rtsp: yes\n",
+                "rtspAddress: {rtsp}\n",
+                "rtmp: no\n",
+                "hls: no\n",
+                "srt: no\n",
+                "webrtc: yes\n",
+                "webrtcAddress: {whep}\n",
+                "webrtcLocalUDPAddress: :{port}\n",
+                "webrtcLocalTCPAddress: :{port}\n",
+                "webrtcIPsFromInterfaces: yes\n",
+                "paths:\n",
+                "  {path}:\n",
+                "    overridePublisher: yes\n"
+            ),
             rtsp = self.rtsp_addr,
             whep = self.whep_addr,
             port = self.webrtc_port,
@@ -834,5 +836,6 @@ a=candidate:5 1 udp 2122260220 fe80::1 8189 typ host\r\n";
         assert!(yaml.contains("webrtcLocalTCPAddress: :8189"));
         assert!(yaml.contains("webrtcAddress: 127.0.0.1:8889"));
         assert!(yaml.contains("rtspAddress: 127.0.0.1:8554"));
+        assert!(yaml.contains("paths:\n  live:\n    overridePublisher: yes\n"));
     }
 }
