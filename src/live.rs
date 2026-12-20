@@ -30,7 +30,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::{
-    io::AsyncReadExt,
+    io::{AsyncBufReadExt, AsyncReadExt, BufReader},
     sync::{Mutex as TokioMutex, RwLock, broadcast, mpsc, oneshot},
 };
 use std::net::IpAddr;
@@ -832,7 +832,7 @@ impl LiveHub {
                 cmd.args(&args)
                     .stdin(Stdio::null())
                     .stdout(Stdio::piped())
-                    .stderr(Stdio::null())
+                    .stderr(Stdio::piped())
                     .kill_on_drop(true);
                 #[cfg(windows)]
                 {
@@ -841,17 +841,68 @@ impl LiveHub {
                 }
                 match cmd.spawn() {
                     Ok(mut child) => {
+                        let last_err = Arc::new(StdRwLock::new(String::new()));
+                        let stderr_task = child.stderr.take().map(|stderr| {
+                            let err_ref = Arc::clone(&last_err);
+                            tokio::spawn(async move {
+                                let mut lines = BufReader::new(stderr).lines();
+                                while let Ok(Some(line)) = lines.next_line().await {
+                                    let trimmed = line.trim();
+                                    if !trimmed.is_empty() {
+                                        if let Ok(mut g) = err_ref.write() {
+                                            *g = trimmed.chars().take(200).collect();
+                                        }
+                                    }
+                                }
+                            })
+                        });
+                        let mut total_bytes: u64 = 0;
+                        let mut logged_ready = false;
                         if let Some(mut stdout) = child.stdout.take() {
                             let mut buf = vec![0u8; 16 * 1024];
                             loop {
                                 match stdout.read(&mut buf).await {
                                     Ok(0) => break,
-                                    Ok(n) => hub.push_chunk(buf[..n].to_vec()),
+                                    Ok(n) => {
+                                        total_bytes += n as u64;
+                                        hub.push_chunk(buf[..n].to_vec());
+                                        if !logged_ready {
+                                            logged_ready = true;
+                                            crate::logger::info(format!(
+                                                "[OriginRelay] 源站兜底流已收到首包 fMP4 数据 ({}B)，正在通过 :{} /ws/live 分发",
+                                                n, port
+                                            ));
+                                        }
+                                    }
                                     Err(_) => break,
                                 }
                             }
                         }
-                        let _ = child.wait().await;
+                        let status = child.wait().await.ok();
+                        if let Some(t) = stderr_task {
+                            let _ = tokio::time::timeout(Duration::from_millis(200), t).await;
+                        }
+                        if hub.current.read().await.is_some() && hub.mediamtx.is_publishing().await {
+                            let detail = last_err
+                                .read()
+                                .ok()
+                                .map(|g| g.clone())
+                                .unwrap_or_default();
+                            if detail.is_empty() {
+                                crate::logger::warn(format!(
+                                    "[OriginRelay] ffmpeg 已退出 (status={:?}, bytes={})，1 秒后自动重试",
+                                    status.and_then(|s| s.code()),
+                                    total_bytes
+                                ));
+                            } else {
+                                crate::logger::warn(format!(
+                                    "[OriginRelay] ffmpeg 退出 (status={:?}, bytes={}): {}",
+                                    status.and_then(|s| s.code()),
+                                    total_bytes,
+                                    detail
+                                ));
+                            }
+                        }
                     }
                     Err(e) => {
                         crate::logger::warn(format!("[OriginRelay] 启动 ffmpeg 失败: {}", e));
@@ -1666,6 +1717,8 @@ async fn handle_viewer_socket(
 }
 
 /// 构造源站端口（`/ws/live`）fMP4 兜底转封装的 `ffmpeg` 参数：
+/// - 放宽 `analyzeduration`/`probesize` 并启用 `+genpts+discardcorrupt` 与 `delay_moov`，
+///   确保中途接入无 `sprop-parameter-sets` 的 RTSP H.264 流时能完整等待 SPS/PPS 关键帧再写入 `moov(avcC)`；
 /// - 视频轨道零重编码（`-c:v copy`），保留原始画质与 BT.709 色彩且几乎不占 CPU；
 /// - 音频轨道将 Opus 转为 AAC 48kHz 立体声，保证桌面端与移动端浏览器 MSE 通用解码。
 pub fn build_origin_relay_ffmpeg_args(
@@ -1678,13 +1731,13 @@ pub fn build_origin_relay_ffmpeg_args(
         "-loglevel".to_string(),
         "error".to_string(),
         "-fflags".to_string(),
-        "nobuffer".to_string(),
+        "+genpts+discardcorrupt".to_string(),
         "-flags".to_string(),
         "low_delay".to_string(),
         "-analyzeduration".to_string(),
-        "500000".to_string(),
+        "3000000".to_string(),
         "-probesize".to_string(),
-        "500000".to_string(),
+        "5000000".to_string(),
         "-rtsp_transport".to_string(),
         "tcp".to_string(),
         "-i".to_string(),
@@ -1720,9 +1773,9 @@ pub fn build_origin_relay_ffmpeg_args(
         "-avoid_negative_ts".to_string(),
         "make_zero".to_string(),
         "-max_interleave_delta".to_string(),
-        "50000".to_string(),
+        "200000".to_string(),
         "-movflags".to_string(),
-        "empty_moov+default_base_moof".to_string(),
+        "empty_moov+default_base_moof+delay_moov".to_string(),
         "-frag_duration".to_string(),
         "80000".to_string(),
         "-flush_packets".to_string(),
@@ -1742,6 +1795,10 @@ mod tests {
     fn origin_relay_ffmpeg_args_copy_video_and_transcode_audio_to_fmp4() {
         let args = build_origin_relay_ffmpeg_args("rtsp://127.0.0.1:8554/live", true, true);
         assert!(args.windows(2).any(|w| w == ["-rtsp_transport", "tcp"]));
+        assert!(args.windows(2).any(|w| w == ["-fflags", "+genpts+discardcorrupt"]));
+        assert!(args.windows(2).any(|w| w == ["-analyzeduration", "3000000"]));
+        assert!(args.windows(2).any(|w| w == ["-probesize", "5000000"]));
+        assert!(args.windows(2).any(|w| w == ["-movflags", "empty_moov+default_base_moof+delay_moov"]));
         assert!(args.windows(2).any(|w| w == ["-c:v", "copy"]));
         assert!(args.windows(2).any(|w| w == ["-c:a", "aac"]));
         assert!(args.windows(2).any(|w| w == ["-f", "mp4"]));
