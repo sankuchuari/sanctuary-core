@@ -1317,20 +1317,37 @@
       return item;
     }
 
+    const pjaxPrefetchCtrls = new Map();
+
+    function abortAllPrefetches() {
+      pjaxPrefetchCtrls.forEach((ctrl) => {
+        try { ctrl.abort(); } catch (_) {}
+      });
+      pjaxPrefetchCtrls.clear();
+      pjaxInflight.clear();
+    }
+
     function pjaxPrefetch(rawUrl) {
       let u;
       try { u = new URL(rawUrl, location.href); } catch (_) { return; }
       if (!pjaxCanCache(u)) return;
       const key = pjaxCacheKey(u);
       if (key === pjaxCacheKey(location) || pjaxCacheGet(key) || pjaxInflight.has(key)) return;
-      const p = fetch(u.href, { credentials: 'same-origin' })
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => { try { ctrl.abort(); } catch (_) {} }, 5000);
+      pjaxPrefetchCtrls.set(key, ctrl);
+      const p = fetch(u.href, { credentials: 'same-origin', signal: ctrl.signal })
         .then((res) => (res.ok ? res.text().then((html) => ({ html, url: res.url || u.href, ts: Date.now() })) : null))
         .then((entry) => {
           if (entry) pjaxCacheSet(key, entry);
           return entry;
         })
         .catch(() => null)
-        .finally(() => { pjaxInflight.delete(key); });
+        .finally(() => {
+          clearTimeout(timer);
+          if (pjaxPrefetchCtrls.get(key) === ctrl) pjaxPrefetchCtrls.delete(key);
+          if (pjaxInflight.get(key) === p) pjaxInflight.delete(key);
+        });
       pjaxInflight.set(key, p);
     }
 
@@ -1381,29 +1398,33 @@
         window.__pjaxBeforeNavigate = null;
       }
 
+      abortAllPrefetches();
       if (navAbortCtrl) navAbortCtrl.abort();
       navAbortCtrl = new AbortController();
       const signal = navAbortCtrl.signal;
       const key = pjaxCacheKey(url);
+      let navTimedOut = false;
+      const navTimer = setTimeout(() => {
+        navTimedOut = true;
+        try { navAbortCtrl.abort(); } catch (_) {}
+      }, 8000);
 
       try {
         let entry = pjaxCanCache(url) ? pjaxCacheGet(key) : null;
         if (!entry) {
           pjaxSetBar(32, true);
-          if (pjaxInflight.has(key)) {
-            entry = await pjaxInflight.get(key);
-          } else {
-            const res = await fetch(url.href, { credentials: 'same-origin', signal });
-            if (!res.ok) {
-              pjaxSetBar(100, false);
-              location.href = url.href;
-              return;
-            }
-            const html = await res.text();
-            entry = { html, url: res.url || url.href, ts: Date.now() };
-            if (pjaxCanCache(url)) pjaxCacheSet(key, entry);
+          const res = await fetch(url.href, { credentials: 'same-origin', signal });
+          if (!res.ok) {
+            clearTimeout(navTimer);
+            pjaxSetBar(100, false);
+            location.href = url.href;
+            return;
           }
+          const html = await res.text();
+          entry = { html, url: res.url || url.href, ts: Date.now() };
+          if (pjaxCanCache(url)) pjaxCacheSet(key, entry);
         }
+        clearTimeout(navTimer);
         if (!entry || signal.aborted) {
           pjaxSetBar(100, false);
           return;
@@ -1470,8 +1491,9 @@
         }
         pjaxSetBar(100, false);
       } catch (err) {
+        clearTimeout(navTimer);
         pjaxSetBar(100, false);
-        if (err && err.name === 'AbortError') return;
+        if (err && err.name === 'AbortError' && !navTimedOut) return;
         location.href = url.href;
       }
     };

@@ -494,14 +494,19 @@ Range: npt=0.000-\r\n",
         }
         let len = rtp_bytes.len() as u16;
         let header = [b'$', ch, (len >> 8) as u8, (len & 0xFF) as u8];
-        self.writer
-            .write_all(&header)
-            .await
-            .map_err(|e| format!("RTSP 写入帧头失败: {}", e))?;
-        self.writer
-            .write_all(rtp_bytes)
-            .await
-            .map_err(|e| format!("RTSP 写入 RTP 包失败: {}", e))?;
+        tokio::time::timeout(Duration::from_millis(500), async {
+            self.writer
+                .write_all(&header)
+                .await
+                .map_err(|e| format!("RTSP 写入帧头失败: {}", e))?;
+            self.writer
+                .write_all(rtp_bytes)
+                .await
+                .map_err(|e| format!("RTSP 写入 RTP 包失败: {}", e))?;
+            Ok::<(), String>(())
+        })
+        .await
+        .map_err(|_| "RTSP 写入 RTP 包超时".to_string())??;
         Ok(())
     }
 
@@ -597,6 +602,7 @@ fn extract_rtsp_session(headers: &[(String, String)]) -> Option<String> {
 pub struct MediaMtxBridge {
     config: MediaMtxConfig,
     child: Mutex<Option<Child>>,
+    last_stderr: std::sync::Arc<Mutex<String>>,
     publisher: TokioMutex<Option<RtspSession>>,
 }
 
@@ -606,6 +612,7 @@ impl MediaMtxBridge {
         Self {
             config: MediaMtxConfig::from_env(),
             child: Mutex::new(None),
+            last_stderr: std::sync::Arc::new(Mutex::new(String::new())),
             publisher: TokioMutex::new(None),
         }
     }
@@ -677,12 +684,13 @@ impl MediaMtxBridge {
         let mut guard = self.child.lock().ok()?;
         let child = guard.as_mut()?;
         let status = child.try_wait().ok()??;
-        let mut err_buf = String::new();
-        if let Some(mut stderr) = child.stderr.take() {
-            let _ = std::io::Read::read_to_string(&mut stderr, &mut err_buf);
-        }
         *guard = None;
-        let detail = err_buf.lines().last().unwrap_or("").trim().to_string();
+        let detail = self
+            .last_stderr
+            .lock()
+            .ok()
+            .map(|g| g.clone())
+            .unwrap_or_default();
         if detail.is_empty() {
             Some(format!("status={}", status))
         } else {
@@ -700,17 +708,37 @@ impl MediaMtxBridge {
                 return Ok(());
             }
         }
+        if let Ok(mut g) = self.last_stderr.lock() {
+            g.clear();
+        }
         let cfg_path = std::env::temp_dir().join("sanctuary-mediamtx.yml");
         std::fs::write(&cfg_path, self.config.render_yaml())
             .map_err(|e| format!("写入 {} 失败: {}", cfg_path.display(), e))?;
 
-        let child = Command::new(bin)
+        let mut child = Command::new(bin)
             .arg(&cfg_path)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|e| format!("执行 {} 失败: {}", bin.display(), e))?;
+        if let Some(stderr) = child.stderr.take() {
+            let err_ref = std::sync::Arc::clone(&self.last_stderr);
+            let _ = std::thread::Builder::new()
+                .name("mediamtx-stderr".to_string())
+                .spawn(move || {
+                    use std::io::BufRead;
+                    let reader = std::io::BufReader::new(stderr);
+                    for line in reader.lines().map_while(Result::ok) {
+                        let trimmed = line.trim();
+                        if !trimmed.is_empty() {
+                            if let Ok(mut g) = err_ref.lock() {
+                                *g = trimmed.chars().take(200).collect();
+                            }
+                        }
+                    }
+                });
+        }
         crate::logger::info(format!(
             "[MediaMTX] 自动拉起 {} (配置: {})",
             bin.display(),

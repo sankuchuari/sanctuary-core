@@ -120,6 +120,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                   let disposed = false;
                   let liveEnded = false;
                   let fetchAbortCtrl = null;
+                  let cancelPendingIce = null;
                   let gotMediaChunk = false;
 
                   function getFetchSignal() {{
@@ -354,6 +355,11 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                     }}
                     if (waitTimer) {{ clearTimeout(waitTimer); waitTimer = null; }}
                     if (webrtcFallbackTimer) {{ clearTimeout(webrtcFallbackTimer); webrtcFallbackTimer = null; }}
+                    if (cancelPendingIce) {{
+                      const fn = cancelPendingIce;
+                      cancelPendingIce = null;
+                      try {{ fn(); }} catch (_) {{}}
+                    }}
                     if (pc) {{
                       try {{
                         pc.ontrack = null;
@@ -365,6 +371,9 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                     if (ws) {{
                       try {{ ws.onopen = null; ws.onmessage = null; ws.onclose = null; ws.close(); }} catch (_) {{}}
                       ws = null;
+                    }}
+                    if (mediaSource && mediaSource.readyState === 'open') {{
+                      try {{ mediaSource.endOfStream(); }} catch (_) {{}}
                     }}
                     sourceBuffer = null;
                     mediaSource = null;
@@ -603,11 +612,14 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                   async function tryWebRtcRoute(gen, route) {{
                     setStatus('loading', 'try ' + route.id);
                     const peer = new RTCPeerConnection({{ iceServers: [] }});
+                    pc = peer;
                     let settled = false;
                     let timer = null;
                     const closePeer = () => {{
                       if (timer) {{ clearTimeout(timer); timer = null; }}
+                      if (cancelPendingIce) {{ cancelPendingIce = null; }}
                       try {{ peer.ontrack = null; peer.oniceconnectionstatechange = null; peer.close(); }} catch (_) {{}}
+                      if (pc === peer) pc = null;
                     }};
 
                     try {{
@@ -682,10 +694,13 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                           if (settled) return;
                           settled = true;
                           if (timer) {{ clearTimeout(timer); timer = null; }}
+                          if (cancelPendingIce === abortWait) cancelPendingIce = null;
                           resolve(val);
                         }};
+                        const abortWait = () => finish(false);
+                        cancelPendingIce = abortWait;
                         const onState = () => {{
-                          if (disposed || gen !== streamGen) return finish(false);
+                          if (disposed || liveEnded || gen !== streamGen) return finish(false);
                           const st = peer.iceConnectionState;
                           if (st === 'connected' || st === 'completed') {{
                             finish(true);

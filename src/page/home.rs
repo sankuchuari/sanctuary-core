@@ -581,9 +581,12 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
           let pc = null;
           let objectUrl = null;
           let pollTimer = null;
+          let pollInflight = false;
+          let pollAbortCtrl = null;
           let disposed = false;
           let activeStreamKey = null;
           let fetchAbortCtrl = null;
+          let cancelPendingIce = null;
 
           function getFetchSignal() {{
             if (!fetchAbortCtrl) fetchAbortCtrl = new AbortController();
@@ -595,6 +598,11 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
               try {{ fetchAbortCtrl.abort(); }} catch (_) {{}}
               fetchAbortCtrl = null;
             }}
+            if (cancelPendingIce) {{
+              const fn = cancelPendingIce;
+              cancelPendingIce = null;
+              try {{ fn(); }} catch (_) {{}}
+            }}
             if (pc) {{
               try {{
                 pc.ontrack = null;
@@ -604,12 +612,8 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
               pc = null;
             }}
             if (ws) {{
-              try {{ ws.onclose = null; ws.close(); }} catch (_) {{}}
+              try {{ ws.onopen = null; ws.onmessage = null; ws.onclose = null; ws.close(); }} catch (_) {{}}
               ws = null;
-            }}
-            if (objectUrl) {{
-              try {{ URL.revokeObjectURL(objectUrl); }} catch (_) {{}}
-              objectUrl = null;
             }}
             if (video) {{
               try {{
@@ -618,6 +622,10 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
                 video.removeAttribute('src');
                 video.load();
               }} catch (_) {{}}
+            }}
+            if (objectUrl) {{
+              try {{ URL.revokeObjectURL(objectUrl); }} catch (_) {{}}
+              objectUrl = null;
             }}
             activeStreamKey = null;
           }}
@@ -864,9 +872,13 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
                   settled = true;
                   clearTimeout(t);
                   peer.removeEventListener('iceconnectionstatechange', onIce);
+                  if (cancelPendingIce === abortWait) cancelPendingIce = null;
                   resolve(v);
                 }};
+                const abortWait = () => finish(false);
+                cancelPendingIce = abortWait;
                 const onIce = () => {{
+                  if (disposed || activeStreamKey !== streamKey) return finish(false);
                   const st = peer.iceConnectionState;
                   if (st === 'connected' || st === 'completed') return finish(true);
                   if (st === 'failed' || st === 'closed') return finish(false);
@@ -1002,24 +1014,37 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
           }}
 
           async function pollStatus() {{
-            if (disposed) return;
+            if (disposed || pollInflight) return;
+            pollInflight = true;
+            pollAbortCtrl = new AbortController();
             try {{
-              const res = await fetch('/api/live/status', {{ cache: 'no-store' }});
+              const res = await fetch('/api/live/status', {{ cache: 'no-store', signal: pollAbortCtrl.signal }});
               if (!res.ok) return;
               const data = await res.json();
               syncLiveState(data);
-            }} catch (_) {{}}
+            }} catch (_) {{}} finally {{
+              pollInflight = false;
+              pollAbortCtrl = null;
+            }}
           }}
 
           pollStatus();
           pollTimer = setInterval(pollStatus, 8000);
 
+          const abortPoll = () => {{
+            if (pollAbortCtrl) {{
+              try {{ pollAbortCtrl.abort(); }} catch (_) {{}}
+              pollAbortCtrl = null;
+            }}
+            pollInflight = false;
+          }};
           const cleanup = () => {{
             disposed = true;
             if (pollTimer) {{ clearInterval(pollTimer); pollTimer = null; }}
+            abortPoll();
             stopPreviewStream();
           }};
-          window.__pjaxBeforeNavigate = () => {{ stopPreviewStream(); }};
+          window.__pjaxBeforeNavigate = () => {{ abortPoll(); stopPreviewStream(); }};
           window.__pjaxCleanup = cleanup;
           window.addEventListener('pagehide', cleanup, {{ once: true }});
         }})();

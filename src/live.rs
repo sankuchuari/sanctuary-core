@@ -1580,16 +1580,37 @@ impl LiveHub {
         if !was_active {
             self.recent_chat.write().await.clear();
         }
-        if self.mediamtx.start_publish(has_video, has_audio).await {
-            if let Ok(mut g) = self.webrtc_server_ice.write() {
-                *g = "MediaMTX".to_string();
-            }
-            if let Ok(mut g) = self.webrtc_server_dtls.write() {
-                *g = "Ready".to_string();
-            }
-            if let Ok(mut g) = self.webrtc_server_pc.write() {
-                *g = "RTSP".to_string();
-            }
+        if !cfg!(test)
+            && self
+                .mediamtx_starting
+                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+        {
+            let now_ms = SystemTime::now()    
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as u64;
+            self.mediamtx_last_retry_ms.store(now_ms, Ordering::Relaxed);
+            let hub = self.clone();
+            tokio::spawn(async move {
+                let ok = hub.mediamtx.start_publish(has_video, has_audio).await;
+                if ok {
+                    if hub.current.read().await.is_none() {
+                        hub.mediamtx.stop_publish().await;
+                    } else {
+                        if let Ok(mut g) = hub.webrtc_server_ice.write() {
+                            *g = "MediaMTX".to_string();
+                        }
+                        if let Ok(mut g) = hub.webrtc_server_dtls.write() {
+                            *g = "Ready".to_string();
+                        }
+                        if let Ok(mut g) = hub.webrtc_server_pc.write() {
+                            *g = "RTSP".to_string();
+                        }
+                    }
+                }
+                hub.mediamtx_starting.store(false, Ordering::Release);
+            });
         }
     }
 
@@ -2135,14 +2156,15 @@ impl LiveHub {
                 if let Ok(mut g) = pc_ref.write() {
                     *g = label.clone();
                 }
-                if matches!(
-                    s,
-                    RTCPeerConnectionState::Failed | RTCPeerConnectionState::Closed
-                ) {
+                if matches!(s, RTCPeerConnectionState::Failed) {
                     crate::logger::warn(format!("[WebRTC] PeerConnection 状态 -> {}", label));
                     if let Some(p) = pc_w.upgrade() {
-                        let _ = p.close().await;
+                        tokio::spawn(async move {
+                            let _ = tokio::time::timeout(Duration::from_millis(500), p.close()).await;
+                        });
                     }
+                } else if matches!(s, RTCPeerConnectionState::Closed) {
+                    crate::logger::info(format!("[WebRTC] PeerConnection 状态 -> {}", label));
                 } else {
                     crate::logger::info(format!("[WebRTC] PeerConnection 状态 -> {}", label));
                 }
@@ -2317,10 +2339,16 @@ async fn handle_viewer_socket(
         tokio::select! {
             changed = session_gen_rx.changed() => {
                 if changed.is_err() || hub.current.read().await.is_none() {
-                    let _ = socket
-                        .send(Message::Text(r#"{"type":"live_ended"}"#.to_string()))
-                        .await;
-                    let _ = socket.send(Message::Close(None)).await;
+                    let _ = tokio::time::timeout(
+                        Duration::from_secs(2),
+                        socket.send(Message::Text(r#"{"type":"live_ended"}"#.to_string())),
+                    )
+                    .await;
+                    let _ = tokio::time::timeout(
+                        Duration::from_secs(1),
+                        socket.send(Message::Close(None)),
+                    )
+                    .await;
                     break;
                 }
             }
@@ -3158,5 +3186,41 @@ mod tests {
         hub.push_chunk_async(pkt).await;
         assert!(!hub.is_webrtc_active());
         assert_eq!(hub.webrtc_packet_counts(), (0, 0));
+    }
+
+    #[tokio::test]
+    async fn live_hub_stop_closes_webrtc_peer_without_reentrant_deadlock() {
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        let hub = LiveHub::new();
+        hub.start("webrtc-stop-test".into(), None).await;
+
+        let mut media_engine = MediaEngine::default();
+        register_live_codecs(&mut media_engine).expect("register codecs");
+        let api = APIBuilder::new().with_media_engine(media_engine).build();
+        let client_pc = api
+            .new_peer_connection(RTCConfiguration::default())
+            .await
+            .expect("client pc");
+        client_pc
+            .add_transceiver_from_kind(
+                webrtc::rtp_transceiver::rtp_codec::RTPCodecType::Video,
+                None,
+            )
+            .await
+            .expect("add video transceiver");
+        let offer = client_pc.create_offer(None).await.expect("create offer");
+
+        let (ans, route) = hub
+            .negotiate_whep_offer_with_route(offer.sdp, true, false, Some("server_direct"))
+            .await
+            .expect("negotiate whep");
+        assert_eq!(route, "server_direct");
+        assert!(ans.contains("v=0"));
+
+        tokio::time::timeout(Duration::from_secs(2), hub.stop())
+            .await
+            .expect("stop() must not deadlock when closing active WebRTC peers");
+        assert!(hub.current.read().await.is_none());
+        let _ = client_pc.close().await;
     }
 }
