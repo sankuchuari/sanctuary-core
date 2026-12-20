@@ -7,13 +7,16 @@ macro_rules! println {
     ($($arg:tt)*) => { $crate::logger::info(format!($($arg)*)) };
 }
 
-use sqlx::{sqlite::SqliteConnectOptions, FromRow, SqlitePool};
+use sqlx::{
+    sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous},
+    FromRow, SqlitePool,
+};
 use std::{
     collections::hash_map::DefaultHasher,
     hash::{Hash, Hasher},
     str::FromStr,
     sync::atomic::{AtomicU64, Ordering},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 static COUNTER: AtomicU64 = AtomicU64::new(1);
@@ -42,6 +45,14 @@ pub struct GuestbookEntry {
     pub created_at: i64,
 }
 
+/// 根据宿主机 CPU 核心数计算 SQLite 连接池上限（兼顾并发读与 WAL 写锁）。
+pub(crate) fn sqlite_pool_max_connections() -> u32 {
+    let cpus = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4);
+    (cpus * 2).clamp(8, 32) as u32
+}
+
 /// 初始化 SQLite 连接池与数据表
 pub async fn init_db() -> SqlitePool {
     let _ = tokio::fs::create_dir_all(crate::config::DATABASE_DIR).await;
@@ -50,20 +61,17 @@ pub async fn init_db() -> SqlitePool {
         crate::config::DATABASE_DIR
     ))
     .expect("无效的数据库路径")
-    .create_if_missing(true);
+    .create_if_missing(true)
+    .journal_mode(SqliteJournalMode::Wal)
+    .synchronous(SqliteSynchronous::Normal)
+    .busy_timeout(Duration::from_secs(5))
+    .foreign_keys(true);
 
-    let pool = SqlitePool::connect_with(opts)
+    let pool = SqlitePoolOptions::new()
+        .max_connections(sqlite_pool_max_connections())
+        .connect_with(opts)
         .await
         .expect("连接 SQLite 数据库失败");
-
-    sqlx::query("PRAGMA journal_mode=WAL;")
-        .execute(&pool)
-        .await
-        .ok();
-    sqlx::query("PRAGMA foreign_keys=ON;")
-        .execute(&pool)
-        .await
-        .ok();
 
     sqlx::query(
         r#"
@@ -236,6 +244,23 @@ fn verify_password(raw: &str, stored: &str) -> (bool, bool) {
     }
 }
 
+/// 将高耗时 PBKDF2 密码哈希卸载到 Tokio 阻塞线程池，避免阻塞异步工作线程。
+async fn hash_password_async(raw: &str) -> String {
+    let owned = raw.to_string();
+    tokio::task::spawn_blocking(move || hash_password(&owned))
+        .await
+        .unwrap_or_else(|_| hash_password(raw))
+}
+
+/// 将高耗时 PBKDF2 密码校验卸载到 Tokio 阻塞线程池。
+async fn verify_password_async(raw: &str, stored: &str) -> (bool, bool) {
+    let raw_owned = raw.to_string();
+    let stored_owned = stored.to_string();
+    tokio::task::spawn_blocking(move || verify_password(&raw_owned, &stored_owned))
+        .await
+        .unwrap_or_else(|_| verify_password(raw, stored))
+}
+
 /// 后端强密码复杂度校验（与前端 checkPwdStrength 保持一致）
 fn validate_password_strength(pwd: &str) -> Result<(), &'static str> {
     let chars: Vec<char> = pwd.chars().collect();
@@ -311,7 +336,7 @@ pub async fn register_user(
     }
 
     let uid = generate_uid();
-    let pwd_hash = hash_password(password);
+    let pwd_hash = hash_password_async(password).await;
 
     sqlx::query("INSERT INTO users (id, username, password, avatar_url) VALUES (?1, ?2, ?3, '')")
         .bind(&uid)
@@ -351,13 +376,13 @@ pub async fn login_user(
         return Err("用户不存在");
     };
 
-    let (ok, needs_upgrade) = verify_password(password, &stored_pwd);
+    let (ok, needs_upgrade) = verify_password_async(password, &stored_pwd).await;
     if !ok {
         return Err("密码错误");
     }
 
     if needs_upgrade {
-        let upgraded = hash_password(password);
+        let upgraded = hash_password_async(password).await;
         let _ = sqlx::query("UPDATE users SET password = ?1 WHERE id = ?2")
             .bind(&upgraded)
             .bind(&uid)
@@ -469,13 +494,13 @@ pub async fn update_password(
         return Err("用户不存在");
     };
 
-    let (ok, _) = verify_password(old_password, &stored_pwd);
+    let (ok, _) = verify_password_async(old_password, &stored_pwd).await;
     if !ok {
         return Err("原密码不正确");
     }
 
     sqlx::query("UPDATE users SET password = ?1 WHERE id = ?2")
-        .bind(hash_password(new_password))
+        .bind(hash_password_async(new_password).await)
         .bind(uid)
         .execute(pool)
         .await
@@ -564,7 +589,7 @@ pub async fn ensure_owner_account(pool: &SqlitePool) {
     }
 
     let uid = generate_uid();
-    let pwd_hash = hash_password(&raw_pwd);
+    let pwd_hash = hash_password_async(&raw_pwd).await;
     let default_avatar = "/owner_source/avatar.jpg";
 
     if sqlx::query(
@@ -692,7 +717,7 @@ pub async fn login_or_register_with_x(
     }
 
     let uid = generate_uid();
-    let dummy_pwd = hash_password(&format!("x_oauth_{}_{}", x_uid, now_nanos()));
+    let dummy_pwd = hash_password_async(&format!("x_oauth_{}_{}", x_uid, now_nanos())).await;
     sqlx::query(
         "INSERT INTO users (id, username, password, avatar_url, x_uid, x_handle) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
     )
@@ -786,6 +811,14 @@ mod tests {
         let legacy = legacy_hash_password("OldPass!9");
         assert_eq!(verify_password("OldPass!9", &legacy), (true, true));
         assert_eq!(verify_password("Wrong!9", &legacy), (false, false));
+    }
+
+    #[tokio::test]
+    async fn pbkdf2_async_offload_roundtrip() {
+        let hashed = hash_password_async("S@nk749!Qz").await;
+        assert!(hashed.starts_with("pbkdf2$"));
+        assert_eq!(verify_password_async("S@nk749!Qz", &hashed).await, (true, false));
+        assert_eq!(verify_password_async("WrongPass9!", &hashed).await, (false, false));
     }
 }
 

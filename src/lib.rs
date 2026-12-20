@@ -209,15 +209,21 @@ async fn enforce_anti_spam_after_post(state: &AppState, user: &db::User) -> Opti
         return None;
     }
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
-    let c1 = db::count_recent_guestbook(&state.pool, &user.id, now - 60).await
-        + content_db::count_recent_user_content(&state.content_pool, &user.id, now - 60).await;
-    let c5 = db::count_recent_guestbook(&state.pool, &user.id, now - 300).await
-        + content_db::count_recent_user_content(&state.content_pool, &user.id, now - 300).await;
+    let (gb1, uc1, gb5, uc5) = tokio::join!(
+        db::count_recent_guestbook(&state.pool, &user.id, now - 60),
+        content_db::count_recent_user_content(&state.content_pool, &user.id, now - 60),
+        db::count_recent_guestbook(&state.pool, &user.id, now - 300),
+        content_db::count_recent_user_content(&state.content_pool, &user.id, now - 300),
+    );
+    let c1 = gb1 + uc1;
+    let c5 = gb5 + uc5;
     if (max_1m > 0 && c1 > max_1m) || (max_5m > 0 && c5 > max_5m) {
-        db::delete_recent_guestbook(&state.pool, &user.id, now - 60).await;
-        content_db::delete_recent_user_content(&state.content_pool, &user.id, now - 60).await;
         let until = now + config::spam_mute_secs();
-        db::set_user_mute_until(&state.pool, &user.id, until).await;
+        tokio::join!(
+            db::delete_recent_guestbook(&state.pool, &user.id, now - 60),
+            content_db::delete_recent_user_content(&state.content_pool, &user.id, now - 60),
+            db::set_user_mute_until(&state.pool, &user.id, until),
+        );
         return Some(until);
     }
     None
@@ -401,11 +407,11 @@ async fn web_delete_activity(
 /// 并在配置了有效 TLS 证书时自动以 `rustls` 启用 HTTPS。
 pub async fn run() {
     admin::init_uptime();
-    fs::create_dir_all(USER_SOURCE_DIR).await.ok();
-    fs::create_dir_all(OWNER_SOURCE_DIR).await.ok();
+    let _ = tokio::join!(
+        fs::create_dir_all(USER_SOURCE_DIR),
+        fs::create_dir_all(OWNER_SOURCE_DIR),
+    );
     config::ensure_default_config_files();
-    generate_circular_favicon().await;
-    music::sync_music_list().await;
     tokio::spawn(async {
         loop {
             sync_standard_time_once().await;
@@ -413,9 +419,13 @@ pub async fn run() {
         }
     });
 
-    let pool = db::init_db().await;
+    let (_, _, pool, content_pool) = tokio::join!(
+        generate_circular_favicon(),
+        music::sync_music_list(),
+        db::init_db(),
+        content_db::init_content_db(),
+    );
     db::ensure_owner_account(&pool).await;
-    let content_pool = content_db::init_content_db().await;
     let all_users = db::list_all_users_basic(&pool).await;
     content_db::backfill_user_bindings(&content_pool, &all_users).await;
 
@@ -845,7 +855,15 @@ async fn security_and_minify_middleware(
     if is_html && config::enable_html_minify() {
         let (mut parts, body) = res.into_parts();
         if let Ok(bytes) = axum::body::to_bytes(body, 8 * 1024 * 1024).await {
-            if let Ok(html) = std::str::from_utf8(&bytes) {
+            if bytes.len() >= 32 * 1024 {
+                if let Ok(html) = String::from_utf8(bytes.to_vec()) {
+                    let minified = tokio::task::spawn_blocking(move || minify::minify_html(&html))
+                        .await
+                        .unwrap_or_else(|_| String::from_utf8_lossy(&bytes).into_owned());
+                    parts.headers.remove(header::CONTENT_LENGTH);
+                    return Response::from_parts(parts, Body::from(minified));
+                }
+            } else if let Ok(html) = std::str::from_utf8(&bytes) {
                 let minified = minify::minify_html(html);
                 parts.headers.remove(header::CONTENT_LENGTH);
                 return Response::from_parts(parts, Body::from(minified));
@@ -1018,12 +1036,18 @@ async fn serve_sitemap_xml(State(state): State<AppState>, headers: HeaderMap) ->
         ));
     }
 
-    let diaries: Vec<(i64, i64, i64)> = sqlx::query_as(
-        "SELECT id, created_at, updated_at FROM diaries ORDER BY id DESC LIMIT 1000",
-    )
-        .fetch_all(&state.content_pool)
-        .await
-        .unwrap_or_default();
+    let (diaries_res, albums_res) = tokio::join!(
+        sqlx::query_as::<_, (i64, i64, i64)>(
+            "SELECT id, created_at, updated_at FROM diaries ORDER BY id DESC LIMIT 1000",
+        )
+        .fetch_all(&state.content_pool),
+        sqlx::query_as::<_, (i64, i64, i64)>(
+            "SELECT id, created_at, last_upload_at FROM albums WHERE deleted_at IS NULL ORDER BY id DESC LIMIT 1000",
+        )
+        .fetch_all(&state.content_pool),
+    );
+    let diaries = diaries_res.unwrap_or_default();
+    let albums = albums_res.unwrap_or_default();
 
     for (id, created_at, updated_at) in diaries {
         let ts = if updated_at > 0 { updated_at } else { created_at };
@@ -1037,13 +1061,6 @@ async fn serve_sitemap_xml(State(state): State<AppState>, headers: HeaderMap) ->
             lastmod_tag
         ));
     }
-
-    let albums: Vec<(i64, i64, i64)> = sqlx::query_as(
-        "SELECT id, created_at, last_upload_at FROM albums WHERE deleted_at IS NULL ORDER BY id DESC LIMIT 1000",
-    )
-        .fetch_all(&state.content_pool)
-        .await
-        .unwrap_or_default();
 
     for (id, created_at, last_upload_at) in albums {
         let ts = if last_upload_at > 0 { last_upload_at } else { created_at };
@@ -1093,7 +1110,7 @@ async fn serve_robots_txt(headers: HeaderMap) -> Response {
 
 async fn serve_favicon() -> Response {
     let file_path = config::app_base_dir().join("favicon.ico");
-    if !file_path.exists() {
+    if !fs::try_exists(&file_path).await.unwrap_or(false) {
         generate_circular_favicon().await;
     }
     match fs::read(&file_path).await {
@@ -1108,7 +1125,7 @@ async fn serve_favicon() -> Response {
 
 async fn serve_favicon_png() -> Response {
     let file_path = config::app_base_dir().join("favicon-96.png");
-    if !file_path.exists() {
+    if !fs::try_exists(&file_path).await.unwrap_or(false) {
         generate_circular_favicon().await;
     }
     match fs::read(&file_path).await {
@@ -1301,7 +1318,13 @@ struct VideoPosterQuery {
 static POSTER_SEM: std::sync::OnceLock<tokio::sync::Semaphore> = std::sync::OnceLock::new();
 
 fn poster_semaphore() -> &'static tokio::sync::Semaphore {
-    POSTER_SEM.get_or_init(|| tokio::sync::Semaphore::new(2))
+    POSTER_SEM.get_or_init(|| {
+        let n = std::thread::available_parallelism()
+            .map(|c| c.get() / 2)
+            .unwrap_or(2)
+            .clamp(2, 6);
+        tokio::sync::Semaphore::new(n)
+    })
 }
 
 fn is_local_video_ext(ext: &str) -> bool {
@@ -1492,7 +1515,13 @@ fn resolve_safe_zone_image(raw_src: &str) -> Option<PathBuf> {
 
 fn thumb_semaphore() -> &'static tokio::sync::Semaphore {
     static SEM: std::sync::OnceLock<tokio::sync::Semaphore> = std::sync::OnceLock::new();
-    SEM.get_or_init(|| tokio::sync::Semaphore::new(4))
+    SEM.get_or_init(|| {
+        let n = std::thread::available_parallelism()
+            .map(|c| c.get())
+            .unwrap_or(4)
+            .clamp(4, 12);
+        tokio::sync::Semaphore::new(n)
+    })
 }
 
 fn thumb_cache_path_for(img_path: &std::path::Path, max_w: u32, webp: bool) -> PathBuf {
@@ -1651,7 +1680,13 @@ struct ExtImgQuery {
 
 fn ext_img_semaphore() -> &'static tokio::sync::Semaphore {
     static SEM: std::sync::OnceLock<tokio::sync::Semaphore> = std::sync::OnceLock::new();
-    SEM.get_or_init(|| tokio::sync::Semaphore::new(6))
+    SEM.get_or_init(|| {
+        let n = std::thread::available_parallelism()
+            .map(|c| c.get() * 2)
+            .unwrap_or(6)
+            .clamp(6, 16);
+        tokio::sync::Semaphore::new(n)
+    })
 }
 
 /// 判断外部图片主机是否在允许代理缓存的白名单内（防范 SSRF）。
@@ -1758,10 +1793,14 @@ fn ext_cache_key(url: &str) -> String {
     hex
 }
 
-fn find_existing_ext_cache(cache_dir: &std::path::Path, key: &str) -> Option<PathBuf> {
+async fn find_existing_ext_cache(cache_dir: &std::path::Path, key: &str) -> Option<PathBuf> {
     for ext in ["webp", "jpg", "png", "gif", "svg", "avif"] {
         let p = cache_dir.join(format!("{}.{}", key, ext));
-        if std::fs::metadata(&p).map(|m| m.is_file() && m.len() > 0).unwrap_or(false) {
+        if fs::metadata(&p)
+            .await
+            .map(|m| m.is_file() && m.len() > 0)
+            .unwrap_or(false)
+        {
             return Some(p);
         }
     }
@@ -1775,7 +1814,7 @@ async fn ensure_ext_image_cached(url: &str) -> Option<PathBuf> {
     }
     let cache_dir = PathBuf::from(ZONE_SOURCE_DIR).join(".ext_cache");
     let key = ext_cache_key(trimmed);
-    if let Some(hit) = find_existing_ext_cache(&cache_dir, &key) {
+    if let Some(hit) = find_existing_ext_cache(&cache_dir, &key).await {
         return Some(hit);
     }
 
@@ -1793,7 +1832,7 @@ async fn ensure_ext_image_cached(url: &str) -> Option<PathBuf> {
     }
 
     let _permit = ext_img_semaphore().acquire().await.ok()?;
-    if let Some(hit) = find_existing_ext_cache(&cache_dir, &key) {
+    if let Some(hit) = find_existing_ext_cache(&cache_dir, &key).await {
         return Some(hit);
     }
     let _ = fs::create_dir_all(&cache_dir).await;
@@ -2187,7 +2226,12 @@ async fn logout_action() -> Response {
 
 /// 打包服务端当前全量数据快照（toml + 头像 + 说说 + 日志 + 相册），作为同步唯一基准
 async fn build_full_sync_packet(state: &AppState) -> DeckPacket {
-    let zone_setting = load_zone_setting().await;
+    let (zone_setting, moments, diary_records, albums) = tokio::join!(
+        load_zone_setting(),
+        content_db::list_all_moments(&state.content_pool),
+        content_db::list_all_diaries(&state.content_pool),
+        content_db::list_all_albums(&state.content_pool),
+    );
     let avatar_base64 = if zone_setting.avatar.trim().is_empty() {
         None
     } else {
@@ -2196,9 +2240,6 @@ async fn build_full_sync_packet(state: &AppState) -> DeckPacket {
             .join(zone_setting.avatar.trim());
         fs::read(avatar_path).await.ok().map(|b| BASE64.encode(b))
     };
-
-    let moments = content_db::list_all_moments(&state.content_pool).await;
-    let diary_records = content_db::list_all_diaries(&state.content_pool).await;
     let diaries: Vec<content_db::DiarySyncItem> = diary_records
         .into_iter()
         .map(|d| {
@@ -2221,7 +2262,6 @@ async fn build_full_sync_packet(state: &AppState) -> DeckPacket {
             }
         })
         .collect();
-    let albums = content_db::list_all_albums(&state.content_pool).await;
 
     DeckPacket::FullSyncData {
         zone_setting,
@@ -3236,7 +3276,7 @@ async fn api_social_icon(Query(q): Query<SocialIconQuery>) -> Response {
                 .unwrap();
         }
     }
-    if fail_path.exists() {
+    if fs::try_exists(&fail_path).await.unwrap_or(false) {
         return StatusCode::NOT_FOUND.into_response();
     }
 

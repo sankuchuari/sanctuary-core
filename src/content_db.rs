@@ -6,12 +6,15 @@
 use crate::config::ZONE_SOURCE_DIR;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use serde::{Deserialize, Serialize};
-use sqlx::{sqlite::SqliteConnectOptions, FromRow, SqlitePool};
+use sqlx::{
+    sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous},
+    FromRow, SqlitePool,
+};
 use std::{
     path::{Path, PathBuf},
     str::FromStr,
     sync::atomic::{AtomicU64, Ordering},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::fs;
 
@@ -277,16 +280,16 @@ pub async fn init_content_db() -> SqlitePool {
         ZONE_SOURCE_DIR
     ))
     .expect("无效的内容数据库路径")
-    .create_if_missing(true);
+    .create_if_missing(true)
+    .journal_mode(SqliteJournalMode::Wal)
+    .synchronous(SqliteSynchronous::Normal)
+    .busy_timeout(Duration::from_secs(5));
 
-    let pool = SqlitePool::connect_with(opts)
+    let pool = SqlitePoolOptions::new()
+        .max_connections(crate::db::sqlite_pool_max_connections())
+        .connect_with(opts)
         .await
         .expect("连接 zone_source/database/zone_content.db 失败");
-
-    sqlx::query("PRAGMA journal_mode=WAL;")
-        .execute(&pool)
-        .await
-        .ok();
 
     // 1. 说说表
     sqlx::query(
@@ -1857,41 +1860,79 @@ pub async fn delete_comment(
 
 
 
+/// 有界并发批量水合说说正文（磁盘读取）与点赞用户列表（SQLite 查询），保持原始顺序。
+async fn hydrate_moments_parallel(
+    pool: &SqlitePool,
+    rows: Vec<MomentRecord>,
+) -> Vec<MomentSyncItem> {
+    if rows.is_empty() {
+        return Vec::new();
+    }
+    let max_in_flight = std::thread::available_parallelism()
+        .map(|n| n.get() * 2)
+        .unwrap_or(8)
+        .clamp(8, 24);
+    let mut ordered: Vec<Option<MomentSyncItem>> = vec![None; rows.len()];
+    let mut set = tokio::task::JoinSet::new();
+
+    for (idx, r) in rows.into_iter().enumerate() {
+        while set.len() >= max_in_flight {
+            if let Some(Ok((i, item))) = set.join_next().await {
+                ordered[i] = Some(item);
+            }
+        }
+        let pool_clone = pool.clone();
+        set.spawn(async move {
+            let disk_txt = PathBuf::from(ZONE_SOURCE_DIR)
+                .join("text")
+                .join(&r.ts_dir)
+                .join("content.txt");
+            let (text_res, liked_users) = tokio::join!(
+                fs::read_to_string(disk_txt),
+                list_like_users(&pool_clone, "moment", r.id),
+            );
+            let text = text_res.unwrap_or_default();
+            let images: Vec<String> = serde_json::from_str(&r.images_json).unwrap_or_default();
+            (
+                idx,
+                MomentSyncItem {
+                    id: r.id,
+                    text,
+                    txt_url: r.txt_url,
+                    images,
+                    likes: r.likes,
+                    liked_users,
+                    comments_json_url: r.comments_json_url,
+                    created_at: r.created_at,
+                    updated_at: r.updated_at,
+                    source: r.source,
+                    external_id: r.external_id,
+                    quoted_json: r.quoted_json,
+                },
+            )
+        });
+    }
+
+    while let Some(res) = set.join_next().await {
+        if let Ok((i, item)) = res {
+            ordered[i] = Some(item);
+        }
+    }
+
+    ordered.into_iter().flatten().collect()
+}
+
 /// 导出全量说说（供客户端与网页展示）
 pub async fn list_all_moments(pool: &SqlitePool) -> Vec<MomentSyncItem> {
     let rows = sqlx::query_as::<_, MomentRecord>(
         "SELECT id, ts_dir, txt_url, images_json, likes, comments_json_url, created_at, updated_at, source, external_id, quoted_json
          FROM moments ORDER BY created_at DESC, id DESC",
     )
-        .fetch_all(pool)
-        .await
-        .unwrap_or_default();
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
 
-    let mut out = Vec::with_capacity(rows.len());
-    for r in rows {
-        let disk_txt = PathBuf::from(ZONE_SOURCE_DIR)
-            .join("text")
-            .join(&r.ts_dir)
-            .join("content.txt");
-        let text = fs::read_to_string(disk_txt).await.unwrap_or_default();
-        let images: Vec<String> = serde_json::from_str(&r.images_json).unwrap_or_default();
-        let liked_users = list_like_users(pool, "moment", r.id).await;
-        out.push(MomentSyncItem {
-            id: r.id,
-            text,
-            txt_url: r.txt_url,
-            images,
-            likes: r.likes,
-            liked_users,
-            comments_json_url: r.comments_json_url,
-            created_at: r.created_at,
-            updated_at: r.updated_at,
-            source: r.source,
-            external_id: r.external_id,
-            quoted_json: r.quoted_json,
-        });
-    }
-    out
+    hydrate_moments_parallel(pool, rows).await
 }
 
 
@@ -3161,7 +3202,7 @@ pub async fn delete_sync_state(pool: &SqlitePool, key: &str) {
         .await;
 }
 
-fn local_media_url_exists_on_disk(url: &str, allowed_subdir: &str) -> bool {
+async fn local_media_url_exists_on_disk(url: &str, allowed_subdir: &str) -> bool {
     let trimmed = url.trim();
     let prefix = format!("/{}/{}/", ZONE_SOURCE_DIR, allowed_subdir);
     let Some(rel) = trimmed.strip_prefix(&prefix) else {
@@ -3171,7 +3212,10 @@ fn local_media_url_exists_on_disk(url: &str, allowed_subdir: &str) -> bool {
         return false;
     }
     let file_path = PathBuf::from(ZONE_SOURCE_DIR).join(allowed_subdir).join(rel);
-    std::fs::metadata(&file_path).map(|m| m.is_file() && m.len() > 0).unwrap_or(false)
+    fs::metadata(&file_path)
+        .await
+        .map(|m| m.is_file() && m.len() > 0)
+        .unwrap_or(false)
 }
 
 /// 检查已有 QQ 空间说说是否已完备（无外链、所有本地媒体文件存在且不少于远端媒体数）
@@ -3211,7 +3255,12 @@ pub async fn is_qzone_moment_complete(
     if urls.len() < expected_media_count {
         return false;
     }
-    urls.iter().all(|u| local_media_url_exists_on_disk(u, "text"))
+    for u in &urls {
+        if !local_media_url_exists_on_disk(u, "text").await {
+            return false;
+        }
+    }
+    true
 }
 
 /// 检查已有 QQ 空间相册是否已完备（无外链且全部本地文件存在），若完备则返回本地媒体数量
@@ -3233,8 +3282,10 @@ pub async fn get_qzone_album_localized_count(pool: &SqlitePool, external_id: &st
         return None;
     }
     let urls = serde_json::from_str::<Vec<String>>(&imgs_json).ok()?;
-    if !urls.iter().all(|u| local_media_url_exists_on_disk(u, "image")) {
-        return None;
+    for u in &urls {
+        if !local_media_url_exists_on_disk(u, "image").await {
+            return None;
+        }
     }
     Some(urls.len())
 }
@@ -3377,31 +3428,7 @@ pub async fn list_moments_page(pool: &SqlitePool, limit: i64, offset: i64) -> Ve
     .await
     .unwrap_or_default();
 
-    let mut out = Vec::with_capacity(rows.len());
-    for r in rows {
-        let disk_txt = PathBuf::from(ZONE_SOURCE_DIR)
-            .join("text")
-            .join(&r.ts_dir)
-            .join("content.txt");
-        let text = fs::read_to_string(disk_txt).await.unwrap_or_default();
-        let images: Vec<String> = serde_json::from_str(&r.images_json).unwrap_or_default();
-        let liked_users = list_like_users(pool, "moment", r.id).await;
-        out.push(MomentSyncItem {
-            id: r.id,
-            text,
-            txt_url: r.txt_url,
-            images,
-            likes: r.likes,
-            liked_users,
-            comments_json_url: r.comments_json_url,
-            created_at: r.created_at,
-            updated_at: r.updated_at,
-            source: r.source,
-            external_id: r.external_id,
-            quoted_json: r.quoted_json,
-        });
-    }
-    out
+    hydrate_moments_parallel(pool, rows).await
 }
 
 /// 轻量获取所有说说的创建时间（用于侧边时间轴，不读取磁盘正文）

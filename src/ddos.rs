@@ -11,7 +11,8 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use std::{
-    collections::HashMap,
+    collections::{HashMap, hash_map::DefaultHasher},
+    hash::{Hash, Hasher},
     net::{IpAddr, SocketAddr},
     sync::{Mutex, OnceLock},
     time::{Duration, Instant},
@@ -20,6 +21,12 @@ use crate::config;
 use tokio::sync::Semaphore;
 
 const MAX_TRACKED_IPS: usize = 20_000;
+const SHARD_COUNT: usize = 64;
+const MAX_TRACKED_IPS_PER_SHARD: usize = if MAX_TRACKED_IPS / SHARD_COUNT > 64 {
+    MAX_TRACKED_IPS / SHARD_COUNT
+} else {
+    64
+};
 
 #[derive(Clone, Copy)]
 enum BucketKind {
@@ -50,13 +57,20 @@ struct WindowEntry {
 struct LimiterState {
     entries: HashMap<(IpAddr, u8), WindowEntry>,
     last_gc: Instant,
+    max_entries: usize,
 }
 
 impl LimiterState {
+    #[cfg(test)]
     fn new() -> Self {
+        Self::with_capacity_limit(MAX_TRACKED_IPS)
+    }
+
+    fn with_capacity_limit(max_entries: usize) -> Self {
         Self {
             entries: HashMap::new(),
             last_gc: Instant::now(),
+            max_entries: max_entries.max(1),
         }
     }
 
@@ -70,15 +84,15 @@ impl LimiterState {
             }
             now.duration_since(e.last_seen) < Duration::from_secs(120)
         });
-        if self.entries.len() > MAX_TRACKED_IPS {
-            // 极端洪水下随机丢弃最旧一批，保证内存有界
+        if self.entries.len() > self.max_entries {
+            // 极端洪水下丢弃最旧一批，保证内存有界
             let mut keys: Vec<((IpAddr, u8), Instant)> = self
                 .entries
                 .iter()
                 .map(|(k, v)| (*k, v.last_seen))
                 .collect();
             keys.sort_by_key(|(_, ts)| *ts);
-            let drop_n = self.entries.len().saturating_sub(MAX_TRACKED_IPS / 2);
+            let drop_n = self.entries.len().saturating_sub(self.max_entries / 2);
             for (k, _) in keys.into_iter().take(drop_n) {
                 self.entries.remove(&k);
             }
@@ -107,7 +121,7 @@ impl LimiterState {
         ban_duration: Duration,
     ) -> Result<(), u64> {
         let now = Instant::now();
-        if self.entries.len() >= MAX_TRACKED_IPS
+        if self.entries.len() >= self.max_entries
             || now.duration_since(self.last_gc) > Duration::from_secs(30)
         {
             self.gc(now);
@@ -163,9 +177,60 @@ impl LimiterState {
     }
 }
 
-fn limiter() -> &'static Mutex<LimiterState> {
-    static LIMITER: OnceLock<Mutex<LimiterState>> = OnceLock::new();
-    LIMITER.get_or_init(|| Mutex::new(LimiterState::new()))
+/// 按客户端 IP 哈希分片的并发限流器，避免高并发请求争抢同一把全局互斥锁。
+struct ShardedLimiter {
+    shards: Vec<Mutex<LimiterState>>,
+}
+
+impl ShardedLimiter {
+    fn new() -> Self {
+        let shards = (0..SHARD_COUNT)
+            .map(|_| Mutex::new(LimiterState::with_capacity_limit(MAX_TRACKED_IPS_PER_SHARD)))
+            .collect();
+        Self { shards }
+    }
+
+    fn shard_index(&self, ip: IpAddr) -> usize {
+        let mut hasher = DefaultHasher::new();
+        ip.hash(&mut hasher);
+        (hasher.finish() as usize) % self.shards.len()
+    }
+
+    fn check_request(&self, ip: IpAddr, strict_kind: Option<BucketKind>) -> Result<(), u64> {
+        let idx = self.shard_index(ip);
+        let mut guard = self.shards[idx]
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Err(wait) = guard.check(ip, BucketKind::Global) {
+            Err(wait)
+        } else if let Some(kind) = strict_kind {
+            guard.check(ip, kind)
+        } else {
+            Ok(())
+        }
+    }
+
+    #[cfg(test)]
+    fn check_with_rule(
+        &self,
+        ip: IpAddr,
+        kind: BucketKind,
+        max_req: u32,
+        window: Duration,
+        ban_strikes: u8,
+        ban_duration: Duration,
+    ) -> Result<(), u64> {
+        let idx = self.shard_index(ip);
+        let mut guard = self.shards[idx]
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        guard.check_with_rule(ip, kind, max_req, window, ban_strikes, ban_duration)
+    }
+}
+
+fn limiter() -> &'static ShardedLimiter {
+    static LIMITER: OnceLock<ShardedLimiter> = OnceLock::new();
+    LIMITER.get_or_init(ShardedLimiter::new)
 }
 
 fn concurrency_semaphore() -> &'static Semaphore {
@@ -229,16 +294,7 @@ pub async fn anti_ddos_middleware(req: Request, next: Next) -> Response {
         .map(|ci| ci.0.ip());
 
     if let Some(ip) = client_ip {
-        let check_res = {
-            let mut guard = limiter().lock().unwrap_or_else(|e| e.into_inner());
-            if let Err(wait) = guard.check(ip, BucketKind::Global) {
-                Err(wait)
-            } else if let Some(strict_kind) = classify_request(&path, &method) {
-                guard.check(ip, strict_kind)
-            } else {
-                Ok(())
-            }
-        };
+        let check_res = limiter().check_request(ip, classify_request(&path, &method));
         if let Err(retry_after) = check_res {
             return too_many_requests(retry_after);
         }
@@ -332,6 +388,40 @@ mod tests {
                 .check_with_rule(other_ip, BucketKind::Auth, 15, window, ban_strikes, ban_duration)
                 .is_ok()
         );
+    }
+
+    #[test]
+    fn sharded_limiter_isolates_ips_across_concurrent_threads() {
+        let limiter = std::sync::Arc::new(ShardedLimiter::new());
+        let window = Duration::from_secs(60);
+        let ban_duration = Duration::from_secs(300);
+
+        let handles: Vec<_> = (1..=8u8)
+            .map(|oct| {
+                let lim = std::sync::Arc::clone(&limiter);
+                std::thread::spawn(move || {
+                    let ip = IpAddr::V4(Ipv4Addr::new(198, 51, 100, oct));
+                    for _ in 0..5 {
+                        assert!(lim
+                            .check_with_rule(ip, BucketKind::Write, 5, window, 2, ban_duration)
+                            .is_ok());
+                    }
+                    // 第 6 次触发窗口限流，第 7 次触发封禁
+                    let first_err = lim
+                        .check_with_rule(ip, BucketKind::Write, 5, window, 2, ban_duration)
+                        .unwrap_err();
+                    assert!(first_err >= 1 && first_err <= 60);
+                    let ban_secs = lim
+                        .check_with_rule(ip, BucketKind::Write, 5, window, 2, ban_duration)
+                        .unwrap_err();
+                    assert_eq!(ban_secs, ban_duration.as_secs());
+                })
+            })
+            .collect();
+
+        for h in handles {
+            h.join().expect("并发限流测试线程异常退出");
+        }
     }
 }
 
