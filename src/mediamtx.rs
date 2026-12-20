@@ -34,6 +34,8 @@ pub struct MediaMtxConfig {
     pub path_name: String,
     /// WebRTC ICE 媒体端口（同时监听 UDP 与 TCP，默认 `8189`）。
     pub webrtc_port: u16,
+    /// 可选公网/frp TCP 转发地址（`SANCTUARY_MEDIAMTX_PUBLIC_TCP=host:port`，映射到本机 `8189` TCP 端口）。
+    pub public_tcp_addr: Option<String>,
     /// 是否显式禁用 MediaMTX 桥接（`SANCTUARY_MEDIAMTX_DISABLE=1`）。
     pub disabled: bool,
 }
@@ -62,11 +64,16 @@ impl MediaMtxConfig {
             .and_then(|s| s.trim().parse::<u16>().ok())
             .filter(|&p| p > 0)
             .unwrap_or(8189);
+        let public_tcp_addr = std::env::var("SANCTUARY_MEDIAMTX_PUBLIC_TCP")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
         Self {
             rtsp_addr,
             whep_addr,
             path_name,
             webrtc_port,
+            public_tcp_addr,
             disabled,
         }
     }
@@ -214,6 +221,35 @@ where
     if total_candidates > 0 && kept_candidates == 0 {
         return sdp.to_string();
     }
+    out
+}
+
+/// 向 WHEP Answer SDP 注入公网/frp TCP ICE 候选（`tcptype passive`），使外网访客可通过 frp TCP 转发直连 MediaMTX `:8189`。
+pub fn inject_public_tcp_candidates(sdp: &str, addrs: &[(IpAddr, u16)]) -> String {
+    if addrs.is_empty() {
+        return sdp.to_string();
+    }
+    let mut injected = String::new();
+    for (idx, (ip, port)) in addrs.iter().enumerate() {
+        let prio = 2105524479u32.saturating_sub(idx as u32);
+        injected.push_str(&format!(
+            "a=candidate:frptcp{} 1 tcp {} {} {} typ host tcptype passive\r\n",
+            idx + 1, prio, ip, port
+        ));
+    }
+    if let Some(pos) = sdp.find("a=end-of-candidates") {
+        let mut out = String::with_capacity(sdp.len() + injected.len());
+        out.push_str(&sdp[..pos]);
+        out.push_str(&injected);
+        out.push_str(&sdp[pos..]);
+        return out;
+    }
+    let mut out = String::with_capacity(sdp.len() + injected.len());
+    out.push_str(sdp);
+    if !out.ends_with("\r\n") {
+        out.push_str("\r\n");
+    }
+    out.push_str(&injected);
     out
 }
 
@@ -638,7 +674,21 @@ impl MediaMtxBridge {
             offer_sdp,
         )
         .await?;
-        Ok(filter_whep_answer_sdp(&raw_answer, is_allowed_ip))
+        let mut ans = filter_whep_answer_sdp(&raw_answer, is_allowed_ip);
+        if let Some(ref pub_tcp) = self.config.public_tcp_addr {
+            if let Ok(Ok(addrs)) = tokio::time::timeout(
+                Duration::from_secs(2),
+                tokio::net::lookup_host(pub_tcp.as_str()),
+            )
+            .await
+            {
+                let resolved: Vec<(IpAddr, u16)> = addrs.map(|a| (a.ip(), a.port())).collect();
+                if !resolved.is_empty() {
+                    ans = inject_public_tcp_candidates(&ans, &resolved);
+                }
+            }
+        }
+        Ok(ans)
     }
 }
 
@@ -834,6 +884,7 @@ a=candidate:5 1 udp 2122260220 fe80::1 8189 typ host\r\n";
             whep_addr: "127.0.0.1:8889".into(),
             path_name: "live".into(),
             webrtc_port: 8189,
+            public_tcp_addr: None,
             disabled: false,
         };
         let yaml = cfg.render_yaml();
@@ -842,5 +893,14 @@ a=candidate:5 1 udp 2122260220 fe80::1 8189 typ host\r\n";
         assert!(yaml.contains("webrtcAddress: 127.0.0.1:8889"));
         assert!(yaml.contains("rtspAddress: 127.0.0.1:8554"));
         assert!(yaml.contains("paths:\n  live:\n    overridePublisher: yes\n"));
+    }
+
+    #[test]
+    fn inject_public_tcp_candidates_inserts_before_end_of_candidates() {
+        let sdp = "v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=candidate:1 1 udp 100 172.20.10.6 8189 typ host\r\na=end-of-candidates\r\n";
+        let out = inject_public_tcp_candidates(sdp, &[("1.2.3.4".parse().unwrap(), 30554)]);
+        let cand_pos = out.find("a=candidate:frptcp1 1 tcp 2105524479 1.2.3.4 30554 typ host tcptype passive").unwrap();
+        let eoc_pos = out.find("a=end-of-candidates").unwrap();
+        assert!(cand_pos < eoc_pos);
     }
 }
