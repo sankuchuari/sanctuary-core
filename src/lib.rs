@@ -20,6 +20,7 @@ pub mod content_db;
 pub mod db;
 pub mod ddos;
 pub mod live;
+pub mod live_ingest;
 pub mod logger;
 pub mod minify;
 pub mod music;
@@ -437,6 +438,7 @@ pub async fn run() {
         content_pool,
         live: LiveHub::new(),
     };
+    live_ingest::spawn_ingest_servers(state.live.clone());
     {
         let live_probe = state.live.clone();
         tokio::spawn(async move {
@@ -527,6 +529,9 @@ pub async fn run() {
         .route("/live", get(page::live_page))
         .route("/ws/live", get(live::viewer_ws_handler))
         .route("/api/live/whep", post(live::whep_handler))
+        .route("/api/live/flv", get(live::http_flv_handler))
+        .route("/api/live/hls/index.m3u8", get(live::llhls_playlist_handler))
+        .route("/api/live/hls/:name", get(live::llhls_asset_handler))
         .route("/api/live/status", get(api_live_status))
         .route("/api/live/chat", post(api_live_chat))
         .route("/api/live/description", post(api_live_description))
@@ -2674,6 +2679,11 @@ async fn api_live_status(State(state): State<AppState>) -> Json<serde_json::Valu
                 "source_fps": session.source_fps,
                 "target_max_height": session.target_max_height,
                 "target_fps": session.target_fps,
+                "ingest_source": session.ingest_source,
+                "flv_url": "/api/live/flv",
+                "hls_url": "/api/live/hls/index.m3u8",
+                "rtmp_port": config::live_rtmp_port(),
+                "srt_port": config::live_srt_port(),
             }))
         }
         None => Json(serde_json::json!({
@@ -2699,6 +2709,11 @@ async fn api_live_status(State(state): State<AppState>) -> Json<serde_json::Valu
             "source_fps": 30,
             "target_max_height": null,
             "target_fps": 30,
+            "ingest_source": "",
+            "flv_url": "/api/live/flv",
+            "hls_url": "/api/live/hls/index.m3u8",
+            "rtmp_port": config::live_rtmp_port(),
+            "srt_port": config::live_srt_port(),
         })),
     }
 }

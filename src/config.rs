@@ -183,6 +183,15 @@ pub struct AppSetting {
     /// 额外允许 `/api/ext_img` 代理缓存的外链图片域名白名单（以 `.` 开头表示后缀匹配）。
     #[serde(default)]
     pub ext_img_allowed_hosts: Vec<String>,
+    /// OBS 等外部推流客户端 RTMP 监听端口（默认 `1935`，设为 `0` 关闭，修改后需重启生效）。
+    #[serde(default = "default_live_rtmp_port")]
+    pub live_rtmp_port: u16,
+    /// OBS 等外部推流客户端 SRT (UDP) 监听端口（默认 `9000`，设为 `0` 关闭，修改后需重启生效）。
+    #[serde(default = "default_live_srt_port")]
+    pub live_srt_port: u16,
+    /// OBS RTMP / SRT 推流密钥（留空时自动回退使用 `owner_secret`）。
+    #[serde(default)]
+    pub live_stream_key: String,
 }
 
 impl Default for AppSetting {
@@ -234,6 +243,9 @@ impl Default for AppSetting {
             ntp_servers: default_ntp_servers(),
             ntp_sync_interval_secs: default_ntp_sync_interval_secs(),
             ext_img_allowed_hosts: Vec::new(),
+            live_rtmp_port: default_live_rtmp_port(),
+            live_srt_port: default_live_srt_port(),
+            live_stream_key: String::new(),
         }
     }
 }
@@ -331,6 +343,14 @@ fn default_ntp_sync_interval_secs() -> u64 {
     900
 }
 
+fn default_live_rtmp_port() -> u16 {
+    1935
+}
+
+fn default_live_srt_port() -> u16 {
+    9000
+}
+
 static APP_SETTING_CACHE: std::sync::OnceLock<AppSetting> = std::sync::OnceLock::new();
 
 /// 解析运行期数据根目录：
@@ -396,6 +416,9 @@ pub const DEFAULT_SETTING_JSON: &str = r#"{
   ],
   "ntp_sync_interval_secs": 900,
   "ext_img_allowed_hosts": [],
+  "live_rtmp_port": 1935,
+  "live_srt_port": 9000,
+  "live_stream_key": "",
   "supabase_url": "",
   "supabase_publishable_key": "",
   "x_username": "",
@@ -833,6 +856,26 @@ pub fn ext_img_allowed_hosts() -> Vec<String> {
         .map(|s| s.trim().to_ascii_lowercase())
         .filter(|s| !s.is_empty())
         .collect()
+}
+
+/// 返回 OBS RTMP 推流监听端口（`0` 表示禁用）。
+pub fn live_rtmp_port() -> u16 {
+    app_setting().live_rtmp_port
+}
+
+/// 返回 OBS SRT (UDP) 推流监听端口（`0` 表示禁用）。
+pub fn live_srt_port() -> u16 {
+    app_setting().live_srt_port
+}
+
+/// 返回 OBS RTMP / SRT 推流密钥（若未单独配置则回退使用 `owner_secret`，支持热更新）。
+pub fn live_stream_key() -> String {
+    let custom = load_app_setting_fresh().live_stream_key.trim().to_string();
+    if !custom.is_empty() {
+        custom
+    } else {
+        owner_secret().to_string()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

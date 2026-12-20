@@ -306,6 +306,8 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                   const pageOpenedAtSec = Math.floor(Date.now() / 1000);
                   let ws = null;
                   let pc = null;
+                  let flvPlayer = null;
+                  let hlsHandle = null;
                   let usingWebRtc = false;
                   let activeRoute = '';
                   let mediaSource = null;
@@ -950,6 +952,14 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                       }} catch (_) {{}}
                       pc = null;
                     }}
+                    if (flvPlayer) {{
+                      try {{ flvPlayer.destroy(); }} catch (_) {{}}
+                      flvPlayer = null;
+                    }}
+                    if (hlsHandle) {{
+                      try {{ hlsHandle.destroy(); }} catch (_) {{}}
+                      hlsHandle = null;
+                    }}
                     if (ws) {{
                       try {{ ws.onopen = null; ws.onmessage = null; ws.onclose = null; ws.close(); }} catch (_) {{}}
                       ws = null;
@@ -1116,6 +1126,77 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                         }}, 2000);
                       }}
                     }};
+                  }}
+
+                  function connectFlvOrHlsFallback() {{
+                    tearDownStream();
+                    const gen = streamGen;
+                    const helper = window.SanctuaryLiveHelper;
+                    const isIos = !!(helper && helper.isIosDevice());
+                    const canNativeHls = !!(helper && helper.canPlayNativeHls());
+                    const canFlv = !!(window.SanctuaryFlvPlayer && window.SanctuaryFlvPlayer.isSupported());
+
+                    // iOS 端（或不支持 MSE 的 Safari）自动降级为 LL-HLS
+                    if ((isIos || !canFlv) && canNativeHls) {{
+                      activeRoute = 'll_hls';
+                      setStatus('loading', 'll-hls');
+                      openChatWs(gen);
+                      hlsHandle = helper.attachLlHls(video, '/api/live/hls/index.m3u8', {{
+                        onPlaying: () => {{
+                          if (disposed || liveEnded || gen !== streamGen) return;
+                          gotMediaChunk = true;
+                          gotPlayableMedia = true;
+                          setStatus('live', 'll-hls');
+                        }},
+                        onError: () => {{
+                          if (disposed || liveEnded || gen !== streamGen) return;
+                          if (window.MediaSource) connectMseStream('origin_relay');
+                          else scheduleReconnect();
+                        }},
+                      }});
+                      return;
+                    }}
+
+                    // 桌面端与 Android 端优先使用 HTTP-FLV 兜底，失败再回退 WS fMP4
+                    if (canFlv) {{
+                      activeRoute = 'http_flv';
+                      setStatus('loading', 'http-flv');
+                      openChatWs(gen);
+                      let flvStarted = false;
+                      waitTimer = setTimeout(() => {{
+                        if (!disposed && !liveEnded && gen === streamGen && !flvStarted) {{
+                          connectMseStream('origin_relay');
+                        }}
+                      }}, 6000);
+                      flvPlayer = new window.SanctuaryFlvPlayer(video, '/api/live/flv', {{
+                        isLive: true,
+                        stutterSmoothBufferSec: 0.25,
+                        onPlaying: () => {{
+                          if (disposed || liveEnded || gen !== streamGen) return;
+                          flvStarted = true;
+                          gotMediaChunk = true;
+                          gotPlayableMedia = true;
+                          if (waitTimer) {{ clearTimeout(waitTimer); waitTimer = null; }}
+                          setStatus('live', 'http-flv');
+                        }},
+                        onError: () => {{
+                          if (disposed || liveEnded || gen !== streamGen) return;
+                          if (!flvStarted && window.MediaSource) {{
+                            connectMseStream('origin_relay');
+                          }} else {{
+                            scheduleReconnect();
+                          }}
+                        }},
+                      }});
+                      flvPlayer.start();
+                      return;
+                    }}
+
+                    if (window.MediaSource) {{
+                      connectMseStream('origin_relay');
+                    }} else {{
+                      scheduleReconnect();
+                    }}
                   }}
 
                   function connectMseStream(routeId) {{
@@ -1388,12 +1469,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                     }}
 
                     if (disposed || liveEnded || gen !== streamGen) return;
-                    if (window.MediaSource) {{
-                      connectMseStream('origin_relay');
-                      return;
-                    }}
-                    setStatus('loading', tried.join(' -> '));
-                    scheduleReconnect();
+                    connectFlvOrHlsFallback();
                   }}
 
                   function connectStream() {{
@@ -1409,7 +1485,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                     if (window.RTCPeerConnection) {{
                       connectWebRtcStream();
                     }} else {{
-                      connectMseStream();
+                      connectFlvOrHlsFallback();
                     }}
                   }}
 

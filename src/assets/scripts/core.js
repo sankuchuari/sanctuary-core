@@ -632,7 +632,9 @@
       function closeGalleryLightbox() {
         const lb = document.getElementById('m3GalleryLightbox');
         if (!lb) return;
-        lb.querySelectorAll('video').forEach((v) => { try { v.pause(); } catch (_) {} });
+        lb.querySelectorAll('video').forEach((v) => {
+          try { if (typeof v._sanctuaryDestroy === 'function') v._sanctuaryDestroy(); else v.pause(); } catch (_) {}
+        });
         lb.classList.remove('open');
         setTimeout(() => { if (!lb.classList.contains('open')) lb.style.display = 'none'; }, 220);
       }
@@ -644,7 +646,9 @@
         const dotsRow = document.getElementById('m3LbDots');
         if (!stage || !lbItems.length) return;
         const item = lbItems[lbIdx];
-        stage.querySelectorAll('video').forEach((v) => { try { v.pause(); } catch (_) {} });
+        stage.querySelectorAll('video').forEach((v) => {
+          try { if (typeof v._sanctuaryDestroy === 'function') v._sanctuaryDestroy(); else v.pause(); } catch (_) {}
+        });
         stage.innerHTML = '';
         const loadingEl = document.createElement('div');
         loadingEl.className = 'm3-lb-loading';
@@ -815,6 +819,661 @@
       return m + ':' + String(r).padStart(2, '0');
     }
 
+    // ==================== mpegts.js 架构启发：零外部依赖 HTTP-FLV 播放器 & LL-HLS 助手 ====================
+    (function initSanctuaryStreamingCore() {
+      if (window.SanctuaryFlvPlayer && window.SanctuaryLiveHelper) return;
+
+      const isIosDevice = () => {
+        const ua = navigator.userAgent || '';
+        const isIpadOs = navigator.platform === 'MacIntel' && (navigator.maxTouchPoints || 0) > 1;
+        return /iPhone|iPad|iPod/i.test(ua) || isIpadOs;
+      };
+
+      const canPlayNativeHls = () => {
+        try {
+          const v = document.createElement('video');
+          return !!(v.canPlayType('application/vnd.apple.mpegurl') || v.canPlayType('application/x-mpegURL'));
+        } catch (_) {
+          return false;
+        }
+      };
+
+      // ---- 轻量 ISO BMFF (fMP4) 构造器（供 FLV -> fMP4 实时转封装） ----
+      const u32be = (v) => [(v >>> 24) & 0xFF, (v >>> 16) & 0xFF, (v >>> 8) & 0xFF, v & 0xFF];
+      const u16be = (v) => [(v >>> 8) & 0xFF, v & 0xFF];
+      const concatU8 = (parts) => {
+        let len = 0;
+        for (let i = 0; i < parts.length; i++) len += parts[i].length;
+        const out = new Uint8Array(len);
+        let off = 0;
+        for (let i = 0; i < parts.length; i++) {
+          out.set(parts[i], off);
+          off += parts[i].length;
+        }
+        return out;
+      };
+      const mp4Box = (type, ...parts) => {
+        let size = 8;
+        for (let i = 0; i < parts.length; i++) size += parts[i].length;
+        const out = new Uint8Array(size);
+        out[0] = (size >>> 24) & 0xFF;
+        out[1] = (size >>> 16) & 0xFF;
+        out[2] = (size >>> 8) & 0xFF;
+        out[3] = size & 0xFF;
+        out[4] = type.charCodeAt(0);
+        out[5] = type.charCodeAt(1);
+        out[6] = type.charCodeAt(2);
+        out[7] = type.charCodeAt(3);
+        let off = 8;
+        for (let i = 0; i < parts.length; i++) {
+          out.set(parts[i], off);
+          off += parts[i].length;
+        }
+        return out;
+      };
+
+      const buildFtyp = () => mp4Box('ftyp', new Uint8Array([
+        0x69, 0x73, 0x6F, 0x6D, // isom
+        0x00, 0x00, 0x00, 0x01,
+        0x69, 0x73, 0x6F, 0x6D, // isom
+        0x61, 0x76, 0x63, 0x31, // avc1
+      ]));
+
+      const buildEsds = (asc) => {
+        const cfg = asc && asc.length ? asc : new Uint8Array([0x12, 0x10]);
+        const decSpec = new Uint8Array(2 + cfg.length);
+        decSpec[0] = 0x05;
+        decSpec[1] = cfg.length;
+        decSpec.set(cfg, 2);
+        const decCfg = concatU8([
+          new Uint8Array([0x04, 13 + decSpec.length, 0x40, 0x15, 0, 0, 0, 0, 0x01, 0xF4, 0x00, 0, 0x01, 0xF4, 0x00]),
+          decSpec,
+        ]);
+        const slCfg = new Uint8Array([0x06, 0x01, 0x02]);
+        const esDesc = concatU8([
+          new Uint8Array([0x03, 3 + decCfg.length + slCfg.length, 0x00, 0x00, 0x00]),
+          decCfg,
+          slCfg,
+        ]);
+        return mp4Box('esds', new Uint8Array([0, 0, 0, 0]), esDesc);
+      };
+
+      const buildVideoTrak = (avcC, width, height) => {
+        const w = width || 1280;
+        const h = height || 720;
+        const tkhd = mp4Box('tkhd', new Uint8Array([
+          0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0,
+          0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+          0, 0, 0, 0, 0, 0, 0, 0,
+          0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+          0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0,
+          0, 0, 0, 0, 0, 0, 0, 0, 64, 0, 0, 0,
+          ...u16be(w), 0, 0, ...u16be(h), 0, 0,
+        ]));
+        const mdhd = mp4Box('mdhd', new Uint8Array([
+          0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+          ...u32be(1000), 0, 0, 0, 0, 0x55, 0xC4, 0, 0,
+        ]));
+        const hdlr = mp4Box('hdlr', new Uint8Array([
+          0, 0, 0, 0, 0, 0, 0, 0,
+          0x76, 0x69, 0x64, 0x65, // vide
+          0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+          0x56, 0x69, 0x64, 0x65, 0x6F, 0,
+        ]));
+        const vmhd = mp4Box('vmhd', new Uint8Array([0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]));
+        const dref = mp4Box('dref', new Uint8Array([0, 0, 0, 0, 0, 0, 0, 1]), mp4Box('url ', new Uint8Array([0, 0, 0, 1])));
+        const dinf = mp4Box('dinf', dref);
+        const avc1Header = new Uint8Array(78);
+        avc1Header[7] = 1;
+        avc1Header[24] = (w >>> 8) & 0xFF; avc1Header[25] = w & 0xFF;
+        avc1Header[26] = (h >>> 8) & 0xFF; avc1Header[27] = h & 0xFF;
+        avc1Header[29] = 0x48; avc1Header[33] = 0x48;
+        avc1Header[41] = 1;
+        avc1Header[75] = 0x18; avc1Header[76] = 0xFF; avc1Header[77] = 0xFF;
+        const avc1 = mp4Box('avc1', avc1Header, mp4Box('avcC', avcC));
+        const stsd = mp4Box('stsd', new Uint8Array([0, 0, 0, 0, 0, 0, 0, 1]), avc1);
+        const emptyFull = new Uint8Array([0, 0, 0, 0, 0, 0, 0, 0]);
+        const stbl = mp4Box(
+          'stbl',
+          stsd,
+          mp4Box('stts', emptyFull),
+          mp4Box('stsc', emptyFull),
+          mp4Box('stsz', new Uint8Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])),
+          mp4Box('stco', emptyFull)
+        );
+        const minf = mp4Box('minf', vmhd, dinf, stbl);
+        const mdia = mp4Box('mdia', mdhd, hdlr, minf);
+        return mp4Box('trak', tkhd, mdia);
+      };
+
+      const buildAudioTrak = (asc, sampleRate, channels) => {
+        const sr = sampleRate || 48000;
+        const ch = channels || 2;
+        const tkhd = mp4Box('tkhd', new Uint8Array([
+          0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0,
+          0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+          0, 0, 0, 0, 1, 0, 0, 0,
+          0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+          0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0,
+          0, 0, 0, 0, 0, 0, 0, 0, 64, 0, 0, 0,
+          0, 0, 0, 0, 0, 0, 0, 0,
+        ]));
+        const mdhd = mp4Box('mdhd', new Uint8Array([
+          0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+          ...u32be(1000), 0, 0, 0, 0, 0x55, 0xC4, 0, 0,
+        ]));
+        const hdlr = mp4Box('hdlr', new Uint8Array([
+          0, 0, 0, 0, 0, 0, 0, 0,
+          0x73, 0x6F, 0x75, 0x6E, // soun
+          0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+          0x53, 0x6F, 0x75, 0x6E, 0x64, 0,
+        ]));
+        const smhd = mp4Box('smhd', new Uint8Array([0, 0, 0, 0, 0, 0, 0, 0]));
+        const dref = mp4Box('dref', new Uint8Array([0, 0, 0, 0, 0, 0, 0, 1]), mp4Box('url ', new Uint8Array([0, 0, 0, 1])));
+        const dinf = mp4Box('dinf', dref);
+        const mp4aHdr = new Uint8Array(28);
+        mp4aHdr[7] = 1;
+        mp4aHdr[17] = ch;
+        mp4aHdr[19] = 16;
+        mp4aHdr[24] = (sr >>> 8) & 0xFF;
+        mp4aHdr[25] = sr & 0xFF;
+        const mp4a = mp4Box('mp4a', mp4aHdr, buildEsds(asc));
+        const stsd = mp4Box('stsd', new Uint8Array([0, 0, 0, 0, 0, 0, 0, 1]), mp4a);
+        const emptyFull = new Uint8Array([0, 0, 0, 0, 0, 0, 0, 0]);
+        const stbl = mp4Box(
+          'stbl',
+          stsd,
+          mp4Box('stts', emptyFull),
+          mp4Box('stsc', emptyFull),
+          mp4Box('stsz', new Uint8Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])),
+          mp4Box('stco', emptyFull)
+        );
+        const minf = mp4Box('minf', smhd, dinf, stbl);
+        const mdia = mp4Box('mdia', mdhd, hdlr, minf);
+        return mp4Box('trak', tkhd, mdia);
+      };
+
+      const buildInitSegment = (avcC, asc, sampleRate, channels) => {
+        const mvhd = mp4Box('mvhd', new Uint8Array([
+          0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+          ...u32be(1000), 0, 0, 0, 0,
+          0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+          0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+          0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0,
+          0, 0, 0, 0, 0, 0, 0, 0, 64, 0, 0, 0,
+          0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+          0, 0, 0, 3,
+        ]));
+        const traks = [];
+        const trexList = [];
+        if (avcC) {
+          traks.push(buildVideoTrak(avcC, 1280, 720));
+          trexList.push(mp4Box('trex', new Uint8Array([0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])));
+        }
+        if (asc) {
+          traks.push(buildAudioTrak(asc, sampleRate, channels));
+          trexList.push(mp4Box('trex', new Uint8Array([0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])));
+        }
+        const mvex = mp4Box('mvex', ...trexList);
+        const moov = mp4Box('moov', mvhd, ...traks, mvex);
+        return concatU8([buildFtyp(), moov]);
+      };
+
+      const buildMediaSegment = (seqNum, trackId, baseDecodeTime, samples) => {
+        const mfhd = mp4Box('mfhd', new Uint8Array([0, 0, 0, 0, ...u32be(seqNum)]));
+        const tfhd = mp4Box('tfhd', new Uint8Array([0, 0x02, 0, 0, ...u32be(trackId)]));
+        const tfdt = mp4Box('tfdt', new Uint8Array([
+          1, 0, 0, 0,
+          ...u32be(Math.floor(baseDecodeTime / 4294967296)),
+          ...u32be(baseDecodeTime >>> 0),
+        ]));
+        // trun flags: data_offset(0x001) | duration(0x100) | size(0x200) | flags(0x400) | cts(0x800)
+        const trunBody = new Uint8Array(12 + samples.length * 16);
+        trunBody[0] = 0; trunBody[1] = 0; trunBody[2] = 0x0F; trunBody[3] = 0x01;
+        trunBody.set(u32be(samples.length), 4);
+        let dataOffsetPos = 8;
+        let off = 12;
+        let totalPayload = 0;
+        for (let i = 0; i < samples.length; i++) {
+          const s = samples[i];
+          const flags = s.isKeyframe ? 0x02000000 : 0x01010000;
+          trunBody.set(u32be(Math.max(1, s.duration || 33)), off);
+          trunBody.set(u32be(s.data.length), off + 4);
+          trunBody.set(u32be(flags), off + 8);
+          trunBody.set(u32be((s.cts || 0) >>> 0), off + 12);
+          off += 16;
+          totalPayload += s.data.length;
+        }
+        const trun = mp4Box('trun', trunBody);
+        const traf = mp4Box('traf', tfhd, tfdt, trun);
+        const moof = mp4Box('moof', mfhd, traf);
+        // 回填 data_offset = moof.length + 8 (mdat header)
+        const dataOffset = moof.length + 8;
+        const trunOffInMoof = moof.length - trun.length + 8 + dataOffsetPos;
+        moof[trunOffInMoof] = (dataOffset >>> 24) & 0xFF;
+        moof[trunOffInMoof + 1] = (dataOffset >>> 16) & 0xFF;
+        moof[trunOffInMoof + 2] = (dataOffset >>> 8) & 0xFF;
+        moof[trunOffInMoof + 3] = dataOffset & 0xFF;
+
+        const mdatPayload = new Uint8Array(totalPayload);
+        let pOff = 0;
+        for (let i = 0; i < samples.length; i++) {
+          mdatPayload.set(samples[i].data, pOff);
+          pOff += samples[i].data.length;
+        }
+        const mdat = mp4Box('mdat', mdatPayload);
+        return concatU8([moof, mdat]);
+      };
+
+      const AAC_SAMPLE_RATES = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350];
+
+      class SanctuaryFlvPlayer {
+        constructor(video, url, opts) {
+          this.video = video;
+          this.url = url;
+          this.opts = Object.assign({
+            isLive: true,
+            autoCleanupMaxBackwardDuration: 15,
+            autoCleanupMinBackwardDuration: 8,
+            liveMaxLatency: 1.4,
+            liveTargetLatency: 0.45,
+            stutterSmoothBufferSec: 0.25,
+          }, opts || {});
+          this.destroyed = false;
+          this.abortCtrl = null;
+          this.ms = null;
+          this.objectUrl = null;
+          this.sb = null;
+          this.queue = [];
+          this.avcC = null;
+          this.asc = null;
+          this.audioSampleRate = 48000;
+          this.audioChannels = 2;
+          this.initSent = false;
+          this.initWaitTimer = null;
+          this.baseDts = null;
+          this.seqNum = 1;
+          this.videoSamples = [];
+          this.audioSamples = [];
+          this.flvBuf = new Uint8Array(0);
+          this.flvHeaderParsed = false;
+          this.chasingTimer = null;
+          this.smoothUntil = 0;
+          this.lastVideoTime = -1;
+          this.deadTicks = 0;
+          this.bytesThisSec = 0;
+          this.kbps = 0;
+          this._onWaiting = () => {
+            if (this.destroyed || !this.opts.isLive) return;
+            // 轻微卡顿时留出 250ms 人为缓冲窗口，优先平滑播放
+            this.smoothUntil = performance.now() + 6500;
+            try { this.video.playbackRate = 1.0; } catch (_) {}
+          };
+          this._onPlaying = () => {
+            if (this.opts.onPlaying) this.opts.onPlaying();
+          };
+        }
+
+        static isSupported() {
+          return !!(window.MediaSource && window.fetch && window.ReadableStream);
+        }
+
+        start() {
+          if (this.destroyed || !SanctuaryFlvPlayer.isSupported()) {
+            if (this.opts.onError) this.opts.onError('浏览器不支持 MSE HTTP-FLV');
+            return;
+          }
+          this.video.addEventListener('waiting', this._onWaiting);
+          this.video.addEventListener('stalled', this._onWaiting);
+          this.video.addEventListener('playing', this._onPlaying);
+
+          this.ms = new MediaSource();
+          this.objectUrl = URL.createObjectURL(this.ms);
+          this.video.src = this.objectUrl;
+
+          this.ms.addEventListener('sourceopen', () => {
+            if (this.destroyed) return;
+            this._startFetch();
+            this._startLatencyChasing();
+          }, { once: true });
+        }
+
+        _startFetch() {
+          this.abortCtrl = new AbortController();
+          fetch(this.url, {
+            cache: 'no-store',
+            signal: this.abortCtrl.signal,
+          }).then(async (resp) => {
+            if (this.destroyed) return;
+            if (!resp.ok || !resp.body) {
+              if (this.opts.onError) this.opts.onError('HTTP-FLV 状态码 ' + resp.status);
+              return;
+            }
+            const reader = resp.body.getReader();
+            while (!this.destroyed) {
+              const { value, done } = await reader.read();
+              if (done) break;
+              if (value && value.byteLength > 0) {
+                this.bytesThisSec += value.byteLength;
+                this._consumeFlvBytes(value);
+              }
+            }
+            if (!this.destroyed && this.opts.onError) {
+              this.opts.onError('HTTP-FLV 连接已关闭');
+            }
+          }).catch((err) => {
+            if (!this.destroyed && err && err.name !== 'AbortError' && this.opts.onError) {
+              this.opts.onError(err.message || 'HTTP-FLV 拉流失败');
+            }
+          });
+        }
+
+        _consumeFlvBytes(chunk) {
+          this.flvBuf = concatU8([this.flvBuf, chunk]);
+          if (!this.flvHeaderParsed) {
+            if (this.flvBuf.length < 13) return;
+            if (this.flvBuf[0] === 0x46 && this.flvBuf[1] === 0x4C && this.flvBuf[2] === 0x56) {
+              const offset = ((this.flvBuf[5] << 24) | (this.flvBuf[6] << 16) | (this.flvBuf[7] << 8) | this.flvBuf[8]) >>> 0;
+              if (this.flvBuf.length < offset + 4) return;
+              this.flvBuf = this.flvBuf.slice(offset + 4);
+              this.flvHeaderParsed = true;
+            } else {
+              if (this.opts.onError) this.opts.onError('无效的 FLV 文件头');
+              this.destroy();
+              return;
+            }
+          }
+          while (this.flvBuf.length >= 11) {
+            const tagType = this.flvBuf[0];
+            const dataSize = (this.flvBuf[1] << 16) | (this.flvBuf[2] << 8) | this.flvBuf[3];
+            const total = 11 + dataSize + 4;
+            if (this.flvBuf.length < total) break;
+            const ts = (((this.flvBuf[7] << 24) | (this.flvBuf[4] << 16) | (this.flvBuf[5] << 8) | this.flvBuf[6]) >>> 0);
+            const payload = this.flvBuf.slice(11, 11 + dataSize);
+            this.flvBuf = this.flvBuf.slice(total);
+            this._handleFlvTag(tagType, ts, payload);
+          }
+          this._flushRemuxSamples();
+        }
+
+        _handleFlvTag(tagType, ts, payload) {
+          if (tagType === 9 && payload.length >= 5) {
+            const frameType = (payload[0] >>> 4) & 0x0F;
+            const codecId = payload[0] & 0x0F;
+            const pktType = payload[1];
+            if (codecId !== 7) return;
+            if (pktType === 0) {
+              this.avcC = payload.slice(5);
+              this._maybeInitMse();
+              return;
+            }
+            if (pktType === 1) {
+              let cts = (payload[2] << 16) | (payload[3] << 8) | payload[4];
+              if (cts & 0x800000) cts |= ~0xFFFFFF;
+              if (this.baseDts === null) this.baseDts = ts;
+              const relDts = Math.max(0, ts - this.baseDts);
+              this.videoSamples.push({
+                dts: relDts,
+                cts,
+                duration: 33,
+                isKeyframe: frameType === 1,
+                data: payload.slice(5),
+              });
+            }
+          } else if (tagType === 8 && payload.length >= 2) {
+            const fmt = (payload[0] >>> 4) & 0x0F;
+            const pktType = payload[1];
+            if (fmt !== 10) return;
+            if (pktType === 0 && payload.length >= 4) {
+              this.asc = payload.slice(2);
+              const srIdx = ((this.asc[0] & 0x07) << 1) | ((this.asc[1] >>> 7) & 0x01);
+              this.audioSampleRate = AAC_SAMPLE_RATES[srIdx] || 48000;
+              this.audioChannels = ((this.asc[1] >>> 3) & 0x0F) || 2;
+              this._maybeInitMse();
+              return;
+            }
+            if (pktType === 1 && payload.length > 2) {
+              if (this.baseDts === null) this.baseDts = ts;
+              const relDts = Math.max(0, ts - this.baseDts);
+              this.audioSamples.push({
+                dts: relDts,
+                cts: 0,
+                duration: Math.round((1024 * 1000) / (this.audioSampleRate || 48000)),
+                isKeyframe: true,
+                data: payload.slice(2),
+              });
+            }
+          }
+        }
+
+        _maybeInitMse() {
+          if (this.initSent || !this.ms || this.ms.readyState !== 'open') return;
+          if (this.avcC && this.asc) {
+            this._commitInitMse();
+          } else if (this.avcC && !this.initWaitTimer) {
+            this.initWaitTimer = setTimeout(() => {
+              this.initWaitTimer = null;
+              if (!this.destroyed && !this.initSent && this.avcC) this._commitInitMse();
+            }, 350);
+          }
+        }
+
+        _commitInitMse() {
+          if (this.initSent || !this.ms || this.ms.readyState !== 'open') return;
+          if (this.initWaitTimer) { clearTimeout(this.initWaitTimer); this.initWaitTimer = null; }
+          let avcCodec = 'avc1.42C01F';
+          if (this.avcC && this.avcC.length >= 4) {
+            const p = this.avcC[1].toString(16).padStart(2, '0').toUpperCase();
+            const c = this.avcC[2].toString(16).padStart(2, '0').toUpperCase();
+            const l = this.avcC[3].toString(16).padStart(2, '0').toUpperCase();
+            avcCodec = 'avc1.' + p + c + l;
+          }
+          const mime = this.asc
+            ? `video/mp4; codecs="${avcCodec}, mp4a.40.2"`
+            : `video/mp4; codecs="${avcCodec}"`;
+          const chosen = MediaSource.isTypeSupported(mime)
+            ? mime
+            : (this.asc ? 'video/mp4; codecs="avc1.42C01F, mp4a.40.2"' : 'video/mp4; codecs="avc1.42C01F"');
+          try {
+            this.sb = this.ms.addSourceBuffer(chosen);
+            this.sb.mode = 'segments';
+            this.sb.addEventListener('updateend', () => this._flushMseQueue());
+            this.initSent = true;
+            this.queue.push(buildInitSegment(this.avcC, this.asc, this.audioSampleRate, this.audioChannels));
+            this._flushMseQueue();
+            this.video.play().catch(() => {});
+          } catch (e) {
+            if (this.opts.onError) this.opts.onError('初始化 MSE SourceBuffer 失败: ' + e.message);
+          }
+        }
+
+        _flushRemuxSamples() {
+          if (!this.initSent) return;
+          if (this.videoSamples.length >= 2) {
+            const samples = this.videoSamples.splice(0, this.videoSamples.length - 1);
+            const nextDts = this.videoSamples[0].dts;
+            for (let i = 0; i < samples.length; i++) {
+              const nd = (i + 1 < samples.length) ? samples[i + 1].dts : nextDts;
+              samples[i].duration = Math.max(1, Math.min(200, nd - samples[i].dts || 33));
+            }
+            const seg = buildMediaSegment(this.seqNum++, 1, samples[0].dts, samples);
+            this.queue.push(seg);
+          }
+          if (this.asc && this.audioSamples.length >= 4) {
+            const samples = this.audioSamples.splice(0, this.audioSamples.length - 1);
+            const nextDts = this.audioSamples[0].dts;
+            for (let i = 0; i < samples.length; i++) {
+              const nd = (i + 1 < samples.length) ? samples[i + 1].dts : nextDts;
+              samples[i].duration = Math.max(1, Math.min(120, nd - samples[i].dts || 21));
+            }
+            const seg = buildMediaSegment(this.seqNum++, 2, samples[0].dts, samples);
+            this.queue.push(seg);
+          }
+          if (this.queue.length > 48) {
+            this.queue.splice(0, this.queue.length - 24);
+          }
+          this._flushMseQueue();
+        }
+
+        _flushMseQueue() {
+          if (this.destroyed || !this.sb || this.sb.updating || !this.ms || this.ms.readyState !== 'open') return;
+          // mpegts.js 风格 autoCleanupSourceBuffer：自动回收旧后向缓冲
+          try {
+            if (this.video.buffered && this.video.buffered.length > 0) {
+              const start = this.video.buffered.start(0);
+              const cur = this.video.currentTime || 0;
+              if (cur - start > this.opts.autoCleanupMaxBackwardDuration) {
+                const removeEnd = Math.max(start, cur - this.opts.autoCleanupMinBackwardDuration);
+                if (removeEnd > start + 0.5) {
+                  this.sb.remove(start, removeEnd);
+                  return;
+                }
+              }
+            }
+          } catch (_) {}
+
+          if (this.queue.length === 0) return;
+          const next = this.queue.shift();
+          try {
+            this.sb.appendBuffer(next);
+          } catch (err) {
+            if (err && err.name === 'QuotaExceededError') {
+              this.queue.unshift(next);
+              try {
+                const end = this.video.buffered.end(this.video.buffered.length - 1);
+                this.sb.remove(0, Math.max(0, end - 4));
+              } catch (_) {}
+            }
+          }
+        }
+
+        _startLatencyChasing() {
+          if (!this.opts.isLive) return;
+          this.chasingTimer = setInterval(() => {
+            if (this.destroyed || !this.video) return;
+            this.kbps = Math.round((this.bytesThisSec * 8) / 1000);
+            this.bytesThisSec = 0;
+
+            const buf = this.video.buffered;
+            if (!buf || buf.length === 0) return;
+            const end = buf.end(buf.length - 1);
+            const cur = this.video.currentTime || 0;
+
+            // 缓冲空洞跳过（gap skipping）
+            if (buf.length > 1) {
+              for (let i = 0; i < buf.length - 1; i++) {
+                if (cur >= buf.end(i) - 0.05 && cur < buf.start(i + 1)) {
+                  try { this.video.currentTime = buf.start(i + 1) + 0.02; } catch (_) {}
+                  return;
+                }
+              }
+            }
+
+            // 死帧看门狗
+            if (!this.video.paused) {
+              if (Math.abs(cur - this.lastVideoTime) < 0.005) {
+                this.deadTicks++;
+                if (this.deadTicks >= 5 && end > cur + 0.25) {
+                  try { this.video.currentTime = Math.max(0, end - 0.30); } catch (_) {}
+                  this.deadTicks = 0;
+                  return;
+                }
+              } else {
+                this.deadTicks = 0;
+                this.lastVideoTime = cur;
+              }
+            }
+
+            const latency = end - cur;
+            const inSmooth = performance.now() < this.smoothUntil;
+            const target = inSmooth
+              ? (this.opts.liveTargetLatency + this.opts.stutterSmoothBufferSec)
+              : this.opts.liveTargetLatency;
+
+            if (latency > this.opts.liveMaxLatency + 1.2) {
+              try { this.video.currentTime = Math.max(0, end - target); } catch (_) {}
+              try { this.video.playbackRate = 1.0; } catch (_) {}
+            } else if (latency > this.opts.liveMaxLatency) {
+              try { this.video.playbackRate = 1.15; } catch (_) {}
+            } else if (latency > target + 0.35) {
+              try { this.video.playbackRate = 1.06; } catch (_) {}
+            } else {
+              try { this.video.playbackRate = 1.0; } catch (_) {}
+            }
+          }, 1000);
+        }
+
+        destroy() {
+          this.destroyed = true;
+          if (this.initWaitTimer) { clearTimeout(this.initWaitTimer); this.initWaitTimer = null; }
+          if (this.chasingTimer) { clearInterval(this.chasingTimer); this.chasingTimer = null; }
+          if (this.abortCtrl) { try { this.abortCtrl.abort(); } catch (_) {} this.abortCtrl = null; }
+          if (this.video) {
+            this.video.removeEventListener('waiting', this._onWaiting);
+            this.video.removeEventListener('stalled', this._onWaiting);
+            this.video.removeEventListener('playing', this._onPlaying);
+            try { this.video.playbackRate = 1.0; } catch (_) {}
+          }
+          if (this.ms && this.ms.readyState === 'open') {
+            try { this.ms.endOfStream(); } catch (_) {}
+          }
+          if (this.objectUrl) {
+            try { URL.revokeObjectURL(this.objectUrl); } catch (_) {}
+            this.objectUrl = null;
+          }
+          this.sb = null;
+          this.ms = null;
+          this.queue = [];
+        }
+      }
+
+      const attachLlHls = (video, url, opts) => {
+        const o = opts || {};
+        let destroyed = false;
+        let retryCount = 0;
+        let retryTimer = null;
+        const onPlaying = () => {
+          retryCount = 0;
+          if (o.onPlaying) o.onPlaying();
+        };
+        const onError = () => {
+          if (destroyed) return;
+          if (retryCount < 3) {
+            retryCount++;
+            clearTimeout(retryTimer);
+            retryTimer = setTimeout(() => {
+              if (destroyed) return;
+              const sep = url.includes('?') ? '&' : '?';
+              video.src = url + sep + '_t=' + Date.now();
+              video.play().catch(() => {});
+            }, 900 * retryCount);
+          } else if (o.onError) {
+            o.onError('LL-HLS 播放失败');
+          }
+        };
+        video.addEventListener('playing', onPlaying);
+        video.addEventListener('error', onError);
+        video.src = url;
+        video.play().catch(() => {});
+        return {
+          destroy() {
+            destroyed = true;
+            clearTimeout(retryTimer);
+            video.removeEventListener('playing', onPlaying);
+            video.removeEventListener('error', onError);
+            try {
+              video.pause();
+              video.removeAttribute('src');
+              video.load();
+            } catch (_) {}
+          },
+        };
+      };
+
+      window.SanctuaryFlvPlayer = SanctuaryFlvPlayer;
+      window.SanctuaryLiveHelper = { isIosDevice, canPlayNativeHls, attachLlHls };
+    })();
+
     window.initSanctuaryVideoPlayers = (root = document) => {
       const scope = root || document;
       scope.querySelectorAll('video[controls]').forEach((video) => {
@@ -822,6 +1481,7 @@
         if (video.classList.contains('album-hero-bg-media')) return;
         video.dataset.m3PlayerReady = '1';
         video.removeAttribute('controls');
+        try { video.preservesPitch = true; } catch (_) {}
 
         const wrap = document.createElement('div');
         wrap.className = 'm3-video-wrap is-paused';
@@ -842,6 +1502,31 @@
           video.parentNode.insertBefore(wrap, video);
           wrap.appendChild(video);
         }
+
+        // 若为 .flv 或 .m3u8 流地址，自动挂载 SanctuaryFlvPlayer / LL-HLS
+        let streamAdapter = null;
+        const rawSrc = video.getAttribute('src') || (video.querySelector('source') && video.querySelector('source').getAttribute('src')) || '';
+        if (/\.flv(\?|$)/i.test(rawSrc) && window.SanctuaryFlvPlayer && window.SanctuaryFlvPlayer.isSupported()) {
+          streamAdapter = new window.SanctuaryFlvPlayer(video, rawSrc, { isLive: false });
+          streamAdapter.start();
+        } else if (/\.m3u8(\?|$)/i.test(rawSrc) && window.SanctuaryLiveHelper && window.SanctuaryLiveHelper.canPlayNativeHls()) {
+          streamAdapter = window.SanctuaryLiveHelper.attachLlHls(video, rawSrc, {});
+        }
+        video._sanctuaryDestroy = () => {
+          if (streamAdapter) {
+            try { streamAdapter.destroy(); } catch (_) {}
+            streamAdapter = null;
+          }
+          try {
+            video.pause();
+            video.removeAttribute('src');
+            video.load();
+          } catch (_) {}
+        };
+
+        const spinner = document.createElement('div');
+        spinner.className = 'm3-video-spinner';
+        wrap.appendChild(spinner);
 
         const osd = document.createElement('div');
         osd.className = 'm3-video-osd';
@@ -875,12 +1560,54 @@
         timeEl.className = 'm3-vtime';
         timeEl.textContent = '0:00 / 0:00';
 
+        const seekWrap = document.createElement('div');
+        seekWrap.className = 'm3-vseek-wrap';
+        const bufferedTrack = document.createElement('div');
+        bufferedTrack.className = 'm3-vbuffered';
+        const bufferedFill = document.createElement('div');
+        bufferedFill.className = 'm3-vbuffered-fill';
+        bufferedTrack.appendChild(bufferedFill);
         const seek = document.createElement('input');
         seek.type = 'range';
         seek.className = 'm3-vseek';
         seek.min = '0';
         seek.max = '1000';
         seek.value = '0';
+        seekWrap.appendChild(bufferedTrack);
+        seekWrap.appendChild(seek);
+
+        // 倍速选择控件（保持音调不变）
+        const rateWrap = document.createElement('div');
+        rateWrap.className = 'm3-vrate-wrap';
+        const rateBtn = document.createElement('button');
+        rateBtn.type = 'button';
+        rateBtn.className = 'm3-vrate-btn';
+        rateBtn.title = '播放倍速';
+        rateBtn.textContent = '1x';
+        const rateMenu = document.createElement('div');
+        rateMenu.className = 'm3-vrate-menu';
+        [0.5, 1.0, 1.25, 1.5, 2.0].forEach((r) => {
+          const opt = document.createElement('button');
+          opt.type = 'button';
+          opt.className = 'm3-vrate-opt' + (r === 1.0 ? ' active' : '');
+          opt.textContent = r + 'x';
+          opt.onclick = (ev) => {
+            ev.stopPropagation();
+            video.playbackRate = r;
+            try { video.preservesPitch = true; } catch (_) {}
+            rateBtn.textContent = r + 'x';
+            rateMenu.querySelectorAll('.m3-vrate-opt').forEach((el) => el.classList.toggle('active', el === opt));
+            rateWrap.classList.remove('open');
+            showOsd(r + 'x');
+          };
+          rateMenu.appendChild(opt);
+        });
+        rateBtn.onclick = (ev) => {
+          ev.stopPropagation();
+          rateWrap.classList.toggle('open');
+        };
+        rateWrap.appendChild(rateBtn);
+        rateWrap.appendChild(rateMenu);
 
         const volWrap = document.createElement('div');
         volWrap.className = 'm3-vvol-wrap';
@@ -916,7 +1643,8 @@
 
         bar.appendChild(playBtn);
         bar.appendChild(timeEl);
-        bar.appendChild(seek);
+        bar.appendChild(seekWrap);
+        bar.appendChild(rateWrap);
         bar.appendChild(volWrap);
         bar.appendChild(pipBtn);
         bar.appendChild(fsBtn);
@@ -927,25 +1655,74 @@
           wrap.classList.toggle('is-paused', paused);
           playBtn.innerHTML = paused ? playSvg : pauseSvg;
         };
+        const syncBuffered = () => {
+          const d = video.duration || 0;
+          if (d > 0 && video.buffered && video.buffered.length > 0) {
+            const end = video.buffered.end(video.buffered.length - 1);
+            bufferedFill.style.width = Math.min(100, Math.max(0, (end / d) * 100)).toFixed(1) + '%';
+          }
+        };
         const syncTime = () => {
           const d = video.duration || 0;
           const c = video.currentTime || 0;
           timeEl.textContent = `${fmtVideoTime(c)} / ${fmtVideoTime(d)}`;
-          if (d > 0) seek.value = String(Math.round((c / d) * 1000));
+          if (d > 0 && isFinite(d)) seek.value = String(Math.round((c / d) * 1000));
+          syncBuffered();
         };
         const togglePlay = () => {
           if (video.paused) video.play().catch(() => {}); else video.pause();
         };
 
+        // mpegts.js 风格卡顿恢复与空洞跳过（最多自动重试 2 次并保留播放进度）
+        let retryCount = 0;
+        let stallTimer = null;
+        const tryGapSkip = () => {
+          if (!video.buffered || video.buffered.length < 2) return false;
+          const cur = video.currentTime || 0;
+          for (let i = 0; i < video.buffered.length - 1; i++) {
+            if (cur >= video.buffered.end(i) - 0.15 && cur < video.buffered.start(i + 1)) {
+              video.currentTime = video.buffered.start(i + 1) + 0.05;
+              return true;
+            }
+          }
+          return false;
+        };
+        const handleStall = () => {
+          if (video.paused || video.ended) return;
+          wrap.classList.add('is-buffering');
+          clearTimeout(stallTimer);
+          stallTimer = setTimeout(() => {
+            if (video.paused || video.ended || video.readyState >= 3) {
+              wrap.classList.remove('is-buffering');
+              return;
+            }
+            if (tryGapSkip()) return;
+            if (!streamAdapter && retryCount < 2 && video.currentSrc) {
+              retryCount++;
+              const resumeAt = video.currentTime || 0;
+              try {
+                video.load();
+                video.currentTime = resumeAt;
+                video.play().catch(() => {});
+              } catch (_) {}
+            }
+          }, 3500);
+        };
+
         playBtn.onclick = togglePlay;
-        video.addEventListener('click', (e) => { e.stopPropagation(); wrap.focus(); togglePlay(); });
+        video.addEventListener('click', (e) => { e.stopPropagation(); rateWrap.classList.remove('open'); wrap.focus(); togglePlay(); });
         video.addEventListener('dblclick', (e) => { e.stopPropagation(); fsBtn.click(); });
         video.addEventListener('play', syncPlay);
-        video.addEventListener('pause', syncPlay);
+        video.addEventListener('pause', () => { syncPlay(); wrap.classList.remove('is-buffering'); });
+        video.addEventListener('playing', () => { retryCount = 0; clearTimeout(stallTimer); wrap.classList.remove('is-buffering'); });
+        video.addEventListener('canplay', () => { wrap.classList.remove('is-buffering'); });
+        video.addEventListener('waiting', handleStall);
+        video.addEventListener('stalled', handleStall);
+        video.addEventListener('progress', syncBuffered);
         video.addEventListener('loadedmetadata', syncTime);
         video.addEventListener('timeupdate', syncTime);
         seek.addEventListener('input', () => {
-          if (video.duration > 0) video.currentTime = (Number(seek.value) / 1000) * video.duration;
+          if (video.duration > 0 && isFinite(video.duration)) video.currentTime = (Number(seek.value) / 1000) * video.duration;
         });
         muteBtn.onclick = () => {
           video.muted = !video.muted;
@@ -979,6 +1756,27 @@
             const maxT = isFinite(video.duration) ? video.duration : (video.currentTime || 0) + 15;
             video.currentTime = Math.min(maxT, (video.currentTime || 0) + 15);
             showOsd('+15s');
+          } else if (e.key === 'ArrowUp') {
+            e.preventDefault(); e.stopPropagation();
+            video.muted = false;
+            video.volume = Math.min(1, +(video.volume + 0.1).toFixed(2));
+            volSlider.value = String(video.volume);
+            muteBtn.innerHTML = volOnSvg;
+            showOsd('音量 ' + Math.round(video.volume * 100) + '%');
+          } else if (e.key === 'ArrowDown') {
+            e.preventDefault(); e.stopPropagation();
+            video.volume = Math.max(0, +(video.volume - 0.1).toFixed(2));
+            video.muted = video.volume === 0;
+            volSlider.value = String(video.volume);
+            muteBtn.innerHTML = video.muted ? volMuteSvg : volOnSvg;
+            showOsd('音量 ' + Math.round(video.volume * 100) + '%');
+          } else if (e.key === 'm' || e.key === 'M') {
+            e.preventDefault(); e.stopPropagation();
+            muteBtn.click();
+            showOsd(video.muted ? '已静音' : '取消静音');
+          } else if (e.key === 'f' || e.key === 'F') {
+            e.preventDefault(); e.stopPropagation();
+            fsBtn.click();
           } else if (e.key === ' ') {
             e.preventDefault(); e.stopPropagation();
             togglePlay();

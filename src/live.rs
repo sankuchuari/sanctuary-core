@@ -12,14 +12,16 @@
 use crate::AppState;
 use axum::{
     Json,
+    body::Body,
     extract::{
-        Query, State,
+        Path, Query, State,
         ws::{Message, WebSocket, WebSocketUpgrade},
     },
-    http::StatusCode,
+    http::{StatusCode, header},
     response::IntoResponse,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
+use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, VecDeque},
@@ -29,12 +31,13 @@ use std::{
         Arc, RwLock as StdRwLock,
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
-    sync::{Mutex as TokioMutex, RwLock, broadcast, mpsc, oneshot, watch},
+    sync::{Mutex as TokioMutex, Notify, RwLock, broadcast, mpsc, oneshot, watch},
 };
+use tokio_stream::wrappers::ReceiverStream;
 use webrtc::{
     api::{
         APIBuilder,
@@ -98,6 +101,8 @@ pub struct LiveSession {
     pub source_fps: u32,
     pub target_max_height: Option<u32>,
     pub target_fps: u32,
+    /// 推流来源标识：`"deck"` / `"obs_rtmp"` / `"obs_srt"`。
+    pub ingest_source: String,
 }
 
 impl LiveSession {
@@ -363,6 +368,136 @@ enum StreamContainer {
     Webm,
 }
 
+/// 标准 13 字节 FLV 文件头（含音频+视频标志位，PreviousTagSize0 = 0）。
+pub const FLV_HEADER_BYTES: [u8; 13] = [
+    b'F', b'L', b'V', 0x01, 0x05, 0x00, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, 0x00,
+];
+
+const MAX_FLV_GOP_TAGS: usize = 360;
+const MAX_FLV_GOP_BYTES: usize = 4 * 1024 * 1024;
+const MAX_LLHLS_SEGMENTS: usize = 6;
+
+/// 带单调递增序号的完整 FLV Tag（含 11 字节 Tag Header + Body + 4 字节 PreviousTagSize）。
+#[derive(Clone, Debug)]
+pub struct SequencedFlvTag {
+    pub seq: u64,
+    pub data: Arc<Vec<u8>>,
+}
+
+/// HTTP-FLV 内存组装与 GOP 缓存状态。
+#[derive(Default)]
+struct FlvAssemblyState {
+    script_tag: Option<Vec<u8>>,
+    video_seq_header: Option<Vec<u8>>,
+    audio_seq_header: Option<Vec<u8>>,
+    gop_tags: VecDeque<SequencedFlvTag>,
+    gop_bytes: usize,
+    next_seq: u64,
+}
+
+impl FlvAssemblyState {
+    fn reset_keep_seq(&mut self) {
+        self.script_tag = None;
+        self.video_seq_header = None;
+        self.audio_seq_header = None;
+        self.gop_tags.clear();
+        self.gop_bytes = 0;
+    }
+
+    fn push_tag(&mut self, tag_type: u8, encoded_tag: Vec<u8>, payload: &[u8]) -> Option<SequencedFlvTag> {
+        if encoded_tag.len() < 15 {
+            return None;
+        }
+        match tag_type {
+            18 => {
+                self.script_tag = Some(encoded_tag.clone());
+            }
+            9 if payload.len() >= 2 => {
+                let frame_type = (payload[0] >> 4) & 0x0F;
+                let codec_id = payload[0] & 0x0F;
+                let avc_packet_type = payload[1];
+                if codec_id == 7 && avc_packet_type == 0 {
+                    self.video_seq_header = Some(encoded_tag.clone());
+                } else if frame_type == 1 && (codec_id != 7 || avc_packet_type == 1) {
+                    // 收到新的关键帧时清空旧 GOP 缓存，确保新观众首屏秒开
+                    self.gop_tags.clear();
+                    self.gop_bytes = 0;
+                }
+            }
+            8 if payload.len() >= 2 => {
+                let sound_format = (payload[0] >> 4) & 0x0F;
+                let aac_packet_type = payload[1];
+                if sound_format == 10 && aac_packet_type == 0 {
+                    self.audio_seq_header = Some(encoded_tag.clone());
+                }
+            }
+            _ => {}
+        }
+
+        self.next_seq += 1;
+        let item = SequencedFlvTag {
+            seq: self.next_seq,
+            data: Arc::new(encoded_tag),
+        };
+        // 序列头与脚本标签由 bootstrap 前置发送，媒体帧写入 GOP 缓冲
+        let is_seq_header = match tag_type {
+            18 => true,
+            9 => payload.len() >= 2 && (payload[0] & 0x0F) == 7 && payload[1] == 0,
+            8 => payload.len() >= 2 && ((payload[0] >> 4) & 0x0F) == 10 && payload[1] == 0,
+            _ => false,
+        };
+        if !is_seq_header {
+            self.gop_bytes += item.data.len();
+            self.gop_tags.push_back(item.clone());
+            while self.gop_tags.len() > MAX_FLV_GOP_TAGS
+                || (self.gop_bytes > MAX_FLV_GOP_BYTES && self.gop_tags.len() > 1)
+            {
+                if let Some(old) = self.gop_tags.pop_front() {
+                    self.gop_bytes = self.gop_bytes.saturating_sub(old.data.len());
+                }
+            }
+        }
+        Some(item)
+    }
+
+    fn bootstrap_snapshot(&self) -> (Vec<u8>, Vec<SequencedFlvTag>, u64) {
+        let mut prefix = Vec::with_capacity(256);
+        prefix.extend_from_slice(&FLV_HEADER_BYTES);
+        if let Some(ref s) = self.script_tag {
+            prefix.extend_from_slice(s);
+        }
+        if let Some(ref v) = self.video_seq_header {
+            prefix.extend_from_slice(v);
+        }
+        if let Some(ref a) = self.audio_seq_header {
+            prefix.extend_from_slice(a);
+        }
+        let tags: Vec<SequencedFlvTag> = self.gop_tags.iter().cloned().collect();
+        let last_seq = tags.last().map(|t| t.seq).unwrap_or(self.next_seq);
+        (prefix, tags, last_seq)
+    }
+}
+
+/// LL-HLS Partial Segment（对应单个 fMP4 `moof+mdat` 分片）。
+#[derive(Clone)]
+struct LlhlsPart {
+    seq: u64,
+    duration: f64,
+    independent: bool,
+    data: Arc<Vec<u8>>,
+}
+
+/// LL-HLS Media Segment（聚合多个连续 Partial Segments）。
+#[derive(Clone)]
+struct LlhlsSegment {
+    msn: u64,
+    parts: Vec<LlhlsPart>,
+    duration: f64,
+    complete: bool,
+    /// 段封口后的拼接字节（供 `seg_<msn>.m4s` 直接返回）。
+    full_data: Option<Arc<Vec<u8>>>,
+}
+
 #[derive(Default)]
 struct StreamAssemblyState {
     container: StreamContainer,
@@ -376,6 +511,11 @@ struct StreamAssemblyState {
     recent_clusters: VecDeque<SequencedCluster>,
     recent_bytes: usize,
     next_seq: u64,
+    /// 纯内存 LL-HLS 滑动窗口（保留最近 6 个分片，供 iOS/Safari 原生低延迟播放）。
+    llhls_segments: VecDeque<LlhlsSegment>,
+    llhls_next_msn: u64,
+    llhls_next_part_seq: u64,
+    llhls_last_part_time: Option<Instant>,
 }
 
 impl StreamAssemblyState {
@@ -388,6 +528,8 @@ impl StreamAssemblyState {
         self.fmp4_moof.clear();
         self.recent_clusters.clear();
         self.recent_bytes = 0;
+        self.llhls_segments.clear();
+        self.llhls_last_part_time = None;
     }
 
     fn push_complete_segment(
@@ -395,9 +537,9 @@ impl StreamAssemblyState {
         segment: Vec<u8>,
         max_count: usize,
         out: &mut Vec<SequencedCluster>,
-    ) {
+    ) -> Option<SequencedCluster> {
         if segment.is_empty() {
-            return;
+            return None;
         }
         self.next_seq += 1;
         let item = SequencedCluster {
@@ -413,7 +555,156 @@ impl StreamAssemblyState {
                 self.recent_bytes = self.recent_bytes.saturating_sub(old.data.len());
             }
         }
-        out.push(item);
+        out.push(item.clone());
+        Some(item)
+    }
+
+    fn push_fmp4_llhls_part(&mut self, data: Arc<Vec<u8>>, is_kf: bool) {
+        let now = Instant::now();
+        let dur = match self.llhls_last_part_time {
+            Some(prev) => now.duration_since(prev).as_secs_f64().clamp(0.05, 0.40),
+            None => 0.10,
+        };
+        self.llhls_last_part_time = Some(now);
+
+        let should_roll = match self.llhls_segments.back() {
+            None => true,
+            Some(seg) => (is_kf && seg.duration >= 0.80) || seg.duration >= 2.00,
+        };
+        if should_roll {
+            if let Some(prev) = self.llhls_segments.back_mut() {
+                if !prev.complete {
+                    prev.complete = true;
+                    let total_len: usize = prev.parts.iter().map(|p| p.data.len()).sum();
+                    let mut buf = Vec::with_capacity(total_len);
+                    for p in &prev.parts {
+                        buf.extend_from_slice(&p.data);
+                    }
+                    prev.full_data = Some(Arc::new(buf));
+                }
+            }
+            let msn = self.llhls_next_msn;
+            self.llhls_next_msn += 1;
+            self.llhls_segments.push_back(LlhlsSegment {
+                msn,
+                parts: Vec::new(),
+                duration: 0.0,
+                complete: false,
+                full_data: None,
+            });
+            while self.llhls_segments.len() > MAX_LLHLS_SEGMENTS {
+                self.llhls_segments.pop_front();
+            }
+        }
+
+        let part_seq = self.llhls_next_part_seq;
+        self.llhls_next_part_seq += 1;
+        if let Some(cur) = self.llhls_segments.back_mut() {
+            cur.parts.push(LlhlsPart {
+                seq: part_seq,
+                duration: dur,
+                independent: is_kf,
+                data,
+            });
+            cur.duration += dur;
+        }
+    }
+
+    fn llhls_latest_cursor(&self) -> (u64, usize) {
+        match self.llhls_segments.back() {
+            Some(seg) => (seg.msn, seg.parts.len()),
+            None => (0, 0),
+        }
+    }
+
+    fn render_llhls_playlist(&self) -> Option<String> {
+        if !self.init_ready || self.init_segment.is_empty() || self.llhls_segments.is_empty() {
+            return None;
+        }
+        let media_seq = self.llhls_segments.front().map(|s| s.msn).unwrap_or(0);
+        let mut max_seg_dur = 2.0_f64;
+        let mut max_part_dur = 0.20_f64;
+        for seg in &self.llhls_segments {
+            if seg.duration > max_seg_dur {
+                max_seg_dur = seg.duration;
+            }
+            for p in &seg.parts {
+                if p.duration > max_part_dur {
+                    max_part_dur = p.duration;
+                }
+            }
+        }
+        let target_dur = max_seg_dur.ceil().max(2.0) as u64;
+        let part_target = max_part_dur.clamp(0.10, 0.50);
+        let part_hold_back = (part_target * 2.5).max(0.35);
+
+        let mut out = String::with_capacity(2048);
+        out.push_str("#EXTM3U\n");
+        out.push_str("#EXT-X-VERSION:9\n");
+        out.push_str("#EXT-X-INDEPENDENT-SEGMENTS\n");
+        out.push_str(&format!("#EXT-X-TARGETDURATION:{}\n", target_dur));
+        out.push_str(&format!("#EXT-X-MEDIA-SEQUENCE:{}\n", media_seq));
+        out.push_str(&format!(
+            "#EXT-X-SERVER-CONTROL:CAN-BLOCK-RELOAD=YES,PART-HOLD-BACK={:.3}\n",
+            part_hold_back
+        ));
+        out.push_str(&format!("#EXT-X-PART-INF:PART-TARGET={:.3}\n", part_target));
+        out.push_str("#EXT-X-MAP:URI=\"/api/live/hls/init.mp4\"\n");
+
+        let seg_count = self.llhls_segments.len();
+        for (idx, seg) in self.llhls_segments.iter().enumerate() {
+            let show_parts = idx + 3 >= seg_count;
+            if show_parts {
+                for p in &seg.parts {
+                    let ind = if p.independent { ",INDEPENDENT=YES" } else { "" };
+                    out.push_str(&format!(
+                        "#EXT-X-PART:DURATION={:.3},URI=\"/api/live/hls/part_{}.m4s\"{}\n",
+                        p.duration, p.seq, ind
+                    ));
+                }
+            }
+            if seg.complete {
+                out.push_str(&format!("#EXTINF:{:.3},\n", seg.duration.max(0.1)));
+                out.push_str(&format!("/api/live/hls/seg_{}.m4s\n", seg.msn));
+            }
+        }
+        out.push_str(&format!(
+            "#EXT-X-PRELOAD-HINT:TYPE=PART,URI=\"/api/live/hls/part_{}.m4s\"\n",
+            self.llhls_next_part_seq
+        ));
+        Some(out)
+    }
+
+    fn llhls_get_asset(&self, name: &str) -> Option<(Vec<u8>, &'static str)> {
+        if name == "init.mp4" {
+            if self.init_ready && !self.init_segment.is_empty() {
+                return Some((self.init_segment.clone(), "video/mp4"));
+            }
+            return None;
+        }
+        if let Some(msn_str) = name.strip_prefix("seg_").and_then(|s| s.strip_suffix(".m4s")) {
+            let msn = msn_str.parse::<u64>().ok()?;
+            let seg = self.llhls_segments.iter().find(|s| s.msn == msn)?;
+            if let Some(ref full) = seg.full_data {
+                return Some(((**full).clone(), "video/iso.segment"));
+            }
+            let total_len: usize = seg.parts.iter().map(|p| p.data.len()).sum();
+            let mut buf = Vec::with_capacity(total_len);
+            for p in &seg.parts {
+                buf.extend_from_slice(&p.data);
+            }
+            return Some((buf, "video/iso.segment"));
+        }
+        if let Some(seq_str) = name.strip_prefix("part_").and_then(|s| s.strip_suffix(".m4s")) {
+            let seq = seq_str.parse::<u64>().ok()?;
+            for seg in self.llhls_segments.iter().rev() {
+                if let Some(p) = seg.parts.iter().find(|p| p.seq == seq) {
+                    return Some(((*p.data).clone(), "video/iso.segment"));
+                }
+            }
+            return None;
+        }
+        None
     }
 }
 
@@ -623,6 +914,16 @@ pub struct LiveHub {
     origin_relay_active: Arc<AtomicBool>,
     /// 源站兜底直喂通道（缓存 SPS/PPS、回环 UDP 目标地址与诊断状态）。
     origin_relay_feeder: Arc<StdRwLock<OriginRelayFeeder>>,
+    /// HTTP-FLV 内存组装与 GOP 缓存。
+    flv: Arc<StdRwLock<FlvAssemblyState>>,
+    /// 向所有 HTTP-FLV 观众广播完整 FLV Tag。
+    flv_tx: broadcast::Sender<SequencedFlvTag>,
+    /// 按需启动的 fMP4 -> FLV 零重编码转封装后台任务（供 Deck/SRT 推流时的 HTTP-FLV 观众使用）。
+    flv_relay_task: Arc<TokioMutex<Option<tokio::task::JoinHandle<()>>>>,
+    /// 标记按需 FLV 转封装任务是否运行中。
+    flv_relay_active: Arc<AtomicBool>,
+    /// LL-HLS 新分片到达通知（驱动 RFC 8216bis 阻塞式播放列表重载与预加载提示）。
+    llhls_notify: Arc<Notify>,
     /// 直播会话代际通知通道（每次停播自增，立即唤醒所有观众 WebSocket 与后台转封装任务退出）。
     session_gen: Arc<watch::Sender<u64>>,
 }
@@ -786,6 +1087,7 @@ impl LiveHub {
     pub fn new() -> Self {
         let (chunk_tx, _) = broadcast::channel(64);
         let (chat_tx, _) = broadcast::channel(128);
+        let (flv_tx, _) = broadcast::channel(256);
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let (session_gen, _) = watch::channel(0u64);
         let (webrtc_video, webrtc_audio) = new_webrtc_tracks();
@@ -821,6 +1123,11 @@ impl LiveHub {
                 status: "未启动".to_string(),
                 ..Default::default()
             })),
+            flv: Arc::new(StdRwLock::new(FlvAssemblyState::default())),
+            flv_tx,
+            flv_relay_task: Arc::new(TokioMutex::new(None)),
+            flv_relay_active: Arc::new(AtomicBool::new(false)),
+            llhls_notify: Arc::new(Notify::new()),
             session_gen: Arc::new(session_gen),
         }
     }
@@ -1082,6 +1389,10 @@ impl LiveHub {
         if let Ok(mut g) = self.media.write() {
             g.reset_keep_seq();
         }
+        if let Ok(mut g) = self.flv.write() {
+            g.reset_keep_seq();
+        }
+        self.llhls_notify.notify_waiters();
     }
 
     async fn close_all_webrtc_peers(&self) {
@@ -1743,6 +2054,7 @@ impl LiveHub {
             .unwrap_or_default()
             .as_secs() as i64;
         self.stop_origin_relay().await;
+        self.stop_flv_relay().await;
         self.reset_media_cache();
         let mut cur = self.current.write().await;
         let prev = cur.clone();
@@ -1763,6 +2075,46 @@ impl LiveHub {
             source_fps: if source_fps == 0 { 30 } else { source_fps },
             target_max_height: prev_target_h,
             target_fps: prev_target_fps,
+            ingest_source: "deck".to_string(),
+        });
+        drop(cur);
+        if !was_active {
+            self.recent_chat.write().await.clear();
+        }
+    }
+
+    /// 由 OBS RTMP/SRT 外部推流服务启动直播会话。
+    pub async fn start_external_ingest(
+        &self,
+        source: &str,
+        title: String,
+        description: String,
+        has_video: bool,
+        has_audio: bool,
+    ) {
+        let clean_desc = description.trim().chars().take(160).collect::<String>();
+        let started_at = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs() as i64;
+        self.stop_origin_relay().await;
+        self.stop_flv_relay().await;
+        self.reset_media_cache();
+        let mut cur = self.current.write().await;
+        let was_active = cur.is_some();
+        *cur = Some(LiveSession {
+            title,
+            description: clean_desc,
+            stream_url: None,
+            started_at,
+            has_video,
+            has_audio,
+            source_width: 0,
+            source_height: 0,
+            source_fps: 30,
+            target_max_height: None,
+            target_fps: 30,
+            ingest_source: source.to_string(),
         });
         drop(cur);
         if !was_active {
@@ -1780,6 +2132,7 @@ impl LiveHub {
             g.reset();
         }
         self.stop_origin_relay().await;
+        self.stop_flv_relay().await;
         self.clear_deck_direct_ready();
         self.reset_media_cache();
         self.close_all_webrtc_peers().await;
@@ -1923,11 +2276,13 @@ impl LiveHub {
                                     }
                                     let mut seg = std::mem::take(&mut st.fmp4_moof);
                                     seg.extend_from_slice(&box_bytes);
-                                    st.push_complete_segment(
+                                    if let Some(item) = st.push_complete_segment(
                                         seg,
                                         MAX_CACHED_FMP4_COUNT,
                                         &mut ready_to_broadcast,
-                                    );
+                                    ) {
+                                        st.push_fmp4_llhls_part(item.data, is_kf);
+                                    }
                                 }
                             }
                             _ => {}
@@ -1986,8 +2341,240 @@ impl LiveHub {
             }
         }
 
+        let had_new = !ready_to_broadcast.is_empty();
         for item in ready_to_broadcast {
             let _ = self.chunk_tx.send(item);
+        }
+        if had_new {
+            self.llhls_notify.notify_waiters();
+        }
+    }
+
+    /// 将一条原始 FLV Tag（音频=8 / 视频=9 / 脚本=18）编码并广播给所有 HTTP-FLV 观众。
+    pub fn push_flv_tag(&self, tag_type: u8, timestamp_ms: u32, payload: &[u8]) {
+        if payload.is_empty() {
+            return;
+        }
+        let encoded = encode_flv_tag(tag_type, timestamp_ms, payload);
+        let item = if let Ok(mut g) = self.flv.write() {
+            g.push_tag(tag_type, encoded, payload)
+        } else {
+            None
+        };
+        if let Some(tag) = item {
+            let _ = self.flv_tx.send(tag);
+        }
+    }
+
+    /// 返回 HTTP-FLV 新观众首屏快照：`(FLV头+序列头字节, 最近 GOP 标签, 最新序号)`。
+    pub fn flv_bootstrap_snapshot(&self) -> (Vec<u8>, Vec<SequencedFlvTag>, u64) {
+        if let Ok(g) = self.flv.read() {
+            g.bootstrap_snapshot()
+        } else {
+            (FLV_HEADER_BYTES.to_vec(), Vec::new(), 0)
+        }
+    }
+
+    /// 若当前尚未产生原生 FLV 流（例如 Deck 或 SRT 推流），按需拉起零重编码 fMP4 -> FLV 后台转封装任务。
+    pub async fn ensure_flv_relay_started(&self) {
+        if self.flv_relay_active.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let Some(ffmpeg_bin) = crate::qzone_sync::find_ffmpeg() else {
+            self.flv_relay_active.store(false, Ordering::Release);
+            return;
+        };
+        let hub = self.clone();
+        let handle = tokio::spawn(async move {
+            let mut gen_rx = hub.subscribe_session_gen();
+            let mut chunk_rx = hub.chunk_tx.subscribe();
+
+            // 等待 fMP4 初始化头就绪（最长 8 秒）
+            let mut init_bytes = None;
+            let mut backlog = Vec::new();
+            let mut last_seq = 0u64;
+            for _ in 0..80 {
+                if hub.current.read().await.is_none() {
+                    hub.flv_relay_active.store(false, Ordering::Release);
+                    return;
+                }
+                let (init, clusters, seq) = hub.bootstrap_snapshot();
+                if let Some(ib) = init {
+                    init_bytes = Some(ib);
+                    backlog = clusters;
+                    last_seq = seq;
+                    break;
+                }
+                tokio::select! {
+                    _ = gen_rx.changed() => {
+                        hub.flv_relay_active.store(false, Ordering::Release);
+                        return;
+                    }
+                    _ = tokio::time::sleep(Duration::from_millis(100)) => {}
+                }
+            }
+            let Some(init_bytes) = init_bytes else {
+                hub.flv_relay_active.store(false, Ordering::Release);
+                return;
+            };
+
+            let mut cmd = tokio::process::Command::new(&ffmpeg_bin);
+            cmd.args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-fflags",
+                "+nobuffer+genpts",
+                "-flags",
+                "low_delay",
+                "-f",
+                "mp4",
+                "-i",
+                "pipe:0",
+                "-c",
+                "copy",
+                "-flvflags",
+                "no_duration_filesize",
+                "-f",
+                "flv",
+                "pipe:1",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true);
+
+            let Ok(mut child) = cmd.spawn() else {
+                hub.flv_relay_active.store(false, Ordering::Release);
+                return;
+            };
+            let Some(mut stdin) = child.stdin.take() else {
+                hub.flv_relay_active.store(false, Ordering::Release);
+                return;
+            };
+            let Some(mut stdout) = child.stdout.take() else {
+                hub.flv_relay_active.store(false, Ordering::Release);
+                return;
+            };
+
+            let reader_hub = hub.clone();
+            let reader_task = tokio::spawn(async move {
+                let mut parser = FlvByteStreamParser::default();
+                let mut buf = [0u8; 32 * 1024];
+                loop {
+                    match stdout.read(&mut buf).await {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => {
+                            for (tag_type, ts_ms, payload) in parser.push(&buf[..n]) {
+                                reader_hub.push_flv_tag(tag_type, ts_ms, &payload);
+                            }
+                        }
+                    }
+                }
+            });
+
+            let _ = stdin.write_all(&init_bytes).await;
+            for c in backlog {
+                if stdin.write_all(&c.data).await.is_err() {
+                    break;
+                }
+            }
+
+            loop {
+                tokio::select! {
+                    _ = gen_rx.changed() => break,
+                    res = chunk_rx.recv() => {
+                        match res {
+                            Ok(item) => {
+                                if item.seq <= last_seq {
+                                    continue;
+                                }
+                                last_seq = item.seq;
+                                if stdin.write_all(&item.data).await.is_err() {
+                                    break;
+                                }
+                            }
+                            Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                            Err(broadcast::error::RecvError::Closed) => break,
+                        }
+                    }
+                }
+            }
+
+            drop(stdin);
+            let _ = child.kill().await;
+            reader_task.abort();
+            hub.flv_relay_active.store(false, Ordering::Release);
+        });
+
+        let mut guard = self.flv_relay_task.lock().await;
+        if let Some(prev) = guard.replace(handle) {
+            prev.abort();
+        }
+    }
+
+    /// 停止按需 HTTP-FLV 后台转封装任务。
+    pub async fn stop_flv_relay(&self) {
+        self.flv_relay_active.store(false, Ordering::Release);
+        let mut guard = self.flv_relay_task.lock().await;
+        if let Some(handle) = guard.take() {
+            handle.abort();
+        }
+    }
+
+    /// 获取 LL-HLS 播放列表（支持 RFC 8216bis `_HLS_msn` + `_HLS_part` 阻塞式重载）。
+    pub async fn llhls_playlist(&self, req_msn: Option<u64>, req_part: Option<usize>) -> Option<String> {
+        let deadline = Instant::now() + Duration::from_millis(2500);
+        loop {
+            let (ready, playlist) = if let Ok(st) = self.media.read() {
+                let (cur_msn, cur_parts) = st.llhls_latest_cursor();
+                let satisfied = match req_msn {
+                    Some(want_msn) => {
+                        cur_msn > want_msn
+                            || (cur_msn == want_msn && cur_parts > req_part.unwrap_or(0))
+                    }
+                    None => true,
+                };
+                (satisfied, st.render_llhls_playlist())
+            } else {
+                (true, None)
+            };
+            if ready && playlist.is_some() {
+                return playlist;
+            }
+            let now = Instant::now();
+            if now >= deadline || self.current.read().await.is_none() {
+                return playlist;
+            }
+            let _ = tokio::time::timeout(deadline - now, self.llhls_notify.notified()).await;
+        }
+    }
+
+    /// 获取 LL-HLS 分片资产（支持对预加载提示 `part_<next>.m4s` 短暂等待至到达）。
+    pub async fn llhls_asset(&self, name: &str) -> Option<(Vec<u8>, &'static str)> {
+        let deadline = Instant::now() + Duration::from_millis(2000);
+        loop {
+            if let Ok(st) = self.media.read() {
+                if let Some(found) = st.llhls_get_asset(name) {
+                    return Some(found);
+                }
+                // 仅当请求的是即将生成的下一个 Preload Hint part 时才阻塞等待
+                let is_future_part = name
+                    .strip_prefix("part_")
+                    .and_then(|s| s.strip_suffix(".m4s"))
+                    .and_then(|s| s.parse::<u64>().ok())
+                    .is_some_and(|seq| seq >= st.llhls_next_part_seq && seq <= st.llhls_next_part_seq + 2);
+                if !is_future_part {
+                    return None;
+                }
+            } else {
+                return None;
+            }
+            let now = Instant::now();
+            if now >= deadline || self.current.read().await.is_none() {
+                return None;
+            }
+            let _ = tokio::time::timeout(deadline - now, self.llhls_notify.notified()).await;
         }
     }
 
@@ -2739,6 +3326,237 @@ pub fn build_origin_relay_h264_pipe_args() -> Vec<String> {
     ]
 }
 
+/// 将单个 FLV Tag（类型 + 32 位毫秒时间戳 + 载荷）编码为标准 FLV 字节块（含末尾 4 字节 PreviousTagSize）。
+pub fn encode_flv_tag(tag_type: u8, timestamp_ms: u32, payload: &[u8]) -> Vec<u8> {
+    let data_size = payload.len() as u32;
+    let mut out = Vec::with_capacity(11 + payload.len() + 4);
+    out.push(tag_type);
+    out.push(((data_size >> 16) & 0xFF) as u8);
+    out.push(((data_size >> 8) & 0xFF) as u8);
+    out.push((data_size & 0xFF) as u8);
+    out.push(((timestamp_ms >> 16) & 0xFF) as u8);
+    out.push(((timestamp_ms >> 8) & 0xFF) as u8);
+    out.push((timestamp_ms & 0xFF) as u8);
+    out.push(((timestamp_ms >> 24) & 0xFF) as u8);
+    out.extend_from_slice(&[0x00, 0x00, 0x00]); // StreamID = 0
+    out.extend_from_slice(payload);
+    let prev_tag_size = 11 + data_size;
+    out.extend_from_slice(&prev_tag_size.to_be_bytes());
+    out
+}
+
+/// 流式 FLV 字节解析器（用于解析 `ffmpeg -f flv pipe:1` 输出并喂入 `LiveHub::push_flv_tag`）。
+#[derive(Default)]
+struct FlvByteStreamParser {
+    buf: Vec<u8>,
+    header_parsed: bool,
+}
+
+impl FlvByteStreamParser {
+    fn push(&mut self, data: &[u8]) -> Vec<(u8, u32, Vec<u8>)> {
+        self.buf.extend_from_slice(data);
+        let mut tags = Vec::new();
+        if !self.header_parsed {
+            if self.buf.len() < 13 {
+                return tags;
+            }
+            if &self.buf[0..3] == b"FLV" {
+                let data_offset = u32::from_be_bytes([
+                    self.buf[5],
+                    self.buf[6],
+                    self.buf[7],
+                    self.buf[8],
+                ]) as usize;
+                let skip = data_offset.saturating_add(4);
+                if self.buf.len() < skip {
+                    return tags;
+                }
+                self.buf.drain(..skip);
+                self.header_parsed = true;
+            } else {
+                self.buf.clear();
+                return tags;
+            }
+        }
+        loop {
+            if self.buf.len() < 11 {
+                break;
+            }
+            let tag_type = self.buf[0];
+            let data_size = ((self.buf[1] as usize) << 16)
+                | ((self.buf[2] as usize) << 8)
+                | (self.buf[3] as usize);
+            let total = 11 + data_size + 4;
+            if data_size > 8 * 1024 * 1024 {
+                self.buf.clear();
+                break;
+            }
+            if self.buf.len() < total {
+                break;
+            }
+            let ts_low = ((self.buf[4] as u32) << 16)
+                | ((self.buf[5] as u32) << 8)
+                | (self.buf[6] as u32);
+            let ts_ext = (self.buf[7] as u32) << 24;
+            let ts_ms = ts_low | ts_ext;
+            let payload = self.buf[11..11 + data_size].to_vec();
+            self.buf.drain(..total);
+            tags.push((tag_type, ts_ms, payload));
+        }
+        tags
+    }
+}
+
+/// `GET /api/live/flv` — HTTP-FLV 低延迟持续流式分发（供桌面端/Android MSE `SanctuaryFlvPlayer` 兜底播放）。
+pub async fn http_flv_handler(State(state): State<AppState>) -> impl IntoResponse {
+    let session = state.live.current.read().await.clone();
+    let Some(sess) = session else {
+        return (
+            StatusCode::NOT_FOUND,
+            [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+            Body::from("直播未开启"),
+        )
+            .into_response();
+    };
+
+    // 若非原生 RTMP FLV 推流，则按需启动零重编码 fMP4 -> FLV 转封装
+    if sess.ingest_source != "obs_rtmp" {
+        state.live.ensure_flv_relay_started().await;
+    }
+
+    let (tx, rx) = mpsc::channel::<Result<Bytes, std::io::Error>>(64);
+    let hub = state.live.clone();
+    tokio::spawn(async move {
+        let mut gen_rx = hub.subscribe_session_gen();
+        let mut flv_rx = hub.flv_tx.subscribe();
+
+        // 等待首帧序列头（最长 4 秒）
+        let mut sent_header = false;
+        let mut last_seq = 0u64;
+        for _ in 0..40 {
+            let (prefix, gop, seq) = hub.flv_bootstrap_snapshot();
+            if prefix.len() > FLV_HEADER_BYTES.len() || !gop.is_empty() {
+                if tx.send(Ok(Bytes::from(prefix))).await.is_err() {
+                    return;
+                }
+                for tag in gop {
+                    if tx.send(Ok(Bytes::from((*tag.data).clone()))).await.is_err() {
+                        return;
+                    }
+                }
+                last_seq = seq;
+                sent_header = true;
+                break;
+            }
+            tokio::select! {
+                _ = gen_rx.changed() => return,
+                _ = tokio::time::sleep(Duration::from_millis(100)) => {}
+            }
+        }
+        if !sent_header {
+            if tx.send(Ok(Bytes::from_static(&FLV_HEADER_BYTES))).await.is_err() {
+                return;
+            }
+        }
+
+        loop {
+            tokio::select! {
+                _ = gen_rx.changed() => break,
+                res = flv_rx.recv() => {
+                    match res {
+                        Ok(tag) => {
+                            if tag.seq <= last_seq {
+                                continue;
+                            }
+                            last_seq = tag.seq;
+                            if tx.send(Ok(Bytes::from((*tag.data).clone()))).await.is_err() {
+                                break;
+                            }
+                        }
+                        Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                        Err(broadcast::error::RecvError::Closed) => break,
+                    }
+                }
+            }
+        }
+    });
+
+    let stream = ReceiverStream::new(rx);
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, "video/x-flv"),
+            (header::CACHE_CONTROL, "no-cache, no-store, must-revalidate"),
+            (header::HeaderName::from_static("x-accel-buffering"), "no"),
+        ],
+        Body::from_stream(stream),
+    )
+        .into_response()
+}
+
+/// LL-HLS 播放列表阻塞重载查询参数（RFC 8216bis）。
+#[derive(Deserialize)]
+pub struct LlhlsPlaylistQuery {
+    #[serde(rename = "_HLS_msn")]
+    pub msn: Option<u64>,
+    #[serde(rename = "_HLS_part")]
+    pub part: Option<usize>,
+}
+
+/// `GET /api/live/hls/index.m3u8` — 纯内存 LL-HLS 播放列表（供 iOS / Safari 自动降级播放）。
+pub async fn llhls_playlist_handler(
+    State(state): State<AppState>,
+    Query(params): Query<LlhlsPlaylistQuery>,
+) -> impl IntoResponse {
+    if state.live.current.read().await.is_none() {
+        return (
+            StatusCode::NOT_FOUND,
+            [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+            "直播未开启".to_string(),
+        )
+            .into_response();
+    }
+    match state.live.llhls_playlist(params.msn, params.part).await {
+        Some(m3u8) => (
+            StatusCode::OK,
+            [
+                (header::CONTENT_TYPE, "application/vnd.apple.mpegurl; charset=utf-8"),
+                (header::CACHE_CONTROL, "no-cache, no-store, must-revalidate"),
+            ],
+            m3u8,
+        )
+            .into_response(),
+        None => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+            "LL-HLS 分片尚未就绪".to_string(),
+        )
+            .into_response(),
+    }
+}
+
+/// `GET /api/live/hls/:name` — 提供 LL-HLS `init.mp4`、`seg_<msn>.m4s`、`part_<seq>.m4s` 分片资产。
+pub async fn llhls_asset_handler(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+) -> impl IntoResponse {
+    if state.live.current.read().await.is_none() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    match state.live.llhls_asset(&name).await {
+        Some((bytes, content_type)) => (
+            StatusCode::OK,
+            [
+                (header::CONTENT_TYPE, content_type),
+                (header::CACHE_CONTROL, "no-cache, max-age=0"),
+            ],
+            bytes,
+        )
+            .into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3431,5 +4249,62 @@ mod tests {
         p4.header.timestamp = 15_345;
         norm.normalize(&mut p4);
         assert_eq!((p4.header.sequence_number, p4.header.timestamp), (5003, 909_000));
+    }
+
+    #[test]
+    fn flv_assembly_caches_seq_headers_resets_on_keyframe_and_roundtrips_parser() {
+        let hub = LiveHub::new();
+        // 写入 AVC 序列头与 AAC 序列头
+        hub.push_flv_tag(9, 0, &[0x17, 0x00, 0x00, 0x00, 0x00, 0x01, 0x42, 0xC0, 0x1F]);
+        hub.push_flv_tag(8, 0, &[0xAF, 0x00, 0x12, 0x10]);
+        // 第一个 GOP（关键帧 + P 帧）
+        hub.push_flv_tag(9, 33, &[0x17, 0x01, 0x00, 0x00, 0x00, 0xAA, 0xBB]);
+        hub.push_flv_tag(9, 66, &[0x27, 0x01, 0x00, 0x00, 0x00, 0xCC, 0xDD]);
+        let (prefix1, gop1, _) = hub.flv_bootstrap_snapshot();
+        assert!(prefix1.starts_with(b"FLV"));
+        assert_eq!(gop1.len(), 2);
+
+        // 新的关键帧到来应清空旧 GOP 缓存
+        hub.push_flv_tag(9, 1000, &[0x17, 0x01, 0x00, 0x00, 0x00, 0xEE, 0xFF]);
+        let (prefix2, gop2, _) = hub.flv_bootstrap_snapshot();
+        assert_eq!(gop2.len(), 1);
+
+        // 用 FlvByteStreamParser 反向解析 prefix2 + gop2，确保 FLV 封装合法
+        let mut stream = prefix2;
+        for t in gop2 {
+            stream.extend_from_slice(&t.data);
+        }
+        let mut parser = FlvByteStreamParser::default();
+        let parsed = parser.push(&stream);
+        assert_eq!(parsed.len(), 3); // AVC seq header + AAC seq header + keyframe
+        assert_eq!(parsed[0].0, 9);
+        assert_eq!(parsed[1].0, 8);
+        assert_eq!(parsed[2].0, 9);
+        assert_eq!(parsed[2].1, 1000);
+    }
+
+    #[test]
+    fn llhls_assembly_renders_rfc8216bis_playlist_and_serves_assets() {
+        let mut st = StreamAssemblyState::default();
+        st.init_segment = b"ftyp_moov_dummy".to_vec();
+        st.init_ready = true;
+        st.push_fmp4_llhls_part(Arc::new(b"moof_mdat_0".to_vec()), true);
+        st.push_fmp4_llhls_part(Arc::new(b"moof_mdat_1".to_vec()), false);
+
+        let m3u8 = st.render_llhls_playlist().expect("应生成 LL-HLS 播放列表");
+        assert!(m3u8.contains("#EXT-X-VERSION:9"));
+        assert!(m3u8.contains("CAN-BLOCK-RELOAD=YES"));
+        assert!(m3u8.contains("#EXT-X-MAP:URI=\"/api/live/hls/init.mp4\""));
+        assert!(m3u8.contains("#EXT-X-PART:DURATION="));
+        assert!(m3u8.contains("INDEPENDENT=YES"));
+        assert!(m3u8.contains("#EXT-X-PRELOAD-HINT:TYPE=PART,URI=\"/api/live/hls/part_2.m4s\""));
+
+        let (init, ct_init) = st.llhls_get_asset("init.mp4").expect("init.mp4");
+        assert_eq!(ct_init, "video/mp4");
+        assert_eq!(init, b"ftyp_moov_dummy");
+
+        let (part0, ct_part) = st.llhls_get_asset("part_0.m4s").expect("part_0.m4s");
+        assert_eq!(ct_part, "video/iso.segment");
+        assert_eq!(part0, b"moof_mdat_0");
     }
 }

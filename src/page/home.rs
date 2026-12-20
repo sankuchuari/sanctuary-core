@@ -579,6 +579,8 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
 
           let ws = null;
           let pc = null;
+          let flvPlayer = null;
+          let hlsHandle = null;
           let objectUrl = null;
           let pollTimer = null;
           let pollInflight = false;
@@ -610,6 +612,14 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
                 pc.close();
               }} catch (_) {{}}
               pc = null;
+            }}
+            if (flvPlayer) {{
+              try {{ flvPlayer.destroy(); }} catch (_) {{}}
+              flvPlayer = null;
+            }}
+            if (hlsHandle) {{
+              try {{ hlsHandle.destroy(); }} catch (_) {{}}
+              hlsHandle = null;
             }}
             if (ws) {{
               try {{ ws.onopen = null; ws.onmessage = null; ws.onclose = null; ws.close(); }} catch (_) {{}}
@@ -949,10 +959,56 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
 
             if (!disposed && activeStreamKey === streamKey) {{
               stopPreviewStream();
-              const fallbackKey = 'ws:live:' + (preferredMime || 'default');
+              const fallbackKey = 'fallback:live:' + (preferredMime || 'default');
               activeStreamKey = fallbackKey;
-              startMsePreview(fallbackKey, preferredMime);
+              startFlvOrHlsPreview(fallbackKey, preferredMime);
             }}
+          }}
+
+          function startFlvOrHlsPreview(streamKey, preferredMime) {{
+            const helper = window.SanctuaryLiveHelper;
+            const isIos = !!(helper && helper.isIosDevice());
+            const canNativeHls = !!(helper && helper.canPlayNativeHls());
+            const canFlv = !!(window.SanctuaryFlvPlayer && window.SanctuaryFlvPlayer.isSupported());
+
+            if ((isIos || !canFlv) && canNativeHls) {{
+              hlsHandle = helper.attachLlHls(video, '/api/live/hls/index.m3u8', {{
+                onPlaying: () => {{ if (!disposed) setPreviewState('live'); }},
+                onError: () => {{
+                  if (!disposed && activeStreamKey === streamKey && window.MediaSource) {{
+                    startMsePreview(streamKey, preferredMime);
+                  }}
+                }},
+              }});
+              return;
+            }}
+            if (canFlv) {{
+              let flvStarted = false;
+              const guard = setTimeout(() => {{
+                if (!disposed && activeStreamKey === streamKey && !flvStarted && window.MediaSource) {{
+                  if (flvPlayer) {{ try {{ flvPlayer.destroy(); }} catch (_) {{}} flvPlayer = null; }}
+                  startMsePreview(streamKey, preferredMime);
+                }}
+              }}, 5500);
+              flvPlayer = new window.SanctuaryFlvPlayer(video, '/api/live/flv', {{
+                isLive: true,
+                stutterSmoothBufferSec: 0.25,
+                onPlaying: () => {{
+                  flvStarted = true;
+                  clearTimeout(guard);
+                  if (!disposed) setPreviewState('live');
+                }},
+                onError: () => {{
+                  clearTimeout(guard);
+                  if (!disposed && activeStreamKey === streamKey && !flvStarted && window.MediaSource) {{
+                    startMsePreview(streamKey, preferredMime);
+                  }}
+                }},
+              }});
+              flvPlayer.start();
+              return;
+            }}
+            startMsePreview(streamKey, preferredMime);
           }}
 
           function startPreviewStream(externalUrl, preferredMime, useWebRtc) {{
@@ -961,7 +1017,7 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
               ? ('ext:' + externalUrl)
               : (useWebRtc && window.RTCPeerConnection
                 ? 'webrtc:live'
-                : ('ws:live:' + (preferredMime || 'default')));
+                : ('fallback:live:' + (preferredMime || 'default')));
             if (activeStreamKey === streamKey) return;
             stopPreviewStream();
             activeStreamKey = streamKey;
@@ -976,7 +1032,7 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
             if (useWebRtc && window.RTCPeerConnection) {{
               startWebRtcPreview(streamKey, preferredMime);
             }} else {{
-              startMsePreview(streamKey, preferredMime);
+              startFlvOrHlsPreview(streamKey, preferredMime);
             }}
           }}
 
