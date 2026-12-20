@@ -2510,6 +2510,7 @@ async fn api_live_status(State(state): State<AppState>) -> Json<serde_json::Valu
     let zone = load_zone_setting().await;
     let owner_name = zone.display_owner_name().to_string();
     let viewers = state.live.viewer_count();
+    let (webrtc_video_pkts, webrtc_audio_pkts) = state.live.webrtc_packet_counts();
     match state.live.current.read().await.clone() {
         Some(session) => {
             let mime = session.mse_mime();
@@ -2521,6 +2522,8 @@ async fn api_live_status(State(state): State<AppState>) -> Json<serde_json::Valu
                 "has_video": session.has_video,
                 "has_audio": session.has_audio,
                 "webrtc": state.live.is_webrtc_active(),
+                "webrtc_video_pkts": webrtc_video_pkts,
+                "webrtc_audio_pkts": webrtc_audio_pkts,
                 "viewers": viewers,
                 "owner_name": owner_name,
                 "started_at": session.started_at,
@@ -2534,6 +2537,8 @@ async fn api_live_status(State(state): State<AppState>) -> Json<serde_json::Valu
             "has_video": false,
             "has_audio": false,
             "webrtc": false,
+            "webrtc_video_pkts": 0,
+            "webrtc_audio_pkts": 0,
             "viewers": 0,
             "owner_name": owner_name,
             "started_at": 0,

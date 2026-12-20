@@ -538,6 +538,11 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                         if (!remoteStream.getTracks().includes(ev.track)) {{
                           remoteStream.addTrack(ev.track);
                         }}
+                        ev.track.onunmute = () => {{
+                          if (!disposed && gen === streamGen) {{
+                            video.play().catch(() => {{}});
+                          }}
+                        }};
                         if (video.srcObject !== remoteStream) {{
                           video.srcObject = remoteStream;
                         }}
@@ -591,6 +596,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
 
                       webrtcFallbackTimer = setTimeout(async () => {{
                         if (disposed || gen !== streamGen || gotPlayableMedia) return;
+                        let hint = '';
                         try {{
                           const r = await fetch('/api/live/status', {{ cache: 'no-store' }});
                           if (r.ok) {{
@@ -599,9 +605,10 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                               connectMseStream();
                               return;
                             }}
+                            hint = ' [V:' + (d.webrtc_video_pkts || 0) + ' A:' + (d.webrtc_audio_pkts || 0) + ' ICE:' + peer.iceConnectionState + ']';
                           }}
                         }} catch (_) {{}}
-                        setStatus('暂未收到音视频流（请检查推流端权限或 ffmpeg）', false);
+                        setStatus('暂未收到音视频流' + hint, false);
                       }}, 4500);
                     }} catch (_) {{
                       if (!disposed && gen === streamGen) {{

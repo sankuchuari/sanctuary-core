@@ -193,14 +193,11 @@ impl StreamAssemblyState {
 }
 
 fn new_webrtc_tracks() -> (Arc<TrackLocalStaticRTP>, Arc<TrackLocalStaticRTP>) {
+    // 不硬编码 sdp_fmtp_line，兼容 Android Chrome（42001f）与桌面端（42e01f）等全部 H.264/Opus 变体协商
     let video = Arc::new(TrackLocalStaticRTP::new(
         RTCRtpCodecCapability {
             mime_type: MIME_TYPE_H264.to_owned(),
-            clock_rate: 90000,
-            channels: 0,
-            sdp_fmtp_line:
-                "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f".to_owned(),
-            rtcp_feedback: vec![],
+            ..Default::default()
         },
         "video".to_owned(),
         "sanctuary-live".to_owned(),
@@ -208,10 +205,7 @@ fn new_webrtc_tracks() -> (Arc<TrackLocalStaticRTP>, Arc<TrackLocalStaticRTP>) {
     let audio = Arc::new(TrackLocalStaticRTP::new(
         RTCRtpCodecCapability {
             mime_type: MIME_TYPE_OPUS.to_owned(),
-            clock_rate: 48000,
-            channels: 2,
-            sdp_fmtp_line: "minptime=10;useinbandfec=1".to_owned(),
-            rtcp_feedback: vec![],
+            ..Default::default()
         },
         "audio".to_owned(),
         "sanctuary-live".to_owned(),
@@ -238,6 +232,9 @@ pub struct LiveHub {
     webrtc_audio: Arc<TrackLocalStaticRTP>,
     /// 标记当前推流端是否正在推送低延迟 RTP 帧。
     webrtc_active: Arc<AtomicBool>,
+    /// 本场直播累计收到的视频/音频 RTP 包计数（供状态接口诊断）。
+    webrtc_video_pkts: Arc<AtomicU64>,
+    webrtc_audio_pkts: Arc<AtomicU64>,
     /// 当前活跃的观众 WebRTC PeerConnection 列表（下播时统一关闭）。
     webrtc_peers: Arc<TokioMutex<Vec<Arc<RTCPeerConnection>>>>,
 }
@@ -350,6 +347,8 @@ impl LiveHub {
             webrtc_video,
             webrtc_audio,
             webrtc_active: Arc::new(AtomicBool::new(false)),
+            webrtc_video_pkts: Arc::new(AtomicU64::new(0)),
+            webrtc_audio_pkts: Arc::new(AtomicU64::new(0)),
             webrtc_peers: Arc::new(TokioMutex::new(Vec::new())),
         }
     }
@@ -359,8 +358,18 @@ impl LiveHub {
         self.webrtc_active.load(Ordering::Relaxed)
     }
 
+    /// 返回本场直播累计收到的 `(视频 RTP 包数, 音频 RTP 包数)`。
+    pub fn webrtc_packet_counts(&self) -> (u64, u64) {
+        (
+            self.webrtc_video_pkts.load(Ordering::Relaxed),
+            self.webrtc_audio_pkts.load(Ordering::Relaxed),
+        )
+    }
+
     fn reset_media_cache(&self) {
         self.webrtc_active.store(false, Ordering::Relaxed);
+        self.webrtc_video_pkts.store(0, Ordering::Relaxed);
+        self.webrtc_audio_pkts.store(0, Ordering::Relaxed);
         if let Ok(mut g) = self.media.write() {
             g.reset_keep_seq();
         }
@@ -423,10 +432,20 @@ impl LiveHub {
             self.webrtc_active.store(true, Ordering::Relaxed);
             match kind {
                 SRTP_KIND_VIDEO => {
-                    let _ = self.webrtc_video.write(payload).await;
+                    let n = self.webrtc_video_pkts.fetch_add(1, Ordering::Relaxed);
+                    if let Err(e) = self.webrtc_video.write(payload).await {
+                        if n == 0 || n % 200 == 0 {
+                            crate::logger::warn(format!("[WebRTC] 写入视频 RTP 失败: {}", e));
+                        }
+                    }
                 }
                 SRTP_KIND_AUDIO => {
-                    let _ = self.webrtc_audio.write(payload).await;
+                    let n = self.webrtc_audio_pkts.fetch_add(1, Ordering::Relaxed);
+                    if let Err(e) = self.webrtc_audio.write(payload).await {
+                        if n == 0 || n % 200 == 0 {
+                            crate::logger::warn(format!("[WebRTC] 写入音频 RTP 失败: {}", e));
+                        }
+                    }
                 }
                 _ => {}
             }
@@ -639,6 +658,153 @@ impl LiveHub {
     }
 }
 
+impl LiveHub {
+    /// 完成一次观众端 WebRTC WHEP Offer -> Answer 协商并将 PeerConnection 挂接到共享 RTP 轨道。
+    pub async fn negotiate_whep_offer(
+        &self,
+        offer_sdp: String,
+        has_video: bool,
+        has_audio: bool,
+    ) -> Result<String, (StatusCode, String)> {
+        if offer_sdp.trim().is_empty() {
+            return Err((StatusCode::BAD_REQUEST, "缺少 SDP Offer".into()));
+        }
+
+        let mut media_engine = MediaEngine::default();
+        media_engine.register_default_codecs().map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("注册 WebRTC 编解码器失败: {}", e),
+            )
+        })?;
+        let registry = Registry::new();
+        let registry = register_default_interceptors(registry, &mut media_engine).map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "初始化 WebRTC 拦截器失败".into(),
+            )
+        })?;
+        let api = APIBuilder::new()
+            .with_media_engine(media_engine)
+            .with_interceptor_registry(registry)
+            .build();
+
+        let pc = Arc::new(
+            api.new_peer_connection(RTCConfiguration::default())
+                .await
+                .map_err(|e| {
+                    (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        format!("创建 PeerConnection 失败: {}", e),
+                    )
+                })?,
+        );
+
+        if has_video {
+            match pc
+                .add_track(Arc::clone(&self.webrtc_video) as Arc<dyn TrackLocal + Send + Sync>)
+                .await
+            {
+                Ok(sender) => {
+                    tokio::spawn(async move {
+                        let mut rtcp_buf = vec![0u8; 1500];
+                        while sender.read(&mut rtcp_buf).await.is_ok() {}
+                    });
+                }
+                Err(e) => {
+                    crate::logger::warn(format!("[WebRTC] 绑定视频轨道失败: {}", e));
+                }
+            }
+        }
+        if has_audio {
+            match pc
+                .add_track(Arc::clone(&self.webrtc_audio) as Arc<dyn TrackLocal + Send + Sync>)
+                .await
+            {
+                Ok(sender) => {
+                    tokio::spawn(async move {
+                        let mut rtcp_buf = vec![0u8; 1500];
+                        while sender.read(&mut rtcp_buf).await.is_ok() {}
+                    });
+                }
+                Err(e) => {
+                    crate::logger::warn(format!("[WebRTC] 绑定音频轨道失败: {}", e));
+                }
+            }
+        }
+
+        let pc_weak = Arc::downgrade(&pc);
+        pc.on_peer_connection_state_change(Box::new(move |s: RTCPeerConnectionState| {
+            let pc_w = pc_weak.clone();
+            Box::pin(async move {
+                if matches!(
+                    s,
+                    RTCPeerConnectionState::Failed | RTCPeerConnectionState::Closed
+                ) {
+                    if let Some(p) = pc_w.upgrade() {
+                        let _ = p.close().await;
+                    }
+                }
+            })
+        }));
+
+        let offer = RTCSessionDescription::offer(offer_sdp).map_err(|e| {
+            (
+                StatusCode::BAD_REQUEST,
+                format!("无效的 SDP Offer: {}", e),
+            )
+        })?;
+        if let Err(e) = pc.set_remote_description(offer).await {
+            let _ = pc.close().await;
+            return Err((
+                StatusCode::BAD_REQUEST,
+                format!("设置远端 SDP 失败: {}", e),
+            ));
+        }
+
+        let answer = match pc.create_answer(None).await {
+            Ok(a) => a,
+            Err(e) => {
+                let _ = pc.close().await;
+                return Err((
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    format!("生成 SDP Answer 失败: {}", e),
+                ));
+            }
+        };
+        let mut gather_complete = pc.gathering_complete_promise().await;
+        if let Err(e) = pc.set_local_description(answer).await {
+            let _ = pc.close().await;
+            return Err((
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("设置本地 SDP 失败: {}", e),
+            ));
+        }
+        let _ = tokio::time::timeout(Duration::from_millis(600), gather_complete.recv()).await;
+
+        let Some(local_desc) = pc.local_description().await else {
+            let _ = pc.close().await;
+            return Err((
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "无法获取本地 ICE SDP".into(),
+            ));
+        };
+
+        {
+            let mut peers = self.webrtc_peers.lock().await;
+            peers.retain(|p| {
+                !matches!(
+                    p.connection_state(),
+                    RTCPeerConnectionState::Closed | RTCPeerConnectionState::Failed
+                )
+            });
+            peers.push(pc);
+        }
+
+        Ok(local_desc.sdp)
+    }
+}
+
 /// WebRTC WHEP 信令接口：`POST /api/live/whep`（接收浏览器 SDP Offer，返回带局域网/公网 ICE 候选的 SDP Answer）。
 pub async fn whep_handler(
     State(state): State<AppState>,
@@ -652,152 +818,19 @@ pub async fn whep_handler(
         )
             .into_response();
     };
-    if req.sdp.trim().is_empty() {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "error": "缺少 SDP Offer" })),
-        )
-            .into_response();
-    }
-
-    let mut media_engine = MediaEngine::default();
-    if let Err(e) = media_engine.register_default_codecs() {
-        return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({ "error": format!("注册 WebRTC 编解码器失败: {}", e) })),
-        )
-            .into_response();
-    }
-    let registry = Registry::new();
-    let Ok(registry) = register_default_interceptors(registry, &mut media_engine) else {
-        return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({ "error": "初始化 WebRTC 拦截器失败" })),
-        )
-            .into_response();
-    };
-    let api = APIBuilder::new()
-        .with_media_engine(media_engine)
-        .with_interceptor_registry(registry)
-        .build();
-
-    let pc = match api.new_peer_connection(RTCConfiguration::default()).await {
-        Ok(pc) => Arc::new(pc),
-        Err(e) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({ "error": format!("创建 PeerConnection 失败: {}", e) })),
-            )
-                .into_response();
-        }
-    };
-
-    if session.has_video {
-        if let Ok(sender) = pc
-            .add_track(Arc::clone(&state.live.webrtc_video) as Arc<dyn TrackLocal + Send + Sync>)
-            .await
-        {
-            tokio::spawn(async move {
-                let mut rtcp_buf = vec![0u8; 1500];
-                while sender.read(&mut rtcp_buf).await.is_ok() {}
-            });
-        }
-    }
-    if session.has_audio {
-        if let Ok(sender) = pc
-            .add_track(Arc::clone(&state.live.webrtc_audio) as Arc<dyn TrackLocal + Send + Sync>)
-            .await
-        {
-            tokio::spawn(async move {
-                let mut rtcp_buf = vec![0u8; 1500];
-                while sender.read(&mut rtcp_buf).await.is_ok() {}
-            });
-        }
-    }
-
-    let pc_weak = Arc::downgrade(&pc);
-    pc.on_peer_connection_state_change(Box::new(move |s: RTCPeerConnectionState| {
-        let pc_w = pc_weak.clone();
-        Box::pin(async move {
-            if matches!(
-                s,
-                RTCPeerConnectionState::Failed | RTCPeerConnectionState::Closed
-            ) {
-                if let Some(p) = pc_w.upgrade() {
-                    let _ = p.close().await;
-                }
-            }
-        })
-    }));
-
-    let offer = match RTCSessionDescription::offer(req.sdp) {
-        Ok(o) => o,
-        Err(e) => {
-            let _ = pc.close().await;
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(serde_json::json!({ "error": format!("无效的 SDP Offer: {}", e) })),
-            )
-                .into_response();
-        }
-    };
-    if let Err(e) = pc.set_remote_description(offer).await {
-        let _ = pc.close().await;
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "error": format!("设置远端 SDP 失败: {}", e) })),
-        )
-            .into_response();
-    }
-
-    let answer = match pc.create_answer(None).await {
-        Ok(a) => a,
-        Err(e) => {
-            let _ = pc.close().await;
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({ "error": format!("生成 SDP Answer 失败: {}", e) })),
-            )
-                .into_response();
-        }
-    };
-    let mut gather_complete = pc.gathering_complete_promise().await;
-    if let Err(e) = pc.set_local_description(answer).await {
-        let _ = pc.close().await;
-        return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({ "error": format!("设置本地 SDP 失败: {}", e) })),
-        )
-            .into_response();
-    }
-    let _ = tokio::time::timeout(Duration::from_millis(600), gather_complete.recv()).await;
-
-    let Some(local_desc) = pc.local_description().await else {
-        let _ = pc.close().await;
-        return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({ "error": "无法获取本地 ICE SDP" })),
-        )
-            .into_response();
-    };
-
+    match state
+        .live
+        .negotiate_whep_offer(req.sdp, session.has_video, session.has_audio)
+        .await
     {
-        let mut peers = state.live.webrtc_peers.lock().await;
-        peers.retain(|p| {
-            !matches!(
-                p.connection_state(),
-                RTCPeerConnectionState::Closed | RTCPeerConnectionState::Failed
-            )
-        });
-        peers.push(pc);
+        Ok(sdp) => Json(serde_json::json!({
+            "sdp": sdp,
+            "has_video": session.has_video,
+            "has_audio": session.has_audio,
+        }))
+        .into_response(),
+        Err((status, error)) => (status, Json(serde_json::json!({ "error": error }))).into_response(),
     }
-
-    Json(serde_json::json!({
-        "sdp": local_desc.sdp,
-        "has_video": session.has_video,
-        "has_audio": session.has_audio,
-    }))
-    .into_response()
 }
 
 /// 访客观看直播流与实时评论 WebSocket：`/ws/live`（支持 `?mode=preview` 主页预览与 `?mode=chat` 纯弹幕模式）
@@ -946,9 +979,107 @@ mod tests {
         ]);
         hub.push_chunk_async(pkt).await;
         assert!(hub.is_webrtc_active());
+        assert_eq!(hub.webrtc_packet_counts(), (1, 0));
         let (init, seg) = hub.bootstrap_media_chunks();
         assert!(init.is_none());
         assert!(seg.is_none());
+    }
+
+    #[tokio::test]
+    async fn whep_negotiates_android_42001f_h264_and_opus_without_fmtp_mismatch() {
+        use webrtc::rtp_transceiver::{
+            RTCRtpTransceiverInit,
+            rtp_codec::{RTCRtpCodecParameters, RTPCodecType},
+            rtp_transceiver_direction::RTCRtpTransceiverDirection,
+        };
+
+        let hub = LiveHub::new();
+        let mut client_me = MediaEngine::default();
+        // 模拟 Android Chrome Offer：仅提供 profile-level-id=42001f 的 H.264 与 Opus
+        client_me
+            .register_codec(
+                RTCRtpCodecParameters {
+                    capability: RTCRtpCodecCapability {
+                        mime_type: MIME_TYPE_H264.to_owned(),
+                        clock_rate: 90000,
+                        channels: 0,
+                        sdp_fmtp_line:
+                            "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42001f"
+                                .to_owned(),
+                        rtcp_feedback: vec![],
+                    },
+                    payload_type: 102,
+                    ..Default::default()
+                },
+                RTPCodecType::Video,
+            )
+            .unwrap();
+        client_me
+            .register_codec(
+                RTCRtpCodecParameters {
+                    capability: RTCRtpCodecCapability {
+                        mime_type: MIME_TYPE_OPUS.to_owned(),
+                        clock_rate: 48000,
+                        channels: 2,
+                        sdp_fmtp_line: "minptime=10;useinbandfec=1".to_owned(),
+                        rtcp_feedback: vec![],
+                    },
+                    payload_type: 111,
+                    ..Default::default()
+                },
+                RTPCodecType::Audio,
+            )
+            .unwrap();
+
+        let client_api = APIBuilder::new().with_media_engine(client_me).build();
+        let client_pc = client_api
+            .new_peer_connection(RTCConfiguration::default())
+            .await
+            .unwrap();
+        client_pc
+            .add_transceiver_from_kind(
+                RTPCodecType::Video,
+                Some(RTCRtpTransceiverInit {
+                    direction: RTCRtpTransceiverDirection::Recvonly,
+                    send_encodings: vec![],
+                }),
+            )
+            .await
+            .unwrap();
+        client_pc
+            .add_transceiver_from_kind(
+                RTPCodecType::Audio,
+                Some(RTCRtpTransceiverInit {
+                    direction: RTCRtpTransceiverDirection::Recvonly,
+                    send_encodings: vec![],
+                }),
+            )
+            .await
+            .unwrap();
+        let offer = client_pc.create_offer(None).await.unwrap();
+        client_pc.set_local_description(offer.clone()).await.unwrap();
+
+        let answer_sdp = hub
+            .negotiate_whep_offer(offer.sdp, true, true)
+            .await
+            .expect("WHEP negotiation should succeed for Android 42001f H.264");
+        assert!(
+            answer_sdp.contains("m=video") && answer_sdp.contains("a=sendonly"),
+            "Answer SDP missing sendonly video: {}",
+            answer_sdp
+        );
+        assert!(
+            answer_sdp.contains("H264/90000") && answer_sdp.contains("opus/48000"),
+            "Answer SDP missing H264/Opus: {}",
+            answer_sdp
+        );
+        // 确认浏览器可接受服务端 Answer SDP
+        client_pc
+            .set_remote_description(RTCSessionDescription::answer(answer_sdp).unwrap())
+            .await
+            .expect("client should accept server answer SDP");
+        let _ = client_pc.close().await;
+        hub.stop().await;
     }
 
     #[test]
