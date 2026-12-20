@@ -32,7 +32,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::{
-    io::{AsyncBufReadExt, AsyncReadExt, BufReader},
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     sync::{Mutex as TokioMutex, RwLock, broadcast, mpsc, oneshot},
 };
 use webrtc::{
@@ -161,12 +161,127 @@ pub struct LiveNetworkSnapshot {
     pub origin_relay_status: String,
 }
 
-/// 源站穿透兜底直喂通道状态：直接从 `/ws/deck` 收到的原始 `SRTP` 包提取 H.264 SPS/PPS 并通过本机回环 UDP 喂给 `ffmpeg`（零 MediaMTX 依赖）。
+/// 纯 Rust RFC 6184 H.264 RTP 解包器：将单 NAL、STAP-A 与 FU-A 分片重组为标准 Annex-B（`00 00 00 01`）裸流，
+/// 用于在本地 UDP/SDP 不可达或挂起时，通过零 UDP 管道（`pipe:0`）直喂 `ffmpeg` 封装 fMP4。
+#[derive(Default)]
+pub struct H264RtpDepayloader {
+    fu_buf: Vec<u8>,
+    fu_active: bool,
+    last_fu_seq: Option<u16>,
+}
+
+impl H264RtpDepayloader {
+    pub fn reset(&mut self) {
+        self.fu_buf.clear();
+        self.fu_active = false;
+        self.last_fu_seq = None;
+    }
+
+    /// 输入单个原始 RTP 包，输出 0 或多个完整的 Annex-B NAL 单元字节。
+    pub fn push_rtp(&mut self, rtp: &[u8]) -> Vec<u8> {
+        const MAX_FU_NAL_BYTES: usize = 2 * 1024 * 1024;
+        if rtp.len() < 12 || ((rtp[0] >> 6) & 0x03) != 2 {
+            return Vec::new();
+        }
+        let padding = (rtp[0] & 0x20) != 0;
+        let extension = (rtp[0] & 0x10) != 0;
+        let cc = (rtp[0] & 0x0F) as usize;
+        let seq = u16::from_be_bytes([rtp[2], rtp[3]]);
+        let mut offset = 12 + cc * 4;
+        if extension {
+            if offset + 4 > rtp.len() {
+                return Vec::new();
+            }
+            let ext_words = u16::from_be_bytes([rtp[offset + 2], rtp[offset + 3]]) as usize;
+            offset += 4 + ext_words * 4;
+        }
+        let end = if padding {
+            let pad = *rtp.last().unwrap_or(&0) as usize;
+            rtp.len().saturating_sub(pad)
+        } else {
+            rtp.len()
+        };
+        if offset >= end {
+            return Vec::new();
+        }
+        let payload = &rtp[offset..end];
+        let nal_type = payload[0] & 0x1F;
+        let mut out = Vec::new();
+        match nal_type {
+            1..=23 => {
+                self.reset();
+                out.reserve(4 + payload.len());
+                out.extend_from_slice(&[0, 0, 0, 1]);
+                out.extend_from_slice(payload);
+            }
+            24 => {
+                // STAP-A 聚合包
+                self.reset();
+                let mut pos = 1usize;
+                while pos + 2 <= payload.len() {
+                    let sz = u16::from_be_bytes([payload[pos], payload[pos + 1]]) as usize;
+                    pos += 2;
+                    if sz == 0 || pos + sz > payload.len() {
+                        break;
+                    }
+                    out.extend_from_slice(&[0, 0, 0, 1]);
+                    out.extend_from_slice(&payload[pos..pos + sz]);
+                    pos += sz;
+                }
+            }
+            28 => {
+                // FU-A 分片包
+                if payload.len() < 2 {
+                    return Vec::new();
+                }
+                let fu_indicator = payload[0];
+                let fu_header = payload[1];
+                let start_bit = (fu_header & 0x80) != 0;
+                let end_bit = (fu_header & 0x40) != 0;
+                let orig_nal = (fu_indicator & 0xE0) | (fu_header & 0x1F);
+                let frag = &payload[2..];
+                if start_bit {
+                    self.fu_buf.clear();
+                    self.fu_buf.extend_from_slice(&[0, 0, 0, 1, orig_nal]);
+                    self.fu_buf.extend_from_slice(frag);
+                    self.fu_active = true;
+                    self.last_fu_seq = Some(seq);
+                    if end_bit {
+                        self.fu_active = false;
+                        out = std::mem::take(&mut self.fu_buf);
+                    }
+                } else if self.fu_active {
+                    let seq_ok = self.last_fu_seq.map(|s| s.wrapping_add(1)) == Some(seq);
+                    if seq_ok && self.fu_buf.len() + frag.len() <= MAX_FU_NAL_BYTES {
+                        self.fu_buf.extend_from_slice(frag);
+                        self.last_fu_seq = Some(seq);
+                        if end_bit {
+                            self.fu_active = false;
+                            out = std::mem::take(&mut self.fu_buf);
+                        }
+                    } else {
+                        self.reset();
+                    }
+                }
+            }
+            _ => {}
+        }
+        out
+    }
+}
+
+/// 源站穿透兜底直喂通道状态：优先经本机回环 UDP 喂给 `ffmpeg`（音视频全轨道），
+/// 若 4 秒内未出首帧则自动切换为零 UDP 裸 H.264 管道（`pipe:0`）兜底。
 #[derive(Default)]
 struct OriginRelayFeeder {
     sender: Option<UdpSocket>,
     video_target: Option<SocketAddr>,
     audio_target: Option<SocketAddr>,
+    fwd_video_pkts: AtomicU64,
+    fwd_audio_pkts: AtomicU64,
+    pipe_tx: Option<mpsc::Sender<Vec<u8>>>,
+    pipe_bytes: AtomicU64,
+    h264_depay: H264RtpDepayloader,
     sps: Option<Vec<u8>>,
     pps: Option<Vec<u8>>,
     video_pt: Option<u8>,
@@ -178,6 +293,11 @@ impl OriginRelayFeeder {
     fn reset(&mut self) {
         self.video_target = None;
         self.audio_target = None;
+        self.fwd_video_pkts.store(0, Ordering::Relaxed);
+        self.fwd_audio_pkts.store(0, Ordering::Relaxed);
+        self.pipe_tx = None;
+        self.pipe_bytes.store(0, Ordering::Relaxed);
+        self.h264_depay.reset();
         self.sps = None;
         self.pps = None;
         self.video_pt = None;
@@ -851,19 +971,24 @@ impl LiveHub {
     }
 
     /// 从刚收到的原始 `SRTP` RTP 包中提取 H.264 SPS/PPS 与 Payload Type，
-    /// 并在源站兜底 `ffmpeg` 就绪时直接通过本机回环 UDP 喂流（零 MediaMTX 依赖）。
+    /// 并按当前模式通过本机回环 UDP（阶段 1）或零 UDP 裸 H.264 管道（阶段 2）喂给 `ffmpeg`。
     fn feed_origin_relay_rtp(&self, kind: u8, rtp: &[u8]) {
         if rtp.len() < 12 {
             return;
         }
         let pt = rtp[1] & 0x7F;
         let mut need_meta_write = false;
+        let mut need_pipe_feed = false;
         let (mut send_target, mut has_sender) = (None, false);
         if let Ok(f) = self.origin_relay_feeder.read() {
             has_sender = f.sender.is_some();
             match kind {
                 SRTP_KIND_VIDEO => {
-                    send_target = f.video_target;
+                    if f.pipe_tx.is_some() {
+                        need_pipe_feed = true;
+                    } else {
+                        send_target = f.video_target;
+                    }
                     if f.video_pt != Some(pt) || f.sps.is_none() || f.pps.is_none() {
                         need_meta_write = true;
                     }
@@ -877,11 +1002,17 @@ impl LiveHub {
                 _ => return,
             }
             if let (Some(sock), Some(dst)) = (&f.sender, send_target) {
-                let _ = sock.send_to(rtp, dst);
+                if sock.send_to(rtp, dst).is_ok() {
+                    if kind == SRTP_KIND_VIDEO {
+                        f.fwd_video_pkts.fetch_add(1, Ordering::Relaxed);
+                    } else {
+                        f.fwd_audio_pkts.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
             }
         }
-        if need_meta_write || (send_target.is_some() && !has_sender) {
-            let (sps_opt, pps_opt) = if kind == SRTP_KIND_VIDEO {
+        if need_pipe_feed || need_meta_write || (send_target.is_some() && !has_sender) {
+            let (sps_opt, pps_opt) = if kind == SRTP_KIND_VIDEO && need_meta_write {
                 let (_, s, p) = extract_h264_sps_pps_from_rtp(rtp);
                 (s, p)
             } else {
@@ -903,17 +1034,27 @@ impl LiveHub {
                         if let Some(p) = pps_opt {
                             f.pps = Some(p);
                         }
-                        if let (Some(sock), Some(dst)) = (&f.sender, f.video_target) {
-                            if !has_sender {
-                                let _ = sock.send_to(rtp, dst);
+                        if f.pipe_tx.is_some() {
+                            let annex_b = f.h264_depay.push_rtp(rtp);
+                            if !annex_b.is_empty() {
+                                let len = annex_b.len() as u64;
+                                if let Some(ref tx) = f.pipe_tx {
+                                    if tx.try_send(annex_b).is_ok() {
+                                        f.pipe_bytes.fetch_add(len, Ordering::Relaxed);
+                                    }
+                                }
+                            }
+                        } else if let (Some(sock), Some(dst)) = (&f.sender, f.video_target) {
+                            if !has_sender && sock.send_to(rtp, dst).is_ok() {
+                                f.fwd_video_pkts.fetch_add(1, Ordering::Relaxed);
                             }
                         }
                     }
                     SRTP_KIND_AUDIO => {
                         f.audio_pt = Some(pt);
                         if let (Some(sock), Some(dst)) = (&f.sender, f.audio_target) {
-                            if !has_sender {
-                                let _ = sock.send_to(rtp, dst);
+                            if !has_sender && sock.send_to(rtp, dst).is_ok() {
+                                f.fwd_audio_pkts.fetch_add(1, Ordering::Relaxed);
                             }
                         }
                     }
@@ -923,11 +1064,12 @@ impl LiveHub {
         }
     }
 
-    /// 确保源站穿透兜底通道已启动：直接从 `LiveHub` 收到的原始 `SRTP`（H.264 + Opus）RTP 包
-    /// 提取真实 `sprop-parameter-sets`（SPS/PPS）并经本机回环 UDP 喂给 `ffmpeg`，
-    /// 视频零重编码（`-c:v copy`）+ 音频转 AAC 封装为低延迟 fMP4 灌入 [`LiveHub::push_chunk`]，
-    /// 不依赖 MediaMTX RTSP，使未配置 `SANCTUARY_MEDIAMTX_PUBLIC_TCP` 或 WebRTC 不可达的外网访客
-    /// 可直接复用源站端口（默认 `30087`）`/ws/live` 观看。
+    /// 确保源站穿透兜底通道已启动：
+    /// - **阶段 1（双轨 UDP RTP + SDP）**：直接从 `/ws/deck` 收到的原始 `SRTP`（H.264 + Opus）提取真实
+    ///   `sprop-parameter-sets` 经本机回环 UDP 喂给 `ffmpeg`，输出音视频完整 fMP4（视频零重编码）；
+    /// - **阶段 2（零 UDP 纯 Rust H.264 管道兜底）**：若阶段 1 在 4 秒内未产出首帧（如本机回环 UDP 受阻
+    ///   或音轨时间戳抖动导致 `sdp` 解封装器挂起），自动终止并无缝切换为纯 Rust RFC 6184 解包 ->
+    ///   `ffmpeg -f h264 -i pipe:0` 直接输出 fMP4，彻底消除端口绑定与跨轨同步卡死风险。
     pub async fn ensure_origin_relay_started(&self) {
         if cfg!(test) {
             return;
@@ -959,6 +1101,7 @@ impl LiveHub {
                 "sanctuary-origin-relay-{}.sdp",
                 std::process::id()
             ));
+            let mut prefer_h264_pipe = false;
             while let Some(cur_sess) = hub.current.read().await.clone() {
                 // 1. 等待推流端至少送出有效 SPS+PPS（视频）或音频 RTP 包，避免空轨道导致 ffmpeg 挂起
                 let mut waited_after_sps_ms = 0u64;
@@ -982,8 +1125,8 @@ impl LiveHub {
                     let video_ready = cur_sess.has_video && s.is_some() && p.is_some();
                     let audio_ready = cur_sess.has_audio && a_pkts > 0;
                     if video_ready {
-                        if !cur_sess.has_audio || audio_ready || waited_after_sps_ms >= 500 {
-                            break (s, p, vp, ap, true, audio_ready);
+                        if prefer_h264_pipe || !cur_sess.has_audio || audio_ready || waited_after_sps_ms >= 500 {
+                            break (s, p, vp, ap, true, audio_ready && !prefer_h264_pipe);
                         }
                         waited_after_sps_ms += 100;
                     } else if !cur_sess.has_video && audio_ready {
@@ -1000,10 +1143,146 @@ impl LiveHub {
                     break;
                 }
 
-                // 2. 分配本机回环偶数 UDP 端口并写入携带真实 sprop-parameter-sets 的临时 SDP
+                // 阶段 2：零 UDP 纯 Rust H.264 Annex-B 管道模式（无端口、无 SDP、无音轨互锁）
+                if prefer_h264_pipe && use_video {
+                    let args = build_origin_relay_h264_pipe_args();
+                    hub.set_origin_relay_status("零UDP直连管道封装首帧中");
+                    let mut cmd = tokio::process::Command::new(&ffmpeg_bin);
+                    cmd.args(&args)
+                        .stdin(Stdio::piped())
+                        .stdout(Stdio::piped())
+                        .stderr(Stdio::piped())
+                        .kill_on_drop(true);
+                    #[cfg(windows)]
+                    {
+                        use std::os::windows::process::CommandExt;
+                        cmd.creation_flags(0x0800_0000);
+                    }
+                    match cmd.spawn() {
+                        Ok(mut child) => {
+                            let (pipe_tx, mut pipe_rx) = mpsc::channel::<Vec<u8>>(256);
+                            if let (Some(s), Some(p)) = (sps_opt.as_deref(), pps_opt.as_deref()) {
+                                let mut prime = Vec::with_capacity(8 + s.len() + p.len());
+                                prime.extend_from_slice(&[0, 0, 0, 1]);
+                                prime.extend_from_slice(s);
+                                prime.extend_from_slice(&[0, 0, 0, 1]);
+                                prime.extend_from_slice(p);
+                                let _ = pipe_tx.try_send(prime);
+                            }
+                            if let Ok(mut f) = hub.origin_relay_feeder.write() {
+                                f.video_target = None;
+                                f.audio_target = None;
+                                f.h264_depay.reset();
+                                f.pipe_bytes.store(0, Ordering::Relaxed);
+                                f.pipe_tx = Some(pipe_tx);
+                            }
+                            let stdin_task = child.stdin.take().map(|mut stdin| {
+                                tokio::spawn(async move {
+                                    while let Some(chunk) = pipe_rx.recv().await {
+                                        if stdin.write_all(&chunk).await.is_err() {
+                                            break;
+                                        }
+                                    }
+                                })
+                            });
+                            let last_err = Arc::new(StdRwLock::new(String::new()));
+                            let stderr_task = child.stderr.take().map(|stderr| {
+                                let err_ref = Arc::clone(&last_err);
+                                tokio::spawn(async move {
+                                    let mut lines = BufReader::new(stderr).lines();
+                                    while let Ok(Some(line)) = lines.next_line().await {
+                                        let trimmed = line.trim();
+                                        if !trimmed.is_empty() {
+                                            if let Ok(mut g) = err_ref.write() {
+                                                *g = trimmed.chars().take(160).collect();
+                                            }
+                                        }
+                                    }
+                                })
+                            });
+                            let mut total_bytes: u64 = 0;
+                            let mut logged_ready = false;
+                            let mut timed_out = false;
+                            if let Some(mut stdout) = child.stdout.take() {
+                                let mut buf = vec![0u8; 16 * 1024];
+                                loop {
+                                    let read_res = if !logged_ready {
+                                        match tokio::time::timeout(Duration::from_secs(6), stdout.read(&mut buf)).await {
+                                            Ok(r) => r,
+                                            Err(_) => {
+                                                timed_out = true;
+                                                let _ = child.kill().await;
+                                                break;
+                                            }
+                                        }
+                                    } else {
+                                        stdout.read(&mut buf).await
+                                    };
+                                    match read_res {
+                                        Ok(0) => break,
+                                        Ok(n) => {
+                                            total_bytes += n as u64;
+                                            hub.push_chunk(buf[..n].to_vec());
+                                            if !logged_ready {
+                                                logged_ready = true;
+                                                hub.set_origin_relay_status("运行中 (零UDP)");
+                                                crate::logger::info(format!(
+                                                    "[OriginRelay] 源站兜底流已收到首包 fMP4 数据 (零UDP管道模式, {}B)，正在通过 :{} /ws/live 分发",
+                                                    n, port
+                                                ));
+                                            }
+                                        }
+                                        Err(_) => break,
+                                    }
+                                }
+                            }
+                            if let Ok(mut f) = hub.origin_relay_feeder.write() {
+                                f.pipe_tx = None;
+                            }
+                            if let Some(t) = stdin_task {
+                                t.abort();
+                            }
+                            let status = child.wait().await.ok();
+                            if let Some(t) = stderr_task {
+                                let _ = tokio::time::timeout(Duration::from_millis(200), t).await;
+                            }
+                            if hub.current.read().await.is_some() {
+                                let detail = last_err.read().ok().map(|g| g.clone()).unwrap_or_default();
+                                let fed = hub.origin_relay_feeder.read().map(|f| f.pipe_bytes.load(Ordering::Relaxed)).unwrap_or(0);
+                                let code_str = status.and_then(|s| s.code()).map(|c| c.to_string()).unwrap_or_else(|| "?".to_string());
+                                if timed_out {
+                                    hub.set_origin_relay_status(format!("零UDP管道首帧超时(已喂{}B): {}", fed, detail.chars().take(60).collect::<String>()));
+                                    crate::logger::warn(format!("[OriginRelay] 零UDP管道 6 秒未出首帧 (fed={}B, err={})，重试中", fed, detail));
+                                } else if detail.is_empty() {
+                                    hub.set_origin_relay_status(format!("零UDP管道退出(code={}, {}B)", code_str, total_bytes));
+                                    crate::logger::warn(format!("[OriginRelay] 零UDP管道 ffmpeg 已退出 (status={}, bytes={}, fed={}B)", code_str, total_bytes, fed));
+                                } else {
+                                    hub.set_origin_relay_status(format!("零UDP管道错误({}): {}", code_str, detail.chars().take(72).collect::<String>()));
+                                    crate::logger::warn(format!("[OriginRelay] 零UDP管道 ffmpeg 退出 (status={}, bytes={}, fed={}B): {}", code_str, total_bytes, fed, detail));
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            hub.set_origin_relay_status(format!("启动 ffmpeg 失败: {}", e));
+                            crate::logger::warn(format!("[OriginRelay] 启动零UDP管道 ffmpeg 失败: {}", e));
+                        }
+                    }
+                    if hub.current.read().await.is_none() {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    continue;
+                }
+
+                // 阶段 1：分配本机回环偶数 UDP 端口并写入携带真实 sprop-parameter-sets 的临时 SDP
                 let v_port = if use_video { pick_even_udp_port(None) } else { None };
                 let a_port = if use_audio { pick_even_udp_port(v_port) } else { None };
                 if (use_video && v_port.is_none()) || (use_audio && a_port.is_none()) {
+                    if use_video {
+                        prefer_h264_pipe = true;
+                        hub.set_origin_relay_status("本地 UDP 不可用，切换零UDP直连管道");
+                        continue;
+                    }
                     hub.set_origin_relay_status("分配本地 UDP 端口失败");
                     tokio::time::sleep(Duration::from_secs(1)).await;
                     continue;
@@ -1049,6 +1328,8 @@ impl LiveHub {
                                     f.sender = Some(sock);
                                 }
                             }
+                            f.fwd_video_pkts.store(0, Ordering::Relaxed);
+                            f.fwd_audio_pkts.store(0, Ordering::Relaxed);
                             f.video_target = v_port.map(|p| SocketAddr::from(([127, 0, 0, 1], p)));
                             f.audio_target = a_port.map(|p| SocketAddr::from(([127, 0, 0, 1], p)));
                         }
@@ -1070,10 +1351,23 @@ impl LiveHub {
                         });
                         let mut total_bytes: u64 = 0;
                         let mut logged_ready = false;
+                        let mut timed_out = false;
                         if let Some(mut stdout) = child.stdout.take() {
                             let mut buf = vec![0u8; 16 * 1024];
                             loop {
-                                match stdout.read(&mut buf).await {
+                                let read_res = if !logged_ready {
+                                    match tokio::time::timeout(Duration::from_secs(4), stdout.read(&mut buf)).await {
+                                        Ok(r) => r,
+                                        Err(_) => {
+                                            timed_out = true;
+                                            let _ = child.kill().await;
+                                            break;
+                                        }
+                                    }
+                                } else {
+                                    stdout.read(&mut buf).await
+                                };
+                                match read_res {
                                     Ok(0) => break,
                                     Ok(n) => {
                                         total_bytes += n as u64;
@@ -1091,6 +1385,14 @@ impl LiveHub {
                                 }
                             }
                         }
+                        let (fwd_v, fwd_a) = hub
+                            .origin_relay_feeder
+                            .read()
+                            .map(|f| (
+                                f.fwd_video_pkts.load(Ordering::Relaxed),
+                                f.fwd_audio_pkts.load(Ordering::Relaxed),
+                            ))
+                            .unwrap_or((0, 0));
                         if let Ok(mut f) = hub.origin_relay_feeder.write() {
                             f.video_target = None;
                             f.audio_target = None;
@@ -1109,14 +1411,23 @@ impl LiveHub {
                                 .and_then(|s| s.code())
                                 .map(|c| c.to_string())
                                 .unwrap_or_else(|| "?".to_string());
+                            if (timed_out || total_bytes == 0) && use_video {
+                                prefer_h264_pipe = true;
+                                hub.set_origin_relay_status("UDP首帧超时，切换零UDP直连管道");
+                                crate::logger::warn(format!(
+                                    "[OriginRelay] UDP/SDP 模式未产出首帧 (timeout={}, status={}, fwd V={}, A={}, err={})，自动切换零 UDP 裸 H.264 管道模式",
+                                    timed_out, code_str, fwd_v, fwd_a, detail
+                                ));
+                                continue;
+                            }
                             if detail.is_empty() {
                                 hub.set_origin_relay_status(format!(
                                     "ffmpeg退出(code={}, {}B)",
                                     code_str, total_bytes
                                 ));
                                 crate::logger::warn(format!(
-                                    "[OriginRelay] ffmpeg 已退出 (status={}, bytes={})，1 秒后自动重试",
-                                    code_str, total_bytes
+                                    "[OriginRelay] ffmpeg 已退出 (status={}, bytes={}, fwd V={}, A={})，1 秒后自动重试",
+                                    code_str, total_bytes, fwd_v, fwd_a
                                 ));
                             } else {
                                 hub.set_origin_relay_status(format!(
@@ -1125,8 +1436,8 @@ impl LiveHub {
                                     detail.chars().take(80).collect::<String>()
                                 ));
                                 crate::logger::warn(format!(
-                                    "[OriginRelay] ffmpeg 退出 (status={}, bytes={}): {}",
-                                    code_str, total_bytes, detail
+                                    "[OriginRelay] ffmpeg 退出 (status={}, bytes={}, fwd V={}, A={}): {}",
+                                    code_str, total_bytes, fwd_v, fwd_a, detail
                                 ));
                             }
                         }
@@ -1145,6 +1456,7 @@ impl LiveHub {
             if let Ok(mut f) = hub.origin_relay_feeder.write() {
                 f.video_target = None;
                 f.audio_target = None;
+                f.pipe_tx = None;
             }
             hub.origin_relay_active.store(false, Ordering::Relaxed);
         });
@@ -2072,9 +2384,10 @@ a=fmtp:{audio_pt} minptime=10;useinbandfec=1\r\n"
     sdp
 }
 
-/// 构造源站端口（`/ws/live`）fMP4 兜底转封装的 `ffmpeg` 参数：
-/// - 通过 `-protocol_whitelist file,udp,rtp -i <sdp>` 直接读取本机回环 RTP 流（零 MediaMTX 依赖），
-///   配合 SDP 内真实 `sprop-parameter-sets` 与 `delay_moov` 实现首包即解析分辨率并输出合法 `moov(avcC)`；
+/// 构造源站端口（`/ws/live`）fMP4 兜底转封装（阶段 1：本机回环 UDP RTP + SDP）的 `ffmpeg` 参数：
+/// - 通过 `-protocol_whitelist file,udp,rtp -localaddr 127.0.0.1 -reorder_queue_size 0 -i <sdp>`
+///   直接读取本机回环 RTP 流（零 MediaMTX 依赖），配合 SDP 内真实 `sprop-parameter-sets` 与 `delay_moov`
+///   实现首包即解析分辨率并输出合法 `moov(avcC)`；
 /// - 视频轨道零重编码（`-c:v copy`），保留原始画质与 BT.709 色彩且几乎不占 CPU；
 /// - 音频轨道将 Opus 转为 AAC 48kHz 立体声，保证桌面端与移动端浏览器 MSE 通用解码。
 pub fn build_origin_relay_ffmpeg_args(
@@ -2085,7 +2398,7 @@ pub fn build_origin_relay_ffmpeg_args(
     let mut args = vec![
         "-hide_banner".to_string(),
         "-loglevel".to_string(),
-        "error".to_string(),
+        "warning".to_string(),
         "-fflags".to_string(),
         "+genpts+discardcorrupt".to_string(),
         "-flags".to_string(),
@@ -2096,6 +2409,10 @@ pub fn build_origin_relay_ffmpeg_args(
         "2000000".to_string(),
         "-protocol_whitelist".to_string(),
         "file,udp,rtp".to_string(),
+        "-localaddr".to_string(),
+        "127.0.0.1".to_string(),
+        "-reorder_queue_size".to_string(),
+        "0".to_string(),
         "-i".to_string(),
         sdp_path.to_string(),
     ];
@@ -2143,9 +2460,105 @@ pub fn build_origin_relay_ffmpeg_args(
     args
 }
 
+/// 构造阶段 2（零 UDP 裸 H.264 Annex-B 管道直喂）的 `ffmpeg` 参数：
+/// 直接从标准输入 `pipe:0` 读取纯 Rust RFC 6184 解包出的 H.264 Annex-B 裸流，
+/// 使用墙钟时间戳并零重编码封装为低延迟 fMP4，彻底绕开本机 UDP/SDP 绑定与音轨互锁问题。
+pub fn build_origin_relay_h264_pipe_args() -> Vec<String> {
+    vec![
+        "-hide_banner".to_string(),
+        "-loglevel".to_string(),
+        "warning".to_string(),
+        "-use_wallclock_as_timestamps".to_string(),
+        "1".to_string(),
+        "-fflags".to_string(),
+        "+genpts+discardcorrupt".to_string(),
+        "-flags".to_string(),
+        "low_delay".to_string(),
+        "-f".to_string(),
+        "h264".to_string(),
+        "-i".to_string(),
+        "pipe:0".to_string(),
+        "-c:v".to_string(),
+        "copy".to_string(),
+        "-an".to_string(),
+        "-avoid_negative_ts".to_string(),
+        "make_zero".to_string(),
+        "-movflags".to_string(),
+        "empty_moov+default_base_moof+delay_moov".to_string(),
+        "-frag_duration".to_string(),
+        "80000".to_string(),
+        "-flush_packets".to_string(),
+        "1".to_string(),
+        "-f".to_string(),
+        "mp4".to_string(),
+        "pipe:1".to_string(),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn h264_rtp_depayloader_handles_single_nal_stap_a_and_fu_a() {
+        let mut depay = H264RtpDepayloader::default();
+        let hdr = |seq: u16| -> Vec<u8> {
+            vec![
+                0x80, 96, (seq >> 8) as u8, (seq & 0xFF) as u8,
+                0, 0, 0, 1, 0, 0, 0, 1,
+            ]
+        };
+
+        // 1. Single NAL (SPS)
+        let mut p1 = hdr(1);
+        p1.extend_from_slice(&[0x67, 0x42, 0xC0, 0x1F]);
+        assert_eq!(depay.push_rtp(&p1), vec![0, 0, 0, 1, 0x67, 0x42, 0xC0, 0x1F]);
+
+        // 2. STAP-A (SPS + PPS)
+        let mut p2 = hdr(2);
+        p2.push(24);
+        p2.extend_from_slice(&2u16.to_be_bytes());
+        p2.extend_from_slice(&[0x67, 0x42]);
+        p2.extend_from_slice(&2u16.to_be_bytes());
+        p2.extend_from_slice(&[0x68, 0xCE]);
+        assert_eq!(
+            depay.push_rtp(&p2),
+            vec![0, 0, 0, 1, 0x67, 0x42, 0, 0, 0, 1, 0x68, 0xCE]
+        );
+
+        // 3. FU-A fragmented IDR (nal_ref_idc=3 => 0x60 | 28 = 0x7C, type=5)
+        let mut f1 = hdr(3);
+        f1.extend_from_slice(&[0x7C, 0x85, 0xAA, 0xBB]); // S=1, E=0
+        assert!(depay.push_rtp(&f1).is_empty());
+        let mut f2 = hdr(4);
+        f2.extend_from_slice(&[0x7C, 0x05, 0xCC]); // S=0, E=0
+        assert!(depay.push_rtp(&f2).is_empty());
+        let mut f3 = hdr(5);
+        f3.extend_from_slice(&[0x7C, 0x45, 0xDD]); // S=0, E=1
+        assert_eq!(
+            depay.push_rtp(&f3),
+            vec![0, 0, 0, 1, 0x65, 0xAA, 0xBB, 0xCC, 0xDD]
+        );
+
+        // 4. FU-A with sequence gap should drop safely without corrupt output
+        let mut g1 = hdr(10);
+        g1.extend_from_slice(&[0x7C, 0x85, 0x11]);
+        assert!(depay.push_rtp(&g1).is_empty());
+        let mut g2 = hdr(12); // skipped seq 11
+        g2.extend_from_slice(&[0x7C, 0x45, 0x22]);
+        assert!(depay.push_rtp(&g2).is_empty());
+    }
+
+    #[test]
+    fn origin_relay_h264_pipe_args_use_wallclock_and_zero_udp() {
+        let args = build_origin_relay_h264_pipe_args();
+        assert!(args.windows(2).any(|w| w == ["-use_wallclock_as_timestamps", "1"]));
+        assert!(args.windows(2).any(|w| w == ["-f", "h264"]));
+        assert!(args.windows(2).any(|w| w == ["-i", "pipe:0"]));
+        assert!(args.windows(2).any(|w| w == ["-c:v", "copy"]));
+        assert!(args.iter().any(|a| a == "-an"));
+        assert_eq!(args.last().map(String::as_str), Some("pipe:1"));
+    }
 
     #[test]
     fn extracts_h264_sps_and_pps_from_single_nal_and_stap_a_rtp() {
