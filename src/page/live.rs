@@ -628,8 +628,21 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                         }} catch (_) {{}}
                         setStatus('暂未收到音视频流' + hint, false);
                       }}, 4500);
-                    }} catch (_) {{
+                    }} catch (err) {{
                       if (!disposed && gen === streamGen) {{
+                        const reason = err && err.message ? err.message : String(err || 'unknown');
+                        console.warn('[WebRTC]', reason);
+                        try {{
+                          const r = await fetch('/api/live/status', {{ cache: 'no-store' }});
+                          if (r.ok) {{
+                            const d = await r.json();
+                            if (d.webrtc) {{
+                              setStatus('WebRTC 协商失败(' + reason.slice(0, 64) + ')', false);
+                              scheduleReconnect();
+                              return;
+                            }}
+                          }}
+                        }} catch (_) {{}}
                         connectMseStream();
                       }}
                     }}

@@ -920,6 +920,15 @@ impl LiveHub {
                 .await
             {
                 Ok(ans) => {
+                    let cands = ans
+                        .lines()
+                        .filter(|l| l.starts_with("a=candidate:"))
+                        .count();
+                    crate::logger::info(format!(
+                        "[MediaMTX] WHEP 协商成功 (SDP={}B, 候选={})",
+                        ans.len(),
+                        cands
+                    ));
                     if let Ok(mut g) = self.webrtc_server_pc.write() {
                         *g = "WHEP".to_string();
                     }

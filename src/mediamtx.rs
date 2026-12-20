@@ -192,6 +192,9 @@ where
     let mut out = String::with_capacity(sdp.len());
     for line in sdp.split('\n') {
         let trimmed = line.trim_end_matches('\r');
+        if trimmed.is_empty() {
+            continue;
+        }
         if trimmed.starts_with("a=candidate:") {
             total_candidates += 1;
             let keep = trimmed
@@ -820,6 +823,8 @@ a=candidate:5 1 udp 2122260220 fe80::1 8189 typ host\r\n";
         assert!(filtered.contains("2409:8907:1d3c:383:149e:15b:16ce:7531"));
         assert!(!filtered.contains("198.18.0.1"));
         assert!(!filtered.contains("fe80::1"));
+        assert!(filtered.ends_with("\r\n"));
+        assert!(!filtered.ends_with("\r\n\r\n"));
     }
 
     #[test]
