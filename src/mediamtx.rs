@@ -676,15 +676,33 @@ impl MediaMtxBridge {
         .await?;
         let mut ans = filter_whep_answer_sdp(&raw_answer, is_allowed_ip);
         if let Some(ref pub_tcp) = self.config.public_tcp_addr {
-            if let Ok(Ok(addrs)) = tokio::time::timeout(
+            match tokio::time::timeout(
                 Duration::from_secs(2),
                 tokio::net::lookup_host(pub_tcp.as_str()),
             )
             .await
             {
-                let resolved: Vec<(IpAddr, u16)> = addrs.map(|a| (a.ip(), a.port())).collect();
-                if !resolved.is_empty() {
-                    ans = inject_public_tcp_candidates(&ans, &resolved);
+                Ok(Ok(addrs)) => {
+                    let resolved: Vec<(IpAddr, u16)> = addrs.map(|a| (a.ip(), a.port())).collect();
+                    if !resolved.is_empty() {
+                        crate::logger::info(format!(
+                            "[MediaMTX] 已注入公网 TCP 候选 ({}) -> {:?}",
+                            pub_tcp, resolved
+                        ));
+                        ans = inject_public_tcp_candidates(&ans, &resolved);
+                    }
+                }
+                Ok(Err(e)) => {
+                    crate::logger::warn(format!(
+                        "[MediaMTX] 解析 SANCTUARY_MEDIAMTX_PUBLIC_TCP={} 失败: {}",
+                        pub_tcp, e
+                    ));
+                }
+                Err(_) => {
+                    crate::logger::warn(format!(
+                        "[MediaMTX] 解析 SANCTUARY_MEDIAMTX_PUBLIC_TCP={} 超时",
+                        pub_tcp
+                    ));
                 }
             }
         }
