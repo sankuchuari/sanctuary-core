@@ -679,11 +679,20 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                     const net = (statusData && statusData.network) || {{}};
                     renderNetInfo(net);
 
+                    const h = (location.hostname || '').toLowerCase();
+                    const isLan = h === 'localhost' || h === '127.0.0.1' || h === '[::1]' || h === '::1'
+                      || h.startsWith('192.168.') || h.startsWith('10.') || h.endsWith('.local')
+                      || /^172\.(1[6-9]|2\d|3[01])\./.test(h);
+                    const hasDeckPublic = !!(net.deck_ipv4 || net.deck_ipv6);
+                    const hasServerPublic = !!(net.server_ipv4 || net.server_ipv6);
+
                     const routes = [];
-                    if (net.deck_direct_ready) {{
+                    if (net.deck_direct_ready && (isLan || hasDeckPublic)) {{
                       routes.push({{ id: 'deck_direct', label: '直连输出端', timeoutMs: 3000 }});
                     }}
-                    routes.push({{ id: 'server_direct', label: '直连服务端', timeoutMs: 3000 }});
+                    if (isLan || hasServerPublic || !net.server_frp_configured) {{
+                      routes.push({{ id: 'server_direct', label: '直连服务端', timeoutMs: 3000 }});
+                    }}
                     if (net.server_frp_configured) {{
                       routes.push({{ id: 'server_frp', label: '内网穿透', timeoutMs: 6500 }});
                     }}

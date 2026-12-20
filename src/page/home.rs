@@ -865,9 +865,16 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
             }} catch (_) {{}}
             if (disposed || activeStreamKey !== streamKey) return;
 
+            const h = (location.hostname || '').toLowerCase();
+            const isLan = h === 'localhost' || h === '127.0.0.1' || h === '[::1]' || h === '::1'
+              || h.startsWith('192.168.') || h.startsWith('10.') || h.endsWith('.local')
+              || /^172\.(1[6-9]|2\d|3[01])\./.test(h);
+            const hasDeckPublic = !!(net.deck_ipv4 || net.deck_ipv6);
+            const hasServerPublic = !!(net.server_ipv4 || net.server_ipv6);
+
             const plan = [];
-            if (net.deck_direct_ready) plan.push({{ route: 'deck_direct', label: '直连输出端', timeout: 2800 }});
-            plan.push({{ route: 'server_direct', label: '直连服务端', timeout: 2800 }});
+            if (net.deck_direct_ready && (isLan || hasDeckPublic)) plan.push({{ route: 'deck_direct', label: '直连输出端', timeout: 2800 }});
+            if (isLan || hasServerPublic || !net.server_frp_configured) plan.push({{ route: 'server_direct', label: '直连服务端', timeout: 2800 }});
             if (net.server_frp_configured) plan.push({{ route: 'server_frp', label: '内网穿透', timeout: 6500 }});
 
             for (const step of plan) {{
