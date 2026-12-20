@@ -384,6 +384,8 @@ pub struct LiveHub {
     webrtc_server_pc: Arc<StdRwLock<String>>,
     /// 当前活跃的观众 WebRTC PeerConnection 列表（下播时统一关闭）。
     webrtc_peers: Arc<TokioMutex<Vec<Arc<RTCPeerConnection>>>>,
+    /// 可选 MediaMTX 桥接器（检测到本机 `mediamtx` 或已运行的外部实例时自动接管低延迟 WebRTC）。
+    mediamtx: Arc<crate::mediamtx::MediaMtxBridge>,
 }
 
 fn find_magic(buf: &[u8], from: usize, magic: &[u8; 4]) -> Option<usize> {
@@ -502,6 +504,7 @@ impl LiveHub {
             webrtc_server_dtls: Arc::new(StdRwLock::new("None".to_string())),
             webrtc_server_pc: Arc::new(StdRwLock::new("None".to_string())),
             webrtc_peers: Arc::new(TokioMutex::new(Vec::new())),
+            mediamtx: Arc::new(crate::mediamtx::MediaMtxBridge::new()),
         }
     }
 
@@ -605,22 +608,52 @@ impl LiveHub {
         if !was_active {
             self.recent_chat.write().await.clear();
         }
+        if self.mediamtx.start_publish(has_video, has_audio).await {
+            if let Ok(mut g) = self.webrtc_server_ice.write() {
+                *g = "MediaMTX".to_string();
+            }
+            if let Ok(mut g) = self.webrtc_server_dtls.write() {
+                *g = "Ready".to_string();
+            }
+            if let Ok(mut g) = self.webrtc_server_pc.write() {
+                *g = "RTSP".to_string();
+            }
+        }
     }
 
     pub async fn stop(&self) {
         *self.current.write().await = None;
+        self.mediamtx.stop_publish().await;
         self.reset_media_cache();
         self.close_all_webrtc_peers().await;
     }
 
     /// 异步接收来自 `sanctuary-deck` 的二进制推流帧：
-    /// - 以 `SRTP` 开头的 RTP 帧直接零拷贝写入 WebRTC 共享轨道（超低延迟）；
+    /// - 以 `SRTP` 开头的 RTP 帧优先零重封装转发给本机 MediaMTX（若已就绪），否则写入内置 WebRTC 共享轨道；
     /// - 其余 fMP4/WebM 字节流走传统 MSE 分片重组与广播通道。
     pub async fn push_chunk_async(&self, data: Vec<u8>) {
         if data.len() > 5 && &data[0..4] == SRTP_FRAME_MAGIC {
             let kind = data[4];
             let payload = &data[5..];
             self.webrtc_active.store(true, Ordering::Relaxed);
+            if self.mediamtx.is_publishing().await {
+                match kind {
+                    SRTP_KIND_VIDEO => {
+                        self.webrtc_video_pkts.fetch_add(1, Ordering::Relaxed);
+                        if self.mediamtx.forward_rtp(true, payload).await {
+                            self.webrtc_video_sent.fetch_add(1, Ordering::Relaxed);
+                        }
+                    }
+                    SRTP_KIND_AUDIO => {
+                        self.webrtc_audio_pkts.fetch_add(1, Ordering::Relaxed);
+                        if self.mediamtx.forward_rtp(false, payload).await {
+                            self.webrtc_audio_sent.fetch_add(1, Ordering::Relaxed);
+                        }
+                    }
+                    _ => {}
+                }
+                return;
+            }
             let mut cursor = payload;
             let pkt = match RtpPacket::unmarshal(&mut cursor) {
                 Ok(p) => p,
@@ -879,6 +912,24 @@ impl LiveHub {
     ) -> Result<String, (StatusCode, String)> {
         if offer_sdp.trim().is_empty() {
             return Err((StatusCode::BAD_REQUEST, "缺少 SDP Offer".into()));
+        }
+        if self.mediamtx.is_publishing().await {
+            return match self
+                .mediamtx
+                .proxy_whep_offer(&offer_sdp, |ip| is_allowed_ice_ip(ip, cfg!(test)))
+                .await
+            {
+                Ok(ans) => {
+                    if let Ok(mut g) = self.webrtc_server_pc.write() {
+                        *g = "WHEP".to_string();
+                    }
+                    Ok(ans)
+                }
+                Err(e) => {
+                    crate::logger::warn(format!("[MediaMTX] WHEP 代理失败: {}", e));
+                    Err((StatusCode::BAD_GATEWAY, e))
+                }
+            };
         }
 
         let mut media_engine = MediaEngine::default();

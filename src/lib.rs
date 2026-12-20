@@ -21,6 +21,7 @@ pub mod db;
 pub mod ddos;
 pub mod live;
 pub mod logger;
+pub mod mediamtx;
 pub mod minify;
 pub mod music;
 pub mod page;
