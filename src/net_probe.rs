@@ -291,7 +291,133 @@ fn collect_stun_targets(want_v6: bool) -> Vec<SocketAddr> {
     out
 }
 
-async fn detect_ipv4(override_env: &str) -> Option<String> {
+/// 扫描本机物理网卡（跳过 utun/tun/awdl/llw/lo 等虚拟或代理网卡）中的公网 IPv4 / IPv6，
+/// 避免 Clash/Mihomo TUN 劫持默认路由时漏检本机真实公网 IPv6。
+fn probe_interface_public_ips() -> (Option<Ipv4Addr>, Option<Ipv6Addr>) {
+    let mut found_v4: Option<Ipv4Addr> = None;
+    let mut found_v6: Option<Ipv6Addr> = None;
+
+    #[cfg(not(windows))]
+    let output = std::process::Command::new("ifconfig").output().ok();
+    #[cfg(windows)]
+    let output = std::process::Command::new("ipconfig").output().ok();
+
+    let Some(out) = output else {
+        return (None, None);
+    };
+    let text = String::from_utf8_lossy(&out.stdout);
+
+    #[cfg(not(windows))]
+    {
+        let mut cur_iface = String::new();
+        for line in text.lines() {
+            if !line.starts_with(char::is_whitespace) && !line.trim().is_empty() {
+                cur_iface = line.split(':').next().unwrap_or("").trim().to_ascii_lowercase();
+                continue;
+            }
+            if cur_iface.starts_with("utun")
+                || cur_iface.starts_with("tun")
+                || cur_iface.starts_with("tap")
+                || cur_iface.starts_with("wg")
+                || cur_iface.starts_with("tailscale")
+                || cur_iface.starts_with("awdl")
+                || cur_iface.starts_with("llw")
+                || cur_iface.starts_with("gif")
+                || cur_iface.starts_with("stf")
+                || cur_iface.starts_with("anpi")
+                || cur_iface.starts_with("bridge")
+                || cur_iface == "lo"
+                || cur_iface == "lo0"
+            {
+                continue;
+            }
+            let trimmed = line.trim();
+            if found_v4.is_none() && trimmed.starts_with("inet ") {
+                if let Some(tok) = trimmed.split_whitespace().nth(1) {
+                    let ip_s = tok.split('/').next().unwrap_or(tok);
+                    if let Ok(v4) = ip_s.parse::<Ipv4Addr>() {
+                        if is_public_ipv4(v4) {
+                            found_v4 = Some(v4);
+                        }
+                    }
+                }
+            } else if found_v6.is_none()
+                && trimmed.starts_with("inet6 ")
+                && !trimmed.contains("deprecated")
+            {
+                if let Some(tok) = trimmed.split_whitespace().nth(1) {
+                    let ip_s = tok.split('%').next().unwrap_or(tok);
+                    let ip_s = ip_s.split('/').next().unwrap_or(ip_s);
+                    if let Ok(v6) = ip_s.parse::<Ipv6Addr>() {
+                        if is_public_ipv6(v6) {
+                            found_v6 = Some(v6);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    {
+        for line in text.lines() {
+            let Some((_, right)) = line.split_once(':') else {
+                continue;
+            };
+            let candidate = right
+                .trim()
+                .split('(')
+                .next()
+                .unwrap_or("")
+                .split('%')
+                .next()
+                .unwrap_or("")
+                .trim();
+            if found_v4.is_none() {
+                if let Ok(v4) = candidate.parse::<Ipv4Addr>() {
+                    if is_public_ipv4(v4) {
+                        found_v4 = Some(v4);
+                    }
+                }
+            }
+            if found_v6.is_none() {
+                if let Ok(v6) = candidate.parse::<Ipv6Addr>() {
+                    if is_public_ipv6(v6) {
+                        found_v6 = Some(v6);
+                    }
+                }
+            }
+        }
+    }
+
+    (found_v4, found_v6)
+}
+
+async fn stun_probe_concurrent(bind_addr: &str, targets: Vec<SocketAddr>, salt_base: u32) -> Option<IpAddr> {
+    let mut set = tokio::task::JoinSet::new();
+    for (idx, target) in targets.into_iter().enumerate() {
+        let bind = bind_addr.to_string();
+        set.spawn(async move { stun_probe_once(&bind, target, salt_base + idx as u32).await });
+    }
+    while let Some(res) = set.join_next().await {
+        if let Ok(Some(ip)) = res {
+            match ip {
+                IpAddr::V4(v4) if is_public_ipv4(v4) => {
+                    set.abort_all();
+                    return Some(IpAddr::V4(v4));
+                }
+                IpAddr::V6(v6) if is_public_ipv6(v6) => {
+                    set.abort_all();
+                    return Some(IpAddr::V6(v6));
+                }
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
+async fn detect_ipv4(override_env: &str, iface_v4: Option<Ipv4Addr>) -> Option<String> {
     if let Ok(raw) = std::env::var(override_env) {
         if let Ok(v4) = raw.trim().parse::<Ipv4Addr>() {
             if is_public_ipv4(v4) {
@@ -299,21 +425,18 @@ async fn detect_ipv4(override_env: &str) -> Option<String> {
             }
         }
     }
-    if let Some(v4) = probe_local_route_ipv4().await {
+    if let Some(v4) = probe_local_route_ipv4().await.or(iface_v4) {
         return Some(v4.to_string());
     }
-    for (idx, target) in collect_stun_targets(false).into_iter().enumerate() {
-        if let Some(IpAddr::V4(v4)) = stun_probe_once("0.0.0.0:0", target, 0xA400 + idx as u32).await
-        {
-            if is_public_ipv4(v4) {
-                return Some(v4.to_string());
-            }
-        }
+    if let Some(IpAddr::V4(v4)) =
+        stun_probe_concurrent("0.0.0.0:0", collect_stun_targets(false), 0xA400).await
+    {
+        return Some(v4.to_string());
     }
     None
 }
 
-async fn detect_ipv6(override_env: &str) -> Option<String> {
+async fn detect_ipv6(override_env: &str, iface_v6: Option<Ipv6Addr>) -> Option<String> {
     if let Ok(raw) = std::env::var(override_env) {
         if let Ok(v6) = raw.trim().parse::<Ipv6Addr>() {
             if is_public_ipv6(v6) {
@@ -321,24 +444,25 @@ async fn detect_ipv6(override_env: &str) -> Option<String> {
             }
         }
     }
-    if let Some(v6) = probe_local_route_ipv6().await {
+    if let Some(v6) = probe_local_route_ipv6().await.or(iface_v6) {
         return Some(v6.to_string());
     }
-    for (idx, target) in collect_stun_targets(true).into_iter().enumerate() {
-        if let Some(IpAddr::V6(v6)) = stun_probe_once("[::]:0", target, 0xB600 + idx as u32).await {
-            if is_public_ipv6(v6) {
-                return Some(v6.to_string());
-            }
-        }
+    if let Some(IpAddr::V6(v6)) =
+        stun_probe_concurrent("[::]:0", collect_stun_targets(true), 0xB600).await
+    {
+        return Some(v6.to_string());
     }
     None
 }
 
 /// 并发自动探测本机的公网 IPv4 与公网 IPv6 地址（总耗时通常 < 1.2s）。
 pub async fn detect_public_net(v4_override_env: &str, v6_override_env: &str) -> PublicNetInfo {
+    let (iface_v4, iface_v6) = tokio::task::spawn_blocking(probe_interface_public_ips)
+        .await
+        .unwrap_or((None, None));
     let (ipv4, ipv6) = tokio::join!(
-        detect_ipv4(v4_override_env),
-        detect_ipv6(v6_override_env)
+        detect_ipv4(v4_override_env, iface_v4),
+        detect_ipv6(v6_override_env, iface_v6)
     );
     let detected_at = SystemTime::now()
         .duration_since(UNIX_EPOCH)

@@ -83,6 +83,8 @@ impl MediaMtxConfig {
         format!(
             concat!(
                 "logLevel: warn\n",
+                "readTimeout: 60s\n",
+                "writeTimeout: 60s\n",
                 "rtsp: yes\n",
                 "rtspAddress: {rtsp}\n",
                 "rtmp: no\n",

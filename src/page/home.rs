@@ -868,7 +868,7 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
             const plan = [];
             if (net.deck_direct_ready) plan.push({{ route: 'deck_direct', label: '直连输出端', timeout: 2800 }});
             plan.push({{ route: 'server_direct', label: '直连服务端', timeout: 2800 }});
-            if (net.server_frp_configured) plan.push({{ route: 'server_frp', label: '内网穿透', timeout: 4500 }});
+            if (net.server_frp_configured) plan.push({{ route: 'server_frp', label: '内网穿透', timeout: 6500 }});
 
             for (const step of plan) {{
               if (disposed || activeStreamKey !== streamKey) return;

@@ -424,6 +424,8 @@ pub struct LiveHub {
     webrtc_peers: Arc<TokioMutex<Vec<Arc<RTCPeerConnection>>>>,
     /// 可选 MediaMTX 桥接器（检测到本机 `mediamtx` 或已运行的外部实例时自动接管低延迟 WebRTC）。
     mediamtx: Arc<crate::mediamtx::MediaMtxBridge>,
+    /// 上一次尝试自动重连 MediaMTX RTSP 的毫秒时间戳（节流 2 秒）。
+    mediamtx_last_retry_ms: Arc<AtomicU64>,
     /// 服务端与输出端的公网 IPv4/IPv6 与直连能力状态。
     network: Arc<StdRwLock<LiveNetworkState>>,
     /// 向当前已连接的 `sanctuary-deck` 中转观众 WHEP Offer 的通道（`(request_id, offer_sdp)`）。
@@ -551,6 +553,7 @@ impl LiveHub {
             webrtc_server_pc: Arc::new(StdRwLock::new("None".to_string())),
             webrtc_peers: Arc::new(TokioMutex::new(Vec::new())),
             mediamtx: Arc::new(crate::mediamtx::MediaMtxBridge::new()),
+            mediamtx_last_retry_ms: Arc::new(AtomicU64::new(0)),
             network: Arc::new(StdRwLock::new(LiveNetworkState::default())),
             deck_whep_tx: Arc::new(TokioMutex::new(None)),
             pending_deck_whep: Arc::new(TokioMutex::new(HashMap::new())),
@@ -819,6 +822,28 @@ impl LiveHub {
             let kind = data[4];
             let payload = &data[5..];
             self.webrtc_active.store(true, Ordering::Relaxed);
+            if !self.mediamtx.is_publishing().await && !cfg!(test) {
+                let now_ms = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_millis() as u64;
+                let last = self.mediamtx_last_retry_ms.load(Ordering::Relaxed);
+                if now_ms.saturating_sub(last) >= 2000
+                    && self
+                        .mediamtx_last_retry_ms
+                        .compare_exchange(last, now_ms, Ordering::Relaxed, Ordering::Relaxed)
+                        .is_ok()
+                {
+                    let (hv, ha) = self
+                        .current
+                        .read()
+                        .await
+                        .as_ref()
+                        .map(|s| (s.has_video, s.has_audio))
+                        .unwrap_or((true, true));
+                    let _ = self.mediamtx.start_publish(hv, ha).await;
+                }
+            }
             if self.mediamtx.is_publishing().await {
                 match kind {
                     SRTP_KIND_VIDEO => {
@@ -1127,6 +1152,10 @@ impl LiveHub {
             .read()
             .map(|g| g.server_net.public_ips())
             .unwrap_or_default();
+
+        if !self.mediamtx.is_publishing().await && !cfg!(test) && route_key == "server_frp" {
+            let _ = self.mediamtx.start_publish(has_video, has_audio).await;
+        }
 
         if self.mediamtx.is_publishing().await {
             let (mode, used_label) = match route_key {

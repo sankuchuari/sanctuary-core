@@ -139,8 +139,8 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                   function renderNetInfo(net) {{
                     if (!netInfoEl || !net) return;
                     const cur = routeLabel(activeRoute) || (usingWebRtc ? '协商中' : 'MSE');
-                    const deckStr = fmtIpPair(net.deck_public_ipv4, net.deck_public_ipv6) + (net.deck_direct_ready ? (' :' + (net.deck_webrtc_port || 8190)) : ' (未启用直连)');
-                    const srvStr = fmtIpPair(net.server_public_ipv4, net.server_public_ipv6) + ' :' + (net.server_webrtc_port || 8189);
+                    const deckStr = fmtIpPair(net.deck_ipv4, net.deck_ipv6) + (net.deck_direct_ready ? (' :' + (net.deck_direct_port || 8190)) : ' (未启用直连)');
+                    const srvStr = fmtIpPair(net.server_ipv4, net.server_ipv6) + ' :' + (net.server_direct_port || 8189);
                     const frpStr = net.server_frp_configured ? (net.server_frp_addr || '已配置') : '未配置';
                     netInfoEl.textContent = '线路：' + cur + ' ｜ 输出端：' + deckStr + ' ｜ 服务端：' + srvStr + ' ｜ 穿透：' + frpStr;
                   }}
@@ -596,8 +596,10 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                         body: JSON.stringify({{ sdp: peer.localDescription.sdp, route: route.id }})
                       }});
                       if (!resp.ok) {{
+                        let detail = '';
+                        try {{ const j = await resp.json(); if (j && j.error) detail = ':' + String(j.error).slice(0, 32); }} catch (_) {{}}
                         closePeer();
-                        return {{ ok: false, reason: 'HTTP ' + resp.status }};
+                        return {{ ok: false, reason: 'HTTP ' + resp.status + detail }};
                       }}
                       const ans = await resp.json();
                       if (!ans || !ans.sdp) {{
@@ -630,8 +632,9 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                       }});
 
                       if (!ok || disposed || gen !== streamGen) {{
+                        const lastIce = peer.iceConnectionState;
                         closePeer();
-                        return {{ ok: false, reason: 'ICE ' + peer.iceConnectionState }};
+                        return {{ ok: false, reason: 'ICE ' + lastIce }};
                       }}
 
                       pc = peer;
@@ -678,11 +681,11 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
 
                     const routes = [];
                     if (net.deck_direct_ready) {{
-                      routes.push({{ id: 'deck_direct', label: '直连输出端', timeoutMs: 3200 }});
+                      routes.push({{ id: 'deck_direct', label: '直连输出端', timeoutMs: 3000 }});
                     }}
-                    routes.push({{ id: 'server_direct', label: '直连服务端', timeoutMs: 3200 }});
+                    routes.push({{ id: 'server_direct', label: '直连服务端', timeoutMs: 3000 }});
                     if (net.server_frp_configured) {{
-                      routes.push({{ id: 'server_frp', label: '内网穿透', timeoutMs: 4800 }});
+                      routes.push({{ id: 'server_frp', label: '内网穿透', timeoutMs: 6500 }});
                     }}
 
                     const tried = [];
