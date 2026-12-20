@@ -514,9 +514,22 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                     ws.onopen = () => {{
                       if (disposed || gen !== streamGen) return;
                       setStatus(activeRoute === 'origin_relay' ? ('正在连接源站穿透兜底 (:' + originRelayPort + ')…') : '等待主播推流画面…', true);
-                      waitTimer = setTimeout(() => {{
+                      waitTimer = setTimeout(async () => {{
                         if (!disposed && gen === streamGen && !gotMediaChunk) {{
-                          setStatus('暂未收到音视频流（请检查推流端权限或服务端 ffmpeg）', false);
+                          let detail = lastNet && lastNet.origin_relay_status ? lastNet.origin_relay_status : '';
+                          try {{
+                            const r = await fetch('/api/live/status', {{ cache: 'no-store' }});
+                            if (r.ok) {{
+                              const d = await r.json();
+                              if (d && d.network) {{
+                                renderNetInfo(d.network);
+                                if (d.network.origin_relay_status) detail = d.network.origin_relay_status;
+                              }}
+                            }}
+                          }} catch (_) {{}}
+                          if (!disposed && gen === streamGen && !gotMediaChunk) {{
+                            setStatus(detail ? ('暂未收到音视频流（源站兜底：' + detail + '）') : '暂未收到音视频流（请检查推流端权限或服务端 ffmpeg）', false);
+                          }}
                         }}
                       }}, 8000);
                     }};
@@ -781,6 +794,9 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                       }}
                       if (d.network) {{
                         renderNetInfo(d.network);
+                        if (activeRoute === 'origin_relay' && !gotMediaChunk && d.network.origin_relay_status && d.active) {{
+                          setStatus('源站穿透兜底 (:' + originRelayPort + ')：' + d.network.origin_relay_status, true);
+                        }}
                       }}
                       if (!d.active) {{
                         setStatus('主播已结束本次直播', false);
