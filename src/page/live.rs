@@ -597,6 +597,18 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                       webrtcFallbackTimer = setTimeout(async () => {{
                         if (disposed || gen !== streamGen || gotPlayableMedia) return;
                         let hint = '';
+                        let rxVPkts = 0, rxVFrames = 0, rxAPkts = 0;
+                        try {{
+                          const stats = await peer.getStats();
+                          stats.forEach((s) => {{
+                            if (s.type === 'inbound-rtp' && s.kind === 'video') {{
+                              rxVPkts = s.packetsReceived || 0;
+                              rxVFrames = s.framesDecoded || 0;
+                            }} else if (s.type === 'inbound-rtp' && s.kind === 'audio') {{
+                              rxAPkts = s.packetsReceived || 0;
+                            }}
+                          }});
+                        }} catch (_) {{}}
                         try {{
                           const r = await fetch('/api/live/status', {{ cache: 'no-store' }});
                           if (r.ok) {{
@@ -605,7 +617,12 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                               connectMseStream();
                               return;
                             }}
-                            hint = ' [V:' + (d.webrtc_video_pkts || 0) + ' A:' + (d.webrtc_audio_pkts || 0) + ' ICE:' + peer.iceConnectionState + ']';
+                            hint = ' [V:' + (d.webrtc_video_pkts || 0)
+                              + '/发:' + (d.webrtc_video_sent || 0)
+                              + ' rxV:' + rxVPkts + 'p/' + rxVFrames + 'f'
+                              + ' rxA:' + rxAPkts + 'p'
+                              + ' ICE:' + peer.iceConnectionState
+                              + '/PC:' + (peer.connectionState || '?') + ']';
                           }}
                         }} catch (_) {{}}
                         setStatus('暂未收到音视频流' + hint, false);

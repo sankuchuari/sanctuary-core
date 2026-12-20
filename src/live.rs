@@ -42,10 +42,15 @@ use webrtc::{
         peer_connection_state::RTCPeerConnectionState,
         sdp::session_description::RTCSessionDescription,
     },
-    rtp_transceiver::rtp_codec::RTCRtpCodecCapability,
+    rtp::packet::Packet as RtpPacket,
+    rtp_transceiver::{
+        RTCPFeedback,
+        rtp_codec::{RTCRtpCodecCapability, RTCRtpCodecParameters, RTPCodecType},
+    },
     track::track_local::{
         TrackLocal, TrackLocalWriter, track_local_static_rtp::TrackLocalStaticRTP,
     },
+    util::Unmarshal,
 };
 
 /// `sanctuary-deck` 推送至 `/ws/deck` 的原始 RTP 帧前缀魔数：`b"SRTP"` + `track_kind(1=video, 2=audio)` + RTP 包体。
@@ -213,6 +218,73 @@ fn new_webrtc_tracks() -> (Arc<TrackLocalStaticRTP>, Arc<TrackLocalStaticRTP>) {
     (video, audio)
 }
 
+/// 仅注册 H.264（`packetization-mode=1`，支持 FU-A 分片）与 Opus 48kHz，
+/// 避免默认 MediaEngine 把 VP8/VP9/AV1 或 `packetization-mode=0` 放进 Answer SDP 导致移动端丢弃视频帧。
+fn register_live_codecs(media_engine: &mut MediaEngine) -> webrtc::error::Result<()> {
+    media_engine.register_codec(
+        RTCRtpCodecParameters {
+            capability: RTCRtpCodecCapability {
+                mime_type: MIME_TYPE_OPUS.to_owned(),
+                clock_rate: 48000,
+                channels: 2,
+                sdp_fmtp_line: "minptime=10;useinbandfec=1".to_owned(),
+                rtcp_feedback: vec![],
+            },
+            payload_type: 111,
+            ..Default::default()
+        },
+        RTPCodecType::Audio,
+    )?;
+
+    let video_rtcp_feedback = vec![
+        RTCPFeedback {
+            typ: "goog-remb".to_owned(),
+            parameter: "".to_owned(),
+        },
+        RTCPFeedback {
+            typ: "ccm".to_owned(),
+            parameter: "fir".to_owned(),
+        },
+        RTCPFeedback {
+            typ: "nack".to_owned(),
+            parameter: "".to_owned(),
+        },
+        RTCPFeedback {
+            typ: "nack".to_owned(),
+            parameter: "pli".to_owned(),
+        },
+    ];
+
+    for (pt, profile) in [
+        (102u8, "42001f"),
+        (125u8, "42e01f"),
+        (104u8, "42c01f"),
+        (106u8, "4d001f"),
+        (108u8, "64001f"),
+        (110u8, "640028"),
+        (123u8, "640032"),
+    ] {
+        media_engine.register_codec(
+            RTCRtpCodecParameters {
+                capability: RTCRtpCodecCapability {
+                    mime_type: MIME_TYPE_H264.to_owned(),
+                    clock_rate: 90000,
+                    channels: 0,
+                    sdp_fmtp_line: format!(
+                        "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id={}",
+                        profile
+                    ),
+                    rtcp_feedback: video_rtcp_feedback.clone(),
+                },
+                payload_type: pt,
+                ..Default::default()
+            },
+            RTPCodecType::Video,
+        )?;
+    }
+    Ok(())
+}
+
 /// 直播状态、WebRTC 实时 RTP 扇出、MSE 分片广播与实时评论中心。
 #[derive(Clone)]
 pub struct LiveHub {
@@ -235,6 +307,9 @@ pub struct LiveHub {
     /// 本场直播累计收到的视频/音频 RTP 包计数（供状态接口诊断）。
     webrtc_video_pkts: Arc<AtomicU64>,
     webrtc_audio_pkts: Arc<AtomicU64>,
+    /// 本场直播实际通过 SRTP 成功向在线观众扇出的视频/音频 RTP 包计数。
+    webrtc_video_sent: Arc<AtomicU64>,
+    webrtc_audio_sent: Arc<AtomicU64>,
     /// 当前活跃的观众 WebRTC PeerConnection 列表（下播时统一关闭）。
     webrtc_peers: Arc<TokioMutex<Vec<Arc<RTCPeerConnection>>>>,
 }
@@ -349,6 +424,8 @@ impl LiveHub {
             webrtc_active: Arc::new(AtomicBool::new(false)),
             webrtc_video_pkts: Arc::new(AtomicU64::new(0)),
             webrtc_audio_pkts: Arc::new(AtomicU64::new(0)),
+            webrtc_video_sent: Arc::new(AtomicU64::new(0)),
+            webrtc_audio_sent: Arc::new(AtomicU64::new(0)),
             webrtc_peers: Arc::new(TokioMutex::new(Vec::new())),
         }
     }
@@ -366,10 +443,20 @@ impl LiveHub {
         )
     }
 
+    /// 返回本场直播实际通过 SRTP 发出的 `(视频 RTP 包数, 音频 RTP 包数)`。
+    pub fn webrtc_sent_counts(&self) -> (u64, u64) {
+        (
+            self.webrtc_video_sent.load(Ordering::Relaxed),
+            self.webrtc_audio_sent.load(Ordering::Relaxed),
+        )
+    }
+
     fn reset_media_cache(&self) {
         self.webrtc_active.store(false, Ordering::Relaxed);
         self.webrtc_video_pkts.store(0, Ordering::Relaxed);
         self.webrtc_audio_pkts.store(0, Ordering::Relaxed);
+        self.webrtc_video_sent.store(0, Ordering::Relaxed);
+        self.webrtc_audio_sent.store(0, Ordering::Relaxed);
         if let Ok(mut g) = self.media.write() {
             g.reset_keep_seq();
         }
@@ -430,20 +517,40 @@ impl LiveHub {
             let kind = data[4];
             let payload = &data[5..];
             self.webrtc_active.store(true, Ordering::Relaxed);
+            let mut cursor = payload;
+            let pkt = match RtpPacket::unmarshal(&mut cursor) {
+                Ok(p) => p,
+                Err(e) => {
+                    crate::logger::warn(format!("[WebRTC] 解析 RTP 包失败: {}", e));
+                    return;
+                }
+            };
             match kind {
                 SRTP_KIND_VIDEO => {
                     let n = self.webrtc_video_pkts.fetch_add(1, Ordering::Relaxed);
-                    if let Err(e) = self.webrtc_video.write(payload).await {
-                        if n == 0 || n % 200 == 0 {
-                            crate::logger::warn(format!("[WebRTC] 写入视频 RTP 失败: {}", e));
+                    match self.webrtc_video.write_rtp(&pkt).await {
+                        Ok(bytes) if bytes > 0 => {
+                            self.webrtc_video_sent.fetch_add(1, Ordering::Relaxed);
+                        }
+                        Ok(_) => {}
+                        Err(e) => {
+                            if n == 0 || n % 200 == 0 {
+                                crate::logger::warn(format!("[WebRTC] 写入视频 RTP 失败: {}", e));
+                            }
                         }
                     }
                 }
                 SRTP_KIND_AUDIO => {
                     let n = self.webrtc_audio_pkts.fetch_add(1, Ordering::Relaxed);
-                    if let Err(e) = self.webrtc_audio.write(payload).await {
-                        if n == 0 || n % 200 == 0 {
-                            crate::logger::warn(format!("[WebRTC] 写入音频 RTP 失败: {}", e));
+                    match self.webrtc_audio.write_rtp(&pkt).await {
+                        Ok(bytes) if bytes > 0 => {
+                            self.webrtc_audio_sent.fetch_add(1, Ordering::Relaxed);
+                        }
+                        Ok(_) => {}
+                        Err(e) => {
+                            if n == 0 || n % 200 == 0 {
+                                crate::logger::warn(format!("[WebRTC] 写入音频 RTP 失败: {}", e));
+                            }
                         }
                     }
                 }
@@ -671,7 +778,7 @@ impl LiveHub {
         }
 
         let mut media_engine = MediaEngine::default();
-        media_engine.register_default_codecs().map_err(|e| {
+        register_live_codecs(&mut media_engine).map_err(|e| {
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 format!("注册 WebRTC 编解码器失败: {}", e),
@@ -987,15 +1094,51 @@ mod tests {
 
     #[tokio::test]
     async fn whep_negotiates_android_42001f_h264_and_opus_without_fmtp_mismatch() {
-        use webrtc::rtp_transceiver::{
-            RTCRtpTransceiverInit,
-            rtp_codec::{RTCRtpCodecParameters, RTPCodecType},
-            rtp_transceiver_direction::RTCRtpTransceiverDirection,
+        use webrtc::{
+            api::media_engine::MIME_TYPE_VP8,
+            rtp_transceiver::{
+                RTCRtpTransceiverInit,
+                rtp_transceiver_direction::RTCRtpTransceiverDirection,
+            },
         };
 
         let hub = LiveHub::new();
         let mut client_me = MediaEngine::default();
-        // 模拟 Android Chrome Offer：仅提供 profile-level-id=42001f 的 H.264 与 Opus
+        // 模拟真实 Android Chrome Offer：同时包含 VP8、packetization-mode=0 和 packetization-mode=1 的 H.264 与 Opus
+        client_me
+            .register_codec(
+                RTCRtpCodecParameters {
+                    capability: RTCRtpCodecCapability {
+                        mime_type: MIME_TYPE_VP8.to_owned(),
+                        clock_rate: 90000,
+                        channels: 0,
+                        sdp_fmtp_line: "".to_owned(),
+                        rtcp_feedback: vec![],
+                    },
+                    payload_type: 96,
+                    ..Default::default()
+                },
+                RTPCodecType::Video,
+            )
+            .unwrap();
+        client_me
+            .register_codec(
+                RTCRtpCodecParameters {
+                    capability: RTCRtpCodecCapability {
+                        mime_type: MIME_TYPE_H264.to_owned(),
+                        clock_rate: 90000,
+                        channels: 0,
+                        sdp_fmtp_line:
+                            "level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=42001f"
+                                .to_owned(),
+                        rtcp_feedback: vec![],
+                    },
+                    payload_type: 127,
+                    ..Default::default()
+                },
+                RTPCodecType::Video,
+            )
+            .unwrap();
         client_me
             .register_codec(
                 RTCRtpCodecParameters {
@@ -1069,8 +1212,15 @@ mod tests {
             answer_sdp
         );
         assert!(
-            answer_sdp.contains("H264/90000") && answer_sdp.contains("opus/48000"),
-            "Answer SDP missing H264/Opus: {}",
+            answer_sdp.contains("H264/90000")
+                && answer_sdp.contains("packetization-mode=1")
+                && answer_sdp.contains("opus/48000"),
+            "Answer SDP missing H264(pm=1)/Opus: {}",
+            answer_sdp
+        );
+        assert!(
+            !answer_sdp.contains("VP8") && !answer_sdp.contains("packetization-mode=0"),
+            "Answer SDP should only negotiate H264 packetization-mode=1: {}",
             answer_sdp
         );
         // 确认浏览器可接受服务端 Answer SDP
