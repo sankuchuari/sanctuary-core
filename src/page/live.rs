@@ -113,12 +113,88 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                     </aside>
                   </div>
 
-                  <form id="liveChatForm" class="live-chat-bar">
+                  <form id="liveChatForm" class="live-chat-bar" action="javascript:void(0)">
+                    <div class="live-chat-pill">
+                      <div class="live-tool-wrap">
+                        <button type="button" id="liveDmColorBtn" class="live-pill-icon-btn" aria-label="弹幕颜色" title="弹幕颜色">
+                          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="4"/><path d="M7.4 15.5 9.2 10.6 11 15.5"/><line x1="8" y1="14" x2="10.4" y2="14"/></svg>
+                          <span id="liveDmColorDot" class="live-color-dot"></span>
+                        </button>
+                        <div id="liveDmColorPopover" class="live-popover" role="dialog" aria-label="弹幕颜色">
+                          <div class="live-color-grid" id="liveDmColorGrid">
+                            <button type="button" class="live-color-swatch is-active" data-color="#ffffff" style="background:#ffffff;" aria-label="白色"></button>
+                            <button type="button" class="live-color-swatch" data-color="#ff6b6b" style="background:#ff6b6b;" aria-label="珊瑚红"></button>
+                            <button type="button" class="live-color-swatch" data-color="#ffa94d" style="background:#ffa94d;" aria-label="橙色"></button>
+                            <button type="button" class="live-color-swatch" data-color="#ffd43b" style="background:#ffd43b;" aria-label="金黄"></button>
+                            <button type="button" class="live-color-swatch" data-color="#69db7c" style="background:#69db7c;" aria-label="翠绿"></button>
+                            <button type="button" class="live-color-swatch" data-color="#38d9a9" style="background:#38d9a9;" aria-label="薄荷青"></button>
+                            <button type="button" class="live-color-swatch" data-color="#4dabf7" style="background:#4dabf7;" aria-label="天蓝"></button>
+                            <button type="button" class="live-color-swatch" data-color="#748ffc" style="background:#748ffc;" aria-label="靛蓝"></button>
+                            <button type="button" class="live-color-swatch" data-color="#b197fc" style="background:#b197fc;" aria-label="淡紫"></button>
+                            <button type="button" class="live-color-swatch" data-color="#f783ac" style="background:#f783ac;" aria-label="樱花粉"></button>
+                            <button type="button" class="live-color-swatch" data-color="#ff8787" style="background:#ff8787;" aria-label="浅红"></button>
+                            <button type="button" class="live-color-swatch" data-color="#ffe066" style="background:#ffe066;" aria-label="柠檬黄"></button>
+                          </div>
+                          <label class="live-color-picker-wrap">
+                            <span style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--md-sys-color-on-surface-variant);">
+                              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2 22 1-1h3l9-9"/><path d="M3 21v-3l9-9"/><path d="m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4Z"/></svg>
+                              <span id="liveDmColorHex">#FFFFFF</span>
+                            </span>
+                            <input id="liveDmColorNative" class="live-color-native" type="color" value="#ffffff" aria-label="自定义颜色">
+                          </label>
+                        </div>
+                      </div>
+
+                      <span class="live-pill-divider" aria-hidden="true"></span>
+
+                      <input id="liveChatInput" class="live-chat-input" type="text" enterkeyhint="send" maxlength="300" placeholder="发个弹幕呗~" autocomplete="off">
+
+                      <div class="live-tool-wrap">
+                        <button type="button" id="liveEmojiBtn" class="live-pill-icon-btn" aria-label="表情" title="表情">
+                          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M7.8 9.2 10 10.6 7.8 12"/><path d="M16.2 9.2 14 10.6 16.2 12"/><path d="M9.5 14.8c.7.9 1.8.9 2.5 0 .7.9 1.8.9 2.5 0"/></svg>
+                        </button>
+                        <div id="liveEmojiPopover" class="live-popover live-popover-right" role="dialog" aria-label="选择表情">
+                          <div class="live-emoji-grid" id="liveEmojiGrid">
+                            <button type="button" class="live-emoji-btn" data-emoji="😂">😂</button>
+                            <button type="button" class="live-emoji-btn" data-emoji="🤣">🤣</button>
+                            <button type="button" class="live-emoji-btn" data-emoji="😍">😍</button>
+                            <button type="button" class="live-emoji-btn" data-emoji="🥰">🥰</button>
+                            <button type="button" class="live-emoji-btn" data-emoji="😎">😎</button>
+                            <button type="button" class="live-emoji-btn" data-emoji="🤔">🤔</button>
+                            <button type="button" class="live-emoji-btn" data-emoji="😭">😭</button>
+                            <button type="button" class="live-emoji-btn" data-emoji="😡">😡</button>
+                            <button type="button" class="live-emoji-btn" data-emoji="👍">👍</button>
+                            <button type="button" class="live-emoji-btn" data-emoji="👏">👏</button>
+                            <button type="button" class="live-emoji-btn" data-emoji="🎉">🎉</button>
+                            <button type="button" class="live-emoji-btn" data-emoji="🔥">🔥</button>
+                            <button type="button" class="live-emoji-btn" data-emoji="✨">✨</button>
+                            <button type="button" class="live-emoji-btn" data-emoji="💯">💯</button>
+                            <button type="button" class="live-emoji-btn" data-emoji="❤️">❤️</button>
+                            <button type="button" class="live-emoji-btn" data-emoji="🙏">🙏</button>
+                            <button type="button" class="live-emoji-btn" data-emoji="👀">👀</button>
+                            <button type="button" class="live-emoji-btn" data-emoji="🙌">🙌</button>
+                            <button type="button" class="live-emoji-btn" data-emoji="🥳">🥳</button>
+                            <button type="button" class="live-emoji-btn" data-emoji="😴">😴</button>
+                            <button type="button" class="live-emoji-btn" data-emoji="🤯">🤯</button>
+                            <button type="button" class="live-emoji-btn" data-emoji="🫶">🫶</button>
+                            <button type="button" class="live-emoji-btn" data-emoji="⭐">⭐</button>
+                            <button type="button" class="live-emoji-btn" data-emoji="🎵">🎵</button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
                     <div class="live-tool-wrap">
-                      <button type="button" id="liveDmSettingsBtn" class="live-tool-btn" aria-label="弹幕设置" title="弹幕设置">
-                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                      <button type="button" id="liveDmSettingsBtn" class="live-bar-icon-btn" aria-label="弹幕设置" title="弹幕设置">
+                        <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.5 19H6a3.5 3.5 0 0 1-3.5-3.5v-7A3.5 3.5 0 0 1 6 5h12a3.5 3.5 0 0 1 3.5 3.5v3"/><circle cx="7.5" cy="9.5" r=".7" fill="currentColor" stroke="none"/><line x1="10" y1="9.5" x2="16.5" y2="9.5"/><line x1="7" y1="13.5" x2="12.5" y2="13.5"/><path d="M18 14.2 21 15.9v3.4L18 21l-3-1.7v-3.4L18 14.2Z"/><circle cx="18" cy="17.6" r="1.1" fill="currentColor" stroke="none"/></svg>
                       </button>
-                      <div id="liveDmSettingsPopover" class="live-popover" role="dialog" aria-label="弹幕设置">
+                      <div id="liveDmSettingsPopover" class="live-popover live-popover-right" role="dialog" aria-label="弹幕设置">
+                        <div class="live-popover-row">
+                          <div class="live-popover-head">
+                            <span style="display:inline-flex;align-items:center;gap:6px;"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><line x1="6" y1="9" x2="14" y2="9"/><line x1="10" y1="15" x2="18" y2="15"/></svg><span>显示弹幕</span></span>
+                            <button type="button" id="liveDmToggleBtn" class="live-dm-switch is-on" role="switch" aria-checked="true" aria-label="显示弹幕"></button>
+                          </div>
+                        </div>
                         <div class="live-popover-row">
                           <div class="live-popover-head">
                             <span style="display:inline-flex;align-items:center;gap:6px;"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3v18"/></svg><span>透明度</span></span>
@@ -140,44 +216,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                       </div>
                     </div>
 
-                    <div class="live-tool-wrap">
-                      <button type="button" id="liveDmColorBtn" class="live-tool-btn" aria-label="弹幕颜色" title="弹幕颜色">
-                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.65-.75 1.65-1.69 0-.43-.18-.83-.44-1.12-.29-.29-.44-.65-.44-1.12a1.64 1.64 0 0 1 1.67-1.67h2c3.05 0 5.55-2.5 5.55-5.55C21.99 6.01 17.5 2 12 2z"/></svg>
-                        <span id="liveDmColorDot" class="live-color-dot"></span>
-                      </button>
-                      <div id="liveDmColorPopover" class="live-popover" role="dialog" aria-label="弹幕颜色">
-                        <div class="live-color-grid" id="liveDmColorGrid">
-                          <button type="button" class="live-color-swatch is-active" data-color="#ffffff" style="background:#ffffff;" aria-label="白色"></button>
-                          <button type="button" class="live-color-swatch" data-color="#ff6b6b" style="background:#ff6b6b;" aria-label="珊瑚红"></button>
-                          <button type="button" class="live-color-swatch" data-color="#ffa94d" style="background:#ffa94d;" aria-label="橙色"></button>
-                          <button type="button" class="live-color-swatch" data-color="#ffd43b" style="background:#ffd43b;" aria-label="金黄"></button>
-                          <button type="button" class="live-color-swatch" data-color="#69db7c" style="background:#69db7c;" aria-label="翠绿"></button>
-                          <button type="button" class="live-color-swatch" data-color="#38d9a9" style="background:#38d9a9;" aria-label="薄荷青"></button>
-                          <button type="button" class="live-color-swatch" data-color="#4dabf7" style="background:#4dabf7;" aria-label="天蓝"></button>
-                          <button type="button" class="live-color-swatch" data-color="#748ffc" style="background:#748ffc;" aria-label="靛蓝"></button>
-                          <button type="button" class="live-color-swatch" data-color="#b197fc" style="background:#b197fc;" aria-label="淡紫"></button>
-                          <button type="button" class="live-color-swatch" data-color="#f783ac" style="background:#f783ac;" aria-label="樱花粉"></button>
-                          <button type="button" class="live-color-swatch" data-color="#ff8787" style="background:#ff8787;" aria-label="浅红"></button>
-                          <button type="button" class="live-color-swatch" data-color="#ffe066" style="background:#ffe066;" aria-label="柠檬黄"></button>
-                        </div>
-                        <label class="live-color-picker-wrap">
-                          <span style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--md-sys-color-on-surface-variant);">
-                            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2 22 1-1h3l9-9"/><path d="M3 21v-3l9-9"/><path d="m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4Z"/></svg>
-                            <span id="liveDmColorHex">#FFFFFF</span>
-                          </span>
-                          <input id="liveDmColorNative" class="live-color-native" type="color" value="#ffffff" aria-label="自定义颜色">
-                        </label>
-                      </div>
-                    </div>
-
-                    <div class="live-chat-input-wrap">
-                      <input id="liveChatInput" class="live-chat-input" type="text" maxlength="300" placeholder="弹幕…" autocomplete="off">
-                      <button type="button" id="liveDmToggleBtn" class="live-dm-toggle-in-input is-on" aria-label="弹幕显示开关" title="隐藏弹幕" aria-pressed="true">
-                        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><line x1="6" y1="9" x2="14" y2="9"/><line x1="10" y1="15" x2="18" y2="15"/></svg>
-                      </button>
-                    </div>
-
-                    <button type="submit" class="m3-btn live-send-btn" aria-label="发送" title="发送"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4 20-7Z"/></svg></button>
+                    <button type="submit" class="live-hidden-submit" tabindex="-1" aria-hidden="true"></button>
                   </form>
                 </section>
 
@@ -214,6 +253,9 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                   const dmColorNative = document.getElementById('liveDmColorNative');
                   const dmColorHex = document.getElementById('liveDmColorHex');
                   const dmToggleBtn = document.getElementById('liveDmToggleBtn');
+                  const emojiBtn = document.getElementById('liveEmojiBtn');
+                  const emojiPopover = document.getElementById('liveEmojiPopover');
+                  const emojiGrid = document.getElementById('liveEmojiGrid');
 
                   const SVG_LIVE_DOT = '<svg class="live-dot-svg" viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><circle cx="6" cy="6" r="5" fill="currentColor"/></svg>';
                   const SVG_SPIN = '<svg class="live-spin-svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.22-8.56"/></svg>';
@@ -296,9 +338,11 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                     }}
                     if (dmToggleBtn) {{
                       dmToggleBtn.classList.toggle('is-on', dmEnabled);
-                      dmToggleBtn.setAttribute('aria-pressed', dmEnabled ? 'true' : 'false');
+                      dmToggleBtn.setAttribute('aria-checked', dmEnabled ? 'true' : 'false');
                       dmToggleBtn.title = dmEnabled ? '隐藏弹幕' : '开启弹幕';
-                      dmToggleBtn.innerHTML = dmEnabled ? SVG_DM_ON : SVG_DM_OFF;
+                    }}
+                    if (dmSettingsBtn) {{
+                      dmSettingsBtn.classList.toggle('is-dm-off', !dmEnabled);
                     }}
                     const pct = Math.round(dmOpacity * 100);
                     if (dmOpacityRange) dmOpacityRange.value = String(pct);
@@ -381,6 +425,10 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                       dmColorPopover.classList.remove('is-open');
                       if (dmColorBtn) dmColorBtn.classList.remove('is-active');
                     }}
+                    if (emojiPopover && except !== emojiPopover) {{
+                      emojiPopover.classList.remove('is-open');
+                      if (emojiBtn) emojiBtn.classList.remove('is-active');
+                    }}
                   }}
 
                   if (dmSettingsBtn && dmSettingsPopover) {{
@@ -403,6 +451,32 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                       dmColorBtn.classList.toggle('is-active', open);
                     }});
                     dmColorPopover.addEventListener('click', (e) => e.stopPropagation());
+                  }}
+
+                  if (emojiBtn && emojiPopover) {{
+                    emojiBtn.addEventListener('click', (e) => {{
+                      e.stopPropagation();
+                      const open = !emojiPopover.classList.contains('is-open');
+                      closePopovers(open ? emojiPopover : null);
+                      emojiPopover.classList.toggle('is-open', open);
+                      emojiBtn.classList.toggle('is-active', open);
+                    }});
+                    emojiPopover.addEventListener('click', (e) => e.stopPropagation());
+                  }}
+
+                  if (emojiGrid && chatInput) {{
+                    emojiGrid.addEventListener('click', (e) => {{
+                      const btn = e.target.closest('.live-emoji-btn');
+                      if (!btn || !btn.dataset.emoji) return;
+                      const emo = btn.dataset.emoji;
+                      const start = typeof chatInput.selectionStart === 'number' ? chatInput.selectionStart : chatInput.value.length;
+                      const end = typeof chatInput.selectionEnd === 'number' ? chatInput.selectionEnd : chatInput.value.length;
+                      const nextVal = chatInput.value.slice(0, start) + emo + chatInput.value.slice(end);
+                      chatInput.value = nextVal.slice(0, 300);
+                      const pos = Math.min(chatInput.value.length, start + emo.length);
+                      chatInput.focus();
+                      try {{ chatInput.setSelectionRange(pos, pos); }} catch (_) {{}}
+                    }});
                   }}
 
                   if (dmOpacityRange) {{
@@ -1252,17 +1326,19 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                   connectStream();
 
                   if (chatForm && chatInput) {{
-                    chatForm.addEventListener('submit', async (e) => {{
-                      e.preventDefault();
+                    let sendingChat = false;
+                    const submitDanmaku = async () => {{
+                      if (sendingChat) return;
                       const content = chatInput.value.trim();
                       if (!content) return;
+                      sendingChat = true;
                       chatInput.value = '';
                       closePopovers(null);
                       const payload = {{ username: defaultUsername, content, color: dmColor }};
-                      if (ws && ws.readyState === WebSocket.OPEN) {{
-                        ws.send(JSON.stringify(payload));
-                      }} else {{
-                        try {{
+                      try {{
+                        if (ws && ws.readyState === WebSocket.OPEN) {{
+                          ws.send(JSON.stringify(payload));
+                        }} else {{
                           const r = await fetch('/api/live/chat', {{
                             method: 'POST',
                             headers: {{ 'Content-Type': 'application/json' }},
@@ -1272,7 +1348,19 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                             const j = await r.json();
                             if (j && j.msg) appendChat(j.msg, true);
                           }}
-                        }} catch (_) {{}}
+                        }}
+                      }} catch (_) {{}} finally {{
+                        sendingChat = false;
+                      }}
+                    }};
+                    chatForm.addEventListener('submit', (e) => {{
+                      e.preventDefault();
+                      submitDanmaku();
+                    }});
+                    chatInput.addEventListener('keydown', (e) => {{
+                      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {{
+                        e.preventDefault();
+                        submitDanmaku();
                       }}
                     }});
                   }}

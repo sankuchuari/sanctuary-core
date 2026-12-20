@@ -1170,39 +1170,75 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {
     position: relative;
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 6px;
     width: 100%;
+    padding: 4px 8px 4px 4px;
+    border-radius: 999px;
+    background: var(--md-sys-color-surface-container);
+    border: 1px solid var(--md-sys-color-outline-variant);
+    box-sizing: border-box;
+  }
+  .live-chat-pill {
+    display: flex;
+    align-items: center;
+    flex: 1;
+    min-width: 0;
+    height: 40px;
+    padding: 0 6px;
+    border-radius: 999px;
+    background: var(--md-sys-color-surface-container-highest, rgba(255, 255, 255, 0.08));
+    border: 1px solid transparent;
+    transition: border-color 0.16s ease, background 0.16s ease;
+  }
+  .live-chat-pill:focus-within {
+    border-color: var(--md-sys-color-primary);
+  }
+  .live-pill-divider {
+    width: 1px;
+    height: 18px;
+    background: var(--md-sys-color-outline-variant);
+    opacity: 0.7;
+    margin: 0 6px 0 4px;
+    flex-shrink: 0;
   }
   .live-tool-wrap {
     position: relative;
     flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
   }
-  .live-tool-btn {
-    width: 40px;
-    height: 40px;
+  .live-pill-icon-btn,
+  .live-bar-icon-btn {
+    width: 34px;
+    height: 34px;
     padding: 0;
     border-radius: 50%;
-    border: 1px solid var(--md-sys-color-outline-variant);
-    background: var(--md-sys-color-surface-container);
-    color: var(--md-sys-color-on-surface);
+    border: none;
+    background: transparent;
+    color: var(--md-sys-color-on-surface-variant);
     cursor: pointer;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     position: relative;
-    transition: background 0.16s ease, border-color 0.16s ease;
+    transition: background 0.16s ease, color 0.16s ease, opacity 0.16s ease;
   }
-  .live-tool-btn:hover,
-  .live-tool-btn.is-active {
-    border-color: var(--md-sys-color-primary);
-    background: var(--md-sys-color-surface-container-high, var(--md-sys-color-surface-container));
+  .live-pill-icon-btn:hover,
+  .live-pill-icon-btn.is-active,
+  .live-bar-icon-btn:hover,
+  .live-bar-icon-btn.is-active {
+    color: var(--md-sys-color-primary);
+    background: rgba(128, 128, 128, 0.14);
+  }
+  .live-bar-icon-btn.is-dm-off {
+    opacity: 0.48;
   }
   .live-color-dot {
     position: absolute;
-    right: 5px;
-    bottom: 5px;
-    width: 8px;
-    height: 8px;
+    right: 4px;
+    bottom: 4px;
+    width: 7px;
+    height: 7px;
     border-radius: 50%;
     border: 1px solid rgba(0, 0, 0, 0.45);
     background: #ffffff;
@@ -1211,8 +1247,8 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {
   .live-popover {
     position: absolute;
     left: 0;
-    bottom: calc(100% + 10px);
-    min-width: 228px;
+    bottom: calc(100% + 12px);
+    min-width: 232px;
     padding: 12px 14px;
     border-radius: 16px;
     background: var(--md-sys-color-surface-container-high, var(--md-sys-color-surface-container));
@@ -1222,6 +1258,10 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {
     display: none;
     flex-direction: column;
     gap: 12px;
+  }
+  .live-popover.live-popover-right {
+    left: auto;
+    right: 0;
   }
   .live-popover.is-open {
     display: flex;
@@ -1243,6 +1283,37 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {
     width: 100%;
     accent-color: var(--md-sys-color-primary);
     cursor: pointer;
+  }
+  .live-dm-switch {
+    position: relative;
+    width: 38px;
+    height: 22px;
+    border-radius: 999px;
+    border: 1px solid var(--md-sys-color-outline-variant);
+    background: var(--md-sys-color-surface-container);
+    cursor: pointer;
+    padding: 0;
+    transition: background 0.16s ease, border-color 0.16s ease;
+    flex-shrink: 0;
+  }
+  .live-dm-switch::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: var(--md-sys-color-on-surface-variant);
+    transition: transform 0.16s ease, background 0.16s ease;
+  }
+  .live-dm-switch.is-on {
+    background: var(--md-sys-color-primary);
+    border-color: var(--md-sys-color-primary);
+  }
+  .live-dm-switch.is-on::after {
+    transform: translateX(16px);
+    background: var(--md-sys-color-on-primary);
   }
   .live-area-grid {
     display: grid;
@@ -1305,62 +1376,53 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {
     background: transparent;
     cursor: pointer;
   }
-  .live-chat-input-wrap {
-    position: relative;
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    align-items: center;
+  .live-emoji-grid {
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    gap: 4px;
   }
-  .live-chat-input {
-    width: 100%;
-    height: 44px;
-    padding: 0 54px 0 16px;
-    border-radius: 22px;
-    border: 1px solid var(--md-sys-color-outline-variant);
-    background: var(--md-sys-color-surface-container);
-    color: var(--md-sys-color-on-surface);
-    font-size: 14px;
-    outline: none;
-  }
-  .live-chat-input:focus {
-    border-color: var(--md-sys-color-primary);
-  }
-  .live-dm-toggle-in-input {
-    position: absolute;
-    top: 4px;
-    right: 8px;
-    height: 22px;
-    padding: 0 7px;
-    border-radius: 999px;
-    border: 1px solid var(--md-sys-color-outline-variant);
-    background: var(--md-sys-color-surface-container-high, var(--md-sys-color-surface-container));
-    color: var(--md-sys-color-on-surface-variant);
+  .live-emoji-btn {
+    width: 32px;
+    height: 32px;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    font-size: 18px;
+    line-height: 1;
     cursor: pointer;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 3px;
-    opacity: 0.72;
-    transition: opacity 0.16s ease, border-color 0.16s ease, color 0.16s ease, background 0.16s ease;
+    transition: background 0.14s ease, transform 0.14s ease;
   }
-  .live-dm-toggle-in-input:hover {
-    opacity: 1;
+  .live-emoji-btn:hover {
+    background: rgba(128, 128, 128, 0.16);
+    transform: scale(1.12);
   }
-  .live-dm-toggle-in-input.is-on {
-    border-color: var(--md-sys-color-primary);
-    color: var(--md-sys-color-primary);
-    opacity: 1;
+  .live-chat-input {
+    flex: 1;
+    min-width: 0;
+    width: 100%;
+    height: 100%;
+    padding: 0 6px;
+    border: none;
+    background: transparent;
+    color: var(--md-sys-color-on-surface);
+    font-size: 14px;
+    outline: none;
   }
-  .live-send-btn {
-    width: 40px;
-    height: 40px;
+  .live-chat-input::placeholder {
+    color: var(--md-sys-color-on-surface-variant);
+    opacity: 0.75;
+  }
+  .live-hidden-submit {
+    position: absolute;
+    width: 0;
+    height: 0;
+    opacity: 0;
+    pointer-events: none;
+    border: 0;
     padding: 0;
-    border-radius: 50%;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
   }
   @media (max-width: 900px) {
     .live-room-main {
