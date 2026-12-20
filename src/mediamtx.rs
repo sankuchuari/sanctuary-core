@@ -224,6 +224,20 @@ where
     out
 }
 
+/// 判断 IP 是否为代理软件（Clash/Mihomo 等）常见的 Fake-IP 或 RFC 基准测试段（`198.18.0.0/15`、`2001:2::/48`）。
+pub fn is_fake_or_benchmark_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            o[0] == 198 && (o[1] == 18 || o[1] == 19)
+        }
+        IpAddr::V6(v6) => {
+            let s = v6.segments();
+            s[0] == 0x2001 && s[1] == 0x0002 && s[2] == 0x0000
+        }
+    }
+}
+
 /// 向 WHEP Answer SDP 注入公网/frp TCP ICE 候选（`tcptype passive`），使外网访客可通过 frp TCP 转发直连 MediaMTX `:8189`。
 pub fn inject_public_tcp_candidates(sdp: &str, addrs: &[(IpAddr, u16)]) -> String {
     if addrs.is_empty() {
@@ -683,13 +697,24 @@ impl MediaMtxBridge {
             .await
             {
                 Ok(Ok(addrs)) => {
-                    let resolved: Vec<(IpAddr, u16)> = addrs.map(|a| (a.ip(), a.port())).collect();
-                    if !resolved.is_empty() {
+                    let all_resolved: Vec<(IpAddr, u16)> =
+                        addrs.map(|a| (a.ip(), a.port())).collect();
+                    let valid: Vec<(IpAddr, u16)> = all_resolved
+                        .iter()
+                        .copied()
+                        .filter(|(ip, _)| !is_fake_or_benchmark_ip(*ip))
+                        .collect();
+                    if !valid.is_empty() {
                         crate::logger::info(format!(
                             "[MediaMTX] 已注入公网 TCP 候选 ({}) -> {:?}",
-                            pub_tcp, resolved
+                            pub_tcp, valid
                         ));
-                        ans = inject_public_tcp_candidates(&ans, &resolved);
+                        ans = inject_public_tcp_candidates(&ans, &valid);
+                    } else if !all_resolved.is_empty() {
+                        crate::logger::warn(format!(
+                            "[MediaMTX] 检测到 {} 被本机代理解析为 Fake-IP ({:?})，已跳过注入；请将 SANCTUARY_MEDIAMTX_PUBLIC_TCP 改为真实节点 IP:端口（如 frp 日志中的公网 IP）",
+                            pub_tcp, all_resolved
+                        ));
                     }
                 }
                 Ok(Err(e)) => {
@@ -920,5 +945,14 @@ a=candidate:5 1 udp 2122260220 fe80::1 8189 typ host\r\n";
         let cand_pos = out.find("a=candidate:frptcp1 1 tcp 2105524479 1.2.3.4 30554 typ host tcptype passive").unwrap();
         let eoc_pos = out.find("a=end-of-candidates").unwrap();
         assert!(cand_pos < eoc_pos);
+    }
+
+    #[test]
+    fn detects_clash_fake_ip_v4_and_v6() {
+        assert!(is_fake_or_benchmark_ip("198.18.6.3".parse().unwrap()));
+        assert!(is_fake_or_benchmark_ip("198.19.0.1".parse().unwrap()));
+        assert!(is_fake_or_benchmark_ip("2001:2::144".parse().unwrap()));
+        assert!(!is_fake_or_benchmark_ip("179.255.157.69".parse().unwrap()));
+        assert!(!is_fake_or_benchmark_ip("2409:8907::1".parse().unwrap()));
     }
 }
