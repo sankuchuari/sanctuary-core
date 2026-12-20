@@ -879,12 +879,18 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {
     flex-direction: column;
   }
   .live-room-header {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 4;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    margin-bottom: 0;
-    flex-shrink: 0;
+    padding: 10px 12px 20px;
+    background: linear-gradient(to bottom, rgba(10, 12, 16, 0.72), rgba(10, 12, 16, 0.24) 68%, transparent);
+    pointer-events: none;
   }
   .live-room-header-left {
     display: flex;
@@ -892,11 +898,25 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {
     gap: 10px;
     min-width: 0;
     flex: 1;
+    pointer-events: auto;
+  }
+  .live-room-header .live-back-icon-btn,
+  .live-room-header .live-viewers-chip {
+    pointer-events: auto;
+    background: rgba(15, 17, 22, 0.58);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    color: #fff;
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+  }
+  .live-room-header .live-back-icon-btn:hover {
+    background: rgba(255, 255, 255, 0.22);
   }
   .live-room-desc {
     font-size: 14.5px;
     font-weight: 600;
-    color: var(--md-sys-color-on-surface);
+    color: #fff;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.7);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -906,9 +926,11 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {
     width: 28px;
     height: 28px;
     border-radius: 50%;
-    border: 1px solid var(--md-sys-color-outline-variant);
-    background: var(--md-sys-color-surface-container);
-    color: var(--md-sys-color-on-surface-variant);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    background: rgba(15, 17, 22, 0.58);
+    color: rgba(255, 255, 255, 0.88);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -918,8 +940,8 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {
     transition: background 0.16s ease, color 0.16s ease;
   }
   .live-desc-edit-btn:hover {
-    background: var(--md-sys-color-surface-container-high, var(--md-sys-color-surface-container));
-    color: var(--md-sys-color-on-surface);
+    background: rgba(255, 255, 255, 0.22);
+    color: #fff;
   }
   .live-desc-edit-form {
     display: none;
@@ -953,22 +975,24 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {
     min-height: 0;
     align-items: stretch;
   }
-  .live-room-primary {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-    min-height: 0;
-    gap: 8px;
-  }
   .live-room-stage {
     position: relative;
     width: 100%;
-    flex: 1;
+    height: 100%;
     min-height: 0;
     border-radius: 14px;
     overflow: hidden;
     background: #0d0f12;
     border: none;
+  }
+  .live-status-center {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+    z-index: 3;
   }
   .live-room-stage:fullscreen,
   .live-room-stage:-webkit-full-screen {
@@ -1461,12 +1485,8 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {
       flex-direction: column;
       gap: 0;
     }
-    .live-room-primary {
-      flex-shrink: 0;
-      gap: 0;
-    }
     .live-room-header {
-      padding: 4px 10px 8px;
+      padding: 8px 10px 16px;
     }
     .live-room-stage {
       flex: none;

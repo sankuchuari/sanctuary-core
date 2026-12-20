@@ -74,7 +74,9 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
             format!(
                 r##"
                 <section class="live-room-shell">
-                  <div class="live-room-primary">
+                  <div id="liveStage" class="live-room-stage">
+                    <video id="liveVideo" autoplay muted playsinline></video>
+                    <div id="liveDanmakuLayer" class="live-danmaku-layer" aria-hidden="true"></div>
                     <div class="live-room-header">
                       <div class="live-room-header-left">
                         <a href="/" class="live-back-icon-btn" aria-label="返回主页" title="返回主页">
@@ -88,21 +90,16 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                         <span id="liveRoomViewers">{viewers}</span>
                       </span>
                     </div>
-
-                    <div id="liveStage" class="live-room-stage">
-                      <video id="liveVideo" autoplay muted playsinline></video>
-                      <div id="liveDanmakuLayer" class="live-danmaku-layer" aria-hidden="true"></div>
-                      <div class="live-preview-topbar">
-                        <span class="live-status-badge" id="streamStatus" aria-label="连接中" title="连接中"><svg class="live-spin-svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.22-8.56"/></svg></span>
+                    <div class="live-status-center">
+                      <span class="live-status-badge" id="streamStatus" aria-label="连接中" title="连接中"><svg class="live-spin-svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.22-8.56"/></svg></span>
+                    </div>
+                    <div class="live-room-controls-bottom">
+                      <div id="liveVolControl" class="live-vol-control">
+                        <button type="button" id="liveVolBtn" class="live-icon-btn" aria-label="开启声音" title="开启声音"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5Z"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg></button>
+                        <input id="liveVolSlider" class="live-vol-slider" type="range" min="0" max="100" value="0" aria-label="音量">
                       </div>
-                      <div class="live-room-controls-bottom">
-                        <div id="liveVolControl" class="live-vol-control">
-                          <button type="button" id="liveVolBtn" class="live-icon-btn" aria-label="开启声音" title="开启声音"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5Z"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg></button>
-                          <input id="liveVolSlider" class="live-vol-slider" type="range" min="0" max="100" value="0" aria-label="音量">
-                        </div>
-                        <button type="button" id="livePipBtn" class="live-icon-btn" aria-label="画中画" title="画中画" style="display:none;"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><rect x="12" y="11" width="7" height="6" rx="1" fill="currentColor" stroke="none"/></svg></button>
-                        <button type="button" id="liveFullscreenBtn" class="live-icon-btn" aria-label="全屏" title="全屏"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg></button>
-                      </div>
+                      <button type="button" id="livePipBtn" class="live-icon-btn" aria-label="画中画" title="画中画" style="display:none;"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><rect x="12" y="11" width="7" height="6" rx="1" fill="currentColor" stroke="none"/></svg></button>
+                      <button type="button" id="liveFullscreenBtn" class="live-icon-btn" aria-label="全屏" title="全屏"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg></button>
                     </div>
                   </div>
 
@@ -391,7 +388,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                     item.textContent = text;
                     const validColor = color && /^#([0-9a-fA-F]{{3}}|[0-9a-fA-F]{{6}})$/.test(color) ? color : '#ffffff';
                     item.style.color = validColor;
-                    item.style.top = (8 + chosenLane * laneH) + 'px';
+                    item.style.top = (48 + chosenLane * laneH) + 'px';
                     danmakuLayer.appendChild(item);
 
                     const itemW = item.offsetWidth || 120;
@@ -663,14 +660,15 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                     if (debugDetail) console.debug('[live:status]', state, debugDetail);
                     if (!statusEl) return;
                     if (state === 'live') {{
-                      statusEl.innerHTML = SVG_LIVE_DOT;
-                      statusEl.setAttribute('aria-label', '直播中');
-                      statusEl.title = '直播中';
+                      statusEl.style.display = 'none';
+                      statusEl.innerHTML = '';
                     }} else if (state === 'ended') {{
+                      statusEl.style.display = 'inline-flex';
                       statusEl.innerHTML = SVG_OFFLINE;
                       statusEl.setAttribute('aria-label', '已结束');
                       statusEl.title = '已结束';
                     }} else {{
+                      statusEl.style.display = 'inline-flex';
                       statusEl.innerHTML = SVG_SPIN;
                       statusEl.setAttribute('aria-label', '连接中');
                       statusEl.title = '连接中';
