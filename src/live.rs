@@ -598,6 +598,8 @@ pub struct LiveHub {
     origin_relay_feeder: Arc<StdRwLock<OriginRelayFeeder>>,
     /// 直播会话代际通知通道（每次停播自增，立即唤醒所有观众 WebSocket 与后台转封装任务退出）。
     session_gen: Arc<watch::Sender<u64>>,
+    /// 标记 MediaMTX 后台启动任务是否正在进行，防止推流帧循环同步阻塞。
+    mediamtx_starting: Arc<AtomicBool>,
 }
 
 fn find_magic(buf: &[u8], from: usize, magic: &[u8; 4]) -> Option<usize> {
@@ -696,6 +698,7 @@ impl LiveHub {
     pub fn new() -> Self {
         let (chunk_tx, _) = broadcast::channel(64);
         let (chat_tx, _) = broadcast::channel(128);
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let (session_gen, _) = watch::channel(0u64);
         let (webrtc_video, webrtc_audio) = new_webrtc_tracks();
         Self {
@@ -730,6 +733,7 @@ impl LiveHub {
                 ..Default::default()
             })),
             session_gen: Arc::new(session_gen),
+            mediamtx_starting: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -1592,6 +1596,7 @@ impl LiveHub {
     pub async fn stop(&self) {
         *self.current.write().await = None;
         self.session_gen.send_modify(|g| *g = g.wrapping_add(1));
+        self.mediamtx_last_retry_ms.store(0, Ordering::Relaxed);
         self.stop_origin_relay().await;
         self.mediamtx.stop_publish().await;
         self.clear_deck_direct_ready();
@@ -1623,12 +1628,13 @@ impl LiveHub {
                     .unwrap_or_default()
                     .as_millis() as u64;
                 let last = self.mediamtx_last_retry_ms.load(Ordering::Relaxed);
-                if now_ms.saturating_sub(last) >= 2000
+                if now_ms.saturating_sub(last) >= 15_000
                     && self
-                        .mediamtx_last_retry_ms
-                        .compare_exchange(last, now_ms, Ordering::Relaxed, Ordering::Relaxed)
+                        .mediamtx_starting
+                        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
                         .is_ok()
                 {
+                    self.mediamtx_last_retry_ms.store(now_ms, Ordering::Relaxed);
                     let (hv, ha) = self
                         .current
                         .read()
@@ -1636,7 +1642,14 @@ impl LiveHub {
                         .as_ref()
                         .map(|s| (s.has_video, s.has_audio))
                         .unwrap_or((true, true));
-                    let _ = self.mediamtx.start_publish(hv, ha).await;
+                    let hub = self.clone();
+                    tokio::spawn(async move {
+                        let ok = hub.mediamtx.start_publish(hv, ha).await;
+                        if ok && hub.current.read().await.is_none() {
+                            hub.mediamtx.stop_publish().await;
+                        }
+                        hub.mediamtx_starting.store(false, Ordering::Release);
+                    });
                 }
             }
             if self.mediamtx.is_publishing().await {

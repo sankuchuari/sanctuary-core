@@ -86,6 +86,7 @@ impl MediaMtxConfig {
                 "readTimeout: 60s\n",
                 "writeTimeout: 60s\n",
                 "rtsp: yes\n",
+                "rtspTransports: [tcp]\n",
                 "rtspAddress: {rtsp}\n",
                 "rtmp: no\n",
                 "hls: no\n",
@@ -659,10 +660,34 @@ impl MediaMtxBridge {
                 ));
                 return true;
             }
+            if let Some(err_msg) = self.check_child_exited_early() {
+                crate::logger::warn(format!(
+                    "[MediaMTX] 进程启动后立即退出（{}），将回退至内置 WebRTC",
+                    err_msg
+                ));
+                return false;
+            }
             tokio::time::sleep(Duration::from_millis(120)).await;
         }
         crate::logger::warn("[MediaMTX] 进程已拉起但端口未在 3 秒内就绪，将回退至内置 WebRTC");
         false
+    }
+
+    fn check_child_exited_early(&self) -> Option<String> {
+        let mut guard = self.child.lock().ok()?;
+        let child = guard.as_mut()?;
+        let status = child.try_wait().ok()??;
+        let mut err_buf = String::new();
+        if let Some(mut stderr) = child.stderr.take() {
+            let _ = std::io::Read::read_to_string(&mut stderr, &mut err_buf);
+        }
+        *guard = None;
+        let detail = err_buf.lines().last().unwrap_or("").trim().to_string();
+        if detail.is_empty() {
+            Some(format!("status={}", status))
+        } else {
+            Some(format!("status={}, {}", status, detail))
+        }
     }
 
     fn spawn_managed_child(&self, bin: &Path) -> Result<(), String> {
@@ -683,7 +708,7 @@ impl MediaMtxBridge {
             .arg(&cfg_path)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()
             .map_err(|e| format!("执行 {} 失败: {}", bin.display(), e))?;
         crate::logger::info(format!(

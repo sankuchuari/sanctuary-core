@@ -406,6 +406,7 @@ async fn web_delete_activity(
 /// 初始化运行期目录、默认配置模板、SQLite 数据库、音乐目录及可选的 X / QQ 空间同步循环，
 /// 并在配置了有效 TLS 证书时自动以 `rustls` 启用 HTTPS。
 pub async fn run() {
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     admin::init_uptime();
     let _ = tokio::join!(
         fs::create_dir_all(USER_SOURCE_DIR),

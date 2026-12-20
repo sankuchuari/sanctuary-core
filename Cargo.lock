@@ -2147,6 +2147,7 @@ dependencies = [
  "image",
  "ncmdump",
  "ring",
+ "rustls",
  "serde",
  "serde_json",
  "sqlx",
