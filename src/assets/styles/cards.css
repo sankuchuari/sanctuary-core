@@ -1147,6 +1147,83 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {
     opacity: 1;
     pointer-events: auto;
   }
+  .live-quality-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+  }
+  .live-quality-btn {
+    pointer-events: auto;
+    height: 36px;
+    padding: 0 11px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    background: rgba(15, 17, 22, 0.65);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    color: #fff;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1;
+    letter-spacing: 0.02em;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background 0.16s ease, border-color 0.16s ease, transform 0.12s ease;
+  }
+  .live-quality-btn:hover:not(.is-static),
+  .live-quality-btn.is-open {
+    background: rgba(15, 17, 22, 0.86);
+    border-color: rgba(255, 255, 255, 0.4);
+  }
+  .live-quality-btn.is-static {
+    cursor: default;
+    opacity: 0.88;
+  }
+  .live-quality-menu {
+    position: absolute;
+    right: 0;
+    bottom: calc(100% + 8px);
+    min-width: 76px;
+    padding: 5px;
+    border-radius: 12px;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    background: rgba(15, 17, 22, 0.9);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
+    display: none;
+    flex-direction: column;
+    gap: 2px;
+    z-index: 12;
+  }
+  .live-quality-menu.is-open {
+    display: flex;
+  }
+  .live-quality-option {
+    border: none;
+    background: transparent;
+    color: rgba(255, 255, 255, 0.88);
+    font-size: 12px;
+    font-weight: 500;
+    padding: 6px 10px;
+    border-radius: 8px;
+    text-align: center;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 0.14s ease, color 0.14s ease;
+  }
+  .live-quality-option:hover {
+    background: rgba(255, 255, 255, 0.12);
+    color: #fff;
+  }
+  .live-quality-option.is-active {
+    background: color-mix(in srgb, var(--md-sys-color-primary) 28%, transparent);
+    color: var(--md-sys-color-primary);
+    font-weight: 700;
+  }
   .live-icon-btn {
     pointer-events: auto;
     width: 36px;
@@ -1611,6 +1688,11 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {
       height: 32px;
       padding: 0 9px;
       font-size: 12px;
+    }
+    .live-quality-btn {
+      height: 32px;
+      padding: 0 9px;
+      font-size: 11px;
     }
     .live-vol-control:hover .live-vol-slider,
     .live-vol-control:focus-within .live-vol-slider,

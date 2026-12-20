@@ -21,7 +21,6 @@ pub mod db;
 pub mod ddos;
 pub mod live;
 pub mod logger;
-pub mod mediamtx;
 pub mod minify;
 pub mod music;
 pub mod net_probe;
@@ -531,6 +530,7 @@ pub async fn run() {
         .route("/api/live/status", get(api_live_status))
         .route("/api/live/chat", post(api_live_chat))
         .route("/api/live/description", post(api_live_description))
+        .route("/api/live/quality", post(api_live_quality))
         .route("/login", get(page::login_page).post(login_submit))
         .route("/api/auth/x", post(api_auth_x))
         .route("/api/user/bind_x", post(api_bind_x))
@@ -2295,6 +2295,8 @@ async fn handle_deck_socket(mut socket: WebSocket, state: AppState) {
 
     let (whep_tx, mut whep_rx) = tokio::sync::mpsc::unbounded_channel::<(String, String)>();
     state.live.register_deck_whep_sender(whep_tx).await;
+    let (quality_tx, mut quality_rx) = tokio::sync::mpsc::unbounded_channel::<(Option<u32>, u32)>();
+    state.live.register_deck_quality_sender(quality_tx).await;
 
     let mut chat_rx = state.live.chat_tx.subscribe();
     let mut status_tick = tokio::time::interval(Duration::from_secs(2));
@@ -2311,6 +2313,17 @@ async fn handle_deck_socket(mut socket: WebSocket, state: AppState) {
             whep_req = whep_rx.recv() => {
                 if let Some((request_id, offer_sdp)) = whep_req {
                     let pkt = DeckPacket::WhepOffer { request_id, offer_sdp };
+                    if let Ok(raw) = serde_json::to_string(&pkt) {
+                        if socket.send(Message::Text(raw)).await.is_err() {
+                            break;
+                        }
+                    }
+                }
+                continue;
+            }
+            quality_req = quality_rx.recv() => {
+                if let Some((max_height, target_fps)) = quality_req {
+                    let pkt = DeckPacket::SetLiveQuality { max_height, target_fps };
                     if let Ok(raw) = serde_json::to_string(&pkt) {
                         if socket.send(Message::Text(raw)).await.is_err() {
                             break;
@@ -2468,11 +2481,14 @@ async fn handle_deck_socket(mut socket: WebSocket, state: AppState) {
                             public_ipv6,
                             direct_webrtc_port,
                             direct_ready,
+                            source_width,
+                            source_height,
+                            source_fps,
                         } => {
                             println!(
-                                "直播开启: {} (screen={}, sys_audio={}, mic={}, cam={}, deck_v4={:?}, deck_v6={:?}, direct_ready={})",
+                                "直播开启: {} (screen={}, sys_audio={}, mic={}, cam={}, source={}x{}@{}fps, deck_v4={:?}, deck_v6={:?})",
                                 title, share_screen, share_system_audio, share_mic, share_camera,
-                                public_ipv4, public_ipv6, direct_ready
+                                source_width, source_height, source_fps, public_ipv4, public_ipv6
                             );
                             state.live.update_deck_network(
                                 public_ipv4,
@@ -2482,12 +2498,15 @@ async fn handle_deck_socket(mut socket: WebSocket, state: AppState) {
                             );
                             state
                                 .live
-                                .start_with_tracks_and_desc(
+                                .start_with_tracks_desc_and_source(
                                     title.clone(),
                                     description,
                                     stream_url,
                                     share_screen || share_camera,
                                     share_system_audio || share_mic,
+                                    source_width,
+                                    source_height,
+                                    source_fps,
                                 )
                                 .await;
                             let status = DeckPacket::LiveStatus {
@@ -2650,6 +2669,11 @@ async fn api_live_status(State(state): State<AppState>) -> Json<serde_json::Valu
                 "viewers": viewers,
                 "owner_name": owner_name,
                 "started_at": session.started_at,
+                "source_width": session.source_width,
+                "source_height": session.source_height,
+                "source_fps": session.source_fps,
+                "target_max_height": session.target_max_height,
+                "target_fps": session.target_fps,
             }))
         }
         None => Json(serde_json::json!({
@@ -2670,7 +2694,40 @@ async fn api_live_status(State(state): State<AppState>) -> Json<serde_json::Valu
             "viewers": 0,
             "owner_name": owner_name,
             "started_at": 0,
+            "source_width": 0,
+            "source_height": 0,
+            "source_fps": 30,
+            "target_max_height": null,
+            "target_fps": 30,
         })),
+    }
+}
+
+#[derive(Deserialize)]
+struct LiveQualityReq {
+    #[serde(default)]
+    max_height: Option<u32>,
+    #[serde(default = "default_live_quality_fps")]
+    fps: u32,
+}
+
+fn default_live_quality_fps() -> u32 {
+    30
+}
+
+/// 观众端分辨率选择 / 自适应网络码率控制接口：`POST /api/live/quality`。
+async fn api_live_quality(
+    State(state): State<AppState>,
+    Json(req): Json<LiveQualityReq>,
+) -> Response {
+    match state.live.request_quality(req.max_height, req.fps).await {
+        Ok((max_height, fps)) => Json(serde_json::json!({
+            "ok": true,
+            "max_height": max_height,
+            "fps": fps,
+        }))
+        .into_response(),
+        Err((status, msg)) => (status, Json(serde_json::json!({ "ok": false, "error": msg }))).into_response(),
     }
 }
 

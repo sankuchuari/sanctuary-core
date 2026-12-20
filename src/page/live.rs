@@ -118,6 +118,10 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                         <button type="button" id="liveVolBtn" class="live-icon-btn" aria-label="开启声音" title="开启声音"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5Z"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg></button>
                         <input id="liveVolSlider" class="live-vol-slider" type="range" min="0" max="100" value="0" aria-label="音量">
                       </div>
+                      <div id="liveQualityWrap" class="live-quality-wrap">
+                        <button type="button" id="liveQualityBtn" class="live-quality-btn" aria-label="清晰度" title="清晰度">原画</button>
+                        <div id="liveQualityMenu" class="live-quality-menu" role="menu" aria-label="清晰度选择"></div>
+                      </div>
                       <button type="button" id="livePipBtn" class="live-icon-btn" aria-label="画中画" title="画中画" style="display:none;"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><rect x="12" y="11" width="7" height="6" rx="1" fill="currentColor" stroke="none"/></svg></button>
                       <button type="button" id="liveFullscreenBtn" class="live-icon-btn" aria-label="全屏" title="全屏"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg></button>
                     </div>
@@ -248,6 +252,9 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                   const volControl = document.getElementById('liveVolControl');
                   const volBtn = document.getElementById('liveVolBtn');
                   const volSlider = document.getElementById('liveVolSlider');
+                  const qualityWrap = document.getElementById('liveQualityWrap');
+                  const qualityBtn = document.getElementById('liveQualityBtn');
+                  const qualityMenu = document.getElementById('liveQualityMenu');
                   const pipBtn = document.getElementById('livePipBtn');
                   const fullscreenBtn = document.getElementById('liveFullscreenBtn');
                   const danmakuLayer = document.getElementById('liveDanmakuLayer');
@@ -292,6 +299,8 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                   const preferredMime = {preferred_mime_json};
                   const defaultUsername = {default_user_json};
                   const liveStartedAt = {live_started_at};
+                  let sourceHeight = {source_height};
+                  let sourceFps = {source_fps} || 30;
                   let durationTimer = null;
 
                   const pageOpenedAtSec = Math.floor(Date.now() / 1000);
@@ -1218,8 +1227,8 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                         gotTrack = true;
                         if (ev.receiver) {{
                           try {{
-                            if ('playoutDelayHint' in ev.receiver) ev.receiver.playoutDelayHint = 0;
-                            if ('jitterBufferTarget' in ev.receiver) ev.receiver.jitterBufferTarget = 0;
+                            if ('playoutDelayHint' in ev.receiver) ev.receiver.playoutDelayHint = 0.09;
+                            if ('jitterBufferTarget' in ev.receiver) ev.receiver.jitterBufferTarget = 90;
                           }} catch (_) {{}}
                         }}
                         if (!remoteStream.getTracks().includes(ev.track)) {{
@@ -1319,6 +1328,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                           scheduleReconnect();
                         }}
                       }};
+                      startAbrMonitor(peer, gen);
                       setStatus(gotPlayableMedia ? 'live' : 'loading', 'webrtc ' + route.id);
                       return {{ ok: true }};
                     }} catch (err) {{
@@ -1348,24 +1358,27 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                     }}
 
                     const net = (statusData && statusData.network) || {{}};
+                    if (statusData) {{
+                      if (typeof statusData.source_height === 'number' && statusData.source_height > 0) {{
+                        sourceHeight = statusData.source_height;
+                      }}
+                      if (typeof statusData.source_fps === 'number' && statusData.source_fps > 0) {{
+                        sourceFps = statusData.source_fps;
+                      }}
+                      renderQualityMenu();
+                    }}
                     renderNetInfo(net);
 
                     const h = (location.hostname || '').toLowerCase();
                     const isLan = h === 'localhost' || h === '127.0.0.1' || h === '[::1]' || h === '::1'
                       || h.startsWith('192.168.') || h.startsWith('10.') || h.endsWith('.local')
                       || /^172\.(1[6-9]|2\d|3[01])\./.test(h);
-                    const hasDeckPublic = !!(net.deck_ipv4 || net.deck_ipv6);
+                    initAutoQualityOnJoin(isLan);
                     const hasServerPublic = !!(net.server_ipv4 || net.server_ipv6);
 
                     const routes = [];
-                    if (net.deck_direct_ready && (isLan || hasDeckPublic)) {{
-                      routes.push({{ id: 'deck_direct', label: '直连输出端', timeoutMs: 3000 }});
-                    }}
                     if (isLan || hasServerPublic) {{
                       routes.push({{ id: 'server_direct', label: '直连服务端', timeoutMs: 3000 }});
-                    }}
-                    if (net.server_frp_configured) {{
-                      routes.push({{ id: 'server_frp', label: '内网穿透', timeoutMs: 6500 }});
                     }}
 
                     const tried = [];
@@ -1404,6 +1417,285 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                     }} else {{
                       connectMseStream();
                     }}
+                  }}
+
+                  // ---------- 分辨率选择 & 自适应画质/帧率 ABR（先降清晰度评估，再降帧率） ----------
+                  const QUALITY_CANDIDATES = [480, 720, 1080, 2160, 4320];
+                  let qualityOptions = [{{ h: null, label: '原画' }}];
+                  let qualitySelectable = true;
+                  let abrManual = false;
+                  let abrSelectedHeight = null;
+                  let abrCurrentFps = 30;
+                  let abrInitSent = false;
+                  let abrTimer = null;
+                  let abrPrevStats = null;
+                  let abrDegradedStreak = 0;
+                  let abrHealthyStreak = 0;
+                  let abrEvalTicks = 0;
+                  let abrDroppedResOnce = false;
+                  let abrLastSwitchAt = 0;
+
+                  function qualityLabel(h) {{
+                    return h === null || h === undefined ? '原画' : (String(h) + 'p');
+                  }}
+
+                  function computeQualityOptions(srcH) {{
+                    if (srcH > 0 && srcH < 480) {{
+                      return {{ selectable: false, options: [{{ h: null, label: '原画' }}] }};
+                    }}
+                    const numeric = srcH > 0
+                      ? QUALITY_CANDIDATES.filter((h) => h < srcH)
+                      : QUALITY_CANDIDATES.filter((h) => h <= 1080);
+                    const opts = numeric.map((h) => ({{ h, label: h + 'p' }}));
+                    opts.push({{ h: null, label: '原画' }});
+                    return {{ selectable: true, options: opts.slice(0, 6) }};
+                  }}
+
+                  function renderQualityMenu() {{
+                    if (!qualityBtn || !qualityMenu) return;
+                    const effectiveSrcH = sourceHeight > 0 ? sourceHeight : (video && video.videoHeight ? video.videoHeight : 0);
+                    const res = computeQualityOptions(effectiveSrcH);
+                    qualityOptions = res.options;
+                    qualitySelectable = res.selectable;
+                    if (!qualitySelectable) {{
+                      abrSelectedHeight = null;
+                      qualityBtn.textContent = '原画';
+                      qualityBtn.classList.add('is-static');
+                      qualityBtn.classList.remove('is-open');
+                      qualityBtn.disabled = true;
+                      qualityMenu.classList.remove('is-open');
+                      qualityMenu.innerHTML = '';
+                      return;
+                    }}
+                    qualityBtn.classList.remove('is-static');
+                    qualityBtn.disabled = false;
+                    if (abrSelectedHeight !== null && !qualityOptions.some((o) => o.h === abrSelectedHeight)) {{
+                      abrSelectedHeight = null;
+                    }}
+                    qualityBtn.textContent = qualityLabel(abrSelectedHeight);
+                    qualityMenu.innerHTML = '';
+                    qualityOptions.slice().reverse().forEach((opt) => {{
+                      const btn = document.createElement('button');
+                      btn.type = 'button';
+                      btn.className = 'live-quality-option' + (opt.h === abrSelectedHeight ? ' is-active' : '');
+                      btn.textContent = opt.label;
+                      btn.addEventListener('click', (e) => {{
+                        e.stopPropagation();
+                        abrManual = true;
+                        abrSelectedHeight = opt.h;
+                        abrEvalTicks = 0;
+                        abrDroppedResOnce = false;
+                        qualityMenu.classList.remove('is-open');
+                        qualityBtn.classList.remove('is-open');
+                        renderQualityMenu();
+                        sendQualityRequest(abrSelectedHeight, abrCurrentFps);
+                      }});
+                      qualityMenu.appendChild(btn);
+                    }});
+                  }}
+
+                  async function sendQualityRequest(maxHeight, fps) {{
+                    if (disposed || liveEnded || externalUrl) return;
+                    const normFps = fps >= 45 ? 60 : 30;
+                    abrCurrentFps = normFps;
+                    abrLastSwitchAt = Date.now();
+                    try {{
+                      await fetch('/api/live/quality', {{
+                        method: 'POST',
+                        headers: {{ 'Content-Type': 'application/json' }},
+                        body: JSON.stringify({{ max_height: maxHeight, fps: normFps }}),
+                        signal: getFetchSignal()
+                      }});
+                    }} catch (_) {{}}
+                  }}
+
+                  function pickInitialQuality(isLan) {{
+                    const conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+                    const downlink = conn && typeof conn.downlink === 'number' ? conn.downlink : (isLan ? 20 : 8);
+                    const eff = conn && conn.effectiveType ? String(conn.effectiveType) : '';
+                    const rtt = conn && typeof conn.rtt === 'number' ? conn.rtt : (isLan ? 15 : 60);
+                    let desiredH = null;
+                    let desiredFps = 30;
+                    if (eff === 'slow-2g' || eff === '2g' || eff === '3g' || downlink < 2.5 || rtt > 250) {{
+                      desiredH = 480;
+                      desiredFps = 30;
+                    }} else if (downlink < 5 || rtt > 140) {{
+                      desiredH = 720;
+                      desiredFps = 30;
+                    }} else if (downlink < 10 || rtt > 70) {{
+                      desiredH = 1080;
+                      desiredFps = downlink >= 8 && rtt <= 60 ? 60 : 30;
+                    }} else {{
+                      desiredH = null;
+                      desiredFps = 60;
+                    }}
+                    if (!qualitySelectable) {{
+                      return {{ h: null, fps: desiredFps }};
+                    }}
+                    if (desiredH !== null) {{
+                      const exact = qualityOptions.find((o) => o.h === desiredH);
+                      if (exact) return {{ h: exact.h, fps: desiredFps }};
+                      const lower = qualityOptions.filter((o) => o.h !== null && o.h <= desiredH);
+                      if (lower.length > 0) return {{ h: lower[lower.length - 1].h, fps: desiredFps }};
+                    }}
+                    return {{ h: null, fps: desiredFps }};
+                  }}
+
+                  function initAutoQualityOnJoin(isLan) {{
+                    if (abrInitSent || abrManual || externalUrl) return;
+                    abrInitSent = true;
+                    renderQualityMenu();
+                    const picked = pickInitialQuality(isLan);
+                    abrSelectedHeight = picked.h;
+                    abrCurrentFps = picked.fps;
+                    renderQualityMenu();
+                    sendQualityRequest(abrSelectedHeight, abrCurrentFps);
+                  }}
+
+                  function stepDownResolution() {{
+                    if (!qualitySelectable || qualityOptions.length <= 1) return false;
+                    const idx = qualityOptions.findIndex((o) => o.h === abrSelectedHeight);
+                    const curIdx = idx === -1 ? qualityOptions.length - 1 : idx;
+                    if (curIdx <= 0) return false;
+                    abrSelectedHeight = qualityOptions[curIdx - 1].h;
+                    renderQualityMenu();
+                    sendQualityRequest(abrSelectedHeight, abrCurrentFps);
+                    return true;
+                  }}
+
+                  function stepUpResolution() {{
+                    if (abrManual || !qualitySelectable || qualityOptions.length <= 1) return false;
+                    const idx = qualityOptions.findIndex((o) => o.h === abrSelectedHeight);
+                    if (idx === -1 || idx >= qualityOptions.length - 1) return false;
+                    abrSelectedHeight = qualityOptions[idx + 1].h;
+                    renderQualityMenu();
+                    sendQualityRequest(abrSelectedHeight, abrCurrentFps);
+                    return true;
+                  }}
+
+                  function stopAbrMonitor() {{
+                    if (abrTimer) {{ clearInterval(abrTimer); abrTimer = null; }}
+                    abrPrevStats = null;
+                  }}
+
+                  function startAbrMonitor(peer, gen) {{
+                    stopAbrMonitor();
+                    abrDegradedStreak = 0;
+                    abrHealthyStreak = 0;
+                    abrEvalTicks = 0;
+                    abrTimer = setInterval(async () => {{
+                      if (disposed || liveEnded || gen !== streamGen || pc !== peer) {{ stopAbrMonitor(); return; }}
+                      if (peer.iceConnectionState !== 'connected' && peer.iceConnectionState !== 'completed') return;
+                      try {{
+                        const stats = await peer.getStats();
+                        let pktsRecv = 0, pktsLost = 0, framesDec = 0, framesDrop = 0, jitterMs = 0, rttMs = 0;
+                        stats.forEach((s) => {{
+                          if (s.type === 'inbound-rtp' && s.kind === 'video') {{
+                            pktsRecv = s.packetsReceived || 0;
+                            pktsLost = s.packetsLost || 0;
+                            framesDec = s.framesDecoded || 0;
+                            framesDrop = s.framesDropped || 0;
+                            jitterMs = (s.jitter || 0) * 1000;
+                          }} else if (s.type === 'candidate-pair' && s.state === 'succeeded' && typeof s.currentRoundTripTime === 'number') {{
+                            rttMs = s.currentRoundTripTime * 1000;
+                          }}
+                        }});
+                        // 动态微调 Jitter Buffer 目标（60ms~120ms），兼顾低延迟与抗抖动
+                        const targetJbMs = Math.min(120, Math.max(60, Math.round(70 + jitterMs * 1.2 + (rttMs > 120 ? 15 : 0))));
+                        peer.getReceivers().forEach((r) => {{
+                          try {{
+                            if ('jitterBufferTarget' in r) r.jitterBufferTarget = targetJbMs;
+                            if ('playoutDelayHint' in r) r.playoutDelayHint = targetJbMs / 1000;
+                          }} catch (_) {{}}
+                        }});
+                        if (!abrPrevStats) {{
+                          abrPrevStats = {{ pktsRecv, pktsLost, framesDec, framesDrop }};
+                          return;
+                        }}
+                        const dRecv = Math.max(0, pktsRecv - abrPrevStats.pktsRecv);
+                        const dLost = Math.max(0, pktsLost - abrPrevStats.pktsLost);
+                        const dDec = Math.max(0, framesDec - abrPrevStats.framesDec);
+                        const dDrop = Math.max(0, framesDrop - abrPrevStats.framesDrop);
+                        abrPrevStats = {{ pktsRecv, pktsLost, framesDec, framesDrop }};
+                        const lossRate = (dRecv + dLost) > 10 ? (dLost / (dRecv + dLost)) : 0;
+                        const dropRatio = (dDec + dDrop) > 10 ? (dDrop / (dDec + dDrop)) : 0;
+                        const degraded = lossRate > 0.035 || rttMs > 280 || jitterMs > 55 || dropRatio > 0.12;
+                        const healthy = lossRate < 0.01 && rttMs < 120 && jitterMs < 25 && dropRatio < 0.03;
+                        if (abrEvalTicks > 0) {{
+                          abrEvalTicks -= 1;
+                          if (healthy) {{ abrDegradedStreak = 0; }}
+                          return;
+                        }}
+                        if (Date.now() - abrLastSwitchAt < 6000) return;
+                        if (degraded) {{
+                          abrDegradedStreak += 1;
+                          abrHealthyStreak = 0;
+                          if (abrDegradedStreak >= 2 || lossRate > 0.08) {{
+                            abrDegradedStreak = 0;
+                            // 降级策略：优先先降低画质并评估 3 个周期（9秒），仅当画质已最低或评估后仍劣化才降帧率
+                            if (!abrDroppedResOnce && stepDownResolution()) {{
+                              abrDroppedResOnce = true;
+                              abrEvalTicks = 3;
+                            }} else if (abrCurrentFps > 30) {{
+                              abrCurrentFps = 30;
+                              sendQualityRequest(abrSelectedHeight, 30);
+                              abrEvalTicks = 3;
+                            }} else if (stepDownResolution()) {{
+                              abrEvalTicks = 3;
+                            }}
+                          }}
+                        }} else if (healthy) {{
+                          abrHealthyStreak += 1;
+                          abrDegradedStreak = 0;
+                          if (abrHealthyStreak >= 5) {{
+                            abrHealthyStreak = 0;
+                            abrDroppedResOnce = false;
+                            if (abrCurrentFps < 60 && rttMs < 70 && lossRate < 0.005) {{
+                              abrCurrentFps = 60;
+                              sendQualityRequest(abrSelectedHeight, 60);
+                            }} else {{
+                              stepUpResolution();
+                            }}
+                          }}
+                        }} else {{
+                          abrDegradedStreak = 0;
+                          abrHealthyStreak = 0;
+                        }}
+                      }} catch (_) {{}}
+                    }}, 3000);
+                  }}
+
+                  if (qualityBtn && qualityMenu) {{
+                    qualityBtn.addEventListener('click', (e) => {{
+                      e.stopPropagation();
+                      if (!qualitySelectable) return;
+                      const willOpen = !qualityMenu.classList.contains('is-open');
+                      qualityMenu.classList.toggle('is-open', willOpen);
+                      qualityBtn.classList.toggle('is-open', willOpen);
+                    }});
+                  }}
+                  if (video) {{
+                    video.addEventListener('loadedmetadata', () => {{ renderQualityMenu(); }});
+                    video.addEventListener('resize', () => {{ renderQualityMenu(); }});
+                  }}
+                  renderQualityMenu();
+
+                  // 弱网 / Wi-Fi 与蜂窝切网自动触发 WebRTC 重连恢复
+                  let netRecoverTimer = null;
+                  const onNetChange = () => {{
+                    if (disposed || liveEnded || externalUrl) return;
+                    if (netRecoverTimer) clearTimeout(netRecoverTimer);
+                    netRecoverTimer = setTimeout(() => {{
+                      if (disposed || liveEnded) return;
+                      if (usingWebRtc && (!pc || pc.iceConnectionState !== 'connected')) {{
+                        connectStream();
+                      }}
+                    }}, 900);
+                  }};
+                  window.addEventListener('online', onNetChange);
+                  const navConn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+                  if (navConn && typeof navConn.addEventListener === 'function') {{
+                    navConn.addEventListener('change', onNetChange);
                   }}
 
                   connectStream();
@@ -1468,6 +1760,10 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                           descRowEl.style.display = liveDesc ? '' : 'none';
                         }}
                       }}
+                      if (typeof d.source_height === 'number' && d.source_height > 0 && d.source_height !== sourceHeight) {{
+                        sourceHeight = d.source_height;
+                        renderQualityMenu();
+                      }}
                       if (d.network) {{
                         renderNetInfo(d.network);
                       }}
@@ -1477,11 +1773,26 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                     }} catch (_) {{}}
                   }}, 6000);
 
+                  const closeQualityMenuOnDocClick = (ev) => {{
+                    if (qualityWrap && qualityMenu && !qualityWrap.contains(ev.target)) {{
+                      qualityMenu.classList.remove('is-open');
+                      if (qualityBtn) qualityBtn.classList.remove('is-open');
+                    }}
+                  }};
+                  document.addEventListener('click', closeQualityMenuOnDocClick);
+
                   const cleanup = () => {{
                     disposed = true;
                     document.removeEventListener('fullscreenchange', syncFullscreenUi);
                     document.removeEventListener('webkitfullscreenchange', syncFullscreenUi);
                     document.removeEventListener('click', onDocClick);
+                    document.removeEventListener('click', closeQualityMenuOnDocClick);
+                    window.removeEventListener('online', onNetChange);
+                    if (navConn && typeof navConn.removeEventListener === 'function') {{
+                      navConn.removeEventListener('change', onNetChange);
+                    }}
+                    if (netRecoverTimer) {{ clearTimeout(netRecoverTimer); netRecoverTimer = null; }}
+                    stopAbrMonitor();
                     if (statusTimer) {{ clearInterval(statusTimer); statusTimer = null; }}
                     if (durationTimer) {{ clearInterval(durationTimer); durationTimer = null; }}
                     if (reconnectTimer) {{ clearTimeout(reconnectTimer); reconnectTimer = null; }}
@@ -1501,6 +1812,8 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                 desc_span_style = desc_span_style,
                 owner_desc_controls = owner_desc_controls,
                 live_started_at = session.started_at,
+                source_height = session.source_height,
+                source_fps = session.source_fps,
                 stream_url_json = serde_json::to_string(&stream_url).unwrap_or_else(|_| "\"\"".into()),
                 preferred_mime_json = serde_json::to_string(preferred_mime).unwrap_or_else(|_| "\"\"".into()),
                 default_user_json = serde_json::to_string(&default_chat_user).unwrap_or_else(|_| "\"访客\"".into()),

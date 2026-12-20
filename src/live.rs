@@ -93,6 +93,11 @@ pub struct LiveSession {
     pub started_at: i64,
     pub has_video: bool,
     pub has_audio: bool,
+    pub source_width: u32,
+    pub source_height: u32,
+    pub source_fps: u32,
+    pub target_max_height: Option<u32>,
+    pub target_fps: u32,
 }
 
 impl LiveSession {
@@ -457,6 +462,10 @@ fn register_live_codecs(media_engine: &mut MediaEngine) -> webrtc::error::Result
             parameter: "".to_owned(),
         },
         RTCPFeedback {
+            typ: "transport-cc".to_owned(),
+            parameter: "".to_owned(),
+        },
+        RTCPFeedback {
             typ: "ccm".to_owned(),
             parameter: "fir".to_owned(),
         },
@@ -594,14 +603,12 @@ pub struct LiveHub {
     webrtc_server_pc: Arc<StdRwLock<String>>,
     /// 当前活跃的观众 WebRTC PeerConnection 列表（下播时统一关闭）。
     webrtc_peers: Arc<TokioMutex<Vec<Arc<RTCPeerConnection>>>>,
-    /// 可选 MediaMTX 桥接器（检测到本机 `mediamtx` 或已运行的外部实例时自动接管低延迟 WebRTC）。
-    mediamtx: Arc<crate::mediamtx::MediaMtxBridge>,
-    /// 上一次尝试自动重连 MediaMTX RTSP 的毫秒时间戳（节流 2 秒）。
-    mediamtx_last_retry_ms: Arc<AtomicU64>,
     /// 服务端与输出端的公网 IPv4/IPv6 与直连能力状态。
     network: Arc<StdRwLock<LiveNetworkState>>,
     /// 向当前已连接的 `sanctuary-deck` 中转观众 WHEP Offer 的通道（`(request_id, offer_sdp)`）。
     deck_whep_tx: Arc<TokioMutex<Option<mpsc::UnboundedSender<(String, String)>>>>,
+    /// 向当前已连接的 `sanctuary-deck` 下发自适应清晰度/帧率指令的通道（`(max_height, target_fps)`）。
+    deck_quality_tx: Arc<TokioMutex<Option<mpsc::UnboundedSender<(Option<u32>, u32)>>>>,
     /// 等待 `sanctuary-deck` 回传 WHEP Answer 的挂起表。
     pending_deck_whep: Arc<TokioMutex<HashMap<String, oneshot::Sender<Result<String, String>>>>>,
     /// 输出端 WHEP 请求自增序号。
@@ -614,8 +621,6 @@ pub struct LiveHub {
     origin_relay_feeder: Arc<StdRwLock<OriginRelayFeeder>>,
     /// 直播会话代际通知通道（每次停播自增，立即唤醒所有观众 WebSocket 与后台转封装任务退出）。
     session_gen: Arc<watch::Sender<u64>>,
-    /// 标记 MediaMTX 后台启动任务是否正在进行，防止推流帧循环同步阻塞。
-    mediamtx_starting: Arc<AtomicBool>,
 }
 
 fn find_magic(buf: &[u8], from: usize, magic: &[u8; 4]) -> Option<usize> {
@@ -736,10 +741,9 @@ impl LiveHub {
             webrtc_server_dtls: Arc::new(StdRwLock::new("None".to_string())),
             webrtc_server_pc: Arc::new(StdRwLock::new("None".to_string())),
             webrtc_peers: Arc::new(TokioMutex::new(Vec::new())),
-            mediamtx: Arc::new(crate::mediamtx::MediaMtxBridge::new()),
-            mediamtx_last_retry_ms: Arc::new(AtomicU64::new(0)),
             network: Arc::new(StdRwLock::new(LiveNetworkState::default())),
             deck_whep_tx: Arc::new(TokioMutex::new(None)),
+            deck_quality_tx: Arc::new(TokioMutex::new(None)),
             pending_deck_whep: Arc::new(TokioMutex::new(HashMap::new())),
             next_whep_req_id: Arc::new(AtomicU64::new(1)),
             origin_relay_task: Arc::new(TokioMutex::new(None)),
@@ -749,7 +753,6 @@ impl LiveHub {
                 ..Default::default()
             })),
             session_gen: Arc::new(session_gen),
-            mediamtx_starting: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -835,9 +838,9 @@ impl LiveHub {
             deck_direct_ready,
             server_ipv4,
             server_ipv6,
-            server_direct_port: self.mediamtx.webrtc_port(),
-            server_frp_configured: self.mediamtx.has_public_tcp_frp(),
-            server_frp_addr: self.mediamtx.public_tcp_label().map(|s| s.to_string()),
+            server_direct_port: 0,
+            server_frp_configured: false,
+            server_frp_addr: None,
             origin_relay_port: crate::config::server_port(),
             origin_relay_ready: self.origin_relay_active.load(Ordering::Relaxed) || init_ready,
             origin_relay_status,
@@ -849,9 +852,51 @@ impl LiveHub {
         *self.deck_whep_tx.lock().await = Some(tx);
     }
 
-    /// 清理 `/ws/deck` WHEP 转发发送端并立即唤醒所有等待中的观众请求。
+    /// 注册当前活跃 `/ws/deck` 连接的自适应画质调节指令发送端。
+    pub async fn register_deck_quality_sender(&self, tx: mpsc::UnboundedSender<(Option<u32>, u32)>) {
+        *self.deck_quality_tx.lock().await = Some(tx);
+    }
+
+    /// 校验并下发清晰度/帧率自适应调节请求到 `sanctuary-deck`。
+    pub async fn request_quality(
+        &self,
+        requested_max_height: Option<u32>,
+        requested_fps: u32,
+    ) -> Result<(Option<u32>, u32), (StatusCode, String)> {
+        let normalized_fps = if requested_fps >= 45 { 60 } else { 30 };
+        if let Some(h) = requested_max_height {
+            if !matches!(h, 480 | 720 | 1080 | 2160 | 4320) {
+                return Err((StatusCode::BAD_REQUEST, format!("不支持的分辨率档位: {}p", h)));
+            }
+        }
+        let mut cur = self.current.write().await;
+        let Some(session) = cur.as_mut() else {
+            return Err((StatusCode::NOT_FOUND, "当前未在直播".into()));
+        };
+        let effective_height = if session.source_height > 0 && session.source_height < 480 {
+            None
+        } else {
+            match requested_max_height {
+                Some(h) if session.source_height > 0 && h >= session.source_height => None,
+                other => other,
+            }
+        };
+        let changed = session.target_max_height != effective_height || session.target_fps != normalized_fps;
+        session.target_max_height = effective_height;
+        session.target_fps = normalized_fps;
+        drop(cur);
+        if changed {
+            if let Some(tx) = self.deck_quality_tx.lock().await.as_ref() {
+                let _ = tx.send((effective_height, normalized_fps));
+            }
+        }
+        Ok((effective_height, normalized_fps))
+    }
+
+    /// 清理 `/ws/deck` WHEP 与画质调节发送端并立即唤醒所有等待中的观众请求。
     pub async fn clear_deck_whep_sender(&self) {
         *self.deck_whep_tx.lock().await = None;
+        *self.deck_quality_tx.lock().await = None;
         self.clear_deck_direct_ready();
         let pending = std::mem::take(&mut *self.pending_deck_whep.lock().await);
         for (_, tx) in pending {
@@ -1595,6 +1640,32 @@ impl LiveHub {
         has_video: bool,
         has_audio: bool,
     ) {
+        self.start_with_tracks_desc_and_source(
+            title,
+            description,
+            stream_url,
+            has_video,
+            has_audio,
+            0,
+            0,
+            30,
+        )
+        .await;
+    }
+
+    /// 开启或热更新直播会话（携带原画分辨率与帧率元数据）。
+    #[allow(clippy::too_many_arguments)]
+    pub async fn start_with_tracks_desc_and_source(
+        &self,
+        title: String,
+        description: String,
+        stream_url: Option<String>,
+        has_video: bool,
+        has_audio: bool,
+        source_width: u32,
+        source_height: u32,
+        source_fps: u32,
+    ) {
         let clean_desc = description.trim().chars().take(160).collect::<String>();
         let started_at = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -1603,67 +1674,42 @@ impl LiveHub {
         self.stop_origin_relay().await;
         self.reset_media_cache();
         let mut cur = self.current.write().await;
-        let was_active = cur.is_some();
+        let prev = cur.clone();
+        let was_active = prev.is_some();
+        let (keep_started_at, prev_target_h, prev_target_fps) = match prev {
+            Some(s) => (s.started_at, s.target_max_height, s.target_fps),
+            None => (started_at, None, if source_fps >= 45 { 60 } else { 30 }),
+        };
         *cur = Some(LiveSession {
             title,
             description: clean_desc,
             stream_url,
-            started_at,
+            started_at: keep_started_at,
             has_video,
             has_audio,
+            source_width,
+            source_height,
+            source_fps: if source_fps == 0 { 30 } else { source_fps },
+            target_max_height: prev_target_h,
+            target_fps: prev_target_fps,
         });
         drop(cur);
         if !was_active {
             self.recent_chat.write().await.clear();
-        }
-        if !cfg!(test)
-            && self
-                .mediamtx_starting
-                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-                .is_ok()
-        {
-            let now_ms = SystemTime::now()    
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_millis() as u64;
-            self.mediamtx_last_retry_ms.store(now_ms, Ordering::Relaxed);
-            let hub = self.clone();
-            tokio::spawn(async move {
-                let ok = hub.mediamtx.start_publish(has_video, has_audio).await;
-                if ok {
-                    if hub.current.read().await.is_none() {
-                        hub.mediamtx.stop_publish().await;
-                    } else {
-                        if let Ok(mut g) = hub.webrtc_server_ice.write() {
-                            *g = "MediaMTX".to_string();
-                        }
-                        if let Ok(mut g) = hub.webrtc_server_dtls.write() {
-                            *g = "Ready".to_string();
-                        }
-                        if let Ok(mut g) = hub.webrtc_server_pc.write() {
-                            *g = "RTSP".to_string();
-                        }
-                    }
-                }
-                hub.mediamtx_starting.store(false, Ordering::Release);
-            });
         }
     }
 
     pub async fn stop(&self) {
         *self.current.write().await = None;
         self.session_gen.send_modify(|g| *g = g.wrapping_add(1));
-        self.mediamtx_last_retry_ms.store(0, Ordering::Relaxed);
         self.stop_origin_relay().await;
-        self.mediamtx.stop_publish().await;
         self.clear_deck_direct_ready();
         self.reset_media_cache();
         self.close_all_webrtc_peers().await;
     }
 
     /// 异步接收来自 `sanctuary-deck` 的二进制推流帧：
-    /// - 以 `SRTP` 开头的 RTP 帧优先零重封装转发给本机 MediaMTX（若已就绪），否则写入内置 WebRTC 共享轨道；
-    /// - 当未配置 `SANCTUARY_MEDIAMTX_PUBLIC_TCP` 时，自动拉起源站穿透兜底任务，通过源站端口（默认 `30087`）`/ws/live` 共享低延迟 fMP4 直播流；
+    /// - 以 `SRTP` 开头的 RTP 帧直接写入内置 Rust WebRTC 共享轨道，同时自动拉起源站穿透兜底任务（`/ws/live` fMP4）；
     /// - 其余 fMP4/WebM 字节流走传统 MSE 分片重组与广播通道。
     pub async fn push_chunk_async(&self, data: Vec<u8>) {
         if self.current.read().await.is_none() {
@@ -1674,58 +1720,8 @@ impl LiveHub {
             let payload = &data[5..];
             self.webrtc_active.store(true, Ordering::Relaxed);
             self.feed_origin_relay_rtp(kind, payload);
-            if !self.mediamtx.has_public_tcp_frp()
-                && !self.origin_relay_active.load(Ordering::Relaxed)
-            {
+            if !self.origin_relay_active.load(Ordering::Relaxed) {
                 self.ensure_origin_relay_started().await;
-            }
-            if !self.mediamtx.is_publishing().await && !cfg!(test) {
-                let now_ms = SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_millis() as u64;
-                let last = self.mediamtx_last_retry_ms.load(Ordering::Relaxed);
-                if now_ms.saturating_sub(last) >= 15_000
-                    && self
-                        .mediamtx_starting
-                        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-                        .is_ok()
-                {
-                    self.mediamtx_last_retry_ms.store(now_ms, Ordering::Relaxed);
-                    let (hv, ha) = self
-                        .current
-                        .read()
-                        .await
-                        .as_ref()
-                        .map(|s| (s.has_video, s.has_audio))
-                        .unwrap_or((true, true));
-                    let hub = self.clone();
-                    tokio::spawn(async move {
-                        let ok = hub.mediamtx.start_publish(hv, ha).await;
-                        if ok && hub.current.read().await.is_none() {
-                            hub.mediamtx.stop_publish().await;
-                        }
-                        hub.mediamtx_starting.store(false, Ordering::Release);
-                    });
-                }
-            }
-            if self.mediamtx.is_publishing().await {
-                match kind {
-                    SRTP_KIND_VIDEO => {
-                        self.webrtc_video_pkts.fetch_add(1, Ordering::Relaxed);
-                        if self.mediamtx.forward_rtp(true, payload).await {
-                            self.webrtc_video_sent.fetch_add(1, Ordering::Relaxed);
-                        }
-                    }
-                    SRTP_KIND_AUDIO => {
-                        self.webrtc_audio_pkts.fetch_add(1, Ordering::Relaxed);
-                        if self.mediamtx.forward_rtp(false, payload).await {
-                            self.webrtc_audio_sent.fetch_add(1, Ordering::Relaxed);
-                        }
-                    }
-                    _ => {}
-                }
-                return;
             }
             let mut cursor = payload;
             let pkt = match RtpPacket::unmarshal(&mut cursor) {
@@ -2036,59 +2032,10 @@ impl LiveHub {
             return Ok((ans, "deck_direct"));
         }
 
-        let server_public_ips = self
-            .network
-            .read()
-            .map(|g| g.server_net.public_ips())
-            .unwrap_or_default();
-
-        if !self.mediamtx.is_publishing().await && !cfg!(test) && route_key == "server_frp" {
-            let _ = self.mediamtx.start_publish(has_video, has_audio).await;
-        }
-
-        if self.mediamtx.is_publishing().await {
-            let (mode, used_label) = match route_key {
-                "server_direct" => (crate::mediamtx::WhepRouteMode::ServerDirect, "server_direct"),
-                "server_frp" => (crate::mediamtx::WhepRouteMode::ServerFrp, "server_frp"),
-                _ => (crate::mediamtx::WhepRouteMode::Auto, "server_direct"),
-            };
-            return match self
-                .mediamtx
-                .proxy_whep_offer_with_route(
-                    &offer_sdp,
-                    |ip| is_allowed_ice_ip(ip, cfg!(test)),
-                    mode,
-                    &server_public_ips,
-                )
-                .await
-            {
-                Ok(ans) => {
-                    let cands = ans
-                        .lines()
-                        .filter(|l| l.starts_with("a=candidate:"))
-                        .count();
-                    crate::logger::info(format!(
-                        "[MediaMTX] WHEP 协商成功 (route={}, SDP={}B, 候选={})",
-                        used_label,
-                        ans.len(),
-                        cands
-                    ));
-                    if let Ok(mut g) = self.webrtc_server_pc.write() {
-                        *g = "WHEP".to_string();
-                    }
-                    Ok((ans, used_label))
-                }
-                Err(e) => {
-                    crate::logger::warn(format!("[MediaMTX] WHEP 代理失败 ({}): {}", used_label, e));
-                    Err((StatusCode::BAD_GATEWAY, e))
-                }
-            };
-        }
-
         if route_key == "server_frp" {
             return Err((
                 StatusCode::SERVICE_UNAVAILABLE,
-                "服务端未启用 MediaMTX 内网穿透通道".into(),
+                "服务端未启用独立内网穿透通道".into(),
             ));
         }
 
@@ -3324,5 +3271,53 @@ mod tests {
             .await
             .expect("chat message with invalid color should still be accepted");
         assert_eq!(bad_color_msg.color, None);
+    }
+
+    #[tokio::test]
+    async fn live_hub_request_quality_enforces_tier_rules_and_forwards_to_deck() {
+        let hub = LiveHub::new();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        hub.register_deck_quality_sender(tx).await;
+
+        hub.start_with_tracks_desc_and_source(
+            "画质测试".into(),
+            String::new(),
+            None,
+            true,
+            true,
+            1920,
+            1080,
+            60,
+        )
+        .await;
+
+        // 合法低档位（720p < 1080p）与帧率归一化（44 -> 30, 50 -> 60）
+        let (h, fps) = hub.request_quality(Some(720), 44).await.unwrap();
+        assert_eq!((h, fps), (Some(720), 30));
+        assert_eq!(rx.try_recv().unwrap(), (Some(720), 30));
+
+        // 大于等于原画高度（1080p >= 1080p）自动归为原画 None
+        let (h2, fps2) = hub.request_quality(Some(1080), 60).await.unwrap();
+        assert_eq!((h2, fps2), (None, 60));
+        assert_eq!(rx.try_recv().unwrap(), (None, 60));
+
+        // 非法档位返回 400
+        let err = hub.request_quality(Some(360), 30).await.unwrap_err();
+        assert_eq!(err.0, StatusCode::BAD_REQUEST);
+
+        // 原画 < 480p 时强制仅允许原画
+        hub.start_with_tracks_desc_and_source(
+            "小分辨率测试".into(),
+            String::new(),
+            None,
+            true,
+            false,
+            640,
+            360,
+            30,
+        )
+        .await;
+        let (h3, fps3) = hub.request_quality(Some(480), 30).await.unwrap();
+        assert_eq!((h3, fps3), (None, 30));
     }
 }

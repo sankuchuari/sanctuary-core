@@ -96,6 +96,22 @@ pub enum DeckPacket {
         /// 输出端本地直连节点是否已就绪。
         #[serde(default)]
         direct_ready: bool,
+        /// 原画视频宽度（像素，0 表示未知）。
+        #[serde(default)]
+        source_width: u32,
+        /// 原画视频高度（像素，0 表示未知）。
+        #[serde(default)]
+        source_height: u32,
+        /// 原画采集帧率（FPS，默认 30 或 60）。
+        #[serde(default)]
+        source_fps: u32,
+    },
+    /// 服务端向输出端下发的自适应清晰度与帧率调节指令（`max_height = None` 表示原画，`target_fps` 仅取 30 或 60）。
+    SetLiveQuality {
+        #[serde(default)]
+        max_height: Option<u32>,
+        #[serde(default)]
+        target_fps: u32,
     },
     /// 输出端异步更新自动探测到的公网 IPv4 / IPv6 与直连就绪状态。
     LiveNetworkUpdate {
