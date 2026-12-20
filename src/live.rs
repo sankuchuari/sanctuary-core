@@ -14,10 +14,10 @@ use axum::{
     Json,
     body::Body,
     extract::{
-        Path, Query, State,
+        ConnectInfo, FromRequestParts, Path, Query, State,
         ws::{Message, WebSocket, WebSocketUpgrade},
     },
-    http::{StatusCode, header},
+    http::{HeaderMap, StatusCode, header, request::Parts},
     response::IntoResponse,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
@@ -863,6 +863,65 @@ fn build_live_setting_engine(allow_loopback: bool) -> SettingEngine {
     se
 }
 
+/// 直播间刷屏检测阈值：每 1 分钟 15 条、每 2 分钟 25 条、每 5 分钟 40 条。
+pub const LIVE_SPAM_LIMIT_1M: usize = 15;
+pub const LIVE_SPAM_LIMIT_2M: usize = 25;
+pub const LIVE_SPAM_LIMIT_5M: usize = 40;
+/// 触发直播间刷屏规则后的全站禁言时长（2 小时 = 7200 秒）。
+pub const LIVE_SPAM_MUTE_SECS: i64 = 7200;
+
+/// 可选提取客户端真实 IP（依次检查 `X-Forwarded-For`、`X-Real-IP` 与 `ConnectInfo`），
+/// 兼容不注入 `ConnectInfo` 的单元测试环境。
+#[derive(Debug, Clone)] 
+pub struct OptionalClientIp(pub String);
+
+#[axum::async_trait]
+impl<S: Send + Sync> FromRequestParts<S> for OptionalClientIp {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
+        if let Some(ip) = parts
+            .headers
+            .get("x-forwarded-for")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.split(',').next())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Ok(Self(ip.to_string()));
+        }
+        if let Some(ip) = parts
+            .headers
+            .get("x-real-ip")
+            .and_then(|v| v.to_str().ok())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Ok(Self(ip.to_string()));
+        }
+        if let Some(ConnectInfo(addr)) = parts.extensions.get::<ConnectInfo<SocketAddr>>() {
+            return Ok(Self(addr.ip().to_string()));
+        }
+        Ok(Self("unknown".to_string()))
+    }
+}
+
+#[derive(Default)]
+struct LiveChatSpamGuard {
+    /// 按用户键（`u:<id>` 或 `ip:<addr>`）记录最近 5 分钟内的发言时间戳（秒）。
+    timestamps: HashMap<String, VecDeque<i64>>,
+    /// 按 IP 记录触发全站禁言后的截止时间戳（秒）。
+    ip_muted_until: HashMap<String, i64>,
+}
+
+fn format_mute_hhmmss(secs: i64) -> String {
+    let s = secs.max(0);
+    let h = s / 3600;
+    let m = (s % 3600) / 60;
+    let sec = s % 60;
+    format!("{:02}:{:02}:{:02}", h, m, sec)
+}
+
 /// 直播状态、WebRTC 实时 RTP 扇出、MSE 分片广播与实时评论中心。
 #[derive(Clone)]
 pub struct LiveHub {
@@ -926,6 +985,8 @@ pub struct LiveHub {
     llhls_notify: Arc<Notify>,
     /// 直播会话代际通知通道（每次停播自增，立即唤醒所有观众 WebSocket 与后台转封装任务退出）。
     session_gen: Arc<watch::Sender<u64>>,
+    /// 直播间滑动窗口刷屏检测与 IP 级全站禁言状态。
+    chat_spam: Arc<StdRwLock<LiveChatSpamGuard>>,
 }
 
 /// 跨 FFmpeg 重启保持 RTP `sequence_number` 与 `timestamp` 单调连续的轻量重写器，
@@ -1129,7 +1190,88 @@ impl LiveHub {
             flv_relay_active: Arc::new(AtomicBool::new(false)),
             llhls_notify: Arc::new(Notify::new()),
             session_gen: Arc::new(session_gen),
+            chat_spam: Arc::new(StdRwLock::new(LiveChatSpamGuard::default())),
         }
+    }
+
+    /// 查询指定 IP 是否处于全站禁言期内。
+    pub fn check_ip_mute(&self, ip: &str) -> Option<i64> {
+        if ip.is_empty() || ip == "unknown" {
+            return None;
+        }
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs() as i64;
+        let guard = self.chat_spam.read().ok()?;
+        guard
+            .ip_muted_until
+            .get(ip)
+            .copied()
+            .filter(|&until| until > now)
+    }
+
+    /// 为指定 IP 写入全站禁言截止时间戳。
+    pub fn set_ip_mute(&self, ip: &str, until: i64) {
+        if ip.is_empty() || ip == "unknown" {
+            return;
+        }
+        if let Ok(mut guard) = self.chat_spam.write() {
+            let entry = guard.ip_muted_until.entry(ip.to_string()).or_insert(0);
+            if until > *entry {
+                *entry = until;
+            }
+        }
+    }
+
+    /// 检查并记录一次直播间发言；若当前已禁言或触发任一刷屏阈值，返回 `Err((muted_until, newly_triggered))`。
+    pub fn check_and_record_chat(&self, key: &str, ip: Option<&str>) -> Result<(), (i64, bool)> {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs() as i64;
+        self.check_and_record_chat_at(key, ip, now)
+    }
+
+    fn check_and_record_chat_at(
+        &self,
+        key: &str,
+        ip: Option<&str>,
+        now: i64,
+    ) -> Result<(), (i64, bool)> {
+        let valid_ip = ip.filter(|s| !s.is_empty() && *s != "unknown");
+        let Ok(mut guard) = self.chat_spam.write() else {
+            return Ok(());
+        };
+        if let Some(addr) = valid_ip {
+            if let Some(&until) = guard.ip_muted_until.get(addr) {
+                if until > now {
+                    return Err((until, false));
+                }
+                guard.ip_muted_until.remove(addr);
+            }
+        }
+        let deque = guard.timestamps.entry(key.to_string()).or_default();
+        deque.push_back(now);
+        while let Some(&front) = deque.front() {
+            if front < now - 300 {
+                deque.pop_front();
+            } else {
+                break;
+            }
+        }
+        let c1 = deque.iter().filter(|&&ts| ts >= now - 60).count();
+        let c2 = deque.iter().filter(|&&ts| ts >= now - 120).count();
+        let c5 = deque.len();
+        if c1 >= LIVE_SPAM_LIMIT_1M || c2 >= LIVE_SPAM_LIMIT_2M || c5 >= LIVE_SPAM_LIMIT_5M {
+            let until = now + LIVE_SPAM_MUTE_SECS;
+            deque.clear();
+            if let Some(addr) = valid_ip {
+                guard.ip_muted_until.insert(addr.to_string(), until);
+            }
+            return Err((until, true));
+        }
+        Ok(())
     }
 
     /// 订阅直播会话代际变更通知（停播时触发，用于立即优雅关闭观众连接与后台任务）。
@@ -3005,6 +3147,8 @@ pub async fn whep_handler(
 
 /// 访客观看直播流与实时评论 WebSocket：`/ws/live`（支持 `?mode=preview` 主页预览与 `?mode=chat` 纯弹幕模式）
 pub async fn viewer_ws_handler(
+    headers: HeaderMap,
+    OptionalClientIp(client_ip): OptionalClientIp,
     ws: WebSocketUpgrade,
     State(state): State<AppState>,
     Query(q): Query<ViewerWsQuery>,
@@ -3012,15 +3156,22 @@ pub async fn viewer_ws_handler(
     let mode = q.mode.unwrap_or_default();
     let is_preview = mode == "preview";
     let chat_only = mode == "chat";
-    ws.on_upgrade(move |socket| handle_viewer_socket(socket, state.live, is_preview, chat_only))
+    let cookie = headers.get(header::COOKIE).and_then(|v| v.to_str().ok());
+    let current_user = crate::db::get_user_by_cookie(&state.pool, cookie).await;
+    ws.on_upgrade(move |socket| {
+        handle_viewer_socket(socket, state, current_user, client_ip, is_preview, chat_only)
+    })
 }
 
 async fn handle_viewer_socket(
     mut socket: WebSocket,
-    hub: LiveHub,
+    state: AppState,
+    current_user: Option<crate::db::User>,
+    client_ip: String,
     is_preview: bool,
     chat_only: bool,
 ) {
+    let hub = state.live.clone();
     if !is_preview {
         hub.viewers.fetch_add(1, Ordering::Relaxed);
     }
@@ -3145,8 +3296,70 @@ async fn handle_viewer_socket(
                 match msg {
                     Some(Ok(Message::Text(raw))) if !is_preview => {
                         if let Ok(inc) = serde_json::from_str::<IncomingViewerChat>(&raw) {
+                            if inc.content.trim().is_empty() {
+                                continue;
+                            }
+                            let is_owner = current_user
+                                .as_ref()
+                                .is_some_and(|u| crate::config::is_owner_username(&u.username));
+                            if !is_owner {
+                                let now = SystemTime::now()
+                                    .duration_since(UNIX_EPOCH)
+                                    .unwrap_or_default()
+                                    .as_secs() as i64;
+                                let db_mute = if let Some(ref u) = current_user {
+                                    let u_until = crate::db::get_user_mute_until(&state.pool, &u.id).await;
+                                    if u_until > now { Some(u_until) } else { None }
+                                } else {
+                                    None
+                                };
+                                let ip_mute = hub.check_ip_mute(&client_ip);
+                                let existing_mute = match (db_mute, ip_mute) {
+                                    (Some(a), Some(b)) => Some(a.max(b)),
+                                    (a, b) => a.or(b),
+                                };
+                                if let Some(until) = existing_mute {
+                                    let payload = serde_json::json!({
+                                        "type": "muted",
+                                        "error": format!("您已被禁言 {}", format_mute_hhmmss(until - now)),
+                                        "muted_until": until,
+                                    });
+                                    let _ = socket.send(Message::Text(payload.to_string())).await;
+                                    continue;
+                                }
+                                let spam_key = current_user
+                                    .as_ref()
+                                    .map(|u| format!("u:{}", u.id))
+                                    .unwrap_or_else(|| format!("ip:{}", client_ip));
+                                if let Err((until, newly_triggered)) = hub.check_and_record_chat(&spam_key, Some(&client_ip)) {
+                                    if newly_triggered {
+                                        if let Some(ref u) = current_user {
+                                            crate::db::set_user_mute_until(&state.pool, &u.id, until).await;
+                                        }
+                                    }
+                                    let err_msg = if newly_triggered {
+                                        format!(
+                                            "触发刷屏规则，您已被全站禁言 2 小时（{}）",
+                                            format_mute_hhmmss(until - now)
+                                        )
+                                    } else {
+                                        format!("您已被禁言 {}", format_mute_hhmmss(until - now))
+                                    };
+                                    let payload = serde_json::json!({
+                                        "type": "muted",
+                                        "error": err_msg,
+                                        "muted_until": until,
+                                    });
+                                    let _ = socket.send(Message::Text(payload.to_string())).await;
+                                    continue;
+                                }
+                            }
+                            let sender_name = current_user
+                                .as_ref()
+                                .map(|u| u.username.clone())
+                                .unwrap_or(inc.username);
                             let _ = hub
-                                .push_chat_with_color(inc.username, inc.content, inc.color)
+                                .push_chat_with_color(sender_name, inc.content, inc.color)
                                 .await;
                         }
                     }
@@ -4401,5 +4614,49 @@ mod tests {
         let (part0, ct_part) = st.llhls_get_asset("part_0.m4s").expect("part_0.m4s");
         assert_eq!(ct_part, "video/iso.segment");
         assert_eq!(part0, b"moof_mdat_0");
+    }
+
+    #[test]
+    fn live_spam_guard_triggers_1m_2m_5m_thresholds_and_mutes_2h() {
+        let hub = LiveHub::new();
+        let t0 = 1_700_000_000i64;
+
+        // 规则 1：每分钟 15 条触发 2 小时禁言
+        for i in 0..14 {
+            assert!(hub.check_and_record_chat_at("u:a", Some("10.0.0.1"), t0 + i).is_ok());
+        }
+        let err1 = hub.check_and_record_chat_at("u:a", Some("10.0.0.1"), t0 + 14).unwrap_err();
+        assert_eq!(err1, (t0 + 14 + LIVE_SPAM_MUTE_SECS, true));
+        // 禁言期内继续发言返回已禁言且不再重复触发
+        let err1_again = hub.check_and_record_chat_at("u:a", Some("10.0.0.1"), t0 + 20).unwrap_err();
+        assert_eq!(err1_again, (t0 + 14 + LIVE_SPAM_MUTE_SECS, false));
+
+        // 规则 2：每 2 分钟 25 条触发（分布使任意 1 分钟内 <= 14 条）
+        for i in 0..14 {
+            assert!(hub.check_and_record_chat_at("u:b", Some("10.0.0.2"), t0 + i).is_ok());
+        }
+        for i in 0..10 {
+            assert!(hub.check_and_record_chat_at("u:b", Some("10.0.0.2"), t0 + 80 + i).is_ok());
+        }
+        let err2 = hub.check_and_record_chat_at("u:b", Some("10.0.0.2"), t0 + 90).unwrap_err();
+        assert_eq!(err2, (t0 + 90 + LIVE_SPAM_MUTE_SECS, true));
+
+        // 规则 3：每 5 分钟 40 条触发（每分钟 10 条，2 分钟 20 条，第 4 个分钟第 10 条即总计第 40 条触发）
+        for m in 0..3 {
+            for i in 0..10 {
+                assert!(hub.check_and_record_chat_at("u:c", Some("10.0.0.3"), t0 + m * 70 + i).is_ok());
+            }
+        }
+        for i in 0..9 {
+            assert!(hub.check_and_record_chat_at("u:c", Some("10.0.0.3"), t0 + 210 + i).is_ok());
+        }
+        let err3 = hub.check_and_record_chat_at("u:c", Some("10.0.0.3"), t0 + 219).unwrap_err();
+        assert_eq!(err3, (t0 + 219 + LIVE_SPAM_MUTE_SECS, true));
+
+        // 窗口过期后恢复正常计数
+        for i in 0..14 {
+            assert!(hub.check_and_record_chat_at("u:d", Some("10.0.0.4"), t0 + i).is_ok());
+        }
+        assert!(hub.check_and_record_chat_at("u:d", Some("10.0.0.4"), t0 + 350).is_ok());
     }
 }

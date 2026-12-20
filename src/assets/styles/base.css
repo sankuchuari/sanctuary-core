@@ -1796,3 +1796,117 @@
     background: var(--md-sys-color-secondary-container);
   }
 
+  /* =========================================================
+     Twemoji 全局规范与 Material 3 表情选择器
+     ========================================================= */
+  img.emoji {
+    height: 1.15em;
+    width: 1.15em;
+    margin: 0 0.08em 0 0.06em;
+    vertical-align: -0.18em;
+    display: inline-block;
+    pointer-events: none;
+    user-select: none;
+    -webkit-user-drag: none;
+  }
+
+  .m3-emoji-popover {
+    width: 312px;
+    max-width: min(312px, calc(100vw - 24px));
+    padding: 12px;
+    border-radius: 22px;
+    background: var(--md-sys-color-surface);
+    border: 1px solid var(--md-sys-color-outline-variant);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.2);
+    box-sizing: border-box;
+    color: var(--md-sys-color-on-surface);
+  }
+
+  .m3-emoji-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+
+  .m3-emoji-title {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--md-sys-color-on-surface-variant);
+    letter-spacing: 0.2px;
+  }
+
+  .m3-emoji-tabs {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-bottom: 10px;
+    padding: 3px;
+    border-radius: 999px;
+    background: var(--md-sys-color-surface-container);
+  }
+
+  .m3-emoji-tab {
+    flex: 1;
+    height: 28px;
+    border: none;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--md-sys-color-on-surface-variant);
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    padding: 0 6px;
+    transition: background 0.16s ease, color 0.16s ease;
+    white-space: nowrap;
+  }
+
+  .m3-emoji-tab:hover {
+    color: var(--md-sys-color-on-surface);
+  }
+
+  .m3-emoji-tab.is-active {
+    background: var(--md-sys-color-secondary-container);
+    color: var(--md-sys-color-on-secondary-container);
+  }
+
+  .m3-emoji-grid {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    gap: 4px;
+    max-height: 196px;
+    overflow-y: auto;
+    padding-right: 2px;
+  }
+
+  .m3-emoji-btn {
+    width: 100%;
+    aspect-ratio: 1 / 1;
+    min-height: 34px;
+    border: none;
+    border-radius: 12px;
+    background: transparent;
+    font-size: 20px;
+    line-height: 1;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    transition: background 0.14s ease, transform 0.14s ease;
+  }
+
+  .m3-emoji-btn:hover {
+    background: var(--md-sys-color-secondary-container);
+    transform: scale(1.1);
+  }
+
+  .m3-emoji-btn img.emoji {
+    width: 21px;
+    height: 21px;
+    margin: 0;
+    vertical-align: middle;
+  }
+
+

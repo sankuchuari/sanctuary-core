@@ -287,6 +287,7 @@ pub(super) fn m3_shell_with_seo(
     <main id="pjaxMain">{body_html}</main>
   </div>
 
+  <script defer src="https://cdn.jsdelivr.net/npm/@twemoji/api@15.1.0/dist/twemoji.min.js" crossorigin="anonymous"></script>
   <script defer src="/static/shell-js/{shell_js_hash}.js"></script>
 </body>
 </html>"#

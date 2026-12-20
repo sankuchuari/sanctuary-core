@@ -1873,6 +1873,11 @@
         }
       });
 
+      if (window.SanctuaryEmoji) {
+        window.SanctuaryEmoji.parse(document.body);
+        window.SanctuaryEmoji.observe();
+      }
+
       window.initSanctuaryMediaPreviews = (root = document) => {
         const scope = root || document;
         scope.querySelectorAll('.m3-media-tile, .qz-media-tile').forEach((tile) => {
@@ -3026,7 +3031,7 @@
     window.__syncMuteState = function() {
       const until = Number(window.__USER_MUTED_UNTIL__ || 0);
       const nowSec = Math.floor(Date.now() / 1000);
-      const inputs = document.querySelectorAll('.comment-input-box, #gbInput, #amaQuestionInput');
+      const inputs = document.querySelectorAll('.comment-input-box, #gbInput, #amaQuestionInput, #liveChatInput');
       if (until > nowSec) {
         let rem = until - nowSec;
         const h = String(Math.floor(rem / 3600)).padStart(2, '0');
@@ -3043,7 +3048,7 @@
           inp.placeholder = msg;
           const formOrRow = inp.closest('form') || inp.parentElement;
           if (formOrRow) {
-            formOrRow.querySelectorAll('button[type="submit"], .comment-send-btn, #amaSendBtn').forEach((b) => { b.disabled = true; });
+            formOrRow.querySelectorAll('button[type="submit"], .comment-send-btn, #amaSendBtn, #liveChatSendBtn').forEach((b) => { b.disabled = true; });
           }
         });
       } else {
@@ -3053,7 +3058,7 @@
             inp.placeholder = inp.dataset.origPlaceholder;
             const formOrRow = inp.closest('form') || inp.parentElement;
             if (formOrRow) {
-              formOrRow.querySelectorAll('button[type="submit"], .comment-send-btn, #amaSendBtn').forEach((b) => { b.disabled = false; });
+              formOrRow.querySelectorAll('button[type="submit"], .comment-send-btn, #amaSendBtn, #liveChatSendBtn').forEach((b) => { b.disabled = false; });
             }
           }
         });
@@ -3061,6 +3066,194 @@
     };
     window.__syncMuteState();
     setInterval(window.__syncMuteState, 1000);
+
+    // =========================================================
+    // 全站 Twitter Emoji (Twemoji) 渲染与共享 M3 表情选择器
+    // =========================================================
+    window.SanctuaryEmoji = (() => {
+      const TWEMOJI_OPTS = {
+        base: 'https://cdn.jsdelivr.net/gh/jdecked/twemoji@15.1.0/assets/',
+        folder: 'svg',
+        ext: '.svg'
+      };
+      const SKIP_TAGS = new Set(['INPUT', 'TEXTAREA', 'SCRIPT', 'STYLE', 'CODE', 'PRE', 'NOSCRIPT', 'OPTION', 'TITLE']);
+      const CATEGORIES = [
+        {
+          id: 'hot',
+          label: '常用',
+          items: ['😂','🤣','😊','😄','😍','🥰','😎','🤗','🤔','😭','😡','🤯','🥳','😴','👍','👏','🙏','🙌','🫶','❤️','🔥','✨','🎉','💯','👀','⭐','🎵','👋']
+        },
+        {
+          id: 'face',
+          label: '表情',
+          items: ['😀','😁','😅','😉','😌','😋','😛','😜','🤪','🤨','🧐','🤓','🤩','😏','😒','🙄','😬','😔','😢','😱','😳','🥺','😇','🤠','🤡','👻','💀','🤖']
+        },
+        {
+          id: 'vibe',
+          label: '氛围',
+          items: ['💖','🧡','💛','💚','💙','💜','🖤','🤍','💔','❣️','💕','💞','💓','💗','💘','💝','💥','💫','💦','💨','🌈','☀️','🌙','⚡','❄️','🎈','🎁','🏆']
+        },
+        {
+          id: 'nature',
+          label: '自然',
+          items: ['🐱','🐶','🦊','🐼','🐨','🐯','🐰','🐻','🐸','🐧','🐦','🦋','🐝','🐳','🐙','🌸','🌺','🌻','🌹','🌷','🍀','🌿','🌱','🍁','🌊','⛰️','🌌','🌠']
+        },
+        {
+          id: 'life',
+          label: '生活',
+          items: ['☕','🍵','🧋','🥤','🍰','🧁','🍩','🍪','🍕','🍔','🍜','🍣','🍓','🍑','🍒','🍋','📷','🎧','🎮','🎬','💻','📱','🚀','💡','📚','✏️','🎨','🎧']
+        }
+      ];
+      let observer = null;
+      let parseQueued = false;
+      let loadHooked = false;
+      const pendingRoots = new Set();
+
+      function parseNode(root) {
+        const target = root || document.body;
+        if (!target) return;
+        if (!window.twemoji || typeof window.twemoji.parse !== 'function') {
+          if (!loadHooked) {
+            loadHooked = true;
+            window.addEventListener('load', () => {
+              if (window.twemoji && typeof window.twemoji.parse === 'function') {
+                parseNode(document.body);
+              }
+            }, { once: true });
+          }
+          return;
+        }
+        try {
+          if (target.nodeType === 1 && SKIP_TAGS.has(target.tagName)) return;
+          if (target.nodeType === 1 && target.tagName === 'IMG' && target.classList.contains('emoji')) return;
+          const walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT, {
+            acceptNode(node) {
+              const p = node.parentElement;
+              if (!p || SKIP_TAGS.has(p.tagName) || p.closest('code, pre, script, style, textarea')) {
+                return NodeFilter.FILTER_REJECT;
+              }
+              return node.nodeValue && /\p{Extended_Pictographic}/u.test(node.nodeValue)
+                ? NodeFilter.FILTER_ACCEPT
+                : NodeFilter.FILTER_SKIP;
+            }
+          });
+          const parents = new Set();
+          let cur;
+          while ((cur = walker.nextNode())) {
+            if (cur.parentElement) parents.add(cur.parentElement);
+          }
+          parents.forEach((el) => {
+            try { window.twemoji.parse(el, TWEMOJI_OPTS); } catch (_) {}
+          });
+        } catch (_) {}
+      }
+
+      function flushPending() {
+        parseQueued = false;
+        const roots = Array.from(pendingRoots);
+        pendingRoots.clear();
+        roots.forEach((r) => {
+          if (r && r.isConnected) parseNode(r);
+        });
+      }
+
+      function observe() {
+        if (observer || !document.body || typeof MutationObserver !== 'function') return;
+        observer = new MutationObserver((mutations) => {
+          for (const m of mutations) {
+            if (m.type === 'childList') {
+              m.addedNodes.forEach((n) => {
+                if (n.nodeType === 1) {
+                  if (n.tagName === 'IMG' && n.classList.contains('emoji')) return;
+                  if (SKIP_TAGS.has(n.tagName)) return;
+                  pendingRoots.add(n);
+                } else if (n.nodeType === 3 && n.parentElement && !SKIP_TAGS.has(n.parentElement.tagName)) {
+                  pendingRoots.add(n.parentElement);
+                }
+              });
+            }
+          }
+          if (pendingRoots.size > 0 && !parseQueued) {
+            parseQueued = true;
+            requestAnimationFrame(flushPending);
+          }
+        });
+        observer.observe(document.body, { childList: true, subtree: true });
+      }
+
+      function mountPicker(container, onSelect) {
+        if (!container) return;
+        container.__m3EmojiOnSelect = onSelect;
+        if (container.dataset.m3EmojiMounted === '1') {
+          parseNode(container);
+          return;
+        }
+        container.dataset.m3EmojiMounted = '1';
+        container.classList.add('m3-emoji-popover');
+        container.innerHTML = '';
+
+        const header = document.createElement('div');
+        header.className = 'm3-emoji-header';
+        const title = document.createElement('span');
+        title.className = 'm3-emoji-title';
+        title.textContent = '选择表情';
+        header.appendChild(title);
+
+        const tabs = document.createElement('div');
+        tabs.className = 'm3-emoji-tabs';
+        const grid = document.createElement('div');
+        grid.className = 'm3-emoji-grid';
+
+        let activeId = CATEGORIES[0].id;
+        const renderGrid = () => {
+          const cat = CATEGORIES.find((c) => c.id === activeId) || CATEGORIES[0];
+          grid.innerHTML = '';
+          cat.items.forEach((em) => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'm3-emoji-btn';
+            btn.dataset.emoji = em;
+            btn.setAttribute('aria-label', em);
+            btn.textContent = em;
+            btn.addEventListener('click', (ev) => {
+              ev.preventDefault();
+              ev.stopPropagation();
+              if (typeof container.__m3EmojiOnSelect === 'function') {
+                container.__m3EmojiOnSelect(em);
+              }
+            });
+            grid.appendChild(btn);
+          });
+          parseNode(grid);
+        };
+
+        CATEGORIES.forEach((cat) => {
+          const tab = document.createElement('button');
+          tab.type = 'button';
+          tab.className = 'm3-emoji-tab' + (cat.id === activeId ? ' is-active' : '');
+          tab.textContent = cat.label;
+          tab.addEventListener('click', (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            activeId = cat.id;
+            tabs.querySelectorAll('.m3-emoji-tab').forEach((t, idx) => {
+              t.classList.toggle('is-active', CATEGORIES[idx].id === activeId);
+            });
+            renderGrid();
+          });
+          tabs.appendChild(tab);
+        });
+
+        container.appendChild(header);
+        container.appendChild(tabs);
+        container.appendChild(grid);
+        renderGrid();
+      }
+
+      return { parse: parseNode, observe, mountPicker };
+    })();
+    window.SanctuaryEmoji.parse(document.body);
+    window.SanctuaryEmoji.observe();
 
     window.__bindKeyboardLift = function(barId, inputId) {
       const bar = document.getElementById(barId);

@@ -140,25 +140,51 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="4"/><path d="M7.4 15.5 9.2 10.6 11 15.5"/><line x1="8" y1="14" x2="10.4" y2="14"/></svg>
                           <span id="liveDmColorDot" class="live-color-dot"></span>
                         </button>
-                        <div id="liveDmColorPopover" class="live-popover" role="dialog" aria-label="弹幕颜色">
-                          <div class="live-color-grid" id="liveDmColorGrid">
-                            <button type="button" class="live-color-swatch is-active" data-color="#ffffff" style="background:#ffffff;" aria-label="白色"></button>
-                            <button type="button" class="live-color-swatch" data-color="#ff6b6b" style="background:#ff6b6b;" aria-label="珊瑚红"></button>
-                            <button type="button" class="live-color-swatch" data-color="#ffa94d" style="background:#ffa94d;" aria-label="橙色"></button>
-                            <button type="button" class="live-color-swatch" data-color="#ffd43b" style="background:#ffd43b;" aria-label="金黄"></button>
-                            <button type="button" class="live-color-swatch" data-color="#69db7c" style="background:#69db7c;" aria-label="翠绿"></button>
-                            <button type="button" class="live-color-swatch" data-color="#38d9a9" style="background:#38d9a9;" aria-label="薄荷青"></button>
-                            <button type="button" class="live-color-swatch" data-color="#4dabf7" style="background:#4dabf7;" aria-label="天蓝"></button>
-                            <button type="button" class="live-color-swatch" data-color="#748ffc" style="background:#748ffc;" aria-label="靛蓝"></button>
-                            <button type="button" class="live-color-swatch" data-color="#b197fc" style="background:#b197fc;" aria-label="淡紫"></button>
-                            <button type="button" class="live-color-swatch" data-color="#f783ac" style="background:#f783ac;" aria-label="樱花粉"></button>
-                            <button type="button" class="live-color-swatch" data-color="#ff8787" style="background:#ff8787;" aria-label="浅红"></button>
-                            <button type="button" class="live-color-swatch" data-color="#ffe066" style="background:#ffe066;" aria-label="柠檬黄"></button>
-                          </div>
-                          <label class="live-color-picker-wrap">
-                            <span style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--md-sys-color-on-surface-variant);">
-                              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2 22 1-1h3l9-9"/><path d="M3 21v-3l9-9"/><path d="m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4Z"/></svg>
+                        <div id="liveDmColorPopover" class="live-popover live-m3-color-popover" role="dialog" aria-label="弹幕颜色">
+                          <div class="live-m3-color-head">
+                            <div>
+                              <div class="live-m3-color-title">弹幕配色</div>
+                              <div class="live-m3-color-sub">仅保存在当前浏览器中</div>
+                            </div>
+                            <span class="live-m3-color-preview">
+                              <span id="liveDmColorPreviewDot" class="live-m3-color-preview-dot" style="background:#ffffff;"></span>
                               <span id="liveDmColorHex">#FFFFFF</span>
+                            </span>
+                          </div>
+                          <div class="live-m3-swatch-grid" id="liveDmColorGrid">
+                            <button type="button" class="live-m3-swatch is-active" data-color="#ffffff" style="background:#ffffff;" aria-label="白色"></button>
+                            <button type="button" class="live-m3-swatch" data-color="#ff6b6b" style="background:#ff6b6b;" aria-label="珊瑚红"></button>
+                            <button type="button" class="live-m3-swatch" data-color="#ffa94d" style="background:#ffa94d;" aria-label="橙色"></button>
+                            <button type="button" class="live-m3-swatch" data-color="#ffd43b" style="background:#ffd43b;" aria-label="金黄"></button>
+                            <button type="button" class="live-m3-swatch" data-color="#69db7c" style="background:#69db7c;" aria-label="翠绿"></button>
+                            <button type="button" class="live-m3-swatch" data-color="#38d9a9" style="background:#38d9a9;" aria-label="薄荷青"></button>
+                            <button type="button" class="live-m3-swatch" data-color="#4dabf7" style="background:#4dabf7;" aria-label="天蓝"></button>
+                            <button type="button" class="live-m3-swatch" data-color="#748ffc" style="background:#748ffc;" aria-label="靛蓝"></button>
+                            <button type="button" class="live-m3-swatch" data-color="#b197fc" style="background:#b197fc;" aria-label="淡紫"></button>
+                            <button type="button" class="live-m3-swatch" data-color="#f783ac" style="background:#f783ac;" aria-label="樱花粉"></button>
+                            <button type="button" class="live-m3-swatch" data-color="#ff8787" style="background:#ff8787;" aria-label="浅红"></button>
+                            <button type="button" class="live-m3-swatch" data-color="#ffe066" style="background:#ffe066;" aria-label="柠檬黄"></button>
+                          </div>
+                          <div class="live-m3-slider-group">
+                            <div class="live-m3-slider-row">
+                              <div class="live-m3-slider-label">
+                                <span>自由色相调节</span>
+                                <span id="liveDmHueVal">0°</span>
+                              </div>
+                              <input id="liveDmHueSlider" class="hue-slider" type="range" min="0" max="360" value="0" aria-label="自由色相调节">
+                            </div>
+                            <div class="live-m3-slider-row">
+                              <div class="live-m3-slider-label">
+                                <span>明度调节</span>
+                                <span id="liveDmLightVal">100%</span>
+                              </div>
+                              <input id="liveDmLightSlider" class="live-m3-light-slider" type="range" min="40" max="100" value="100" aria-label="明度调节">
+                            </div>
+                          </div>
+                          <label class="live-m3-custom-row">
+                            <span style="display:inline-flex;align-items:center;gap:6px;">
+                              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2 22 1-1h3l9-9"/><path d="M3 21v-3l9-9"/><path d="m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4Z"/></svg>
+                              <span>取色器自定义</span>
                             </span>
                             <input id="liveDmColorNative" class="live-color-native" type="color" value="#ffffff" aria-label="自定义颜色">
                           </label>
@@ -173,34 +199,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                         <button type="button" id="liveEmojiBtn" class="live-pill-icon-btn" aria-label="表情" title="表情">
                           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M7.8 9.2 10 10.6 7.8 12"/><path d="M16.2 9.2 14 10.6 16.2 12"/><path d="M9.5 14.8c.7.9 1.8.9 2.5 0 .7.9 1.8.9 2.5 0"/></svg>
                         </button>
-                        <div id="liveEmojiPopover" class="live-popover live-popover-right" role="dialog" aria-label="选择表情">
-                          <div class="live-emoji-grid" id="liveEmojiGrid">
-                            <button type="button" class="live-emoji-btn" data-emoji="😂">😂</button>
-                            <button type="button" class="live-emoji-btn" data-emoji="🤣">🤣</button>
-                            <button type="button" class="live-emoji-btn" data-emoji="😍">😍</button>
-                            <button type="button" class="live-emoji-btn" data-emoji="🥰">🥰</button>
-                            <button type="button" class="live-emoji-btn" data-emoji="😎">😎</button>
-                            <button type="button" class="live-emoji-btn" data-emoji="🤔">🤔</button>
-                            <button type="button" class="live-emoji-btn" data-emoji="😭">😭</button>
-                            <button type="button" class="live-emoji-btn" data-emoji="😡">😡</button>
-                            <button type="button" class="live-emoji-btn" data-emoji="👍">👍</button>
-                            <button type="button" class="live-emoji-btn" data-emoji="👏">👏</button>
-                            <button type="button" class="live-emoji-btn" data-emoji="🎉">🎉</button>
-                            <button type="button" class="live-emoji-btn" data-emoji="🔥">🔥</button>
-                            <button type="button" class="live-emoji-btn" data-emoji="✨">✨</button>
-                            <button type="button" class="live-emoji-btn" data-emoji="💯">💯</button>
-                            <button type="button" class="live-emoji-btn" data-emoji="❤️">❤️</button>
-                            <button type="button" class="live-emoji-btn" data-emoji="🙏">🙏</button>
-                            <button type="button" class="live-emoji-btn" data-emoji="👀">👀</button>
-                            <button type="button" class="live-emoji-btn" data-emoji="🙌">🙌</button>
-                            <button type="button" class="live-emoji-btn" data-emoji="🥳">🥳</button>
-                            <button type="button" class="live-emoji-btn" data-emoji="😴">😴</button>
-                            <button type="button" class="live-emoji-btn" data-emoji="🤯">🤯</button>
-                            <button type="button" class="live-emoji-btn" data-emoji="🫶">🫶</button>
-                            <button type="button" class="live-emoji-btn" data-emoji="⭐">⭐</button>
-                            <button type="button" class="live-emoji-btn" data-emoji="🎵">🎵</button>
-                          </div>
-                        </div>
+                        <div id="liveEmojiPopover" class="live-popover live-popover-right m3-emoji-popover" role="dialog" aria-label="选择表情"></div>
                       </div>
                     </div>
 
@@ -277,13 +276,17 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                   const dmColorBtn = document.getElementById('liveDmColorBtn');
                   const dmColorPopover = document.getElementById('liveDmColorPopover');
                   const dmColorDot = document.getElementById('liveDmColorDot');
+                  const dmColorPreviewDot = document.getElementById('liveDmColorPreviewDot');
                   const dmColorGrid = document.getElementById('liveDmColorGrid');
                   const dmColorNative = document.getElementById('liveDmColorNative');
                   const dmColorHex = document.getElementById('liveDmColorHex');
+                  const dmHueSlider = document.getElementById('liveDmHueSlider');
+                  const dmHueVal = document.getElementById('liveDmHueVal');
+                  const dmLightSlider = document.getElementById('liveDmLightSlider');
+                  const dmLightVal = document.getElementById('liveDmLightVal');
                   const dmToggleBtn = document.getElementById('liveDmToggleBtn');
                   const emojiBtn = document.getElementById('liveEmojiBtn');
                   const emojiPopover = document.getElementById('liveEmojiPopover');
-                  const emojiGrid = document.getElementById('liveEmojiGrid');
 
                   const SVG_PLAY = '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><polygon points="7 4 20 12 7 20 7 4"/></svg>';
                   const SVG_PAUSE = '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>';
@@ -387,13 +390,59 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                       }});
                     }}
                     if (dmColorDot) dmColorDot.style.background = dmColor;
+                    if (dmColorPreviewDot) dmColorPreviewDot.style.background = dmColor;
                     if (dmColorNative) dmColorNative.value = dmColor;
                     if (dmColorHex) dmColorHex.textContent = dmColor.toUpperCase();
                     if (dmColorGrid) {{
-                      dmColorGrid.querySelectorAll('.live-color-swatch').forEach((btn) => {{
+                      dmColorGrid.querySelectorAll('.live-m3-swatch').forEach((btn) => {{
                         btn.classList.toggle('is-active', (btn.dataset.color || '').toLowerCase() === dmColor);
                       }});
                     }}
+                    const hsl = hexToHsl(dmColor);
+                    if (dmHueSlider && dmHueVal) {{
+                      dmHueSlider.value = String(hsl.h);
+                      dmHueVal.textContent = hsl.h + '°';
+                    }}
+                    if (dmLightSlider && dmLightVal) {{
+                      const clampedL = Math.max(40, Math.min(100, hsl.l));
+                      dmLightSlider.value = String(clampedL);
+                      dmLightVal.textContent = clampedL + '%';
+                      dmLightSlider.style.background = 'linear-gradient(90deg, hsl(' + hsl.h + ', 88%, 40%), hsl(' + hsl.h + ', 88%, 70%), #ffffff)';
+                    }}
+                  }}
+
+                  function hexToHsl(hex) {{
+                    const clean = (hex || '#ffffff').replace('#', '');
+                    const r = parseInt(clean.slice(0, 2), 16) / 255;
+                    const g = parseInt(clean.slice(2, 4), 16) / 255;
+                    const b = parseInt(clean.slice(4, 6), 16) / 255;
+                    const max = Math.max(r, g, b), min = Math.min(r, g, b);
+                    let h = 0, l = (max + min) / 2;
+                    if (max !== min) {{
+                      const d = max - min;
+                      switch (max) {{
+                        case r: h = ((g - b) / d + (g < b ? 6 : 0)) * 60; break;
+                        case g: h = ((b - r) / d + 2) * 60; break;
+                        case b: h = ((r - g) / d + 4) * 60; break;
+                      }}
+                    }}
+                    return {{ h: Math.round(h), l: Math.round(l * 100) }};
+                  }}
+
+                  function hslToHex(h, s, l) {{
+                    const sn = s / 100, ln = l / 100;
+                    const c = (1 - Math.abs(2 * ln - 1)) * sn;
+                    const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+                    const m = ln - c / 2;
+                    let r = 0, g = 0, b = 0;
+                    if (h < 60) {{ r = c; g = x; }}
+                    else if (h < 120) {{ r = x; g = c; }}
+                    else if (h < 180) {{ g = c; b = x; }}
+                    else if (h < 240) {{ g = x; b = c; }}
+                    else if (h < 300) {{ r = x; b = c; }}
+                    else {{ r = c; b = x; }}
+                    const toHex = (v) => Math.round((v + m) * 255).toString(16).padStart(2, '0');
+                    return '#' + toHex(r) + toHex(g) + toHex(b);
                   }}
 
                   function emitDanmaku(text, color) {{
@@ -487,30 +536,34 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                     dmColorPopover.addEventListener('click', (e) => e.stopPropagation());
                   }}
 
+                  const insertLiveEmoji = (emo) => {{
+                    if (!chatInput || chatInput.disabled) return;
+                    const start = typeof chatInput.selectionStart === 'number' ? chatInput.selectionStart : chatInput.value.length;
+                    const end = typeof chatInput.selectionEnd === 'number' ? chatInput.selectionEnd : chatInput.value.length;
+                    const nextVal = chatInput.value.slice(0, start) + emo + chatInput.value.slice(end);
+                    chatInput.value = nextVal.slice(0, 300);
+                    const pos = Math.min(chatInput.value.length, start + emo.length);
+                    chatInput.focus();
+                    try {{ chatInput.setSelectionRange(pos, pos); }} catch (_) {{}}
+                  }};
+                  const mountLiveEmojiPicker = () => {{
+                    if (emojiPopover && window.SanctuaryEmoji && typeof window.SanctuaryEmoji.mountPicker === 'function') {{
+                      window.SanctuaryEmoji.mountPicker(emojiPopover, insertLiveEmoji);
+                    }}
+                  }};
+                  if (window.SanctuaryEmoji) mountLiveEmojiPicker();
+                  else window.addEventListener('DOMContentLoaded', mountLiveEmojiPicker, {{ once: true }});
+
                   if (emojiBtn && emojiPopover) {{
                     emojiBtn.addEventListener('click', (e) => {{
                       e.stopPropagation();
+                      mountLiveEmojiPicker();
                       const open = !emojiPopover.classList.contains('is-open');
                       closePopovers(open ? emojiPopover : null);
                       emojiPopover.classList.toggle('is-open', open);
                       emojiBtn.classList.toggle('is-active', open);
                     }});
                     emojiPopover.addEventListener('click', (e) => e.stopPropagation());
-                  }}
-
-                  if (emojiGrid && chatInput) {{
-                    emojiGrid.addEventListener('click', (e) => {{
-                      const btn = e.target.closest('.live-emoji-btn');
-                      if (!btn || !btn.dataset.emoji) return;
-                      const emo = btn.dataset.emoji;
-                      const start = typeof chatInput.selectionStart === 'number' ? chatInput.selectionStart : chatInput.value.length;
-                      const end = typeof chatInput.selectionEnd === 'number' ? chatInput.selectionEnd : chatInput.value.length;
-                      const nextVal = chatInput.value.slice(0, start) + emo + chatInput.value.slice(end);
-                      chatInput.value = nextVal.slice(0, 300);
-                      const pos = Math.min(chatInput.value.length, start + emo.length);
-                      chatInput.focus();
-                      try {{ chatInput.setSelectionRange(pos, pos); }} catch (_) {{}}
-                    }});
                   }}
 
                   if (dmOpacityRange) {{
@@ -537,12 +590,31 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
 
                   if (dmColorGrid) {{
                     dmColorGrid.addEventListener('click', (e) => {{
-                      const btn = e.target.closest('.live-color-swatch');
+                      const btn = e.target.closest('.live-m3-swatch');
                       if (!btn || !btn.dataset.color) return;
                       dmColor = btn.dataset.color.toLowerCase();
                       writePref('sanctuary_dm_color', dmColor);
                       syncDanmakuUi();
                     }});
+                  }}
+
+                  const applySliderColor = () => {{
+                    const h = parseInt((dmHueSlider && dmHueSlider.value) || '0', 10) || 0;
+                    const l = parseInt((dmLightSlider && dmLightSlider.value) || '68', 10) || 68;
+                    dmColor = l >= 99 ? '#ffffff' : hslToHex(h, 88, l);
+                    writePref('sanctuary_dm_color', dmColor);
+                    syncDanmakuUi();
+                  }};
+                  if (dmHueSlider) {{
+                    dmHueSlider.addEventListener('input', () => {{
+                      if (dmLightSlider && parseInt(dmLightSlider.value, 10) >= 98) {{
+                        dmLightSlider.value = '68';
+                      }}
+                      applySliderColor();
+                    }});
+                  }}
+                  if (dmLightSlider) {{
+                    dmLightSlider.addEventListener('input', applySliderColor);
                   }}
 
                   if (dmColorNative) {{
@@ -823,6 +895,29 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                         }}
                       }} catch (_) {{}}
                     }});
+                  }}
+
+                  function appendSystemNotice(text) {{
+                    if (!chatList || !chatMessages || !text) return;
+                    const empty = document.getElementById('liveChatEmpty');
+                    if (empty) empty.remove();
+                    const row = document.createElement('div');
+                    row.className = 'live-chat-row live-chat-system';
+                    row.textContent = text;
+                    chatMessages.appendChild(row);
+                    while (chatMessages.children.length > 150) {{
+                      chatMessages.removeChild(chatMessages.firstChild);
+                    }}
+                    chatList.scrollTop = chatList.scrollHeight;
+                  }}
+
+                  function handleMutedFeedback(data) {{
+                    if (!data) return;
+                    if (typeof data.muted_until === 'number' && data.muted_until > 0) {{
+                      window.__USER_MUTED_UNTIL__ = data.muted_until;
+                      if (typeof window.__syncMuteState === 'function') window.__syncMuteState();
+                    }}
+                    appendSystemNotice('系统：' + (data.error || '触发刷屏规则，您已被全站禁言 2 小时'));
                   }}
 
                   function appendChat(msg, allowOverlay) {{
@@ -1114,6 +1209,10 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                             markLiveEnded();
                             return;
                           }}
+                          if (parsed && parsed.type === 'muted') {{
+                            handleMutedFeedback(parsed);
+                            return;
+                          }}
                           appendChat(parsed, true);
                         }} catch (_) {{}}
                       }}
@@ -1260,6 +1359,10 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                           const parsed = JSON.parse(ev.data);
                           if (parsed && parsed.type === 'live_ended') {{
                             markLiveEnded();
+                            return;
+                          }}
+                          if (parsed && parsed.type === 'muted') {{
+                            handleMutedFeedback(parsed);
                             return;
                           }}
                           appendChat(parsed, true);
@@ -1829,12 +1932,14 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                     navConn.addEventListener('change', onNetChange);
                   }}
 
+                  appendSystemNotice('系统：禁止刷屏或发送煽动暴力血腥的言论。违者将被全站范围内禁言2小时！');
+                  if (typeof window.__syncMuteState === 'function') window.__syncMuteState();
                   connectStream();
 
                   if (chatForm && chatInput) {{
                     let sendingChat = false;
                     const submitDanmaku = async () => {{
-                      if (sendingChat) return;
+                      if (sendingChat || chatInput.disabled) return;
                       const content = chatInput.value.trim();
                       if (!content) return;
                       sendingChat = true;
@@ -1850,9 +1955,11 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                             headers: {{ 'Content-Type': 'application/json' }},
                             body: JSON.stringify(payload)
                           }});
+                          const j = await r.json().catch(() => null);
                           if (r.ok) {{
-                            const j = await r.json();
-                            if (j && j.msg) appendChat(j.msg, true);
+                            if (j && (j.msg || j.message)) appendChat(j.msg || j.message, true);
+                          }} else if (r.status === 403 && j) {{
+                            handleMutedFeedback(j);
                           }}
                         }}
                       }} catch (_) {{}} finally {{

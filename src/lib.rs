@@ -198,6 +198,19 @@ async fn check_user_mute(state: &AppState, uid: &str) -> Option<i64> {
     if until > now { Some(until) } else { None }
 }
 
+/// 综合检查账号级数据库禁言与 IP 级全站禁言，返回最晚截止时间。
+async fn check_effective_mute(state: &AppState, uid: Option<&str>, ip: &str) -> Option<i64> {
+    let db_mute = match uid {
+        Some(id) => check_user_mute(state, id).await,
+        None => None,
+    };
+    let ip_mute = state.live.check_ip_mute(ip);
+    match (db_mute, ip_mute) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (a, b) => a.or(b),
+    }
+}
+
 /// 检测访客短时间内是否触发反刷屏阈值（阈值与禁言时长可在 `setting.json` 配置）。
 async fn enforce_anti_spam_after_post(state: &AppState, user: &db::User) -> Option<i64> {
     if config::is_owner_username(&user.username) {
@@ -232,15 +245,18 @@ async fn enforce_anti_spam_after_post(state: &AppState, user: &db::User) -> Opti
 async fn api_add_comment(
     State(state): State<AppState>,
     headers: HeaderMap,
+    live::OptionalClientIp(client_ip): live::OptionalClientIp,
     Json(req): Json<CommentReq>,
 ) -> impl IntoResponse {
     let Some(user) = current_user(&state, &headers).await else {
         return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({ "error": "请先登录" }))).into_response();
     };
-    if let Some(until) = check_user_mute(&state, &user.id).await {
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
-        let msg = format!("您已被禁言 {}", format_hhmmss(until - now));
-        return (StatusCode::FORBIDDEN, Json(serde_json::json!({ "error": msg, "muted_until": until }))).into_response();
+    if !config::is_owner_username(&user.username) {
+        if let Some(until) = check_effective_mute(&state, Some(&user.id), &client_ip).await {
+            let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
+            let msg = format!("您已被禁言 {}", format_hhmmss(until - now));
+            return (StatusCode::FORBIDDEN, Json(serde_json::json!({ "error": msg, "muted_until": until }))).into_response();
+        }
     }
     match content_db::add_comment(
         &state.content_pool,
@@ -294,6 +310,7 @@ async fn api_delete_comment(
 async fn guestbook_submit(
     State(state): State<AppState>,
     headers: HeaderMap,
+    live::OptionalClientIp(client_ip): live::OptionalClientIp,
     axum::Form(form): axum::Form<GuestbookForm>,
 ) -> Response {
     let wants_json = headers
@@ -309,13 +326,15 @@ async fn guestbook_submit(
         }
         return (StatusCode::UNAUTHORIZED, "请先登录后再留言").into_response();
     };
-    if let Some(until) = check_user_mute(&state, &user.id).await {
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
-        let msg = format!("您已被禁言 {}", format_hhmmss(until - now));
-        if wants_json {
-            return (StatusCode::FORBIDDEN, Json(serde_json::json!({ "error": msg, "muted_until": until }))).into_response();
+    if !config::is_owner_username(&user.username) {
+        if let Some(until) = check_effective_mute(&state, Some(&user.id), &client_ip).await {
+            let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
+            let msg = format!("您已被禁言 {}", format_hhmmss(until - now));
+            if wants_json {
+                return (StatusCode::FORBIDDEN, Json(serde_json::json!({ "error": msg, "muted_until": until }))).into_response();
+            }
+            return (StatusCode::FORBIDDEN, msg).into_response();
         }
-        return (StatusCode::FORBIDDEN, msg).into_response();
     }
 
     match db::add_guestbook_entry(
@@ -2793,16 +2812,59 @@ struct LiveChatPostReq {
 async fn api_live_chat(
     State(state): State<AppState>,
     headers: HeaderMap,
+    live::OptionalClientIp(client_ip): live::OptionalClientIp,
     Json(req): Json<LiveChatPostReq>,
 ) -> Response {
     let cookie = headers.get(header::COOKIE).and_then(|v| v.to_str().ok());
-    let sender_name = if auth::verify_owner_headers(&headers) {
+    let is_owner_header = auth::verify_owner_headers(&headers);
+    let current_u = if is_owner_header {
+        None
+    } else {
+        db::get_user_by_cookie(&state.pool, cookie).await
+    };
+    let is_owner = is_owner_header
+        || current_u
+            .as_ref()
+            .is_some_and(|u| config::is_owner_username(&u.username));
+    if !is_owner && !req.content.trim().is_empty() {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
+        if let Some(until) = check_effective_mute(&state, current_u.as_ref().map(|u| u.id.as_str()), &client_ip).await {
+            let msg = format!("您已被禁言 {}", format_hhmmss(until - now));
+            return (
+                StatusCode::FORBIDDEN,
+                Json(serde_json::json!({ "ok": false, "error": msg, "muted_until": until })),
+            )
+                .into_response();
+        }
+        let spam_key = current_u
+            .as_ref()
+            .map(|u| format!("u:{}", u.id))
+            .unwrap_or_else(|| format!("ip:{}", client_ip));
+        if let Err((until, newly_triggered)) = state.live.check_and_record_chat(&spam_key, Some(&client_ip)) {
+            if newly_triggered {
+                if let Some(ref u) = current_u {
+                    db::set_user_mute_until(&state.pool, &u.id, until).await;
+                }
+            }
+            let msg = if newly_triggered {
+                format!("触发刷屏规则，您已被全站禁言 2 小时（{}）", format_hhmmss(until - now))
+            } else {
+                format!("您已被禁言 {}", format_hhmmss(until - now))
+            };
+            return (
+                StatusCode::FORBIDDEN,
+                Json(serde_json::json!({ "ok": false, "error": msg, "muted_until": until })),
+            )
+                .into_response();
+        }
+    }
+    let sender_name = if is_owner_header {
         if req.username.trim().is_empty() {
             load_zone_setting().await.display_owner_name().to_string()
         } else {
             req.username
         }
-    } else if let Some(u) = db::get_user_by_cookie(&state.pool, cookie).await {
+    } else if let Some(u) = current_u {
         u.username
     } else {
         req.username
@@ -2812,7 +2874,7 @@ async fn api_live_chat(
         .push_chat_with_color(sender_name, req.content, req.color)
         .await
     {
-        Some(msg) => Json(serde_json::json!({ "ok": true, "message": msg })).into_response(),
+        Some(msg) => Json(serde_json::json!({ "ok": true, "message": msg, "msg": msg })).into_response(),
         None => (
             StatusCode::BAD_REQUEST,
             Json(serde_json::json!({ "ok": false, "error": "评论内容不能为空" })),
@@ -3210,15 +3272,18 @@ struct SocialIconQuery {
 async fn api_create_ama(
     State(state): State<AppState>,
     headers: HeaderMap,
+    live::OptionalClientIp(client_ip): live::OptionalClientIp,
     Json(req): Json<AmaCreateReq>,
 ) -> Response {
     let Some(user) = current_user(&state, &headers).await else {
         return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({ "error": "请先登录后再提问" }))).into_response();
     };
-    if let Some(until) = check_user_mute(&state, &user.id).await {
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
-        let msg = format!("您已被禁言 {}", format_hhmmss(until - now));
-        return (StatusCode::FORBIDDEN, Json(serde_json::json!({ "error": msg, "muted_until": until }))).into_response();
+    if !config::is_owner_username(&user.username) {
+        if let Some(until) = check_effective_mute(&state, Some(&user.id), &client_ip).await {
+            let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
+            let msg = format!("您已被禁言 {}", format_hhmmss(until - now));
+            return (StatusCode::FORBIDDEN, Json(serde_json::json!({ "error": msg, "muted_until": until }))).into_response();
+        }
     }
 
     const PALETTE: &[&str] = &[

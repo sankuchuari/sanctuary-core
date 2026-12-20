@@ -80,10 +80,7 @@ pub async fn guestbook_page(State(state): State<AppState>, headers: HeaderMap) -
             r#"
             <div id="gbBottomBar" class="bottom-composer-bar">
               <div class="bottom-composer-inner">
-                <div id="emojiPickerPopover" style="display:none;position:absolute;left:0;bottom:54px;width:296px;padding:12px;border-radius:20px;background:var(--md-sys-color-surface);border:1px solid var(--md-sys-color-outline-variant);box-shadow:0 8px 24px rgba(0,0,0,0.14);z-index:60;">
-                  <div style="font-size:12px;font-weight:600;color:var(--md-sys-color-on-surface-variant);margin-bottom:8px;">选择表情</div>
-                  <div id="emojiGrid" style="display:grid;grid-template-columns:repeat(7,1fr);gap:4px;"></div>
-                </div>
+                <div id="emojiPickerPopover" class="m3-emoji-popover" style="display:none;position:absolute;left:0;bottom:54px;z-index:60;"></div>
 
                 <form id="guestbookForm" method="post" action="/guestbook" style="width:100%;display:flex;align-items:flex-end;gap:8px;">
                   <div style="flex:1;min-width:0;min-height:44px;border-radius:22px;background:var(--md-sys-color-surface-container);border:1px solid var(--md-sys-color-outline-variant);padding:9px 14px;display:flex;align-items:flex-end;gap:10px;">
@@ -101,39 +98,31 @@ pub async fn guestbook_page(State(state): State<AppState>, headers: HeaderMap) -
             (() => {{
               const btn = document.getElementById('emojiToggleBtn');
               const popover = document.getElementById('emojiPickerPopover');
-              const grid = document.getElementById('emojiGrid');
               const input = document.getElementById('gbInput');
               if (typeof window.__bindKeyboardLift === 'function') window.__bindKeyboardLift('gbBottomBar', 'gbInput');
               if (typeof window.__bindAutoGrowTextarea === 'function') window.__bindAutoGrowTextarea('gbInput', 'guestbookForm');
-              if (!btn || !popover || !grid || !input) return;
+              if (!btn || !popover || !input) return;
 
-              const emojis = [
-                '✨','😊','😄','🥳','🥰','😎','🤗',
-                '👍','❤️','🎉','🌟','🍀','🌸','🐱',
-                '🐶','🦊','☕','🍰','🥤','🎵','📷',
-                '💻','🚀','💡','🔥','🌈','🌙','👋'
-              ];
+              const insertEmoji = (em) => {{
+                const start = input.selectionStart ?? input.value.length;
+                const end = input.selectionEnd ?? input.value.length;
+                input.value = input.value.slice(0, start) + em + input.value.slice(end);
+                input.focus();
+                input.setSelectionRange(start + em.length, start + em.length);
+                input.dispatchEvent(new Event('input'));
+              }};
 
-              emojis.forEach((em) => {{
-                const item = document.createElement('button');
-                item.type = 'button';
-                item.textContent = em;
-                item.style.cssText = 'height:34px;border:none;border-radius:10px;background:transparent;font-size:18px;cursor:pointer;display:flex;align-items:center;justify-content:center;';
-                item.onmouseenter = () => {{ item.style.background = 'var(--md-sys-color-secondary-container)'; }};
-                item.onmouseleave = () => {{ item.style.background = 'transparent'; }};
-                item.onclick = () => {{
-                  const start = input.selectionStart ?? input.value.length;
-                  const end = input.selectionEnd ?? input.value.length;
-                  input.value = input.value.slice(0, start) + em + input.value.slice(end);
-                  input.focus();
-                  input.setSelectionRange(start + em.length, start + em.length);
-                  input.dispatchEvent(new Event('input'));
-                }};
-                grid.appendChild(item);
-              }});
+              const mountGbPicker = () => {{
+                if (window.SanctuaryEmoji && typeof window.SanctuaryEmoji.mountPicker === 'function') {{
+                  window.SanctuaryEmoji.mountPicker(popover, insertEmoji);
+                }}
+              }};
+              if (window.SanctuaryEmoji) mountGbPicker();
+              else window.addEventListener('DOMContentLoaded', mountGbPicker, {{ once: true }});
 
               btn.addEventListener('click', (e) => {{
                 e.stopPropagation();
+                mountGbPicker();
                 popover.style.display = popover.style.display === 'none' ? 'block' : 'none';
               }});
 
