@@ -521,26 +521,29 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
           <section class="m3-card live-entry-card">
             <div class="live-entry-head">
               <div class="live-entry-head-left">
-                <span class="live-pill-badge"><span class="live-dot"></span>LIVE</span>
-                <span class="live-entry-host"><span id="homeLiveOwnerName">{owner_name}</span> 正在直播</span>
+                <svg class="live-dot-svg" viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><circle cx="6" cy="6" r="5" fill="currentColor"/></svg>
+                <span class="live-entry-host" id="homeLiveOwnerName">{owner_name}</span>
               </div>
               <div class="live-entry-head-right">
-                <span class="live-viewers-chip"><span id="homeLiveViewers">{viewers}</span> 人在看</span>
-                <a href="/live" class="live-enter-link">进入直播间 →</a>
+                <span class="live-viewers-chip" aria-label="正在观看" title="正在观看">
+                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+                  <span id="homeLiveViewers">{viewers}</span>
+                </span>
+                <a href="/live" class="live-enter-icon-btn" aria-label="进入直播间" title="进入直播间">
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14m-7-7 7 7-7 7"/></svg>
+                </a>
               </div>
             </div>
             <a href="/live" class="live-preview-stage" id="homeLivePreviewLink">
               <video id="homeLivePreviewVideo" autoplay muted playsinline></video>
               <div class="live-preview-topbar">
-                <span class="live-preview-tag"><span class="live-dot" style="width:6px;height:6px;margin-right:0;"></span>实时预览</span>
-                <button type="button" id="homeLiveMuteBtn" class="live-preview-mute-btn" aria-label="切换预览声音">🔇 静音预览</button>
+                <span class="live-status-badge" id="homeLiveStatus" aria-label="连接中" title="连接中"><svg class="live-spin-svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.22-8.56"/></svg></span>
+                <button type="button" id="homeLiveMuteBtn" class="live-icon-btn" aria-label="开启声音" title="开启声音"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5Z"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg></button>
               </div>
               <div class="live-preview-footer">
                 <div style="min-width:0;flex:1;">
                   <div class="live-preview-title" id="homeLiveTitle">{title_html}</div>
-                  <div class="live-preview-sub" id="homeLiveStatus">正在连接实时预览画面…</div>
                 </div>
-                <span class="live-preview-cta">点击观看互动 →</span>
               </div>
             </a>
           </section>
@@ -555,6 +558,24 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
           const viewersEl = document.getElementById('homeLiveViewers');
           const ownerEl = document.getElementById('homeLiveOwnerName');
           const muteBtn = document.getElementById('homeLiveMuteBtn');
+
+          const SVG_LIVE_DOT = '<svg class="live-dot-svg" viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><circle cx="6" cy="6" r="5" fill="currentColor"/></svg>';
+          const SVG_SPIN = '<svg class="live-spin-svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.22-8.56"/></svg>';
+          const SVG_VOL_OFF = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5Z"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg>';
+          const SVG_VOL_ON = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5Z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>';
+
+          function setPreviewState(state) {{
+            if (!statusEl) return;
+            if (state === 'live') {{
+              statusEl.innerHTML = SVG_LIVE_DOT;
+              statusEl.setAttribute('aria-label', '直播中');
+              statusEl.title = '直播中';
+            }} else {{
+              statusEl.innerHTML = SVG_SPIN;
+              statusEl.setAttribute('aria-label', '连接中');
+              statusEl.title = '连接中';
+            }}
+          }}
 
           let ws = null;
           let pc = null;
@@ -621,7 +642,7 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
 
           function startMsePreview(streamKey, preferredMime) {{
             if (!window.MediaSource) {{
-              if (statusEl) statusEl.textContent = '当前浏览器不支持页内预览，点击直接进入直播间';
+              setPreviewState('loading');
               return;
             }}
 
@@ -686,7 +707,7 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
               if (preferredMime) mimes.push(preferredMime);
               const chosenMime = mimes.find((m) => MediaSource.isTypeSupported(m));
               if (!chosenMime) {{
-                if (statusEl) statusEl.textContent = '当前浏览器不支持页内预览，点击直接进入直播间';
+                setPreviewState('loading');
                 return;
               }}
               ms = new MediaSource();
@@ -734,18 +755,18 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
                   }});
                   flushQueue();
                 }} catch (_) {{
-                  if (statusEl) statusEl.textContent = '点击进入直播间观看实时画面';
+                  setPreviewState('loading');
                 }}
               }});
             }};
 
             video.onplaying = () => {{
-              if (!disposed && statusEl) statusEl.textContent = 'LIVE · 源站穿透兜底预览';
+              if (!disposed) setPreviewState('live');
             }};
             video.onerror = () => {{
               if (!disposed && activeStreamKey === streamKey) {{
                 activeStreamKey = null;
-                if (statusEl) statusEl.textContent = '预览重连中…';
+                setPreviewState('loading');
               }}
             }};
 
@@ -753,7 +774,7 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
             ws = new WebSocket(proto + '//' + location.host + '/ws/live?mode=preview');
             ws.binaryType = 'arraybuffer';
             ws.onopen = () => {{
-              if (statusEl) statusEl.textContent = 'LIVE · 正在缓冲预览画面…';
+              setPreviewState('loading');
             }};
             ws.onmessage = (ev) => {{
               if (ev.data instanceof ArrayBuffer) {{
@@ -783,7 +804,7 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
             ws.onclose = () => {{
               if (!disposed && slot.dataset.active === '1' && activeStreamKey === streamKey) {{
                 activeStreamKey = null;
-                if (statusEl) statusEl.textContent = '预览重连中…';
+                setPreviewState('loading');
               }}
             }};
           }}
@@ -863,7 +884,7 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
                 if (disposed || activeStreamKey !== streamKey || pc !== peer) return;
                 if (peer.iceConnectionState === 'failed' || peer.iceConnectionState === 'disconnected') {{
                   activeStreamKey = null;
-                  if (statusEl) statusEl.textContent = '预览重连中…';
+                  setPreviewState('loading');
                 }}
               }};
               return true;
@@ -875,7 +896,7 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
           }}
 
           async function startWebRtcPreview(streamKey, preferredMime) {{
-            if (statusEl) statusEl.textContent = 'LIVE · 正在智能选路预览…';
+            setPreviewState('loading');
             let net = {{}};
             try {{
               const r = await fetch('/api/live/status', {{ cache: 'no-store', signal: getFetchSignal() }});
@@ -905,11 +926,11 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
             for (const step of plan) {{
               if (disposed || activeStreamKey !== streamKey) return;
               video.onplaying = () => {{
-                if (!disposed && statusEl) statusEl.textContent = 'LIVE · ' + step.label + '预览';
+                if (!disposed) setPreviewState('live');
               }};
               const ok = await tryPreviewRoute(streamKey, step.route, step.timeout);
               if (ok) {{
-                if (!disposed && statusEl) statusEl.textContent = 'LIVE · ' + step.label + '预览';
+                if (!disposed) setPreviewState('live');
                 return;
               }}
             }}
@@ -936,7 +957,7 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
             if (externalUrl) {{
               video.src = externalUrl;
               video.play().catch(() => {{}});
-              if (statusEl) statusEl.textContent = '实时画面预览中 · 点击进入直播间';
+              setPreviewState('live');
               return;
             }}
 
@@ -970,7 +991,9 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
               e.stopPropagation();
               video.muted = !video.muted;
               if (!video.muted) video.play().catch(() => {{}});
-              muteBtn.textContent = video.muted ? '🔇 静音预览' : '🔊 声音已开';
+              muteBtn.innerHTML = video.muted ? SVG_VOL_OFF : SVG_VOL_ON;
+              muteBtn.setAttribute('aria-label', video.muted ? '开启声音' : '静音');
+              muteBtn.title = video.muted ? '开启声音' : '静音';
             }});
           }}
 

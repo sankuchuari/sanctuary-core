@@ -46,41 +46,39 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
             format!(
                 r#"
                 <div class="subpage-header">
-                  <a href="/" class="back-link">← 返回主页</a>
-                  <span style="font-size:13px;color:var(--md-sys-color-on-surface-variant);">
-                    <span class="live-dot"></span><span id="liveRoomViewers">{viewers}</span> 人正在观看
+                  <a href="/" class="live-back-icon-btn" aria-label="返回主页" title="返回主页">
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5m7 7-7-7 7-7"/></svg>
+                  </a>
+                  <span class="live-viewers-chip" aria-label="正在观看" title="正在观看">
+                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+                    <span id="liveRoomViewers">{viewers}</span>
                   </span>
                 </div>
 
                 <section class="m3-card" style="padding:16px;">
                   <div style="margin-bottom:12px;">
-                    <div style="font-size:12px;font-weight:700;color:var(--md-sys-color-primary);margin-bottom:4px;">
-                      {owner_name} 的直播间
-                    </div>
-                    <h2 style="font-size:18px;font-weight:700;">{title}</h2>
-                    <div id="liveNetInfo" style="font-size:12px;color:var(--md-sys-color-on-surface-variant);margin-top:4px;">正在检测公网线路（优先直连输出端 → 服务端 → 穿透）…</div>
+                    <h2 style="font-size:18px;font-weight:700;margin:0;">{title}</h2>
                   </div>
 
                   <div id="liveStage" class="live-room-stage">
                     <video id="liveVideo" autoplay muted playsinline></video>
                     <div class="live-preview-topbar">
-                      <span class="live-preview-tag" id="streamStatus"><span class="live-dot" style="width:6px;height:6px;margin-right:0;"></span>正在连接画面流…</span>
-                      <button type="button" id="liveMuteBtn" class="live-ctrl-btn" aria-label="切换声音">🔇 开启声音</button>
+                      <span class="live-status-badge" id="streamStatus" aria-label="连接中" title="连接中"><svg class="live-spin-svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.22-8.56"/></svg></span>
+                      <button type="button" id="liveMuteBtn" class="live-icon-btn" aria-label="开启声音" title="开启声音"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5Z"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg></button>
                     </div>
                     <div class="live-room-controls-bottom">
-                      <button type="button" id="livePipBtn" class="live-ctrl-btn" aria-label="画中画" style="display:none;">画中画</button>
-                      <button type="button" id="liveFullscreenBtn" class="live-ctrl-btn" aria-label="全屏">⛶ 全屏</button>
+                      <button type="button" id="livePipBtn" class="live-icon-btn" aria-label="画中画" title="画中画" style="display:none;"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><rect x="12" y="11" width="7" height="6" rx="1" fill="currentColor" stroke="none"/></svg></button>
+                      <button type="button" id="liveFullscreenBtn" class="live-icon-btn" aria-label="全屏" title="全屏"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg></button>
                     </div>
                   </div>
 
                   <div class="live-chat-panel">
-                    <div style="font-size:13px;font-weight:600;color:var(--md-sys-color-on-surface-variant);">实时互动评论</div>
                     <div id="liveChatList" class="live-chat-list">
-                      <div id="liveChatEmpty" style="font-size:13px;color:var(--md-sys-color-on-surface-variant);text-align:center;padding:14px 0;">暂无评论，发一条弹幕和 {owner_name} 互动吧～</div>
+                      <div id="liveChatEmpty" class="live-chat-empty-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></div>
                     </div>
                     <form id="liveChatForm" class="live-chat-form">
-                      <input id="liveChatInput" class="live-chat-input" type="text" maxlength="300" placeholder="说点什么，实时推送到博主直播小窗…" autocomplete="off">
-                      <button type="submit" class="m3-btn" style="height:40px;padding:0 18px;flex-shrink:0;">发送</button>
+                      <input id="liveChatInput" class="live-chat-input" type="text" maxlength="300" placeholder="弹幕…" autocomplete="off">
+                      <button type="submit" class="m3-btn live-send-btn" aria-label="发送" title="发送"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4 20-7Z"/></svg></button>
                     </form>
                   </div>
                 </section>
@@ -97,7 +95,14 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                   const chatForm = document.getElementById('liveChatForm');
                   const chatInput = document.getElementById('liveChatInput');
                   const viewersEl = document.getElementById('liveRoomViewers');
-                  const netInfoEl = document.getElementById('liveNetInfo');
+
+                  const SVG_LIVE_DOT = '<svg class="live-dot-svg" viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><circle cx="6" cy="6" r="5" fill="currentColor"/></svg>';
+                  const SVG_SPIN = '<svg class="live-spin-svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.22-8.56"/></svg>';
+                  const SVG_OFFLINE = '<svg class="live-dot-svg is-offline" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><line x1="5" y1="5" x2="19" y2="19"/></svg>';
+                  const SVG_VOL_OFF = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5Z"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg>';
+                  const SVG_VOL_ON = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5Z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>';
+                  const SVG_FS_ENTER = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>';
+                  const SVG_FS_EXIT = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3"/></svg>';
                   const externalUrl = {stream_url_json};
                   const preferredMime = {preferred_mime_json};
                   const defaultUsername = {default_user_json};
@@ -131,52 +136,44 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                   let lastNet = null;
                   const seenChatIds = new Set();
 
-                  function routeLabel(r) {{
-                    if (r === 'deck_direct') return '直连输出端';
-                    if (r === 'server_direct') return '直连服务端';
-                    if (r === 'server_frp') return '内网穿透';
-                    if (r === 'origin_relay') return '源站穿透兜底';
-                    return '';
-                  }}
-
-                  function fmtIpPair(v4, v6) {{
-                    const parts = [];
-                    if (v4) parts.push('v4 ' + v4);
-                    if (v6) parts.push('v6 ' + v6);
-                    return parts.length ? parts.join(' / ') : '未检测到公网';
-                  }}
-
                   function renderNetInfo(net) {{
-                    if (!netInfoEl || !net) return;
+                    if (!net) return;
                     lastNet = net;
                     if (net.origin_relay_port) originRelayPort = net.origin_relay_port;
-                    const cur = routeLabel(activeRoute) || (usingWebRtc ? '协商中' : '源站穿透兜底');
-                    const deckStr = fmtIpPair(net.deck_ipv4, net.deck_ipv6) + (net.deck_direct_ready ? (' :' + (net.deck_direct_port || 8190)) : ' (未启用直连)');
-                    const srvStr = fmtIpPair(net.server_ipv4, net.server_ipv6) + ' :' + (net.server_direct_port || 8189);
-                    const frpStr = net.server_frp_configured ? (net.server_frp_addr || '已配置') : ('源站兜底 :' + originRelayPort);
-                    netInfoEl.textContent = '线路：' + cur + ' ｜ 输出端：' + deckStr + ' ｜ 服务端：' + srvStr + ' ｜ 穿透：' + frpStr;
+                    console.debug('[live:net]', activeRoute || 'init', net);
                   }}
 
-                  function setStatus(text, isLive) {{
+                  function setStatus(state, debugDetail) {{
+                    if (debugDetail) console.debug('[live:status]', state, debugDetail);
                     if (!statusEl) return;
-                    statusEl.innerHTML = '';
-                    const dot = document.createElement('span');
-                    dot.className = 'live-dot';
-                    dot.style.width = '6px';
-                    dot.style.height = '6px';
-                    dot.style.marginRight = '0';
-                    if (isLive === false) dot.style.background = '#9ca3af';
-                    statusEl.appendChild(dot);
-                    statusEl.appendChild(document.createTextNode(text));
+                    if (state === 'live') {{
+                      statusEl.innerHTML = SVG_LIVE_DOT;
+                      statusEl.setAttribute('aria-label', '直播中');
+                      statusEl.title = '直播中';
+                    }} else if (state === 'ended') {{
+                      statusEl.innerHTML = SVG_OFFLINE;
+                      statusEl.setAttribute('aria-label', '已结束');
+                      statusEl.title = '已结束';
+                    }} else {{
+                      statusEl.innerHTML = SVG_SPIN;
+                      statusEl.setAttribute('aria-label', '连接中');
+                      statusEl.title = '连接中';
+                    }}
                   }}
 
                   function syncMuteUi() {{
                     if (!muteBtn || !video) return;
                     if (!streamHasAudio) {{
-                      muteBtn.textContent = '🔇 当前推流无音轨';
+                      muteBtn.innerHTML = SVG_VOL_OFF;
+                      muteBtn.disabled = true;
+                      muteBtn.setAttribute('aria-label', '无音轨');
+                      muteBtn.title = '无音轨';
                       return;
                     }}
-                    muteBtn.textContent = video.muted ? '🔇 开启声音' : '🔊 静音';
+                    muteBtn.disabled = false;
+                    muteBtn.innerHTML = video.muted ? SVG_VOL_OFF : SVG_VOL_ON;
+                    muteBtn.setAttribute('aria-label', video.muted ? '开启声音' : '静音');
+                    muteBtn.title = video.muted ? '开启声音' : '静音';
                   }}
 
                   function toggleMute() {{
@@ -203,21 +200,14 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                       gotPlayableMedia = true;
                       if (webrtcFallbackTimer) {{ clearTimeout(webrtcFallbackTimer); webrtcFallbackTimer = null; }}
                       if (!disposed) {{
-                        const rl = routeLabel(activeRoute);
-                        if (usingWebRtc) {{
-                          setStatus('LIVE · WebRTC ' + (rl || '超低延迟'), true);
-                        }} else if (activeRoute === 'origin_relay') {{
-                          setStatus('LIVE · 源站穿透兜底 (:' + originRelayPort + ')', true);
-                        }} else {{
-                          setStatus('LIVE · 正在播放', true);
-                        }}
+                        setStatus('live', activeRoute || (usingWebRtc ? 'webrtc' : 'mse'));
                       }}
                     }});
                     video.addEventListener('error', () => {{
                       if (disposed || liveEnded || externalUrl || reconnecting) return;
                       const code = video.error ? video.error.code : '?';
                       const msg = video.error && video.error.message ? (' ' + video.error.message.slice(0, 48)) : '';
-                      setStatus('解码异常(' + code + ')' + msg, false);
+                      setStatus('loading', 'video error ' + code + msg);
                       scheduleReconnect();
                     }});
                   }}
@@ -234,7 +224,15 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                       }} catch (_) {{}}
                     }});
                   }}
+                  function syncFullscreenUi() {{
+                    if (!fullscreenBtn) return;
+                    const isFs = !!document.fullscreenElement;
+                    fullscreenBtn.innerHTML = isFs ? SVG_FS_EXIT : SVG_FS_ENTER;
+                    fullscreenBtn.setAttribute('aria-label', isFs ? '退出全屏' : '全屏');
+                    fullscreenBtn.title = isFs ? '退出全屏' : '全屏';
+                  }}
                   if (fullscreenBtn && stage) {{
+                    document.addEventListener('fullscreenchange', syncFullscreenUi);
                     fullscreenBtn.addEventListener('click', async (e) => {{
                       e.stopPropagation();
                       try {{
@@ -392,7 +390,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                     if (reconnectTimer) {{ clearTimeout(reconnectTimer); reconnectTimer = null; }}
                     reconnecting = false;
                     tearDownStream();
-                    setStatus('主播已结束本次直播', false);
+                    setStatus('ended', 'live_ended');
                   }}
 
                   function scheduleReconnect() {{
@@ -424,7 +422,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                         }} catch (_) {{}}
                       }}
                       const reason = err && err.name ? err.name : 'Error';
-                      setStatus('缓冲异常(' + reason + ')，重连中…', false);
+                      setStatus('loading', 'buffer error ' + reason);
                       scheduleReconnect();
                     }}
                   }}
@@ -432,7 +430,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                   function initMseWithHeader(gen, initBytes) {{
                     const chosenMime = detectMimeFromInit(initBytes);
                     if (!chosenMime) {{
-                      setStatus('当前浏览器不支持内置 MSE 实时解码', false);
+                      setStatus('ended', 'unsupported mse mime');
                       return;
                     }}
                     streamHasAudio = chosenMime.includes('mp4a') || chosenMime.includes('opus');
@@ -454,7 +452,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                               const detail = video && video.error
                                 ? ('code ' + video.error.code + (video.error.message ? ' ' + video.error.message.slice(0, 42) : ''))
                                 : 'SourceBuffer';
-                              setStatus('解码错误(' + detail + ')，重连中…', false);
+                              setStatus('loading', 'decode error ' + detail);
                               scheduleReconnect();
                             }}
                           }}, 80);
@@ -495,7 +493,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                         }});
                         flushQueue(gen);
                       }} catch (e) {{
-                        setStatus('初始化解码器失败(' + (e && e.name ? e.name : '?') + ')', false);
+                        setStatus('loading', 'init decoder failed ' + (e && e.name ? e.name : '?'));
                       }}
                     }});
                   }}
@@ -541,7 +539,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
 
                     ws.onopen = () => {{
                       if (disposed || liveEnded || gen !== streamGen) return;
-                      setStatus(activeRoute === 'origin_relay' ? ('正在连接源站穿透兜底 (:' + originRelayPort + ')…') : '等待主播推流画面…', true);
+                      setStatus('loading', activeRoute);
                       waitTimer = setTimeout(async () => {{
                         if (!disposed && !liveEnded && gen === streamGen && !gotMediaChunk) {{
                           let detail = lastNet && lastNet.origin_relay_status ? lastNet.origin_relay_status : '';
@@ -560,7 +558,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                             }}
                           }} catch (_) {{}}
                           if (!disposed && !liveEnded && gen === streamGen && !gotMediaChunk) {{
-                            setStatus(detail ? ('暂未收到音视频流（源站兜底：' + detail + '）') : '暂未收到音视频流（请检查推流端权限或服务端 ffmpeg）', false);
+                            setStatus('loading', 'waiting media ' + detail);
                           }}
                         }}
                       }}, 8000);
@@ -574,7 +572,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                           if (!isInitHeader(bytes)) return;
                           mseStarted = true;
                           gotMediaChunk = true;
-                          setStatus('LIVE · 正在缓冲首帧…', true);
+                          setStatus('loading', 'buffering');
                           queue.push(bytes);
                           initMseWithHeader(gen, bytes);
                           return;
@@ -596,14 +594,14 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
 
                     ws.onclose = () => {{
                       if (!disposed && !liveEnded && gen === streamGen && !reconnecting) {{
-                        setStatus('直播信号已断开，尝试重连…', false);
+                        setStatus('loading', 'ws closed');
                         scheduleReconnect();
                       }}
                     }};
                   }}
 
                   async function tryWebRtcRoute(gen, route) {{
-                    setStatus('正在尝试 ' + route.label + '…', true);
+                    setStatus('loading', 'try ' + route.id);
                     const peer = new RTCPeerConnection({{ iceServers: [] }});
                     let settled = false;
                     let timer = null;
@@ -714,14 +712,14 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                         const st = peer.iceConnectionState;
                         if (st === 'connected' || st === 'completed') {{
                           if (!gotPlayableMedia) {{
-                            setStatus('LIVE · WebRTC ' + route.label + ' 已连通，等待首帧…', true);
+                            setStatus('loading', 'webrtc connected ' + route.id);
                           }}
                         }} else if (st === 'failed' || st === 'disconnected' || st === 'closed') {{
-                          setStatus(route.label + ' 断开，正在重选线路…', false);
+                          setStatus('loading', 'webrtc disconnected ' + route.id);
                           scheduleReconnect();
                         }}
                       }};
-                      setStatus('LIVE · WebRTC ' + route.label + (gotPlayableMedia ? '' : ' 已连通，等待首帧…'), true);
+                      setStatus(gotPlayableMedia ? 'live' : 'loading', 'webrtc ' + route.id);
                       return {{ ok: true }};
                     }} catch (err) {{
                       closePeer();
@@ -787,7 +785,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                       connectMseStream('origin_relay');
                       return;
                     }}
-                    setStatus('线路未连通(' + (tried.length ? tried.join(' → ') : '无可用公网/穿透路由') + ')，重试中…', false);
+                    setStatus('loading', tried.join(' -> '));
                     scheduleReconnect();
                   }}
 
@@ -797,7 +795,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                       const gen = streamGen;
                       video.src = externalUrl;
                       video.play().catch(() => {{}});
-                      setStatus('LIVE · 外部直播流', true);
+                      setStatus('live', 'external');
                       openChatWs(gen);
                       return;
                     }}
@@ -841,9 +839,6 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                       }}
                       if (d.network) {{
                         renderNetInfo(d.network);
-                        if (activeRoute === 'origin_relay' && !gotMediaChunk && d.network.origin_relay_status && d.active) {{
-                          setStatus('源站穿透兜底 (:' + originRelayPort + ')：' + d.network.origin_relay_status, true);
-                        }}
                       }}
                       if (!d.active) {{
                         markLiveEnded();
@@ -853,6 +848,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
 
                   const cleanup = () => {{
                     disposed = true;
+                    document.removeEventListener('fullscreenchange', syncFullscreenUi);
                     if (statusTimer) {{ clearInterval(statusTimer); statusTimer = null; }}
                     if (reconnectTimer) {{ clearTimeout(reconnectTimer); reconnectTimer = null; }}
                     tearDownStream();
@@ -864,7 +860,6 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                 </script>
                 "#,
                 viewers = viewers,
-                owner_name = escape_html(owner_name),
                 title = escape_html(&session.title),
                 stream_url_json = serde_json::to_string(&stream_url).unwrap_or_else(|_| "\"\"".into()),
                 preferred_mime_json = serde_json::to_string(preferred_mime).unwrap_or_else(|_| "\"\"".into()),
@@ -874,10 +869,13 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
         None => format!(
             r#"
             <div class="subpage-header">
-              <a href="/" class="back-link">← 返回主页</a>
+              <a href="/" class="live-back-icon-btn" aria-label="返回主页" title="返回主页">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5m7 7-7-7 7-7"/></svg>
+              </a>
             </div>
-            <section class="m3-card empty-meteor" style="padding:64px 20px;">
-              {owner_name} 当前没有在直播，去看看其他动态吧～✨
+            <section class="m3-card empty-meteor" style="padding:64px 20px;display:flex;flex-direction:column;align-items:center;gap:10px;">
+              <svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="opacity:0.55;"><path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9"/><path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5"/><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"/><path d="M19.1 4.9C23 8.8 23 15.1 19.1 19"/><line x1="2" y1="2" x2="22" y2="22"/></svg>
+              <span style="font-size:13px;opacity:0.7;">{owner_name}</span>
             </section>
             "#,
             owner_name = escape_html(owner_name)
