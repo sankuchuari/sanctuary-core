@@ -1249,6 +1249,11 @@ impl LiveHub {
         let Some(session) = cur.as_mut() else {
             return Err((StatusCode::NOT_FOUND, "当前未在直播".into()));
         };
+        // OBS RTMP/SRT 外部推流不支持服务端反向切档，严禁清空已缓存的 FLV/fMP4 序列头与分片
+        if session.ingest_source != "deck" {
+            let fps = if session.source_fps == 0 { 30 } else { session.source_fps };
+            return Ok((None, fps));
+        }
         let effective_height = if session.source_height > 0 && session.source_height < 480 {
             None
         } else {
@@ -1262,9 +1267,9 @@ impl LiveHub {
         session.target_fps = normalized_fps;
         drop(cur);
         if changed {
-            self.stop_origin_relay().await;
-            self.reset_media_cache();
             if let Some(tx) = self.deck_quality_tx.lock().await.as_ref() {
+                self.stop_origin_relay().await;
+                self.reset_media_cache();
                 let _ = tx.send((effective_height, normalized_fps));
             }
         }
@@ -3033,11 +3038,20 @@ async fn handle_viewer_socket(
     let mut chunk_rx = hub.chunk_tx.subscribe();
     let mut chat_rx = hub.chat_tx.subscribe();
 
-    // 1. 非纯弹幕模式：按需启动源站穿透兜底流，并原子获取 MSE 初始化头与完整关键帧分片快照
+    // 1. 非纯弹幕模式：仅 Deck 推流按需启动源站穿透兜底流（OBS 推流已有独立 fMP4 管道），并原子获取 MSE 初始化头与分片快照
+    let is_deck_ingest = hub
+        .current
+        .read()
+        .await
+        .as_ref()
+        .map(|s| s.ingest_source == "deck")
+        .unwrap_or(false);
     let mut last_sent_seq = 0u64;
     let mut sent_init = false;
     if !chat_only {
-        hub.ensure_origin_relay_started().await;
+        if is_deck_ingest {
+            hub.ensure_origin_relay_started().await;
+        }
         let (init_seg, cached_clusters, seq) = hub.bootstrap_snapshot();
         last_sent_seq = seq;
         if let Some(init_bytes) = init_seg {
@@ -4280,6 +4294,27 @@ mod tests {
         .await;
         let (h3, fps3) = hub.request_quality(Some(480), 30).await.unwrap();
         assert_eq!((h3, fps3), (None, 30));
+    }
+
+    #[tokio::test]
+    async fn live_hub_request_quality_preserves_obs_flv_and_fmp4_headers() {
+        let hub = LiveHub::new();
+        hub.start_external_ingest("obs_rtmp", "OBS 直播".into(), String::new(), true, true)
+            .await;
+        // 写入 FLV AVC/AAC 序列头与 fMP4 init segment
+        hub.push_flv_tag(9, 0, &[0x17, 0x00, 0x00, 0x00, 0x00, 0x01, 0x64, 0x00, 0x28]);
+        hub.push_flv_tag(8, 0, &[0xAF, 0x00, 0x12, 0x10]);
+        let mut fmp4 = make_mp4_box(b"ftyp", b"iso5\x00\x00\x00\x01");
+        fmp4.extend_from_slice(&make_mp4_box(b"moov", b"avc1mp4a"));
+        hub.push_chunk(fmp4);
+        assert!(hub.flv_has_codec_header());
+        assert!(hub.bootstrap_media_chunks().0.is_some());
+
+        // 观众进房触发 request_quality 时不得清空 OBS 的 FLV/fMP4 头缓存
+        let (h, fps) = hub.request_quality(Some(1080), 60).await.unwrap();
+        assert_eq!((h, fps), (None, 30));
+        assert!(hub.flv_has_codec_header());
+        assert!(hub.bootstrap_media_chunks().0.is_some());
     }
 
     #[test]

@@ -301,6 +301,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                   const liveStartedAt = {live_started_at};
                   let sourceHeight = {source_height};
                   let sourceFps = {source_fps} || 30;
+                  let ingestSource = {ingest_source_json};
                   let durationTimer = null;
 
                   const pageOpenedAtSec = Math.floor(Date.now() / 1000);
@@ -1434,6 +1435,9 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
 
                     const net = (statusData && statusData.network) || {{}};
                     if (statusData) {{
+                      if (typeof statusData.ingest_source === 'string' && statusData.ingest_source) {{
+                        ingestSource = statusData.ingest_source;
+                      }}
                       if (typeof statusData.source_height === 'number' && statusData.source_height > 0) {{
                         sourceHeight = statusData.source_height;
                       }}
@@ -1528,7 +1532,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                   }}
 
                   function computeQualityOptions(srcH) {{
-                    if (srcH > 0 && srcH < 480) {{
+                    if ((ingestSource && ingestSource !== 'deck') || (srcH > 0 && srcH < 480)) {{
                       return {{ selectable: false, options: [{{ h: null, label: '原画' }}] }};
                     }}
                     const numeric = srcH > 0
@@ -1584,6 +1588,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
 
                   async function sendQualityRequest(maxHeight, fps) {{
                     if (disposed || liveEnded || externalUrl) return;
+                    if (ingestSource && ingestSource !== 'deck') return;
                     const normFps = fps >= 45 ? 60 : 30;
                     abrCurrentFps = normFps;
                     abrLastSwitchAt = Date.now();
@@ -1596,15 +1601,11 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                         signal: getFetchSignal()
                       }});
                     }} catch (_) {{}}
-                    // 切换清晰度后若 2.8 秒内未恢复新帧解码，自动平滑重连一次确保不卡死在旧帧
+                    // 仅在 WebRTC 活跃时检测切档后 2.8 秒是否恢复解码，避免误打断 HTTP-FLV / LL-HLS 兜底播放
                     if (switchRecoverTimer) clearTimeout(switchRecoverTimer);
                     switchRecoverTimer = setTimeout(async () => {{
                       switchRecoverTimer = null;
-                      if (disposed || liveEnded || externalUrl) return;
-                      if (!usingWebRtc || !pc) {{
-                        connectStream();
-                        return;
-                      }}
+                      if (disposed || liveEnded || externalUrl || !usingWebRtc || !pc) return;
                       try {{
                         const st = await pc.getStats();
                         let nowFrames = -1;
@@ -1658,6 +1659,11 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
 
                   function initAutoQualityOnJoin(isLan) {{
                     if (abrInitSent || abrManual || externalUrl) return;
+                    if (ingestSource && ingestSource !== 'deck') {{
+                      abrInitSent = true;
+                      renderQualityMenu();
+                      return;
+                    }}
                     abrInitSent = true;
                     renderQualityMenu();
                     const picked = pickInitialQuality(isLan);
@@ -1885,6 +1891,10 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                           descRowEl.style.display = liveDesc ? '' : 'none';
                         }}
                       }}
+                      if (typeof d.ingest_source === 'string' && d.ingest_source && d.ingest_source !== ingestSource) {{
+                        ingestSource = d.ingest_source;
+                        renderQualityMenu();
+                      }}
                       if (typeof d.source_height === 'number' && d.source_height > 0 && d.source_height !== sourceHeight) {{
                         sourceHeight = d.source_height;
                         renderQualityMenu();
@@ -1940,6 +1950,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                 live_started_at = session.started_at,
                 source_height = session.source_height,
                 source_fps = session.source_fps,
+                ingest_source_json = serde_json::to_string(&session.ingest_source).unwrap_or_else(|_| "\"deck\"".into()),
                 stream_url_json = serde_json::to_string(&stream_url).unwrap_or_else(|_| "\"\"".into()),
                 preferred_mime_json = serde_json::to_string(preferred_mime).unwrap_or_else(|_| "\"\"".into()),
                 default_user_json = serde_json::to_string(&default_chat_user).unwrap_or_else(|_| "\"访客\"".into()),
