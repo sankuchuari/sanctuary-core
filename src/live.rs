@@ -2138,6 +2138,57 @@ impl LiveHub {
         self.close_all_webrtc_peers().await;
     }
 
+    /// 仅向内置 WebRTC 共享轨道写入原始 RTP 包（不拉起 `OriginRelay` 兜底转封装）。
+    /// 供已自带独立 fMP4 封装管道的 OBS RTMP 推流使用，避免两个 ffmpeg 同时写入 `push_chunk` 导致 fMP4 分片交错损坏。
+    pub async fn push_webrtc_rtp_only(&self, kind: u8, payload: &[u8]) {
+        if self.current.read().await.is_none() || payload.is_empty() {
+            return;
+        }
+        self.webrtc_active.store(true, Ordering::Relaxed);
+        let mut cursor = payload;
+        let mut pkt = match RtpPacket::unmarshal(&mut cursor) {
+            Ok(p) => p,
+            Err(_) => return,
+        };
+        match kind {
+            SRTP_KIND_VIDEO => {
+                if let Ok(mut norm) = self.video_rtp_norm.lock() {
+                    norm.normalize(&mut pkt);
+                }
+                let n = self.webrtc_video_pkts.fetch_add(1, Ordering::Relaxed);
+                match self.webrtc_video.write_rtp(&pkt).await {
+                    Ok(bytes) if bytes > 0 => {
+                        self.webrtc_video_sent.fetch_add(1, Ordering::Relaxed);
+                    }
+                    Ok(_) => {}
+                    Err(e) => {
+                        if n == 0 || n % 200 == 0 {
+                            crate::logger::warn(format!("[WebRTC] 写入视频 RTP 失败: {}", e));
+                        }
+                    }
+                }
+            }
+            SRTP_KIND_AUDIO => {
+                if let Ok(mut norm) = self.audio_rtp_norm.lock() {
+                    norm.normalize(&mut pkt);
+                }
+                let n = self.webrtc_audio_pkts.fetch_add(1, Ordering::Relaxed);
+                match self.webrtc_audio.write_rtp(&pkt).await {
+                    Ok(bytes) if bytes > 0 => {
+                        self.webrtc_audio_sent.fetch_add(1, Ordering::Relaxed);
+                    }
+                    Ok(_) => {}
+                    Err(e) => {
+                        if n == 0 || n % 200 == 0 {
+                            crate::logger::warn(format!("[WebRTC] 写入音频 RTP 失败: {}", e));
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// 异步接收来自 `sanctuary-deck` 的二进制推流帧：
     /// - 以 `SRTP` 开头的 RTP 帧直接写入内置 Rust WebRTC 共享轨道，同时自动拉起源站穿透兜底任务（`/ws/live` fMP4）；
     /// - 其余 fMP4/WebM 字节流走传统 MSE 分片重组与广播通道。
@@ -2373,6 +2424,14 @@ impl LiveHub {
         } else {
             (FLV_HEADER_BYTES.to_vec(), Vec::new(), 0)
         }
+    }
+
+    /// 检查 HTTP-FLV 是否已缓存视频或音频序列头（防止仅收到 `onMetaData` 时过早下发不完整的首屏头）。
+    pub fn flv_has_codec_header(&self) -> bool {
+        self.flv
+            .read()
+            .map(|g| g.video_seq_header.is_some() || g.audio_seq_header.is_some())
+            .unwrap_or(false)
     }
 
     /// 若当前尚未产生原生 FLV 流（例如 Deck 或 SRT 推流），按需拉起零重编码 fMP4 -> FLV 后台转封装任务。
@@ -3430,12 +3489,13 @@ pub async fn http_flv_handler(State(state): State<AppState>) -> impl IntoRespons
         let mut gen_rx = hub.subscribe_session_gen();
         let mut flv_rx = hub.flv_tx.subscribe();
 
-        // 等待首帧序列头（最长 4 秒）
+        // 等待首帧编解码序列头（最长 4 秒，避免仅收到 onMetaData 时提前发送导致缺 avcC）
         let mut sent_header = false;
         let mut last_seq = 0u64;
-        for _ in 0..40 {
+        for attempt in 0..40 {
+            let ready = hub.flv_has_codec_header();
             let (prefix, gop, seq) = hub.flv_bootstrap_snapshot();
-            if prefix.len() > FLV_HEADER_BYTES.len() || !gop.is_empty() {
+            if ready || (attempt >= 20 && !gop.is_empty()) {
                 if tx.send(Ok(Bytes::from(prefix))).await.is_err() {
                     return;
                 }

@@ -1027,9 +1027,9 @@
           ...u32be(Math.floor(baseDecodeTime / 4294967296)),
           ...u32be(baseDecodeTime >>> 0),
         ]));
-        // trun flags: data_offset(0x001) | duration(0x100) | size(0x200) | flags(0x400) | cts(0x800)
+        // trun v1 (支持有符号 CTS 兼容 B 帧) flags: data_offset(0x001) | duration(0x100) | size(0x200) | flags(0x400) | cts(0x800)
         const trunBody = new Uint8Array(12 + samples.length * 16);
-        trunBody[0] = 0; trunBody[1] = 0; trunBody[2] = 0x0F; trunBody[3] = 0x01;
+        trunBody[0] = 1; trunBody[1] = 0; trunBody[2] = 0x0F; trunBody[3] = 0x01;
         trunBody.set(u32be(samples.length), 4);
         let dataOffsetPos = 8;
         let off = 12;
@@ -1083,16 +1083,19 @@
           this.abortCtrl = null;
           this.ms = null;
           this.objectUrl = null;
-          this.sb = null;
-          this.queue = [];
+          // mpegts.js 风格独立音视频 SourceBuffer，彻底规避 Chrome 单 Buffer 混轨校验失败
+          this.videoSb = null;
+          this.audioSb = null;
+          this.videoQueue = [];
+          this.audioQueue = [];
           this.avcC = null;
           this.asc = null;
           this.audioSampleRate = 48000;
           this.audioChannels = 2;
-          this.initSent = false;
-          this.initWaitTimer = null;
+          this.gotVideoKeyframe = false;
           this.baseDts = null;
-          this.seqNum = 1;
+          this.videoSeqNum = 1;
+          this.audioSeqNum = 1;
           this.videoSamples = [];
           this.audioSamples = [];
           this.flvBuf = new Uint8Array(0);
@@ -1103,6 +1106,7 @@
           this.deadTicks = 0;
           this.bytesThisSec = 0;
           this.kbps = 0;
+          this.alignedStart = false;
           this._onWaiting = () => {
             if (this.destroyed || !this.opts.isLive) return;
             // 轻微卡顿时留出 250ms 人为缓冲窗口，优先平滑播放
@@ -1196,6 +1200,66 @@
           this._flushRemuxSamples();
         }
 
+        _initVideoSb() {
+          if (this.videoSb || !this.avcC || !this.ms || this.ms.readyState !== 'open') return;
+          let avcCodec = 'avc1.42C01F';
+          if (this.avcC.length >= 4) {
+            const p = this.avcC[1].toString(16).padStart(2, '0').toUpperCase();
+            const c = this.avcC[2].toString(16).padStart(2, '0').toUpperCase();
+            const l = this.avcC[3].toString(16).padStart(2, '0').toUpperCase();
+            avcCodec = 'avc1.' + p + c + l;
+          }
+          const mime = `video/mp4; codecs="${avcCodec}"`;
+          const chosen = MediaSource.isTypeSupported(mime) ? mime : 'video/mp4; codecs="avc1.42C01F"';
+          try {
+            this.videoSb = this.ms.addSourceBuffer(chosen);
+            this.videoSb.mode = 'segments';
+            this.videoSb.addEventListener('updateend', () => {
+              this._alignStartIfNeeded();
+              this._flushSb(this.videoSb, this.videoQueue);
+            });
+            this.videoQueue.push(buildInitSegment(this.avcC, null, 48000, 2));
+            this._flushSb(this.videoSb, this.videoQueue);
+            this.video.play().catch(() => {});
+          } catch (e) {
+            if (this.opts.onError) this.opts.onError('初始化视频 SourceBuffer 失败: ' + e.message);
+          }
+        }
+
+        _initAudioSb() {
+          if (this.audioSb || !this.asc || !this.ms || this.ms.readyState !== 'open') return;
+          const mime = 'audio/mp4; codecs="mp4a.40.2"';
+          if (!MediaSource.isTypeSupported(mime)) return;
+          try {
+            this.audioSb = this.ms.addSourceBuffer(mime);
+            this.audioSb.mode = 'segments';
+            this.audioSb.addEventListener('updateend', () => {
+              this._alignStartIfNeeded();
+              this._flushSb(this.audioSb, this.audioQueue);
+            });
+            this.audioQueue.push(buildInitSegment(null, this.asc, this.audioSampleRate, this.audioChannels));
+            this._flushSb(this.audioSb, this.audioQueue);
+          } catch (_) {}
+        }
+
+        _alignStartIfNeeded() {
+          if (this.destroyed || !this.video) return;
+          try {
+            const buf = this.video.buffered;
+            if (buf && buf.length > 0) {
+              const start = buf.start(0);
+              const cur = this.video.currentTime || 0;
+              if (!this.alignedStart || cur < start - 0.05) {
+                if (cur < start) {
+                  this.video.currentTime = start + 0.02;
+                }
+                this.alignedStart = true;
+                if (this.video.paused) this.video.play().catch(() => {});
+              }
+            }
+          } catch (_) {}
+        }
+
         _handleFlvTag(tagType, ts, payload) {
           if (tagType === 9 && payload.length >= 5) {
             const frameType = (payload[0] >>> 4) & 0x0F;
@@ -1204,10 +1268,15 @@
             if (codecId !== 7) return;
             if (pktType === 0) {
               this.avcC = payload.slice(5);
-              this._maybeInitMse();
+              this._initVideoSb();
               return;
             }
             if (pktType === 1) {
+              const isKf = frameType === 1;
+              if (!this.gotVideoKeyframe) {
+                if (!isKf) return;
+                this.gotVideoKeyframe = true;
+              }
               let cts = (payload[2] << 16) | (payload[3] << 8) | payload[4];
               if (cts & 0x800000) cts |= ~0xFFFFFF;
               if (this.baseDts === null) this.baseDts = ts;
@@ -1216,7 +1285,7 @@
                 dts: relDts,
                 cts,
                 duration: 33,
-                isKeyframe: frameType === 1,
+                isKeyframe: isKf,
                 data: payload.slice(5),
               });
             }
@@ -1229,11 +1298,14 @@
               const srIdx = ((this.asc[0] & 0x07) << 1) | ((this.asc[1] >>> 7) & 0x01);
               this.audioSampleRate = AAC_SAMPLE_RATES[srIdx] || 48000;
               this.audioChannels = ((this.asc[1] >>> 3) & 0x0F) || 2;
-              this._maybeInitMse();
+              this._initAudioSb();
               return;
             }
             if (pktType === 1 && payload.length > 2) {
-              if (this.baseDts === null) this.baseDts = ts;
+              if (this.baseDts === null) {
+                if (this.avcC && !this.gotVideoKeyframe) return;
+                this.baseDts = ts;
+              }
               const relDts = Math.max(0, ts - this.baseDts);
               this.audioSamples.push({
                 dts: relDts,
@@ -1246,102 +1318,60 @@
           }
         }
 
-        _maybeInitMse() {
-          if (this.initSent || !this.ms || this.ms.readyState !== 'open') return;
-          if (this.avcC && this.asc) {
-            this._commitInitMse();
-          } else if (this.avcC && !this.initWaitTimer) {
-            this.initWaitTimer = setTimeout(() => {
-              this.initWaitTimer = null;
-              if (!this.destroyed && !this.initSent && this.avcC) this._commitInitMse();
-            }, 350);
-          }
-        }
-
-        _commitInitMse() {
-          if (this.initSent || !this.ms || this.ms.readyState !== 'open') return;
-          if (this.initWaitTimer) { clearTimeout(this.initWaitTimer); this.initWaitTimer = null; }
-          let avcCodec = 'avc1.42C01F';
-          if (this.avcC && this.avcC.length >= 4) {
-            const p = this.avcC[1].toString(16).padStart(2, '0').toUpperCase();
-            const c = this.avcC[2].toString(16).padStart(2, '0').toUpperCase();
-            const l = this.avcC[3].toString(16).padStart(2, '0').toUpperCase();
-            avcCodec = 'avc1.' + p + c + l;
-          }
-          const mime = this.asc
-            ? `video/mp4; codecs="${avcCodec}, mp4a.40.2"`
-            : `video/mp4; codecs="${avcCodec}"`;
-          const chosen = MediaSource.isTypeSupported(mime)
-            ? mime
-            : (this.asc ? 'video/mp4; codecs="avc1.42C01F, mp4a.40.2"' : 'video/mp4; codecs="avc1.42C01F"');
-          try {
-            this.sb = this.ms.addSourceBuffer(chosen);
-            this.sb.mode = 'segments';
-            this.sb.addEventListener('updateend', () => this._flushMseQueue());
-            this.initSent = true;
-            this.queue.push(buildInitSegment(this.avcC, this.asc, this.audioSampleRate, this.audioChannels));
-            this._flushMseQueue();
-            this.video.play().catch(() => {});
-          } catch (e) {
-            if (this.opts.onError) this.opts.onError('初始化 MSE SourceBuffer 失败: ' + e.message);
-          }
-        }
-
         _flushRemuxSamples() {
-          if (!this.initSent) return;
-          if (this.videoSamples.length >= 2) {
+          if (this.videoSb && this.videoSamples.length >= 2) {
             const samples = this.videoSamples.splice(0, this.videoSamples.length - 1);
             const nextDts = this.videoSamples[0].dts;
             for (let i = 0; i < samples.length; i++) {
               const nd = (i + 1 < samples.length) ? samples[i + 1].dts : nextDts;
               samples[i].duration = Math.max(1, Math.min(200, nd - samples[i].dts || 33));
             }
-            const seg = buildMediaSegment(this.seqNum++, 1, samples[0].dts, samples);
-            this.queue.push(seg);
+            const seg = buildMediaSegment(this.videoSeqNum++, 1, samples[0].dts, samples);
+            this.videoQueue.push(seg);
+            if (this.videoQueue.length > 36) this.videoQueue.splice(0, this.videoQueue.length - 18);
+            this._flushSb(this.videoSb, this.videoQueue);
           }
-          if (this.asc && this.audioSamples.length >= 4) {
+          if (this.audioSb && this.audioSamples.length >= 4) {
             const samples = this.audioSamples.splice(0, this.audioSamples.length - 1);
             const nextDts = this.audioSamples[0].dts;
             for (let i = 0; i < samples.length; i++) {
               const nd = (i + 1 < samples.length) ? samples[i + 1].dts : nextDts;
               samples[i].duration = Math.max(1, Math.min(120, nd - samples[i].dts || 21));
             }
-            const seg = buildMediaSegment(this.seqNum++, 2, samples[0].dts, samples);
-            this.queue.push(seg);
+            const seg = buildMediaSegment(this.audioSeqNum++, 2, samples[0].dts, samples);
+            this.audioQueue.push(seg);
+            if (this.audioQueue.length > 48) this.audioQueue.splice(0, this.audioQueue.length - 24);
+            this._flushSb(this.audioSb, this.audioQueue);
           }
-          if (this.queue.length > 48) {
-            this.queue.splice(0, this.queue.length - 24);
-          }
-          this._flushMseQueue();
         }
 
-        _flushMseQueue() {
-          if (this.destroyed || !this.sb || this.sb.updating || !this.ms || this.ms.readyState !== 'open') return;
+        _flushSb(sb, queue) {
+          if (this.destroyed || !sb || sb.updating || !this.ms || this.ms.readyState !== 'open') return;
           // mpegts.js 风格 autoCleanupSourceBuffer：自动回收旧后向缓冲
           try {
-            if (this.video.buffered && this.video.buffered.length > 0) {
-              const start = this.video.buffered.start(0);
+            if (sb.buffered && sb.buffered.length > 0) {
+              const start = sb.buffered.start(0);
               const cur = this.video.currentTime || 0;
               if (cur - start > this.opts.autoCleanupMaxBackwardDuration) {
                 const removeEnd = Math.max(start, cur - this.opts.autoCleanupMinBackwardDuration);
                 if (removeEnd > start + 0.5) {
-                  this.sb.remove(start, removeEnd);
+                  sb.remove(start, removeEnd);
                   return;
                 }
               }
             }
           } catch (_) {}
 
-          if (this.queue.length === 0) return;
-          const next = this.queue.shift();
+          if (queue.length === 0) return;
+          const next = queue.shift();
           try {
-            this.sb.appendBuffer(next);
+            sb.appendBuffer(next);
           } catch (err) {
             if (err && err.name === 'QuotaExceededError') {
-              this.queue.unshift(next);
+              queue.unshift(next);
               try {
-                const end = this.video.buffered.end(this.video.buffered.length - 1);
-                this.sb.remove(0, Math.max(0, end - 4));
+                const end = sb.buffered.end(sb.buffered.length - 1);
+                sb.remove(0, Math.max(0, end - 4));
               } catch (_) {}
             }
           }
@@ -1356,8 +1386,16 @@
 
             const buf = this.video.buffered;
             if (!buf || buf.length === 0) return;
+            const start = buf.start(0);
             const end = buf.end(buf.length - 1);
             const cur = this.video.currentTime || 0;
+
+            // 首帧缓冲起点对齐（防止 currentTime=0 卡在 buffered.start(0) 之前）
+            if (cur < start) {
+              try { this.video.currentTime = start + 0.02; } catch (_) {}
+              if (this.video.paused) this.video.play().catch(() => {});
+              return;
+            }
 
             // 缓冲空洞跳过（gap skipping）
             if (buf.length > 1) {
@@ -1405,7 +1443,6 @@
 
         destroy() {
           this.destroyed = true;
-          if (this.initWaitTimer) { clearTimeout(this.initWaitTimer); this.initWaitTimer = null; }
           if (this.chasingTimer) { clearInterval(this.chasingTimer); this.chasingTimer = null; }
           if (this.abortCtrl) { try { this.abortCtrl.abort(); } catch (_) {} this.abortCtrl = null; }
           if (this.video) {
@@ -1421,9 +1458,10 @@
             try { URL.revokeObjectURL(this.objectUrl); } catch (_) {}
             this.objectUrl = null;
           }
-          this.sb = null;
-          this.ms = null;
-          this.queue = [];
+          this.videoSb = null;
+          this.audioSb = null;
+          this.videoQueue = [];
+          this.audioQueue = [];
         }
       }
 

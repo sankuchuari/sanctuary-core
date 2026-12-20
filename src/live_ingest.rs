@@ -11,7 +11,7 @@
 //!   - 完成 SRT v5 Induction / Conclusion 握手、StreamID 鉴权、周期 ACK 与保活；
 //!   - 将解包后的 MPEG-TS 经 `ffmpeg -c:v copy -f mp4` 零重编码封装并分发至 WS-fMP4、LL-HLS 与按需 HTTP-FLV。
 
-use crate::live::{FLV_HEADER_BYTES, LiveHub, SRTP_FRAME_MAGIC, SRTP_KIND_VIDEO, encode_flv_tag};
+use crate::live::{FLV_HEADER_BYTES, LiveHub, SRTP_KIND_VIDEO, encode_flv_tag};
 use std::{
     collections::HashMap,
     net::SocketAddr,
@@ -939,15 +939,11 @@ async fn handle_rtmp_client(
                         let encoded = encode_flv_tag(msg.msg_type, msg.timestamp, &msg.payload);
                         let _ = tx.try_send(encoded);
                     }
-                    // 3. 若为 H.264 视频，直接打包 RFC 6184 RTP 喂入 WebRTC WHEP 共享轨道
+                    // 3. 若为 H.264 视频，直接打包 RFC 6184 RTP 喂入 WebRTC WHEP 共享轨道（不触发 OriginRelay 避免双写 fMP4）
                     if msg.msg_type == 9 {
                         let pkts = rtp_packetizer.process_flv_video(msg.timestamp, &msg.payload);
                         for rtp in pkts {
-                            let mut frame = Vec::with_capacity(5 + rtp.len());
-                            frame.extend_from_slice(SRTP_FRAME_MAGIC);
-                            frame.push(SRTP_KIND_VIDEO);
-                            frame.extend_from_slice(&rtp);
-                            live.push_chunk_async(frame).await;
+                            live.push_webrtc_rtp_only(SRTP_KIND_VIDEO, &rtp).await;
                         }
                     }
                 }
