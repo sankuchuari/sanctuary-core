@@ -58,6 +58,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                       {owner_name} 的直播间
                     </div>
                     <h2 style="font-size:18px;font-weight:700;">{title}</h2>
+                    <div id="liveNetInfo" style="font-size:12px;color:var(--md-sys-color-on-surface-variant);margin-top:4px;">正在检测公网线路（优先直连输出端 → 服务端 → 穿透）…</div>
                   </div>
 
                   <div id="liveStage" class="live-room-stage">
@@ -96,6 +97,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                   const chatForm = document.getElementById('liveChatForm');
                   const chatInput = document.getElementById('liveChatInput');
                   const viewersEl = document.getElementById('liveRoomViewers');
+                  const netInfoEl = document.getElementById('liveNetInfo');
                   const externalUrl = {stream_url_json};
                   const preferredMime = {preferred_mime_json};
                   const defaultUsername = {default_user_json};
@@ -103,6 +105,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                   let ws = null;
                   let pc = null;
                   let usingWebRtc = false;
+                  let activeRoute = '';
                   let mediaSource = null;
                   let objectUrl = null;
                   let statusTimer = null;
@@ -118,6 +121,29 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                   let reconnecting = false;
                   let streamHasAudio = true;
                   const seenChatIds = new Set();
+
+                  function routeLabel(r) {{
+                    if (r === 'deck_direct') return '直连输出端';
+                    if (r === 'server_direct') return '直连服务端';
+                    if (r === 'server_frp') return '内网穿透';
+                    return '';
+                  }}
+
+                  function fmtIpPair(v4, v6) {{
+                    const parts = [];
+                    if (v4) parts.push('v4 ' + v4);
+                    if (v6) parts.push('v6 ' + v6);
+                    return parts.length ? parts.join(' / ') : '未检测到公网';
+                  }}
+
+                  function renderNetInfo(net) {{
+                    if (!netInfoEl || !net) return;
+                    const cur = routeLabel(activeRoute) || (usingWebRtc ? '协商中' : 'MSE');
+                    const deckStr = fmtIpPair(net.deck_public_ipv4, net.deck_public_ipv6) + (net.deck_direct_ready ? (' :' + (net.deck_webrtc_port || 8190)) : ' (未启用直连)');
+                    const srvStr = fmtIpPair(net.server_public_ipv4, net.server_public_ipv6) + ' :' + (net.server_webrtc_port || 8189);
+                    const frpStr = net.server_frp_configured ? (net.server_frp_addr || '已配置') : '未配置';
+                    netInfoEl.textContent = '线路：' + cur + ' ｜ 输出端：' + deckStr + ' ｜ 服务端：' + srvStr + ' ｜ 穿透：' + frpStr;
+                  }}
 
                   function setStatus(text, isLive) {{
                     if (!statusEl) return;
@@ -165,7 +191,8 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                       gotPlayableMedia = true;
                       if (webrtcFallbackTimer) {{ clearTimeout(webrtcFallbackTimer); webrtcFallbackTimer = null; }}
                       if (!disposed) {{
-                        setStatus(usingWebRtc ? 'LIVE · WebRTC 超低延迟' : 'LIVE · 正在播放', true);
+                        const rl = routeLabel(activeRoute);
+                        setStatus(usingWebRtc ? ('LIVE · WebRTC ' + (rl || '超低延迟')) : 'LIVE · 正在播放', true);
                       }}
                     }});
                     video.addEventListener('error', () => {{
@@ -512,23 +539,25 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                     }};
                   }}
 
-                  async function connectWebRtcStream() {{
-                    tearDownStream();
-                    const gen = streamGen;
-                    usingWebRtc = true;
-                    streamHasAudio = true;
-                    syncMuteUi();
-                    setStatus('正在建立 WebRTC 超低延迟连接…', true);
+                  async function tryWebRtcRoute(gen, route) {{
+                    setStatus('正在尝试 ' + route.label + '…', true);
+                    const peer = new RTCPeerConnection({{ iceServers: [] }});
+                    let settled = false;
+                    let timer = null;
+                    const closePeer = () => {{
+                      if (timer) {{ clearTimeout(timer); timer = null; }}
+                      try {{ peer.ontrack = null; peer.oniceconnectionstatechange = null; peer.close(); }} catch (_) {{}}
+                    }};
 
                     try {{
-                      const peer = new RTCPeerConnection({{ iceServers: [] }});
-                      pc = peer;
                       peer.addTransceiver('video', {{ direction: 'recvonly' }});
                       peer.addTransceiver('audio', {{ direction: 'recvonly' }});
 
                       const remoteStream = new MediaStream();
+                      let gotTrack = false;
                       peer.ontrack = (ev) => {{
                         if (disposed || gen !== streamGen) return;
+                        gotTrack = true;
                         if (ev.receiver) {{
                           try {{
                             if ('playoutDelayHint' in ev.receiver) ev.receiver.playoutDelayHint = 0;
@@ -539,32 +568,14 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                           remoteStream.addTrack(ev.track);
                         }}
                         ev.track.onunmute = () => {{
-                          if (!disposed && gen === streamGen) {{
-                            video.play().catch(() => {{}});
-                          }}
+                          if (!disposed && gen === streamGen) video.play().catch(() => {{}});
                         }};
-                        if (video.srcObject !== remoteStream) {{
-                          video.srcObject = remoteStream;
-                        }}
+                        if (video.srcObject !== remoteStream) video.srcObject = remoteStream;
                         video.play().catch(() => {{}});
-                      }};
-
-                      peer.oniceconnectionstatechange = () => {{
-                        if (disposed || gen !== streamGen || reconnecting) return;
-                        const st = peer.iceConnectionState;
-                        if (st === 'connected' || st === 'completed') {{
-                          if (!gotPlayableMedia) {{
-                            setStatus('LIVE · WebRTC 已连通，等待首帧…', true);
-                          }}
-                        }} else if (st === 'failed' || st === 'disconnected' || st === 'closed') {{
-                          setStatus('WebRTC 连接断开，正在重连…', false);
-                          scheduleReconnect();
-                        }}
                       }};
 
                       const offer = await peer.createOffer();
                       await peer.setLocalDescription(offer);
-
                       await new Promise((resolve) => {{
                         if (peer.iceGatheringState === 'complete') return resolve();
                         const done = () => {{
@@ -572,80 +583,127 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                           clearTimeout(t);
                           resolve();
                         }};
-                        const onState = () => {{
-                          if (peer.iceGatheringState === 'complete') done();
-                        }};
-                        const t = setTimeout(done, 500);
+                        const onState = () => {{ if (peer.iceGatheringState === 'complete') done(); }};
+                        const t = setTimeout(done, 450);
                         peer.addEventListener('icegatheringstatechange', onState);
                       }});
 
-                      if (disposed || gen !== streamGen) return;
+                      if (disposed || gen !== streamGen) {{ closePeer(); return {{ ok: false, aborted: true }}; }}
 
                       const resp = await fetch('/api/live/whep', {{
                         method: 'POST',
                         headers: {{ 'Content-Type': 'application/json' }},
-                        body: JSON.stringify({{ sdp: peer.localDescription.sdp }})
+                        body: JSON.stringify({{ sdp: peer.localDescription.sdp, route: route.id }})
                       }});
-                      if (!resp.ok) throw new Error('WHEP HTTP ' + resp.status);
+                      if (!resp.ok) {{
+                        closePeer();
+                        return {{ ok: false, reason: 'HTTP ' + resp.status }};
+                      }}
                       const ans = await resp.json();
-                      if (!ans || !ans.sdp) throw new Error('Empty SDP answer');
-                      if (disposed || gen !== streamGen) return;
+                      if (!ans || !ans.sdp) {{
+                        closePeer();
+                        return {{ ok: false, reason: 'Empty SDP' }};
+                      }}
+                      if (disposed || gen !== streamGen) {{ closePeer(); return {{ ok: false, aborted: true }}; }}
 
                       await peer.setRemoteDescription({{ type: 'answer', sdp: ans.sdp }});
-                      openChatWs(gen);
 
-                      webrtcFallbackTimer = setTimeout(async () => {{
-                        if (disposed || gen !== streamGen || gotPlayableMedia) return;
-                        let hint = '';
-                        let rxVPkts = 0, rxVFrames = 0, rxAPkts = 0;
-                        try {{
-                          const stats = await peer.getStats();
-                          stats.forEach((s) => {{
-                            if (s.type === 'inbound-rtp' && s.kind === 'video') {{
-                              rxVPkts = s.packetsReceived || 0;
-                              rxVFrames = s.framesDecoded || 0;
-                            }} else if (s.type === 'inbound-rtp' && s.kind === 'audio') {{
-                              rxAPkts = s.packetsReceived || 0;
-                            }}
-                          }});
-                        }} catch (_) {{}}
-                        try {{
-                          const r = await fetch('/api/live/status', {{ cache: 'no-store' }});
-                          if (r.ok) {{
-                            const d = await r.json();
-                            if (!d.webrtc) {{
-                              connectMseStream();
-                              return;
-                            }}
-                            hint = ' [V:' + (d.webrtc_video_pkts || 0)
-                              + '/发:' + (d.webrtc_video_sent || 0)
-                              + ' rxV:' + rxVPkts + 'p/' + rxVFrames + 'f'
-                              + ' rxA:' + rxAPkts + 'p'
-                              + ' ICE:' + peer.iceConnectionState
-                              + '/PC:' + (peer.connectionState || '?')
-                              + ' S:' + (d.webrtc_server_state || '?') + ']';
+                      const ok = await new Promise((resolve) => {{
+                        const finish = (val) => {{
+                          if (settled) return;
+                          settled = true;
+                          if (timer) {{ clearTimeout(timer); timer = null; }}
+                          resolve(val);
+                        }};
+                        const onState = () => {{
+                          if (disposed || gen !== streamGen) return finish(false);
+                          const st = peer.iceConnectionState;
+                          if (st === 'connected' || st === 'completed') {{
+                            finish(true);
+                          }} else if (st === 'failed' || st === 'closed') {{
+                            finish(false);
                           }}
-                        }} catch (_) {{}}
-                        setStatus('暂未收到音视频流' + hint, false);
-                      }}, 4500);
-                    }} catch (err) {{
-                      if (!disposed && gen === streamGen) {{
-                        const reason = err && err.message ? err.message : String(err || 'unknown');
-                        console.warn('[WebRTC]', reason);
-                        try {{
-                          const r = await fetch('/api/live/status', {{ cache: 'no-store' }});
-                          if (r.ok) {{
-                            const d = await r.json();
-                            if (d.webrtc) {{
-                              setStatus('WebRTC 协商失败(' + reason.slice(0, 64) + ')', false);
-                              scheduleReconnect();
-                              return;
-                            }}
-                          }}
-                        }} catch (_) {{}}
-                        connectMseStream();
+                        }};
+                        peer.oniceconnectionstatechange = onState;
+                        onState();
+                        timer = setTimeout(() => finish(false), route.timeoutMs);
+                      }});
+
+                      if (!ok || disposed || gen !== streamGen) {{
+                        closePeer();
+                        return {{ ok: false, reason: 'ICE ' + peer.iceConnectionState }};
                       }}
+
+                      pc = peer;
+                      activeRoute = route.id;
+                      if (!gotTrack) {{ video.srcObject = remoteStream; }}
+                      peer.oniceconnectionstatechange = () => {{
+                        if (disposed || gen !== streamGen || reconnecting) return;
+                        const st = peer.iceConnectionState;
+                        if (st === 'connected' || st === 'completed') {{
+                          if (!gotPlayableMedia) {{
+                            setStatus('LIVE · WebRTC ' + route.label + ' 已连通，等待首帧…', true);
+                          }}
+                        }} else if (st === 'failed' || st === 'disconnected' || st === 'closed') {{
+                          setStatus(route.label + ' 断开，正在重选线路…', false);
+                          scheduleReconnect();
+                        }}
+                      }};
+                      setStatus('LIVE · WebRTC ' + route.label + (gotPlayableMedia ? '' : ' 已连通，等待首帧…'), true);
+                      return {{ ok: true }};
+                    }} catch (err) {{
+                      closePeer();
+                      return {{ ok: false, reason: err && err.message ? err.message : String(err || 'err') }};
                     }}
+                  }}
+
+                  async function connectWebRtcStream() {{
+                    tearDownStream();
+                    const gen = streamGen;
+                    usingWebRtc = true;
+                    activeRoute = '';
+                    streamHasAudio = true;
+                    syncMuteUi();
+                    openChatWs(gen);
+
+                    let statusData = null;
+                    try {{
+                      const r = await fetch('/api/live/status', {{ cache: 'no-store' }});
+                      if (r.ok) statusData = await r.json();
+                    }} catch (_) {{}}
+                    if (disposed || gen !== streamGen) return;
+
+                    const net = (statusData && statusData.network) || {{}};
+                    renderNetInfo(net);
+
+                    const routes = [];
+                    if (net.deck_direct_ready) {{
+                      routes.push({{ id: 'deck_direct', label: '直连输出端', timeoutMs: 3200 }});
+                    }}
+                    routes.push({{ id: 'server_direct', label: '直连服务端', timeoutMs: 3200 }});
+                    if (net.server_frp_configured) {{
+                      routes.push({{ id: 'server_frp', label: '内网穿透', timeoutMs: 4800 }});
+                    }}
+
+                    const tried = [];
+                    for (const route of routes) {{
+                      if (disposed || gen !== streamGen) return;
+                      const res = await tryWebRtcRoute(gen, route);
+                      if (res.aborted) return;
+                      if (res.ok) {{
+                        renderNetInfo(net);
+                        return;
+                      }}
+                      tried.push(route.label + ':' + (res.reason || '超时'));
+                    }}
+
+                    if (disposed || gen !== streamGen) return;
+                    if (statusData && !statusData.webrtc) {{
+                      connectMseStream();
+                      return;
+                    }}
+                    setStatus('线路未连通(' + tried.join(' → ') + ')，重试中…', false);
+                    scheduleReconnect();
                   }}
 
                   function connectStream() {{
@@ -695,6 +753,9 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                       const d = await r.json();
                       if (viewersEl && typeof d.viewers === 'number') {{
                         viewersEl.textContent = String(d.viewers);
+                      }}
+                      if (d.network) {{
+                        renderNetInfo(d.network);
                       }}
                       if (!d.active) {{
                         setStatus('主播已结束本次直播', false);

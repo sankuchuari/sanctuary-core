@@ -768,40 +768,29 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
             }};
           }}
 
-          async function startWebRtcPreview(streamKey, preferredMime) {{
-            if (statusEl) statusEl.textContent = 'LIVE · 正在建立 WebRTC 预览…';
+          async function tryPreviewRoute(streamKey, route, timeoutMs) {{
+            const peer = new RTCPeerConnection({{ iceServers: [] }});
+            pc = peer;
+            peer.addTransceiver('video', {{ direction: 'recvonly' }});
+            peer.addTransceiver('audio', {{ direction: 'recvonly' }});
+            const remoteStream = new MediaStream();
+            peer.ontrack = (ev) => {{
+              if (disposed || activeStreamKey !== streamKey || pc !== peer) return;
+              if (ev.receiver) {{
+                try {{
+                  if ('playoutDelayHint' in ev.receiver) ev.receiver.playoutDelayHint = 0;
+                  if ('jitterBufferTarget' in ev.receiver) ev.receiver.jitterBufferTarget = 0;
+                }} catch (_) {{}}
+              }}
+              if (!remoteStream.getTracks().includes(ev.track)) {{
+                remoteStream.addTrack(ev.track);
+              }}
+              if (video.srcObject !== remoteStream) {{
+                video.srcObject = remoteStream;
+              }}
+              video.play().catch(() => {{}});
+            }};
             try {{
-              const peer = new RTCPeerConnection({{ iceServers: [] }});
-              pc = peer;
-              peer.addTransceiver('video', {{ direction: 'recvonly' }});
-              peer.addTransceiver('audio', {{ direction: 'recvonly' }});
-              const remoteStream = new MediaStream();
-              peer.ontrack = (ev) => {{
-                if (disposed || activeStreamKey !== streamKey) return;
-                if (ev.receiver) {{
-                  try {{
-                    if ('playoutDelayHint' in ev.receiver) ev.receiver.playoutDelayHint = 0;
-                    if ('jitterBufferTarget' in ev.receiver) ev.receiver.jitterBufferTarget = 0;
-                  }} catch (_) {{}}
-                }}
-                if (!remoteStream.getTracks().includes(ev.track)) {{
-                  remoteStream.addTrack(ev.track);
-                }}
-                if (video.srcObject !== remoteStream) {{
-                  video.srcObject = remoteStream;
-                }}
-                video.play().catch(() => {{}});
-              }};
-              peer.oniceconnectionstatechange = () => {{
-                if (disposed || activeStreamKey !== streamKey) return;
-                if (peer.iceConnectionState === 'failed' || peer.iceConnectionState === 'disconnected') {{
-                  activeStreamKey = null;
-                  if (statusEl) statusEl.textContent = '预览重连中…';
-                }}
-              }};
-              video.onplaying = () => {{
-                if (!disposed && statusEl) statusEl.textContent = 'LIVE · WebRTC 超低延迟预览';
-              }};
               const offer = await peer.createOffer();
               await peer.setLocalDescription(offer);
               await new Promise((resolve) => {{
@@ -812,27 +801,92 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
                   resolve();
                 }};
                 const onState = () => {{ if (peer.iceGatheringState === 'complete') done(); }};
-                const t = setTimeout(done, 500);
+                const t = setTimeout(done, 450);
                 peer.addEventListener('icegatheringstatechange', onState);
               }});
-              if (disposed || activeStreamKey !== streamKey) return;
+              if (disposed || activeStreamKey !== streamKey) {{ peer.close(); return false; }}
               const resp = await fetch('/api/live/whep', {{
                 method: 'POST',
                 headers: {{ 'Content-Type': 'application/json' }},
-                body: JSON.stringify({{ sdp: peer.localDescription.sdp }})
+                body: JSON.stringify({{ sdp: peer.localDescription.sdp, route }})
               }});
               if (!resp.ok) throw new Error('WHEP HTTP ' + resp.status);
               const ans = await resp.json();
               if (!ans || !ans.sdp) throw new Error('Empty SDP answer');
-              if (disposed || activeStreamKey !== streamKey) return;
+              if (disposed || activeStreamKey !== streamKey) {{ peer.close(); return false; }}
               await peer.setRemoteDescription({{ type: 'answer', sdp: ans.sdp }});
-            }} catch (_) {{
-              if (!disposed && activeStreamKey === streamKey) {{
-                stopPreviewStream();
-                const fallbackKey = 'ws:live:' + (preferredMime || 'default');
-                activeStreamKey = fallbackKey;
-                startMsePreview(fallbackKey, preferredMime);
+              const ok = await new Promise((resolve) => {{
+                let settled = false;
+                const finish = (v) => {{
+                  if (settled) return;
+                  settled = true;
+                  clearTimeout(t);
+                  peer.removeEventListener('iceconnectionstatechange', onIce);
+                  resolve(v);
+                }};
+                const onIce = () => {{
+                  const st = peer.iceConnectionState;
+                  if (st === 'connected' || st === 'completed') return finish(true);
+                  if (st === 'failed' || st === 'closed') return finish(false);
+                }};
+                const t = setTimeout(() => finish(peer.iceConnectionState === 'connected' || peer.iceConnectionState === 'completed'), timeoutMs);
+                peer.addEventListener('iceconnectionstatechange', onIce);
+                onIce();
+              }});
+              if (!ok) {{
+                try {{ peer.ontrack = null; peer.oniceconnectionstatechange = null; peer.close(); }} catch (_) {{}}
+                if (pc === peer) pc = null;
+                return false;
               }}
+              peer.oniceconnectionstatechange = () => {{
+                if (disposed || activeStreamKey !== streamKey || pc !== peer) return;
+                if (peer.iceConnectionState === 'failed' || peer.iceConnectionState === 'disconnected') {{
+                  activeStreamKey = null;
+                  if (statusEl) statusEl.textContent = '预览重连中…';
+                }}
+              }};
+              return true;
+            }} catch (_) {{
+              try {{ peer.ontrack = null; peer.oniceconnectionstatechange = null; peer.close(); }} catch (_) {{}}
+              if (pc === peer) pc = null;
+              return false;
+            }}
+          }}
+
+          async function startWebRtcPreview(streamKey, preferredMime) {{
+            if (statusEl) statusEl.textContent = 'LIVE · 正在智能选路预览…';
+            let net = {{}};
+            try {{
+              const r = await fetch('/api/live/status', {{ cache: 'no-store' }});
+              if (r.ok) {{
+                const d = await r.json();
+                net = d.network || {{}};
+              }}
+            }} catch (_) {{}}
+            if (disposed || activeStreamKey !== streamKey) return;
+
+            const plan = [];
+            if (net.deck_direct_ready) plan.push({{ route: 'deck_direct', label: '直连输出端', timeout: 2800 }});
+            plan.push({{ route: 'server_direct', label: '直连服务端', timeout: 2800 }});
+            if (net.server_frp_configured) plan.push({{ route: 'server_frp', label: '内网穿透', timeout: 4500 }});
+
+            for (const step of plan) {{
+              if (disposed || activeStreamKey !== streamKey) return;
+              video.onplaying = () => {{
+                if (!disposed && statusEl) statusEl.textContent = 'LIVE · ' + step.label + '预览';
+              }};
+              const ok = await tryPreviewRoute(streamKey, step.route, step.timeout);
+              if (ok) {{
+                if (!disposed && statusEl) statusEl.textContent = 'LIVE · ' + step.label + '预览';
+                return;
+              }}
+            }}
+
+            if (!disposed && activeStreamKey === streamKey) {{
+              stopPreviewStream();
+              const fallbackKey = 'ws:live:' + (preferredMime || 'default');
+              activeStreamKey = fallbackKey;
+              startMsePreview(fallbackKey, preferredMime);
             }}
           }}
 

@@ -24,6 +24,7 @@ pub mod logger;
 pub mod mediamtx;
 pub mod minify;
 pub mod music;
+pub mod net_probe;
 pub mod page;
 pub mod protocol;
 pub mod qzone_sync;
@@ -426,6 +427,21 @@ pub async fn run() {
         content_pool,
         live: LiveHub::new(),
     };
+    {
+        let live_probe = state.live.clone();
+        tokio::spawn(async move {
+            let info = live_probe.refresh_server_public_net().await;
+            logger::info(format!("[NetProbe] 服务端公网探测完成: {}", info.summary()));
+            let mut tick = tokio::time::interval(Duration::from_secs(600));
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            tick.tick().await;
+            loop {
+                tick.tick().await;
+                let updated = live_probe.refresh_server_public_net().await;
+                logger::info(format!("[NetProbe] 服务端公网定时刷新: {}", updated.summary()));
+            }
+        });
+    }
 
     let deck_routes = Router::new()
         .route("/ws/deck", get(deck_ws_handler))
@@ -2235,6 +2251,9 @@ async fn handle_deck_socket(mut socket: WebSocket, state: AppState) {
     // 客户端一连上就自动下发服务端最新全量数据（toml + 头像 + 说说 + 日志 + 相册）
     send_full_sync(&mut socket, &state).await;
 
+    let (whep_tx, mut whep_rx) = tokio::sync::mpsc::unbounded_channel::<(String, String)>();
+    state.live.register_deck_whep_sender(whep_tx).await;
+
     let mut chat_rx = state.live.chat_tx.subscribe();
     let mut status_tick = tokio::time::interval(Duration::from_secs(2));
     status_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -2246,6 +2265,17 @@ async fn handle_deck_socket(mut socket: WebSocket, state: AppState) {
                     Some(Ok(m)) => m,
                     _ => break,
                 }
+            }
+            whep_req = whep_rx.recv() => {
+                if let Some((request_id, offer_sdp)) = whep_req {
+                    let pkt = DeckPacket::WhepOffer { request_id, offer_sdp };
+                    if let Ok(raw) = serde_json::to_string(&pkt) {
+                        if socket.send(Message::Text(raw)).await.is_err() {
+                            break;
+                        }
+                    }
+                }
+                continue;
             }
             chat_res = chat_rx.recv() => {
                 if let Ok(chat) = chat_res {
@@ -2391,10 +2421,21 @@ async fn handle_deck_socket(mut socket: WebSocket, state: AppState) {
                             share_system_audio,
                             share_mic,
                             share_camera,
+                            public_ipv4,
+                            public_ipv6,
+                            direct_webrtc_port,
+                            direct_ready,
                         } => {
                             println!(
-                                "直播开启: {} (screen={}, sys_audio={}, mic={}, cam={})",
-                                title, share_screen, share_system_audio, share_mic, share_camera
+                                "直播开启: {} (screen={}, sys_audio={}, mic={}, cam={}, deck_v4={:?}, deck_v6={:?}, direct_ready={})",
+                                title, share_screen, share_system_audio, share_mic, share_camera,
+                                public_ipv4, public_ipv6, direct_ready
+                            );
+                            state.live.update_deck_network(
+                                public_ipv4,
+                                public_ipv6,
+                                direct_webrtc_port,
+                                direct_ready,
                             );
                             state
                                 .live
@@ -2413,6 +2454,33 @@ async fn handle_deck_socket(mut socket: WebSocket, state: AppState) {
                             if let Ok(raw) = serde_json::to_string(&status) {
                                 let _ = socket.send(Message::Text(raw)).await;
                             }
+                        }
+                        DeckPacket::LiveNetworkUpdate {
+                            public_ipv4,
+                            public_ipv6,
+                            direct_webrtc_port,
+                            direct_ready,
+                        } => {
+                            logger::info(format!(
+                                "[NetProbe] 收到输出端网络更新: IPv4={:?}, IPv6={:?}, port={:?}, direct_ready={}",
+                                public_ipv4, public_ipv6, direct_webrtc_port, direct_ready
+                            ));
+                            state.live.update_deck_network(
+                                public_ipv4,
+                                public_ipv6,
+                                direct_webrtc_port,
+                                direct_ready,
+                            );
+                        }
+                        DeckPacket::WhepAnswer {
+                            request_id,
+                            answer_sdp,
+                            error,
+                        } => {
+                            state
+                                .live
+                                .complete_deck_whep_answer(&request_id, answer_sdp, error)
+                                .await;
                         }
                         DeckPacket::StopLive => {
                             println!("直播结束");
@@ -2443,6 +2511,7 @@ async fn handle_deck_socket(mut socket: WebSocket, state: AppState) {
             _ => {}
         }
     }
+    state.live.clear_deck_whep_sender().await;
     state.live.stop().await;
     println!("sanctuary-deck 已断开（已自动下播）");
 }
@@ -2514,6 +2583,7 @@ async fn api_live_status(State(state): State<AppState>) -> Json<serde_json::Valu
     let (webrtc_video_pkts, webrtc_audio_pkts) = state.live.webrtc_packet_counts();
     let (webrtc_video_sent, webrtc_audio_sent) = state.live.webrtc_sent_counts();
     let webrtc_server_state = state.live.webrtc_server_state();
+    let network = state.live.network_snapshot();
     match state.live.current.read().await.clone() {
         Some(session) => {
             let mime = session.mse_mime();
@@ -2530,6 +2600,7 @@ async fn api_live_status(State(state): State<AppState>) -> Json<serde_json::Valu
                 "webrtc_video_sent": webrtc_video_sent,
                 "webrtc_audio_sent": webrtc_audio_sent,
                 "webrtc_server_state": webrtc_server_state,
+                "network": network,
                 "viewers": viewers,
                 "owner_name": owner_name,
                 "started_at": session.started_at,
@@ -2548,6 +2619,7 @@ async fn api_live_status(State(state): State<AppState>) -> Json<serde_json::Valu
             "webrtc_video_sent": 0,
             "webrtc_audio_sent": 0,
             "webrtc_server_state": "None/None/None",
+            "network": network,
             "viewers": 0,
             "owner_name": owner_name,
             "started_at": 0,

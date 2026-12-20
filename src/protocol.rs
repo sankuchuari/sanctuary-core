@@ -69,7 +69,7 @@ pub enum DeckPacket {
         ok: bool,
         message: String,
     },
-    /// 开启直播会话（支持屏幕、系统音频、麦克风、摄像头 4 项自由组合标记）。
+    /// 开启直播会话（支持屏幕、系统音频、麦克风、摄像头 4 项自由组合标记及输出端公网直连信息）。
     StartLive {
         title: String,
         #[serde(default)]
@@ -82,6 +82,42 @@ pub enum DeckPacket {
         share_mic: bool,
         #[serde(default)]
         share_camera: bool,
+        /// 输出端自动探测到的公网 IPv4 地址（可选）。
+        #[serde(default)]
+        public_ipv4: Option<String>,
+        /// 输出端自动探测到的公网 IPv6 地址（可选）。
+        #[serde(default)]
+        public_ipv6: Option<String>,
+        /// 输出端直连 WebRTC 端口（默认 8190）。
+        #[serde(default)]
+        direct_webrtc_port: Option<u16>,
+        /// 输出端本地直连节点是否已就绪。
+        #[serde(default)]
+        direct_ready: bool,
+    },
+    /// 输出端异步更新自动探测到的公网 IPv4 / IPv6 与直连就绪状态。
+    LiveNetworkUpdate {
+        #[serde(default)]
+        public_ipv4: Option<String>,
+        #[serde(default)]
+        public_ipv6: Option<String>,
+        #[serde(default)]
+        direct_webrtc_port: Option<u16>,
+        #[serde(default)]
+        direct_ready: bool,
+    },
+    /// 服务端向输出端中转观众的 WebRTC WHEP Offer（用于网页直连输出端）。
+    WhepOffer {
+        request_id: String,
+        offer_sdp: String,
+    },
+    /// 输出端向服务端回传的 WebRTC WHEP Answer。
+    WhepAnswer {
+        request_id: String,
+        #[serde(default)]
+        answer_sdp: Option<String>,
+        #[serde(default)]
+        error: Option<String>,
     },
     /// 结束当前直播会话。
     StopLive,

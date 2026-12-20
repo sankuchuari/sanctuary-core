@@ -238,6 +238,65 @@ pub fn is_fake_or_benchmark_ip(ip: IpAddr) -> bool {
     }
 }
 
+/// WHEP 协商时的候选链路模式：
+/// - `Auto`：保留局域网/公网直连候选，并在配置了 `SANCTUARY_MEDIAMTX_PUBLIC_TCP` 时同时附加 frp TCP 候选；
+/// - `ServerDirect`：仅保留局域网候选与自动探测到的服务端公网 IPv4/IPv6 直连候选（UDP + TCP），不注入 frp；
+/// - `ServerFrp`：剔除全部直连候选，仅下发 frp 公网 TCP 候选，确保降级到内网穿透时快速建链。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WhepRouteMode {
+    Auto,
+    ServerDirect,
+    ServerFrp,
+}
+
+/// 向 WHEP Answer SDP 注入自动探测到的服务端公网 IPv4/IPv6 直连候选（UDP + TCP passive）。
+pub fn inject_public_direct_candidates(sdp: &str, public_ips: &[IpAddr], port: u16) -> String {
+    if public_ips.is_empty() || port == 0 {
+        return sdp.to_string();
+    }
+    let mut injected = String::new();
+    for (idx, ip) in public_ips.iter().enumerate() {
+        if is_fake_or_benchmark_ip(*ip) {
+            continue;
+        }
+        let needle = format!(" {} {} ", ip, port);
+        if sdp.contains(&needle) {
+            continue;
+        }
+        let udp_prio = 2122260200u32.saturating_sub((idx * 2) as u32);
+        let tcp_prio = 2105524400u32.saturating_sub((idx * 2) as u32);
+        injected.push_str(&format!(
+            "a=candidate:pubudp{} 1 udp {} {} {} typ host\r\n",
+            idx + 1, udp_prio, ip, port
+        ));
+        injected.push_str(&format!(
+            "a=candidate:pubtcp{} 1 tcp {} {} {} typ host tcptype passive\r\n",
+            idx + 1, tcp_prio, ip, port
+        ));
+    }
+    if injected.is_empty() {
+        return sdp.to_string();
+    }
+    insert_candidates_in_sdp(sdp, &injected)
+}
+
+/// 剔除 SDP 中原有的直连候选，仅保留 frp 公网 TCP 候选（`tcptype passive`）。
+pub fn replace_with_frp_tcp_candidates(sdp: &str, addrs: &[(IpAddr, u16)]) -> String {
+    if addrs.is_empty() {
+        return sdp.to_string();
+    }
+    let mut stripped = String::with_capacity(sdp.len());
+    for line in sdp.split('\n') {
+        let trimmed = line.trim_end_matches('\r');
+        if trimmed.is_empty() || trimmed.starts_with("a=candidate:") {
+            continue;
+        }
+        stripped.push_str(trimmed);
+        stripped.push_str("\r\n");
+    }
+    inject_public_tcp_candidates(&stripped, addrs)
+}
+
 /// 向 WHEP Answer SDP 注入公网/frp TCP ICE 候选（`tcptype passive`），使外网访客可通过 frp TCP 转发直连 MediaMTX `:8189`。
 pub fn inject_public_tcp_candidates(sdp: &str, addrs: &[(IpAddr, u16)]) -> String {
     if addrs.is_empty() {
@@ -251,10 +310,14 @@ pub fn inject_public_tcp_candidates(sdp: &str, addrs: &[(IpAddr, u16)]) -> Strin
             idx + 1, prio, ip, port
         ));
     }
+    insert_candidates_in_sdp(sdp, &injected)
+}
+
+fn insert_candidates_in_sdp(sdp: &str, injected: &str) -> String {
     if let Some(pos) = sdp.find("a=end-of-candidates") {
         let mut out = String::with_capacity(sdp.len() + injected.len());
         out.push_str(&sdp[..pos]);
-        out.push_str(&injected);
+        out.push_str(injected);
         out.push_str(&sdp[pos..]);
         return out;
     }
@@ -263,7 +326,7 @@ pub fn inject_public_tcp_candidates(sdp: &str, addrs: &[(IpAddr, u16)]) -> Strin
     if !out.ends_with("\r\n") {
         out.push_str("\r\n");
     }
-    out.push_str(&injected);
+    out.push_str(injected);
     out
 }
 
@@ -549,6 +612,21 @@ impl MediaMtxBridge {
         &self.config
     }
 
+    /// 返回 MediaMTX WebRTC 媒体端口（默认 8189）。
+    pub fn webrtc_port(&self) -> u16 {
+        self.config.webrtc_port
+    }
+
+    /// 是否已配置服务端内网穿透 TCP 转发地址（`SANCTUARY_MEDIAMTX_PUBLIC_TCP`）。
+    pub fn has_public_tcp_frp(&self) -> bool {
+        self.config.public_tcp_addr.is_some()
+    }
+
+    /// 返回已配置的内网穿透 TCP 地址字符串（用于前端状态展示）。
+    pub fn public_tcp_label(&self) -> Option<&str> {
+        self.config.public_tcp_addr.as_deref()
+    }
+
     /// 检测 MediaMTX 是否已经运行；若未运行且本机存在 `mediamtx` 可执行文件则自动拉起。
     pub async fn ensure_ready(&self) -> bool {
         if self.config.disabled || cfg!(test) {
@@ -673,7 +751,7 @@ impl MediaMtxBridge {
         true
     }
 
-    /// 将观众端 SDP Offer 反向代理至 MediaMTX 的 WHEP 接口并返回过滤后的 SDP Answer。
+    /// 将观众端 SDP Offer 反向代理至 MediaMTX 的 WHEP 接口并返回过滤后的 SDP Answer（默认 `Auto` 模式）。
     pub async fn proxy_whep_offer<F>(
         &self,
         offer_sdp: &str,
@@ -682,6 +760,24 @@ impl MediaMtxBridge {
     where
         F: Fn(IpAddr) -> bool,
     {
+        self.proxy_whep_offer_with_route(offer_sdp, is_allowed_ip, WhepRouteMode::Auto, &[])
+            .await
+    }
+
+    /// 按指定链路模式（直连服务端 / 仅内网穿透 / 自动混合）代理 WHEP 协商并注入对应 ICE 候选。
+    pub async fn proxy_whep_offer_with_route<F>(
+        &self,
+        offer_sdp: &str,
+        is_allowed_ip: F,
+        mode: WhepRouteMode,
+        server_public_ips: &[IpAddr],
+    ) -> Result<String, String>
+    where
+        F: Fn(IpAddr) -> bool,
+    {
+        if mode == WhepRouteMode::ServerFrp && self.config.public_tcp_addr.is_none() {
+            return Err("服务端未配置内网穿透通道 (SANCTUARY_MEDIAMTX_PUBLIC_TCP)".into());
+        }
         let raw_answer = http_post_sdp(
             &self.config.whep_addr,
             &format!("/{}/whep", self.config.path_name),
@@ -689,6 +785,17 @@ impl MediaMtxBridge {
         )
         .await?;
         let mut ans = filter_whep_answer_sdp(&raw_answer, is_allowed_ip);
+
+        if matches!(mode, WhepRouteMode::Auto | WhepRouteMode::ServerDirect)
+            && !server_public_ips.is_empty()
+        {
+            ans = inject_public_direct_candidates(&ans, server_public_ips, self.config.webrtc_port);
+        }
+
+        if mode == WhepRouteMode::ServerDirect {
+            return Ok(ans);
+        }
+
         if let Some(ref pub_tcp) = self.config.public_tcp_addr {
             match tokio::time::timeout(
                 Duration::from_secs(2),
@@ -706,28 +813,38 @@ impl MediaMtxBridge {
                         .collect();
                     if !valid.is_empty() {
                         crate::logger::info(format!(
-                            "[MediaMTX] 已注入公网 TCP 候选 ({}) -> {:?}",
-                            pub_tcp, valid
+                            "[MediaMTX] 已注入内网穿透 TCP 候选 ({}, mode={:?}) -> {:?}",
+                            pub_tcp, mode, valid
                         ));
-                        ans = inject_public_tcp_candidates(&ans, &valid);
+                        ans = if mode == WhepRouteMode::ServerFrp {
+                            replace_with_frp_tcp_candidates(&ans, &valid)
+                        } else {
+                            inject_public_tcp_candidates(&ans, &valid)
+                        };
                     } else if !all_resolved.is_empty() {
-                        crate::logger::warn(format!(
-                            "[MediaMTX] 检测到 {} 被本机代理解析为 Fake-IP ({:?})，已跳过注入；请将 SANCTUARY_MEDIAMTX_PUBLIC_TCP 改为真实节点 IP:端口（如 frp 日志中的公网 IP）",
+                        let msg = format!(
+                            "检测到 {} 被本机代理解析为 Fake-IP ({:?})，请将 SANCTUARY_MEDIAMTX_PUBLIC_TCP 改为真实节点 IP:端口",
                             pub_tcp, all_resolved
-                        ));
+                        );
+                        crate::logger::warn(format!("[MediaMTX] {}", msg));
+                        if mode == WhepRouteMode::ServerFrp {
+                            return Err(msg);
+                        }
                     }
                 }
                 Ok(Err(e)) => {
-                    crate::logger::warn(format!(
-                        "[MediaMTX] 解析 SANCTUARY_MEDIAMTX_PUBLIC_TCP={} 失败: {}",
-                        pub_tcp, e
-                    ));
+                    let msg = format!("解析 SANCTUARY_MEDIAMTX_PUBLIC_TCP={} 失败: {}", pub_tcp, e);
+                    crate::logger::warn(format!("[MediaMTX] {}", msg));
+                    if mode == WhepRouteMode::ServerFrp {
+                        return Err(msg);
+                    }
                 }
                 Err(_) => {
-                    crate::logger::warn(format!(
-                        "[MediaMTX] 解析 SANCTUARY_MEDIAMTX_PUBLIC_TCP={} 超时",
-                        pub_tcp
-                    ));
+                    let msg = format!("解析 SANCTUARY_MEDIAMTX_PUBLIC_TCP={} 超时", pub_tcp);
+                    crate::logger::warn(format!("[MediaMTX] {}", msg));
+                    if mode == WhepRouteMode::ServerFrp {
+                        return Err(msg);
+                    }
                 }
             }
         }
@@ -954,5 +1071,24 @@ a=candidate:5 1 udp 2122260220 fe80::1 8189 typ host\r\n";
         assert!(is_fake_or_benchmark_ip("2001:2::144".parse().unwrap()));
         assert!(!is_fake_or_benchmark_ip("179.255.157.69".parse().unwrap()));
         assert!(!is_fake_or_benchmark_ip("2409:8907::1".parse().unwrap()));
+    }
+
+    #[test]
+    fn direct_and_frp_candidate_rewriters_work_as_expected() {
+        let sdp = "v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=candidate:1 1 udp 100 172.20.10.6 8189 typ host\r\na=end-of-candidates\r\n";
+        let direct = inject_public_direct_candidates(
+            sdp,
+            &["179.255.157.69".parse().unwrap(), "2409:8907::1".parse().unwrap()],
+            8189,
+        );
+        assert!(direct.contains("172.20.10.6 8189"));
+        assert!(direct.contains("udp 2122260200 179.255.157.69 8189 typ host"));
+        assert!(direct.contains("tcp 2105524400 179.255.157.69 8189 typ host tcptype passive"));
+        assert!(direct.contains("2409:8907::1 8189"));
+
+        let frp = replace_with_frp_tcp_candidates(&direct, &[("1.2.3.4".parse().unwrap(), 35816)]);
+        assert!(!frp.contains("172.20.10.6"));
+        assert!(!frp.contains("179.255.157.69"));
+        assert!(frp.contains("a=candidate:frptcp1 1 tcp 2105524479 1.2.3.4 35816 typ host tcptype passive"));
     }
 }

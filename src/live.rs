@@ -21,14 +21,14 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     sync::{
         Arc, RwLock as StdRwLock,
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use tokio::sync::{Mutex as TokioMutex, RwLock, broadcast};
+use tokio::sync::{Mutex as TokioMutex, RwLock, broadcast, mpsc, oneshot};
 use std::net::IpAddr;
 use webrtc::{
     api::{
@@ -131,6 +131,44 @@ pub struct ViewerWsQuery {
 pub struct WhepOfferReq {
     /// 浏览器生成的 WebRTC SDP Offer。
     pub sdp: String,
+    /// 可选路由模式：`deck_direct`（网页直连输出端）、`server_direct`（网页直连服务端）、`server_frp`（内网穿透兜底）、`auto`。
+    #[serde(default)]
+    pub route: Option<String>,
+}
+
+/// 输出端与服务端的公网 IPv4 / IPv6 探测及直连能力快照（供 `/api/live/status` 下发给浏览器智能选路）。
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct LiveNetworkSnapshot {
+    pub deck_ipv4: Option<String>,
+    pub deck_ipv6: Option<String>,
+    pub deck_direct_port: u16,
+    pub deck_direct_ready: bool,
+    pub server_ipv4: Option<String>,
+    pub server_ipv6: Option<String>,
+    pub server_direct_port: u16,
+    pub server_frp_configured: bool,
+    pub server_frp_addr: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+struct LiveNetworkState {
+    server_net: crate::net_probe::PublicNetInfo,
+    deck_ipv4: Option<String>,
+    deck_ipv6: Option<String>,
+    deck_direct_port: u16,
+    deck_direct_ready: bool,
+}
+
+impl Default for LiveNetworkState {
+    fn default() -> Self {
+        Self {
+            server_net: crate::net_probe::PublicNetInfo::default(),
+            deck_ipv4: None,
+            deck_ipv6: None,
+            deck_direct_port: 8190,
+            deck_direct_ready: false,
+        }
+    }
 }
 
 /// 带单调递增序号的完整媒体分片（fMP4 `moof+mdat` 或 WebM `Cluster`）。
@@ -386,6 +424,14 @@ pub struct LiveHub {
     webrtc_peers: Arc<TokioMutex<Vec<Arc<RTCPeerConnection>>>>,
     /// 可选 MediaMTX 桥接器（检测到本机 `mediamtx` 或已运行的外部实例时自动接管低延迟 WebRTC）。
     mediamtx: Arc<crate::mediamtx::MediaMtxBridge>,
+    /// 服务端与输出端的公网 IPv4/IPv6 与直连能力状态。
+    network: Arc<StdRwLock<LiveNetworkState>>,
+    /// 向当前已连接的 `sanctuary-deck` 中转观众 WHEP Offer 的通道（`(request_id, offer_sdp)`）。
+    deck_whep_tx: Arc<TokioMutex<Option<mpsc::UnboundedSender<(String, String)>>>>,
+    /// 等待 `sanctuary-deck` 回传 WHEP Answer 的挂起表。
+    pending_deck_whep: Arc<TokioMutex<HashMap<String, oneshot::Sender<Result<String, String>>>>>,
+    /// 输出端 WHEP 请求自增序号。
+    next_whep_req_id: Arc<AtomicU64>,
 }
 
 fn find_magic(buf: &[u8], from: usize, magic: &[u8; 4]) -> Option<usize> {
@@ -505,6 +551,142 @@ impl LiveHub {
             webrtc_server_pc: Arc::new(StdRwLock::new("None".to_string())),
             webrtc_peers: Arc::new(TokioMutex::new(Vec::new())),
             mediamtx: Arc::new(crate::mediamtx::MediaMtxBridge::new()),
+            network: Arc::new(StdRwLock::new(LiveNetworkState::default())),
+            deck_whep_tx: Arc::new(TokioMutex::new(None)),
+            pending_deck_whep: Arc::new(TokioMutex::new(HashMap::new())),
+            next_whep_req_id: Arc::new(AtomicU64::new(1)),
+        }
+    }
+
+    /// 自动探测服务端自身的公网 IPv4 与公网 IPv6 地址并缓存到 [`LiveHub`]。
+    pub async fn refresh_server_public_net(&self) -> crate::net_probe::PublicNetInfo {
+        let info =
+            crate::net_probe::detect_public_net("SANCTUARY_PUBLIC_IPV4", "SANCTUARY_PUBLIC_IPV6")
+                .await;
+        if let Ok(mut g) = self.network.write() {
+            g.server_net = info.clone();
+        }
+        info
+    }
+
+    /// 更新输出端（`sanctuary-deck`）上报的公网 IPv4/IPv6 及直连就绪状态。
+    pub fn update_deck_network(
+        &self,
+        ipv4: Option<String>,
+        ipv6: Option<String>,
+        direct_port: Option<u16>,
+        direct_ready: bool,
+    ) {
+        if let Ok(mut g) = self.network.write() {
+            if ipv4.is_some() {
+                g.deck_ipv4 = ipv4;
+            }
+            if ipv6.is_some() {
+                g.deck_ipv6 = ipv6;
+            }
+            if let Some(port) = direct_port.filter(|&p| p > 0) {
+                g.deck_direct_port = port;
+            }
+            g.deck_direct_ready = direct_ready;
+        }
+    }
+
+    /// 重置输出端直连就绪状态（下播或 `sanctuary-deck` 断开时调用）。
+    pub fn clear_deck_direct_ready(&self) {
+        if let Ok(mut g) = self.network.write() {
+            g.deck_direct_ready = false;
+        }
+    }
+
+    /// 返回双端公网地址与路由可用性快照。
+    pub fn network_snapshot(&self) -> LiveNetworkSnapshot {
+        let g = self.network.read().ok();
+        let (deck_ipv4, deck_ipv6, deck_direct_port, deck_direct_ready, server_ipv4, server_ipv6) =
+            if let Some(st) = g {
+                (
+                    st.deck_ipv4.clone(),
+                    st.deck_ipv6.clone(),
+                    st.deck_direct_port,
+                    st.deck_direct_ready,
+                    st.server_net.ipv4.clone(),
+                    st.server_net.ipv6.clone(),
+                )
+            } else {
+                (None, None, 8190, false, None, None)
+            };
+        LiveNetworkSnapshot {
+            deck_ipv4,
+            deck_ipv6,
+            deck_direct_port,
+            deck_direct_ready,
+            server_ipv4,
+            server_ipv6,
+            server_direct_port: self.mediamtx.webrtc_port(),
+            server_frp_configured: self.mediamtx.has_public_tcp_frp(),
+            server_frp_addr: self.mediamtx.public_tcp_label().map(|s| s.to_string()),
+        }
+    }
+
+    /// 注册当前活跃 `/ws/deck` 连接的 WHEP Offer 转发发送端。
+    pub async fn register_deck_whep_sender(&self, tx: mpsc::UnboundedSender<(String, String)>) {
+        *self.deck_whep_tx.lock().await = Some(tx);
+    }
+
+    /// 清理 `/ws/deck` WHEP 转发发送端并立即唤醒所有等待中的观众请求。
+    pub async fn clear_deck_whep_sender(&self) {
+        *self.deck_whep_tx.lock().await = None;
+        self.clear_deck_direct_ready();
+        let pending = std::mem::take(&mut *self.pending_deck_whep.lock().await);
+        for (_, tx) in pending {
+            let _ = tx.send(Err("输出端连接已断开".into()));
+        }
+    }
+
+    /// 接收输出端通过 `/ws/deck` 回传的 `WhepAnswer` 并唤醒对应的 HTTP 协商请求。
+    pub async fn complete_deck_whep_answer(
+        &self,
+        request_id: &str,
+        answer_sdp: Option<String>,
+        error: Option<String>,
+    ) {
+        let tx_opt = self.pending_deck_whep.lock().await.remove(request_id);
+        if let Some(tx) = tx_opt {
+            let res = match answer_sdp {
+                Some(sdp) if !sdp.trim().is_empty() => Ok(sdp),
+                _ => Err(error.unwrap_or_else(|| "输出端未返回有效 SDP Answer".into())),
+            };
+            let _ = tx.send(res);
+        }
+    }
+
+    /// 通过已连接的 `/ws/deck` 通道向输出端转发观众 WHEP Offer，获取直连输出端的 SDP Answer。
+    pub async fn request_deck_whep(&self, offer_sdp: String) -> Result<String, (StatusCode, String)> {
+        let ready = self
+            .network
+            .read()
+            .map(|g| g.deck_direct_ready)
+            .unwrap_or(false);
+        if !ready {
+            return Err((StatusCode::SERVICE_UNAVAILABLE, "输出端直连节点未就绪".into()));
+        }
+        let sender = self.deck_whep_tx.lock().await.clone().ok_or_else(|| {
+            (StatusCode::SERVICE_UNAVAILABLE, "输出端未连接".into())
+        })?;
+        let req_id = format!("w{}", self.next_whep_req_id.fetch_add(1, Ordering::Relaxed));
+        let (tx, rx) = oneshot::channel();
+        self.pending_deck_whep.lock().await.insert(req_id.clone(), tx);
+        if sender.send((req_id.clone(), offer_sdp)).is_err() {
+            self.pending_deck_whep.lock().await.remove(&req_id);
+            return Err((StatusCode::BAD_GATEWAY, "向输出端发送 WHEP 信令失败".into()));
+        }
+        match tokio::time::timeout(Duration::from_secs(4), rx).await {
+            Ok(Ok(Ok(ans))) => Ok(ans),
+            Ok(Ok(Err(e))) => Err((StatusCode::BAD_GATEWAY, e)),
+            Ok(Err(_)) => Err((StatusCode::BAD_GATEWAY, "输出端 WHEP 通道中断".into())),
+            Err(_) => {
+                self.pending_deck_whep.lock().await.remove(&req_id);
+                Err((StatusCode::GATEWAY_TIMEOUT, "等待输出端 WHEP 响应超时".into()))
+            }
         }
     }
 
@@ -624,6 +806,7 @@ impl LiveHub {
     pub async fn stop(&self) {
         *self.current.write().await = None;
         self.mediamtx.stop_publish().await;
+        self.clear_deck_direct_ready();
         self.reset_media_cache();
         self.close_all_webrtc_peers().await;
     }
@@ -903,20 +1086,62 @@ impl LiveHub {
 }
 
 impl LiveHub {
-    /// 完成一次观众端 WebRTC WHEP Offer -> Answer 协商并将 PeerConnection 挂接到共享 RTP 轨道。
+    /// 完成一次观众端 WebRTC WHEP Offer -> Answer 协商（默认自动模式）。
     pub async fn negotiate_whep_offer(
         &self,
         offer_sdp: String,
         has_video: bool,
         has_audio: bool,
     ) -> Result<String, (StatusCode, String)> {
+        self.negotiate_whep_offer_with_route(offer_sdp, has_video, has_audio, None)
+            .await
+            .map(|(sdp, _)| sdp)
+    }
+
+    /// 按指定路由（`deck_direct` / `server_direct` / `server_frp` / `auto`）完成 WebRTC WHEP 协商。
+    pub async fn negotiate_whep_offer_with_route(
+        &self,
+        offer_sdp: String,
+        has_video: bool,
+        has_audio: bool,
+        route: Option<&str>,
+    ) -> Result<(String, &'static str), (StatusCode, String)> {
         if offer_sdp.trim().is_empty() {
             return Err((StatusCode::BAD_REQUEST, "缺少 SDP Offer".into()));
         }
+
+        let route_key = route.unwrap_or("auto").trim();
+        if route_key == "deck_direct" {
+            let ans = self.request_deck_whep(offer_sdp).await?;
+            let cands = ans.lines().filter(|l| l.starts_with("a=candidate:")).count();
+            crate::logger::info(format!(
+                "[DirectDeck] WHEP 协商成功 (SDP={}B, 候选={})",
+                ans.len(),
+                cands
+            ));
+            return Ok((ans, "deck_direct"));
+        }
+
+        let server_public_ips = self
+            .network
+            .read()
+            .map(|g| g.server_net.public_ips())
+            .unwrap_or_default();
+
         if self.mediamtx.is_publishing().await {
+            let (mode, used_label) = match route_key {
+                "server_direct" => (crate::mediamtx::WhepRouteMode::ServerDirect, "server_direct"),
+                "server_frp" => (crate::mediamtx::WhepRouteMode::ServerFrp, "server_frp"),
+                _ => (crate::mediamtx::WhepRouteMode::Auto, "server_direct"),
+            };
             return match self
                 .mediamtx
-                .proxy_whep_offer(&offer_sdp, |ip| is_allowed_ice_ip(ip, cfg!(test)))
+                .proxy_whep_offer_with_route(
+                    &offer_sdp,
+                    |ip| is_allowed_ice_ip(ip, cfg!(test)),
+                    mode,
+                    &server_public_ips,
+                )
                 .await
             {
                 Ok(ans) => {
@@ -925,20 +1150,28 @@ impl LiveHub {
                         .filter(|l| l.starts_with("a=candidate:"))
                         .count();
                     crate::logger::info(format!(
-                        "[MediaMTX] WHEP 协商成功 (SDP={}B, 候选={})",
+                        "[MediaMTX] WHEP 协商成功 (route={}, SDP={}B, 候选={})",
+                        used_label,
                         ans.len(),
                         cands
                     ));
                     if let Ok(mut g) = self.webrtc_server_pc.write() {
                         *g = "WHEP".to_string();
                     }
-                    Ok(ans)
+                    Ok((ans, used_label))
                 }
                 Err(e) => {
-                    crate::logger::warn(format!("[MediaMTX] WHEP 代理失败: {}", e));
+                    crate::logger::warn(format!("[MediaMTX] WHEP 代理失败 ({}): {}", used_label, e));
                     Err((StatusCode::BAD_GATEWAY, e))
                 }
             };
+        }
+
+        if route_key == "server_frp" {
+            return Err((
+                StatusCode::SERVICE_UNAVAILABLE,
+                "服务端未启用 MediaMTX 内网穿透通道".into(),
+            ));
         }
 
         let mut media_engine = MediaEngine::default();
@@ -1132,11 +1365,11 @@ impl LiveHub {
             peers.push(pc);
         }
 
-        Ok(local_desc.sdp)
+        Ok((local_desc.sdp, "server_direct"))
     }
 }
 
-/// WebRTC WHEP 信令接口：`POST /api/live/whep`（接收浏览器 SDP Offer，返回带局域网/公网 ICE 候选的 SDP Answer）。
+/// WebRTC WHEP 信令接口：`POST /api/live/whep`（支持 `deck_direct` / `server_direct` / `server_frp` / `auto` 路由协商）。
 pub async fn whep_handler(
     State(state): State<AppState>,
     Json(req): Json<WhepOfferReq>,
@@ -1151,11 +1384,17 @@ pub async fn whep_handler(
     };
     match state
         .live
-        .negotiate_whep_offer(req.sdp, session.has_video, session.has_audio)
+        .negotiate_whep_offer_with_route(
+            req.sdp,
+            session.has_video,
+            session.has_audio,
+            req.route.as_deref(),
+        )
         .await
     {
-        Ok(sdp) => Json(serde_json::json!({
+        Ok((sdp, route)) => Json(serde_json::json!({
             "sdp": sdp,
+            "route": route,
             "has_video": session.has_video,
             "has_audio": session.has_audio,
         }))
