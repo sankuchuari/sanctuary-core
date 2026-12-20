@@ -319,18 +319,27 @@ fn is_allowed_ice_ip(ip: IpAddr, allow_loopback: bool) -> bool {
                 && !v4.is_multicast()
                 && !is_fake_ip_bench
         }
-        IpAddr::V6(_) => false,
+        IpAddr::V6(v6) => {
+            let segs = v6.segments();
+            let is_unicast_link_local = (segs[0] & 0xffc0) == 0xfe80;
+            let is_ipv4_mapped = v6.to_ipv4_mapped().is_some();
+            (allow_loopback || !v6.is_loopback())
+                && !v6.is_unspecified()
+                && !v6.is_multicast()
+                && !is_unicast_link_local
+                && !is_ipv4_mapped
+        }
     }
 }
 
 /// 构造服务端 WebRTC `SettingEngine`：
-/// - 仅启用 `Udp4`：绕开 `webrtc-ice 0.12` 中 `prflx` 候选硬编码 `NetworkType::Udp4` 导致 IPv6 访客
-///   STUN 成功但后续 DTLS 包全部被丢弃（浏览器卡在 `ICE:connected/PC:connecting`）的缺陷；
-/// - 关闭服务端 mDNS，直接下发真实局域网/公网 IPv4 候选；
-/// - 过滤 VPN/虚拟隧道网卡（`utun*`、`tun*`、`awdl*` 等）与 Fake-IP（`198.18.0.0/15`）、链路本地地址。
+/// - 同时启用 `Udp4` 与 `Udp6` 双栈（配合本地 `patches/webrtc-ice` 修复 `prflx` 硬编码 `Udp4`
+///   及被控端收到新 `USE-CANDIDATE` 时未切换选中候选对的缺陷）；
+/// - 关闭服务端 mDNS，直接下发真实局域网/公网 IPv4 与 IPv6 候选；
+/// - 过滤 VPN/虚拟隧道网卡（`utun*`、`tun*`、`awdl*` 等）与 Fake-IP（`198.18.0.0/15`）、链路本地地址（`169.254.0.0/16`、`fe80::/10`）。
 fn build_live_setting_engine(allow_loopback: bool) -> SettingEngine {
     let mut se = SettingEngine::default();
-    se.set_network_types(vec![NetworkType::Udp4]);
+    se.set_network_types(vec![NetworkType::Udp4, NetworkType::Udp6]);
     se.set_ice_multicast_dns_mode(MulticastDnsMode::Disabled);
     if allow_loopback {
         se.set_include_loopback_candidate(true);
@@ -959,6 +968,15 @@ impl LiveHub {
             })
         }));
 
+        pc.sctp()
+            .transport()
+            .ice_transport()
+            .on_selected_candidate_pair_change(Box::new(move |pair| {
+                Box::pin(async move {
+                    crate::logger::info(format!("[WebRTC] ICE 选中候选对 -> {}", pair));
+                })
+            }));
+
         let dtls_state_ref = Arc::clone(&self.webrtc_server_dtls);
         pc.sctp()
             .transport()
@@ -1369,17 +1387,15 @@ mod tests {
             "Answer SDP should only negotiate H264 packetization-mode=1: {}",
             answer_sdp
         );
-        // 确认服务端仅下发 IPv4 候选（不包含 IPv6 或 198.18.x.x VPN Fake-IP）
+        // 确认服务端下发的双栈 IPv4/IPv6 候选均已过滤 VPN Fake-IP 与链路本地地址
         for line in answer_sdp.lines().filter(|l| l.starts_with("a=candidate:")) {
-            let ip = line.split_whitespace().nth(4).unwrap_or("");
+            let ip_str = line.split_whitespace().nth(4).unwrap_or("");
+            let ip: IpAddr = ip_str
+                .parse()
+                .unwrap_or_else(|_| panic!("Answer SDP candidate should carry raw IP: {}", line));
             assert!(
-                ip.parse::<std::net::Ipv4Addr>().is_ok(),
-                "Answer SDP should only advertise IPv4 candidates, got: {}",
-                line
-            );
-            assert!(
-                !ip.starts_with("198.18.") && !ip.starts_with("198.19."),
-                "Answer SDP should filter VPN Fake-IP candidate: {}",
+                is_allowed_ice_ip(ip, true),
+                "Answer SDP should filter disallowed candidate IP: {}",
                 line
             );
         }
@@ -1393,7 +1409,7 @@ mod tests {
     }
 
     #[test]
-    fn ice_filters_allow_lan_ipv4_and_reject_ipv6_vpn_and_virtual_interfaces() {
+    fn ice_filters_allow_dual_stack_and_reject_vpn_link_local_and_virtual_interfaces() {
         assert!(is_allowed_ice_interface("en0", false));
         assert!(is_allowed_ice_interface("eth0", false));
         assert!(!is_allowed_ice_interface("utun4", false));
@@ -1409,11 +1425,15 @@ mod tests {
         assert!(!is_allowed_ice_ip("169.254.12.34".parse().unwrap(), false));
         assert!(!is_allowed_ice_ip("127.0.0.1".parse().unwrap(), false));
         assert!(is_allowed_ice_ip("127.0.0.1".parse().unwrap(), true));
-        assert!(!is_allowed_ice_ip(
+        assert!(is_allowed_ice_ip(
             "2409:8907:1d3c:383:149e:15b:16ce:7531".parse().unwrap(),
             false
         ));
+        assert!(is_allowed_ice_ip("fd12:3456:789a::1".parse().unwrap(), false));
         assert!(!is_allowed_ice_ip("fe80::1".parse().unwrap(), false));
+        assert!(!is_allowed_ice_ip("::1".parse().unwrap(), false));
+        assert!(is_allowed_ice_ip("::1".parse().unwrap(), true));
+        assert!(!is_allowed_ice_ip("::ffff:192.168.1.1".parse().unwrap(), false));
     }
 
     #[tokio::test]

@@ -24,3 +24,6 @@ axum-server = { version = "0.7", features = ["tls-rustls"] }
 ring = "0.17"
 tower-http = { version = "0.6", features = ["compression-br", "compression-gzip"] }
 webrtc = "0.12"
+
+[patch.crates-io]
+webrtc-ice = { path = "patches/webrtc-ice" }
