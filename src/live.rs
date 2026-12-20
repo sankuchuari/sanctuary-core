@@ -33,7 +33,7 @@ use std::{
 };
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
-    sync::{Mutex as TokioMutex, RwLock, broadcast, mpsc, oneshot},
+    sync::{Mutex as TokioMutex, RwLock, broadcast, mpsc, oneshot, watch},
 };
 use webrtc::{
     api::{
@@ -596,6 +596,8 @@ pub struct LiveHub {
     origin_relay_active: Arc<AtomicBool>,
     /// 源站兜底直喂通道（缓存 SPS/PPS、回环 UDP 目标地址与诊断状态）。
     origin_relay_feeder: Arc<StdRwLock<OriginRelayFeeder>>,
+    /// 直播会话代际通知通道（每次停播自增，立即唤醒所有观众 WebSocket 与后台转封装任务退出）。
+    session_gen: Arc<watch::Sender<u64>>,
 }
 
 fn find_magic(buf: &[u8], from: usize, magic: &[u8; 4]) -> Option<usize> {
@@ -694,6 +696,7 @@ impl LiveHub {
     pub fn new() -> Self {
         let (chunk_tx, _) = broadcast::channel(64);
         let (chat_tx, _) = broadcast::channel(128);
+        let (session_gen, _) = watch::channel(0u64);
         let (webrtc_video, webrtc_audio) = new_webrtc_tracks();
         Self {
             current: Arc::new(RwLock::new(None)),
@@ -726,7 +729,13 @@ impl LiveHub {
                 status: "未启动".to_string(),
                 ..Default::default()
             })),
+            session_gen: Arc::new(session_gen),
         }
+    }
+
+    /// 订阅直播会话代际变更通知（停播时触发，用于立即优雅关闭观众连接与后台任务）。
+    pub fn subscribe_session_gen(&self) -> watch::Receiver<u64> {
+        self.session_gen.subscribe()
     }
 
     /// 自动探测服务端自身的公网 IPv4 与公网 IPv6 地址并缓存到 [`LiveHub`]。
@@ -944,9 +953,21 @@ impl LiveHub {
             let mut guard = self.webrtc_peers.lock().await;
             std::mem::take(&mut *guard)
         };
-        for pc in peers {
-            let _ = pc.close().await;
+        if peers.is_empty() {
+            return;
         }
+        let mut handles = Vec::with_capacity(peers.len());
+        for pc in peers {
+            handles.push(tokio::spawn(async move {
+                let _ = tokio::time::timeout(Duration::from_millis(500), pc.close()).await;
+            }));
+        }
+        let _ = tokio::time::timeout(Duration::from_millis(600), async move {
+            for h in handles {
+                let _ = h.await;
+            }
+        })
+        .await;
     }
 
     pub async fn start(&self, title: String, stream_url: Option<String>) {
@@ -1096,7 +1117,16 @@ impl LiveHub {
             "[OriginRelay] 已启用源站穿透兜底 (:{} /ws/live，直连 RTP 封装，video={}, audio={})",
             port, sess.has_video, sess.has_audio
         ));
+        struct AbortOnDrop(Option<tokio::task::JoinHandle<()>>);
+        impl Drop for AbortOnDrop {
+            fn drop(&mut self) {
+                if let Some(h) = self.0.take() {
+                    h.abort();
+                }
+            }
+        }
         let handle = tokio::spawn(async move {
+            let mut gen_rx = hub.subscribe_session_gen();
             let sdp_path = std::env::temp_dir().join(format!(
                 "sanctuary-origin-relay-{}.sdp",
                 std::process::id()
@@ -1137,7 +1167,14 @@ impl LiveHub {
                             v_pkts, a_pkts
                         ));
                     }
-                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    tokio::select! {
+                        _ = tokio::time::sleep(Duration::from_millis(100)) => {}
+                        _ = gen_rx.changed() => {
+                            if hub.current.read().await.is_none() {
+                                break (None, None, 96, 111, false, false);
+                            }
+                        }
+                    }
                 };
                 if !use_video && !use_audio {
                     break;
@@ -1176,7 +1213,7 @@ impl LiveHub {
                                 f.pipe_bytes.store(0, Ordering::Relaxed);
                                 f.pipe_tx = Some(pipe_tx);
                             }
-                            let stdin_task = child.stdin.take().map(|mut stdin| {
+                            let stdin_guard = AbortOnDrop(child.stdin.take().map(|mut stdin| {
                                 tokio::spawn(async move {
                                     while let Some(chunk) = pipe_rx.recv().await {
                                         if stdin.write_all(&chunk).await.is_err() {
@@ -1184,9 +1221,9 @@ impl LiveHub {
                                         }
                                     }
                                 })
-                            });
+                            }));
                             let last_err = Arc::new(StdRwLock::new(String::new()));
-                            let stderr_task = child.stderr.take().map(|stderr| {
+                            let mut stderr_guard = AbortOnDrop(child.stderr.take().map(|stderr| {
                                 let err_ref = Arc::clone(&last_err);
                                 tokio::spawn(async move {
                                     let mut lines = BufReader::new(stderr).lines();
@@ -1199,7 +1236,7 @@ impl LiveHub {
                                         }
                                     }
                                 })
-                            });
+                            }));
                             let mut total_bytes: u64 = 0;
                             let mut logged_ready = false;
                             let mut timed_out = false;
@@ -1207,16 +1244,36 @@ impl LiveHub {
                                 let mut buf = vec![0u8; 16 * 1024];
                                 loop {
                                     let read_res = if !logged_ready {
-                                        match tokio::time::timeout(Duration::from_secs(6), stdout.read(&mut buf)).await {
-                                            Ok(r) => r,
-                                            Err(_) => {
-                                                timed_out = true;
-                                                let _ = child.kill().await;
-                                                break;
+                                        tokio::select! {
+                                            res = tokio::time::timeout(Duration::from_secs(6), stdout.read(&mut buf)) => {
+                                                match res {
+                                                    Ok(r) => r,
+                                                    Err(_) => {
+                                                        timed_out = true;
+                                                        let _ = child.kill().await;
+                                                        break;
+                                                    }
+                                                }
+                                            }
+                                            _ = gen_rx.changed() => {
+                                                if hub.current.read().await.is_none() {
+                                                    let _ = child.kill().await;
+                                                    break;
+                                                }
+                                                continue;
                                             }
                                         }
                                     } else {
-                                        stdout.read(&mut buf).await
+                                        tokio::select! {
+                                            r = stdout.read(&mut buf) => r,
+                                            _ = gen_rx.changed() => {
+                                                if hub.current.read().await.is_none() {
+                                                    let _ = child.kill().await;
+                                                    break;
+                                                }
+                                                continue;
+                                            }
+                                        }
                                     };
                                     match read_res {
                                         Ok(0) => break,
@@ -1239,11 +1296,9 @@ impl LiveHub {
                             if let Ok(mut f) = hub.origin_relay_feeder.write() {
                                 f.pipe_tx = None;
                             }
-                            if let Some(t) = stdin_task {
-                                t.abort();
-                            }
+                            drop(stdin_guard);
                             let status = child.wait().await.ok();
-                            if let Some(t) = stderr_task {
+                            if let Some(t) = stderr_guard.0.take() {
                                 let _ = tokio::time::timeout(Duration::from_millis(200), t).await;
                             }
                             if hub.current.read().await.is_some() {
@@ -1270,7 +1325,10 @@ impl LiveHub {
                     if hub.current.read().await.is_none() {
                         break;
                     }
-                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    tokio::select! {
+                        _ = tokio::time::sleep(Duration::from_secs(1)) => {}
+                        _ = gen_rx.changed() => {}
+                    }
                     continue;
                 }
 
@@ -1284,7 +1342,10 @@ impl LiveHub {
                         continue;
                     }
                     hub.set_origin_relay_status("分配本地 UDP 端口失败");
-                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    tokio::select! {
+                        _ = tokio::time::sleep(Duration::from_secs(1)) => {}
+                        _ = gen_rx.changed() => {}
+                    }
                     continue;
                 }
                 let sdp_text = build_origin_relay_sdp(
@@ -1297,7 +1358,10 @@ impl LiveHub {
                 );
                 if let Err(e) = tokio::fs::write(&sdp_path, sdp_text.as_bytes()).await {
                     hub.set_origin_relay_status(format!("写入临时 SDP 失败: {}", e));
-                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    tokio::select! {
+                        _ = tokio::time::sleep(Duration::from_secs(1)) => {}
+                        _ = gen_rx.changed() => {}
+                    }
                     continue;
                 }
 
@@ -1335,7 +1399,7 @@ impl LiveHub {
                         }
 
                         let last_err = Arc::new(StdRwLock::new(String::new()));
-                        let stderr_task = child.stderr.take().map(|stderr| {
+                        let mut stderr_guard = AbortOnDrop(child.stderr.take().map(|stderr| {
                             let err_ref = Arc::clone(&last_err);
                             tokio::spawn(async move {
                                 let mut lines = BufReader::new(stderr).lines();
@@ -1348,7 +1412,7 @@ impl LiveHub {
                                     }
                                 }
                             })
-                        });
+                        }));
                         let mut total_bytes: u64 = 0;
                         let mut logged_ready = false;
                         let mut timed_out = false;
@@ -1356,16 +1420,36 @@ impl LiveHub {
                             let mut buf = vec![0u8; 16 * 1024];
                             loop {
                                 let read_res = if !logged_ready {
-                                    match tokio::time::timeout(Duration::from_secs(4), stdout.read(&mut buf)).await {
-                                        Ok(r) => r,
-                                        Err(_) => {
-                                            timed_out = true;
-                                            let _ = child.kill().await;
-                                            break;
+                                    tokio::select! {
+                                        res = tokio::time::timeout(Duration::from_secs(4), stdout.read(&mut buf)) => {
+                                            match res {
+                                                Ok(r) => r,
+                                                Err(_) => {
+                                                    timed_out = true;
+                                                    let _ = child.kill().await;
+                                                    break;
+                                                }
+                                            }
+                                        }
+                                        _ = gen_rx.changed() => {
+                                            if hub.current.read().await.is_none() {
+                                                let _ = child.kill().await;
+                                                break;
+                                            }
+                                            continue;
                                         }
                                     }
                                 } else {
-                                    stdout.read(&mut buf).await
+                                    tokio::select! {
+                                        r = stdout.read(&mut buf) => r,
+                                        _ = gen_rx.changed() => {
+                                            if hub.current.read().await.is_none() {
+                                                let _ = child.kill().await;
+                                                break;
+                                            }
+                                            continue;
+                                        }
+                                    }
                                 };
                                 match read_res {
                                     Ok(0) => break,
@@ -1398,7 +1482,7 @@ impl LiveHub {
                             f.audio_target = None;
                         }
                         let status = child.wait().await.ok();
-                        if let Some(t) = stderr_task {
+                        if let Some(t) = stderr_guard.0.take() {
                             let _ = tokio::time::timeout(Duration::from_millis(200), t).await;
                         }
                         if hub.current.read().await.is_some() {
@@ -1450,7 +1534,10 @@ impl LiveHub {
                 if hub.current.read().await.is_none() {
                     break;
                 }
-                tokio::time::sleep(Duration::from_secs(1)).await;
+                tokio::select! {
+                    _ = tokio::time::sleep(Duration::from_secs(1)) => {}
+                    _ = gen_rx.changed() => {}
+                }
             }
             let _ = tokio::fs::remove_file(&sdp_path).await;
             if let Ok(mut f) = hub.origin_relay_feeder.write() {
@@ -1504,6 +1591,7 @@ impl LiveHub {
 
     pub async fn stop(&self) {
         *self.current.write().await = None;
+        self.session_gen.send_modify(|g| *g = g.wrapping_add(1));
         self.stop_origin_relay().await;
         self.mediamtx.stop_publish().await;
         self.clear_deck_direct_ready();
@@ -1516,6 +1604,9 @@ impl LiveHub {
     /// - 当未配置 `SANCTUARY_MEDIAMTX_PUBLIC_TCP` 时，自动拉起源站穿透兜底任务，通过源站端口（默认 `30087`）`/ws/live` 共享低延迟 fMP4 直播流；
     /// - 其余 fMP4/WebM 字节流走传统 MSE 分片重组与广播通道。
     pub async fn push_chunk_async(&self, data: Vec<u8>) {
+        if self.current.read().await.is_none() {
+            return;
+        }
         if data.len() > 5 && &data[0..4] == SRTP_FRAME_MAGIC {
             let kind = data[4];
             let payload = &data[5..];
@@ -2157,6 +2248,17 @@ async fn handle_viewer_socket(
     if !is_preview {
         hub.viewers.fetch_add(1, Ordering::Relaxed);
     }
+    let mut session_gen_rx = hub.subscribe_session_gen();
+    if hub.current.read().await.is_none() {
+        let _ = socket
+            .send(Message::Text(r#"{"type":"live_ended"}"#.to_string()))
+            .await;
+        let _ = socket.send(Message::Close(None)).await;
+        if !is_preview {
+            hub.viewers.fetch_sub(1, Ordering::Relaxed);
+        }
+        return;
+    }
     let mut chunk_rx = hub.chunk_tx.subscribe();
     let mut chat_rx = hub.chat_tx.subscribe();
 
@@ -2200,6 +2302,15 @@ async fn handle_viewer_socket(
 
     loop {
         tokio::select! {
+            changed = session_gen_rx.changed() => {
+                if changed.is_err() || hub.current.read().await.is_none() {
+                    let _ = socket
+                        .send(Message::Text(r#"{"type":"live_ended"}"#.to_string()))
+                        .await;
+                    let _ = socket.send(Message::Close(None)).await;
+                    break;
+                }
+            }
             res = chunk_rx.recv(), if !chat_only => {
                 match res {
                     Ok(cluster) => {
@@ -2631,6 +2742,7 @@ mod tests {
     #[tokio::test]
     async fn live_hub_routes_srtp_frames_to_webrtc_without_touching_mse_cache() {
         let hub = LiveHub::new();
+        hub.start("test".into(), None).await;
         assert!(!hub.is_webrtc_active());
         let mut pkt = Vec::from(SRTP_FRAME_MAGIC.as_slice());
         pkt.push(SRTP_KIND_VIDEO);
@@ -2839,6 +2951,7 @@ mod tests {
         }
 
         let hub = LiveHub::new();
+        hub.start("test".into(), None).await;
         let mut client_me = MediaEngine::default();
         register_live_codecs(&mut client_me).unwrap();
         let client_api = APIBuilder::new()
@@ -3002,5 +3115,35 @@ mod tests {
             received.data.as_slice(),
             &[0x1F, 0x43, 0xB6, 0x75, 0xAA, 0xBB, 0xCC]
         );
+    }
+
+    #[tokio::test]
+    async fn live_hub_stop_notifies_session_gen_and_ignores_trailing_srtp_frames() {
+        let hub = LiveHub::new();
+        hub.start("test".into(), None).await;
+        let mut gen_rx = hub.subscribe_session_gen();
+        let before_gen = *gen_rx.borrow();
+
+        let mut pkt = Vec::from(SRTP_FRAME_MAGIC.as_slice());
+        pkt.push(SRTP_KIND_VIDEO);
+        pkt.extend_from_slice(&[
+            0x80, 96, 0x00, 0x01, 0x00, 0x00, 0x0B, 0xB8, 0x00, 0x00, 0x00, 0x01, 0x65,
+        ]);
+        hub.push_chunk_async(pkt.clone()).await;
+        assert!(hub.is_webrtc_active());
+        assert_eq!(hub.webrtc_packet_counts(), (1, 0));
+
+        tokio::time::timeout(Duration::from_secs(1), hub.stop())
+            .await
+            .expect("LiveHub::stop should return promptly");
+        assert!(hub.current.read().await.is_none());
+        assert!(!hub.is_webrtc_active());
+        assert!(gen_rx.has_changed().unwrap_or(false));
+        assert_eq!(*gen_rx.borrow_and_update(), before_gen.wrapping_add(1));
+
+        // 停播后残留的 SRTP 尾帧必须被丢弃，不能重新激活 webrtc_active 或计数
+        hub.push_chunk_async(pkt).await;
+        assert!(!hub.is_webrtc_active());
+        assert_eq!(hub.webrtc_packet_counts(), (0, 0));
     }
 }

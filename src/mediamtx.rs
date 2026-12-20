@@ -513,13 +513,13 @@ Range: npt=0.000-\r\n",
             req.push_str(&format!("Session: {}\r\n", self.session_id));
         }
         req.push_str("\r\n");
+        self.reader_task.abort();
         let _ = tokio::time::timeout(
             Duration::from_millis(200),
             self.writer.write_all(req.as_bytes()),
         )
         .await;
-        let _ = self.writer.shutdown().await;
-        self.reader_task.abort();
+        let _ = tokio::time::timeout(Duration::from_millis(200), self.writer.shutdown()).await;
     }
 }
 

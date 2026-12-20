@@ -562,8 +562,18 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
           let pollTimer = null;
           let disposed = false;
           let activeStreamKey = null;
+          let fetchAbortCtrl = null;
+
+          function getFetchSignal() {{
+            if (!fetchAbortCtrl) fetchAbortCtrl = new AbortController();
+            return fetchAbortCtrl.signal;
+          }}
 
           function stopPreviewStream() {{
+            if (fetchAbortCtrl) {{
+              try {{ fetchAbortCtrl.abort(); }} catch (_) {{}}
+              fetchAbortCtrl = null;
+            }}
             if (pc) {{
               try {{
                 pc.ontrack = null;
@@ -758,6 +768,16 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
                 queue.push(bytes);
                 if (queue.length > 18) queue.splice(0, queue.length - 8);
                 flushQueue();
+              }} else if (typeof ev.data === 'string') {{
+                try {{
+                  const parsed = JSON.parse(ev.data);
+                  if (parsed && parsed.type === 'live_ended') {{
+                    slot.style.display = 'none';
+                    slot.dataset.active = '0';
+                    stopPreviewStream();
+                    return;
+                  }}
+                }} catch (_) {{}}
               }}
             }};
             ws.onclose = () => {{
@@ -808,7 +828,8 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
               const resp = await fetch('/api/live/whep', {{
                 method: 'POST',
                 headers: {{ 'Content-Type': 'application/json' }},
-                body: JSON.stringify({{ sdp: peer.localDescription.sdp, route }})
+                body: JSON.stringify({{ sdp: peer.localDescription.sdp, route }}),
+                signal: getFetchSignal()
               }});
               if (!resp.ok) throw new Error('WHEP HTTP ' + resp.status);
               const ans = await resp.json();
@@ -857,9 +878,13 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
             if (statusEl) statusEl.textContent = 'LIVE · 正在智能选路预览…';
             let net = {{}};
             try {{
-              const r = await fetch('/api/live/status', {{ cache: 'no-store' }});
+              const r = await fetch('/api/live/status', {{ cache: 'no-store', signal: getFetchSignal() }});
               if (r.ok) {{
                 const d = await r.json();
+                if (d && d.active === false) {{
+                  syncLiveState(d);
+                  return;
+                }}
                 net = d.network || {{}};
               }}
             }} catch (_) {{}}
@@ -966,15 +991,12 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
           pollStatus();
           pollTimer = setInterval(pollStatus, 8000);
 
-          const prevCleanup = window.__pjaxCleanup;
           const cleanup = () => {{
             disposed = true;
             if (pollTimer) {{ clearInterval(pollTimer); pollTimer = null; }}
             stopPreviewStream();
-            if (typeof prevCleanup === 'function') {{
-              try {{ prevCleanup(); }} catch (_) {{}}
-            }}
           }};
+          window.__pjaxBeforeNavigate = () => {{ stopPreviewStream(); }};
           window.__pjaxCleanup = cleanup;
           window.addEventListener('pagehide', cleanup, {{ once: true }});
         }})();

@@ -113,7 +113,14 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                   let webrtcFallbackTimer = null;
                   let reconnectTimer = null;
                   let disposed = false;
+                  let liveEnded = false;
+                  let fetchAbortCtrl = null;
                   let gotMediaChunk = false;
+
+                  function getFetchSignal() {{
+                    if (!fetchAbortCtrl) fetchAbortCtrl = new AbortController();
+                    return fetchAbortCtrl.signal;
+                  }}
                   let gotPlayableMedia = false;
                   let sourceBuffer = null;
                   let queue = [];
@@ -207,7 +214,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                       }}
                     }});
                     video.addEventListener('error', () => {{
-                      if (disposed || externalUrl || reconnecting) return;
+                      if (disposed || liveEnded || externalUrl || reconnecting) return;
                       const code = video.error ? video.error.code : '?';
                       const msg = video.error && video.error.message ? (' ' + video.error.message.slice(0, 48)) : '';
                       setStatus('解码异常(' + code + ')' + msg, false);
@@ -343,6 +350,10 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                     usingWebRtc = false;
                     gotMediaChunk = false;
                     gotPlayableMedia = false;
+                    if (fetchAbortCtrl) {{
+                      try {{ fetchAbortCtrl.abort(); }} catch (_) {{}}
+                      fetchAbortCtrl = null;
+                    }}
                     if (waitTimer) {{ clearTimeout(waitTimer); waitTimer = null; }}
                     if (webrtcFallbackTimer) {{ clearTimeout(webrtcFallbackTimer); webrtcFallbackTimer = null; }}
                     if (pc) {{
@@ -374,13 +385,23 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                     }}
                   }}
 
+                  function markLiveEnded() {{
+                    if (liveEnded) return;
+                    liveEnded = true;
+                    if (statusTimer) {{ clearInterval(statusTimer); statusTimer = null; }}
+                    if (reconnectTimer) {{ clearTimeout(reconnectTimer); reconnectTimer = null; }}
+                    reconnecting = false;
+                    tearDownStream();
+                    setStatus('主播已结束本次直播', false);
+                  }}
+
                   function scheduleReconnect() {{
-                    if (disposed || reconnectTimer) return;
+                    if (disposed || liveEnded || reconnectTimer) return;
                     reconnecting = true;
                     reconnectTimer = setTimeout(() => {{
                       reconnectTimer = null;
                       reconnecting = false;
-                      if (!disposed) connectStream();
+                      if (!disposed && !liveEnded) connectStream();
                     }}, 2500);
                   }}
 
@@ -483,15 +504,22 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
                     ws = new WebSocket(proto + '//' + location.host + '/ws/live?mode=chat');
                     ws.onmessage = (ev) => {{
-                      if (disposed || gen !== streamGen) return;
+                      if (disposed || liveEnded || gen !== streamGen) return;
                       if (typeof ev.data === 'string') {{
-                        try {{ appendChat(JSON.parse(ev.data)); }} catch (_) {{}}
+                        try {{
+                          const parsed = JSON.parse(ev.data);
+                          if (parsed && parsed.type === 'live_ended') {{
+                            markLiveEnded();
+                            return;
+                          }}
+                          appendChat(parsed);
+                        }} catch (_) {{}}
                       }}
                     }};
                     ws.onclose = () => {{
-                      if (!disposed && gen === streamGen && !reconnecting) {{
+                      if (!disposed && !liveEnded && gen === streamGen && !reconnecting) {{
                         setTimeout(() => {{
-                          if (!disposed && gen === streamGen && (!ws || ws.readyState === WebSocket.CLOSED)) {{
+                          if (!disposed && !liveEnded && gen === streamGen && (!ws || ws.readyState === WebSocket.CLOSED)) {{
                             openChatWs(gen);
                           }}
                         }}, 2000);
@@ -512,22 +540,26 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                     ws.binaryType = 'arraybuffer';
 
                     ws.onopen = () => {{
-                      if (disposed || gen !== streamGen) return;
+                      if (disposed || liveEnded || gen !== streamGen) return;
                       setStatus(activeRoute === 'origin_relay' ? ('正在连接源站穿透兜底 (:' + originRelayPort + ')…') : '等待主播推流画面…', true);
                       waitTimer = setTimeout(async () => {{
-                        if (!disposed && gen === streamGen && !gotMediaChunk) {{
+                        if (!disposed && !liveEnded && gen === streamGen && !gotMediaChunk) {{
                           let detail = lastNet && lastNet.origin_relay_status ? lastNet.origin_relay_status : '';
                           try {{
-                            const r = await fetch('/api/live/status', {{ cache: 'no-store' }});
+                            const r = await fetch('/api/live/status', {{ cache: 'no-store', signal: getFetchSignal() }});
                             if (r.ok) {{
                               const d = await r.json();
+                              if (d && d.active === false) {{
+                                markLiveEnded();
+                                return;
+                              }}
                               if (d && d.network) {{
                                 renderNetInfo(d.network);
                                 if (d.network.origin_relay_status) detail = d.network.origin_relay_status;
                               }}
                             }}
                           }} catch (_) {{}}
-                          if (!disposed && gen === streamGen && !gotMediaChunk) {{
+                          if (!disposed && !liveEnded && gen === streamGen && !gotMediaChunk) {{
                             setStatus(detail ? ('暂未收到音视频流（源站兜底：' + detail + '）') : '暂未收到音视频流（请检查推流端权限或服务端 ffmpeg）', false);
                           }}
                         }}
@@ -535,7 +567,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                     }};
 
                     ws.onmessage = (ev) => {{
-                      if (disposed || gen !== streamGen) return;
+                      if (disposed || liveEnded || gen !== streamGen) return;
                       if (ev.data instanceof ArrayBuffer) {{
                         const bytes = new Uint8Array(ev.data);
                         if (!mseStarted) {{
@@ -552,13 +584,18 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                         flushQueue(gen);
                       }} else if (typeof ev.data === 'string') {{
                         try {{
-                          appendChat(JSON.parse(ev.data));
+                          const parsed = JSON.parse(ev.data);
+                          if (parsed && parsed.type === 'live_ended') {{
+                            markLiveEnded();
+                            return;
+                          }}
+                          appendChat(parsed);
                         }} catch (_) {{}}
                       }}
                     }};
 
                     ws.onclose = () => {{
-                      if (!disposed && gen === streamGen && !reconnecting) {{
+                      if (!disposed && !liveEnded && gen === streamGen && !reconnecting) {{
                         setStatus('直播信号已断开，尝试重连…', false);
                         scheduleReconnect();
                       }}
@@ -614,13 +651,19 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                         peer.addEventListener('icegatheringstatechange', onState);
                       }});
 
-                      if (disposed || gen !== streamGen) {{ closePeer(); return {{ ok: false, aborted: true }}; }}
+                      if (disposed || liveEnded || gen !== streamGen) {{ closePeer(); return {{ ok: false, aborted: true }}; }}
 
                       const resp = await fetch('/api/live/whep', {{
                         method: 'POST',
                         headers: {{ 'Content-Type': 'application/json' }},
-                        body: JSON.stringify({{ sdp: peer.localDescription.sdp, route: route.id }})
+                        body: JSON.stringify({{ sdp: peer.localDescription.sdp, route: route.id }}),
+                        signal: getFetchSignal()
                       }});
+                      if (resp.status === 404) {{
+                        closePeer();
+                        markLiveEnded();
+                        return {{ ok: false, aborted: true }};
+                      }}
                       if (!resp.ok) {{
                         let detail = '';
                         try {{ const j = await resp.json(); if (j && j.error) detail = ':' + String(j.error).slice(0, 32); }} catch (_) {{}}
@@ -667,7 +710,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                       activeRoute = route.id;
                       if (!gotTrack) {{ video.srcObject = remoteStream; }}
                       peer.oniceconnectionstatechange = () => {{
-                        if (disposed || gen !== streamGen || reconnecting) return;
+                        if (disposed || liveEnded || gen !== streamGen || reconnecting) return;
                         const st = peer.iceConnectionState;
                         if (st === 'connected' || st === 'completed') {{
                           if (!gotPlayableMedia) {{
@@ -697,10 +740,14 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
 
                     let statusData = null;
                     try {{
-                      const r = await fetch('/api/live/status', {{ cache: 'no-store' }});
+                      const r = await fetch('/api/live/status', {{ cache: 'no-store', signal: getFetchSignal() }});
                       if (r.ok) statusData = await r.json();
                     }} catch (_) {{}}
-                    if (disposed || gen !== streamGen) return;
+                    if (disposed || liveEnded || gen !== streamGen) return;
+                    if (statusData && statusData.active === false) {{
+                      markLiveEnded();
+                      return;
+                    }}
 
                     const net = (statusData && statusData.network) || {{}};
                     renderNetInfo(net);
@@ -725,9 +772,9 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
 
                     const tried = [];
                     for (const route of routes) {{
-                      if (disposed || gen !== streamGen) return;
+                      if (disposed || liveEnded || gen !== streamGen) return;
                       const res = await tryWebRtcRoute(gen, route);
-                      if (res.aborted) return;
+                      if (res.aborted || liveEnded) return;
                       if (res.ok) {{
                         renderNetInfo(net);
                         return;
@@ -735,7 +782,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                       tried.push(route.label + ':' + (res.reason || '超时'));
                     }}
 
-                    if (disposed || gen !== streamGen) return;
+                    if (disposed || liveEnded || gen !== streamGen) return;
                     if (window.MediaSource) {{
                       connectMseStream('origin_relay');
                       return;
@@ -784,9 +831,9 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                   }}
 
                   statusTimer = setInterval(async () => {{
-                    if (disposed) return;
+                    if (disposed || liveEnded) return;
                     try {{
-                      const r = await fetch('/api/live/status', {{ cache: 'no-store' }});
+                      const r = await fetch('/api/live/status', {{ cache: 'no-store', signal: getFetchSignal() }});
                       if (!r.ok) return;
                       const d = await r.json();
                       if (viewersEl && typeof d.viewers === 'number') {{
@@ -799,8 +846,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                         }}
                       }}
                       if (!d.active) {{
-                        setStatus('主播已结束本次直播', false);
-                        if (reconnectTimer) {{ clearTimeout(reconnectTimer); reconnectTimer = null; }}
+                        markLiveEnded();
                       }}
                     }} catch (_) {{}}
                   }}, 6000);
@@ -811,6 +857,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                     if (reconnectTimer) {{ clearTimeout(reconnectTimer); reconnectTimer = null; }}
                     tearDownStream();
                   }};
+                  window.__pjaxBeforeNavigate = cleanup;
                   window.__pjaxCleanup = cleanup;
                   window.addEventListener('pagehide', cleanup, {{ once: true }});
                 }})();

@@ -1376,6 +1376,11 @@
         return;
       }
 
+      if (typeof window.__pjaxBeforeNavigate === 'function') {
+        try { window.__pjaxBeforeNavigate(); } catch (_) {}
+        window.__pjaxBeforeNavigate = null;
+      }
+
       if (navAbortCtrl) navAbortCtrl.abort();
       navAbortCtrl = new AbortController();
       const signal = navAbortCtrl.signal;
@@ -1416,6 +1421,7 @@
           try { window.__pjaxCleanup(); } catch (_) {}
           window.__pjaxCleanup = null;
         }
+        window.__pjaxBeforeNavigate = null;
 
         curMain.innerHTML = nextMain.innerHTML;
         document.title = doc.title || document.title;
