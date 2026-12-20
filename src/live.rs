@@ -589,6 +589,10 @@ pub struct LiveHub {
     webrtc_video: Arc<TrackLocalStaticRTP>,
     /// 共享 WebRTC 音频轨道（Opus 48kHz RTP）。
     webrtc_audio: Arc<TrackLocalStaticRTP>,
+    /// 跨 FFmpeg 重启（清晰度/帧率切换）保持视频 RTP 序号与时间戳单调递增的重写器。
+    video_rtp_norm: Arc<std::sync::Mutex<RtpTrackNormalizer>>,
+    /// 跨 FFmpeg 重启保持音频 RTP 序号与时间戳单调递增的重写器。
+    audio_rtp_norm: Arc<std::sync::Mutex<RtpTrackNormalizer>>,
     /// 标记当前推流端是否正在推送低延迟 RTP 帧。
     webrtc_active: Arc<AtomicBool>,
     /// 本场直播累计收到的视频/音频 RTP 包计数（供状态接口诊断）。
@@ -621,6 +625,69 @@ pub struct LiveHub {
     origin_relay_feeder: Arc<StdRwLock<OriginRelayFeeder>>,
     /// 直播会话代际通知通道（每次停播自增，立即唤醒所有观众 WebSocket 与后台转封装任务退出）。
     session_gen: Arc<watch::Sender<u64>>,
+}
+
+/// 跨 FFmpeg 重启保持 RTP `sequence_number` 与 `timestamp` 单调连续的轻量重写器，
+/// 防止清晰度/帧率热切换时新进程重置随机序号触发浏览器 SRTP 防重放丢包或解码器卡帧。
+#[derive(Debug)]
+struct RtpTrackNormalizer {
+    initialized: bool,
+    last_in_seq: u16,
+    last_in_ts: u32,
+    out_seq: u16,
+    out_ts: u32,
+    clock_rate: u32,
+    fallback_ts_step: u32,
+}
+
+impl RtpTrackNormalizer {
+    fn new(clock_rate: u32, fallback_ts_step: u32) -> Self {
+        Self {
+            initialized: false,
+            last_in_seq: 0,
+            last_in_ts: 0,
+            out_seq: 0,
+            out_ts: 0,
+            clock_rate,
+            fallback_ts_step,
+        }
+    }
+
+    fn reset(&mut self) {
+        self.initialized = false;
+        self.last_in_seq = 0;
+        self.last_in_ts = 0;
+        self.out_seq = 0;
+        self.out_ts = 0;
+    }
+
+    fn normalize(&mut self, pkt: &mut RtpPacket) {
+        let in_seq = pkt.header.sequence_number;
+        let in_ts = pkt.header.timestamp;
+        if !self.initialized {
+            self.initialized = true;
+            self.last_in_seq = in_seq;
+            self.last_in_ts = in_ts;
+            self.out_seq = in_seq;
+            self.out_ts = in_ts;
+            return;
+        }
+        let seq_delta = in_seq.wrapping_sub(self.last_in_seq);
+        let ts_delta = in_ts.wrapping_sub(self.last_in_ts);
+        let max_normal_ts = self.clock_rate.saturating_mul(5);
+        if seq_delta >= 1 && seq_delta <= 500 && ts_delta <= max_normal_ts {
+            self.out_seq = self.out_seq.wrapping_add(seq_delta);
+            self.out_ts = self.out_ts.wrapping_add(ts_delta);
+        } else {
+            // 检测到推流端重启或时间戳跳变：平滑顺延序号与时间戳，避免浏览器 SRTP 拒收
+            self.out_seq = self.out_seq.wrapping_add(1);
+            self.out_ts = self.out_ts.wrapping_add(self.fallback_ts_step);
+        }
+        self.last_in_seq = in_seq;
+        self.last_in_ts = in_ts;
+        pkt.header.sequence_number = self.out_seq;
+        pkt.header.timestamp = self.out_ts;
+    }
 }
 
 fn find_magic(buf: &[u8], from: usize, magic: &[u8; 4]) -> Option<usize> {
@@ -732,6 +799,8 @@ impl LiveHub {
             media: Arc::new(StdRwLock::new(StreamAssemblyState::default())),
             webrtc_video,
             webrtc_audio,
+            video_rtp_norm: Arc::new(std::sync::Mutex::new(RtpTrackNormalizer::new(90_000, 3_000))),
+            audio_rtp_norm: Arc::new(std::sync::Mutex::new(RtpTrackNormalizer::new(48_000, 960))),
             webrtc_active: Arc::new(AtomicBool::new(false)),
             webrtc_video_pkts: Arc::new(AtomicU64::new(0)),
             webrtc_audio_pkts: Arc::new(AtomicU64::new(0)),
@@ -886,6 +955,8 @@ impl LiveHub {
         session.target_fps = normalized_fps;
         drop(cur);
         if changed {
+            self.stop_origin_relay().await;
+            self.reset_media_cache();
             if let Some(tx) = self.deck_quality_tx.lock().await.as_ref() {
                 let _ = tx.send((effective_height, normalized_fps));
             }
@@ -1702,6 +1773,12 @@ impl LiveHub {
     pub async fn stop(&self) {
         *self.current.write().await = None;
         self.session_gen.send_modify(|g| *g = g.wrapping_add(1));
+        if let Ok(mut g) = self.video_rtp_norm.lock() {
+            g.reset();
+        }
+        if let Ok(mut g) = self.audio_rtp_norm.lock() {
+            g.reset();
+        }
         self.stop_origin_relay().await;
         self.clear_deck_direct_ready();
         self.reset_media_cache();
@@ -1724,7 +1801,7 @@ impl LiveHub {
                 self.ensure_origin_relay_started().await;
             }
             let mut cursor = payload;
-            let pkt = match RtpPacket::unmarshal(&mut cursor) {
+            let mut pkt = match RtpPacket::unmarshal(&mut cursor) {
                 Ok(p) => p,
                 Err(e) => {
                     crate::logger::warn(format!("[WebRTC] 解析 RTP 包失败: {}", e));
@@ -1733,6 +1810,9 @@ impl LiveHub {
             };
             match kind {
                 SRTP_KIND_VIDEO => {
+                    if let Ok(mut norm) = self.video_rtp_norm.lock() {
+                        norm.normalize(&mut pkt);
+                    }
                     let n = self.webrtc_video_pkts.fetch_add(1, Ordering::Relaxed);
                     match self.webrtc_video.write_rtp(&pkt).await {
                         Ok(bytes) if bytes > 0 => {
@@ -1747,6 +1827,9 @@ impl LiveHub {
                     }
                 }
                 SRTP_KIND_AUDIO => {
+                    if let Ok(mut norm) = self.audio_rtp_norm.lock() {
+                        norm.normalize(&mut pkt);
+                    }
                     let n = self.webrtc_audio_pkts.fetch_add(1, Ordering::Relaxed);
                     match self.webrtc_audio.write_rtp(&pkt).await {
                         Ok(bytes) if bytes > 0 => {
@@ -3319,5 +3402,34 @@ mod tests {
         .await;
         let (h3, fps3) = hub.request_quality(Some(480), 30).await.unwrap();
         assert_eq!((h3, fps3), (None, 30));
+    }
+
+    #[test]
+    fn rtp_track_normalizer_bridges_ffmpeg_restart_monotonically() {
+        let mut norm = RtpTrackNormalizer::new(90_000, 3_000);
+        let mut p1 = RtpPacket::default();
+        p1.header.sequence_number = 5000;
+        p1.header.timestamp = 900_000;
+        norm.normalize(&mut p1);
+        assert_eq!((p1.header.sequence_number, p1.header.timestamp), (5000, 900_000));
+
+        let mut p2 = RtpPacket::default();
+        p2.header.sequence_number = 5001;
+        p2.header.timestamp = 903_000;
+        norm.normalize(&mut p2);
+        assert_eq!((p2.header.sequence_number, p2.header.timestamp), (5001, 903_000));
+
+        // 模拟清晰度切换重启 FFmpeg 后随机新序号/时间戳
+        let mut p3 = RtpPacket::default();
+        p3.header.sequence_number = 123;
+        p3.header.timestamp = 12_345;
+        norm.normalize(&mut p3);
+        assert_eq!((p3.header.sequence_number, p3.header.timestamp), (5002, 906_000));
+
+        let mut p4 = RtpPacket::default();
+        p4.header.sequence_number = 124;
+        p4.header.timestamp = 15_345;
+        norm.normalize(&mut p4);
+        assert_eq!((p4.header.sequence_number, p4.header.timestamp), (5003, 909_000));
     }
 }

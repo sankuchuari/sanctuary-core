@@ -640,17 +640,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                         icon.classList.add('live-spin-svg');
                         setTimeout(() => icon.classList.remove('live-spin-svg'), 650);
                       }}
-                      if (!usingWebRtc && video.buffered && video.buffered.length > 0) {{
-                        try {{
-                          const last = video.buffered.length - 1;
-                          const start = video.buffered.start(last);
-                          const end = video.buffered.end(last);
-                          video.currentTime = Math.max(start, end - 0.10);
-                          video.playbackRate = 1.0;
-                          video.play().catch(() => {{}});
-                          return;
-                        }} catch (_) {{}}
-                      }}
+                      video.playbackRate = 1.0;
                       connectStream();
                     }});
                   }}
@@ -1227,9 +1217,13 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                         gotTrack = true;
                         if (ev.receiver) {{
                           try {{
-                            if ('playoutDelayHint' in ev.receiver) ev.receiver.playoutDelayHint = 0.09;
-                            if ('jitterBufferTarget' in ev.receiver) ev.receiver.jitterBufferTarget = 90;
+                            const initMs = Date.now() < smoothBufferUntil ? 250 : 90;
+                            if ('playoutDelayHint' in ev.receiver) ev.receiver.playoutDelayHint = initMs / 1000;
+                            if ('jitterBufferTarget' in ev.receiver) ev.receiver.jitterBufferTarget = initMs;
                           }} catch (_) {{}}
+                        }}
+                        if (ev.track && ev.track.kind === 'video' && 'contentHint' in ev.track) {{
+                          try {{ ev.track.contentHint = 'detail'; }} catch (_) {{}}
                         }}
                         if (!remoteStream.getTracks().includes(ev.track)) {{
                           remoteStream.addTrack(ev.track);
@@ -1434,6 +1428,24 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                   let abrEvalTicks = 0;
                   let abrDroppedResOnce = false;
                   let abrLastSwitchAt = 0;
+                  let smoothBufferUntil = 0;
+                  let switchRecoverTimer = null;
+
+                  function applyReceiverBuffer(peer, ms) {{
+                    if (!peer || typeof peer.getReceivers !== 'function') return;
+                    peer.getReceivers().forEach((r) => {{
+                      try {{
+                        if ('jitterBufferTarget' in r) r.jitterBufferTarget = ms;
+                        if ('playoutDelayHint' in r) r.playoutDelayHint = ms / 1000;
+                      }} catch (_) {{}}
+                    }});
+                  }}
+
+                  function engageSmoothBuffer(peer) {{
+                    // 轻微卡顿时留出 250ms 人为平滑缓冲，优先保证画面流畅播放不卡顿
+                    smoothBufferUntil = Date.now() + 20000;
+                    applyReceiverBuffer(peer || pc, 250);
+                  }}
 
                   function qualityLabel(h) {{
                     return h === null || h === undefined ? '原画' : (String(h) + 'p');
@@ -1499,6 +1511,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                     const normFps = fps >= 45 ? 60 : 30;
                     abrCurrentFps = normFps;
                     abrLastSwitchAt = Date.now();
+                    const preFrames = abrPrevStats ? abrPrevStats.framesDec : -1;
                     try {{
                       await fetch('/api/live/quality', {{
                         method: 'POST',
@@ -1507,6 +1520,32 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                         signal: getFetchSignal()
                       }});
                     }} catch (_) {{}}
+                    // 切换清晰度后若 2.8 秒内未恢复新帧解码，自动平滑重连一次确保不卡死在旧帧
+                    if (switchRecoverTimer) clearTimeout(switchRecoverTimer);
+                    switchRecoverTimer = setTimeout(async () => {{
+                      switchRecoverTimer = null;
+                      if (disposed || liveEnded || externalUrl) return;
+                      if (!usingWebRtc || !pc) {{
+                        connectStream();
+                        return;
+                      }}
+                      try {{
+                        const st = await pc.getStats();
+                        let nowFrames = -1;
+                        st.forEach((s) => {{
+                          if (s.type === 'inbound-rtp' && s.kind === 'video') {{
+                            nowFrames = s.framesDecoded || 0;
+                          }}
+                        }});
+                        if (preFrames >= 0 && nowFrames <= preFrames) {{
+                          connectStream();
+                        }} else if (video && video.paused === false) {{
+                          video.play().catch(() => {{}});
+                        }}
+                      }} catch (_) {{
+                        connectStream();
+                      }}
+                    }}, 2800);
                   }}
 
                   function pickInitialQuality(isLan) {{
@@ -1600,16 +1639,10 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                             rttMs = s.currentRoundTripTime * 1000;
                           }}
                         }});
-                        // 动态微调 Jitter Buffer 目标（60ms~120ms），兼顾低延迟与抗抖动
-                        const targetJbMs = Math.min(120, Math.max(60, Math.round(70 + jitterMs * 1.2 + (rttMs > 120 ? 15 : 0))));
-                        peer.getReceivers().forEach((r) => {{
-                          try {{
-                            if ('jitterBufferTarget' in r) r.jitterBufferTarget = targetJbMs;
-                            if ('playoutDelayHint' in r) r.playoutDelayHint = targetJbMs / 1000;
-                          }} catch (_) {{}}
-                        }});
                         if (!abrPrevStats) {{
                           abrPrevStats = {{ pktsRecv, pktsLost, framesDec, framesDrop }};
+                          const initJb = Date.now() < smoothBufferUntil ? 250 : 90;
+                          applyReceiverBuffer(peer, initJb);
                           return;
                         }}
                         const dRecv = Math.max(0, pktsRecv - abrPrevStats.pktsRecv);
@@ -1619,6 +1652,15 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                         abrPrevStats = {{ pktsRecv, pktsLost, framesDec, framesDrop }};
                         const lossRate = (dRecv + dLost) > 10 ? (dLost / (dRecv + dLost)) : 0;
                         const dropRatio = (dDec + dDrop) > 10 ? (dDrop / (dDec + dDrop)) : 0;
+                        const mildStutter = lossRate > 0.008 || jitterMs > 22 || dropRatio > 0.02 || rttMs > 160;
+                        if (mildStutter) {{
+                          engageSmoothBuffer(peer);
+                        }} else if (Date.now() < smoothBufferUntil) {{
+                          applyReceiverBuffer(peer, 250);
+                        }} else {{
+                          const targetJbMs = Math.min(130, Math.max(80, Math.round(85 + jitterMs * 1.2 + (rttMs > 100 ? 15 : 0))));
+                          applyReceiverBuffer(peer, targetJbMs);
+                        }}
                         const degraded = lossRate > 0.035 || rttMs > 280 || jitterMs > 55 || dropRatio > 0.12;
                         const healthy = lossRate < 0.01 && rttMs < 120 && jitterMs < 25 && dropRatio < 0.03;
                         if (abrEvalTicks > 0) {{
@@ -1677,6 +1719,13 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                   if (video) {{
                     video.addEventListener('loadedmetadata', () => {{ renderQualityMenu(); }});
                     video.addEventListener('resize', () => {{ renderQualityMenu(); }});
+                    const onVideoStutter = () => {{
+                      if (!disposed && !liveEnded && !video.paused && gotPlayableMedia) {{
+                        engageSmoothBuffer(pc);
+                      }}
+                    }};
+                    video.addEventListener('waiting', onVideoStutter);
+                    video.addEventListener('stalled', onVideoStutter);
                   }}
                   renderQualityMenu();
 
@@ -1792,6 +1841,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                       navConn.removeEventListener('change', onNetChange);
                     }}
                     if (netRecoverTimer) {{ clearTimeout(netRecoverTimer); netRecoverTimer = null; }}
+                    if (switchRecoverTimer) {{ clearTimeout(switchRecoverTimer); switchRecoverTimer = null; }}
                     stopAbrMonitor();
                     if (statusTimer) {{ clearInterval(statusTimer); statusTimer = null; }}
                     if (durationTimer) {{ clearInterval(durationTimer); durationTimer = null; }}
