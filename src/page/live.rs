@@ -622,7 +622,8 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                               + ' rxV:' + rxVPkts + 'p/' + rxVFrames + 'f'
                               + ' rxA:' + rxAPkts + 'p'
                               + ' ICE:' + peer.iceConnectionState
-                              + '/PC:' + (peer.connectionState || '?') + ']';
+                              + '/PC:' + (peer.connectionState || '?')
+                              + ' S:' + (d.webrtc_server_state || '?') + ']';
                           }}
                         }} catch (_) {{}}
                         setStatus('暂未收到音视频流' + hint, false);

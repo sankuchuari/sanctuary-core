@@ -29,12 +29,17 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::sync::{Mutex as TokioMutex, RwLock, broadcast};
+use std::net::IpAddr;
 use webrtc::{
     api::{
         APIBuilder,
         interceptor_registry::register_default_interceptors,
         media_engine::{MIME_TYPE_H264, MIME_TYPE_OPUS, MediaEngine},
+        setting_engine::SettingEngine,
     },
+    dtls_transport::dtls_transport_state::RTCDtlsTransportState,
+    ice::{mdns::MulticastDnsMode, network_type::NetworkType},
+    ice_transport::ice_connection_state::RTCIceConnectionState,
     interceptor::registry::Registry,
     peer_connection::{
         RTCPeerConnection,
@@ -285,6 +290,60 @@ fn register_live_codecs(media_engine: &mut MediaEngine) -> webrtc::error::Result
     Ok(())
 }
 
+fn is_allowed_ice_interface(name: &str, allow_loopback: bool) -> bool {
+    let low = name.to_ascii_lowercase();
+    if !allow_loopback && (low == "lo" || low == "lo0") {
+        return false;
+    }
+    !low.starts_with("utun")
+        && !low.starts_with("tun")
+        && !low.starts_with("tap")
+        && !low.starts_with("wg")
+        && !low.starts_with("tailscale")
+        && !low.starts_with("awdl")
+        && !low.starts_with("llw")
+        && !low.starts_with("gif")
+        && !low.starts_with("stf")
+        && !low.starts_with("anpi")
+        && !low.starts_with("bridge")
+}
+
+fn is_allowed_ice_ip(ip: IpAddr, allow_loopback: bool) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            let is_fake_ip_bench = o[0] == 198 && (o[1] == 18 || o[1] == 19);
+            (allow_loopback || !v4.is_loopback())
+                && !v4.is_link_local()
+                && !v4.is_unspecified()
+                && !v4.is_multicast()
+                && !is_fake_ip_bench
+        }
+        IpAddr::V6(_) => false,
+    }
+}
+
+/// 构造服务端 WebRTC `SettingEngine`：
+/// - 仅启用 `Udp4`：绕开 `webrtc-ice 0.12` 中 `prflx` 候选硬编码 `NetworkType::Udp4` 导致 IPv6 访客
+///   STUN 成功但后续 DTLS 包全部被丢弃（浏览器卡在 `ICE:connected/PC:connecting`）的缺陷；
+/// - 关闭服务端 mDNS，直接下发真实局域网/公网 IPv4 候选；
+/// - 过滤 VPN/虚拟隧道网卡（`utun*`、`tun*`、`awdl*` 等）与 Fake-IP（`198.18.0.0/15`）、链路本地地址。
+fn build_live_setting_engine(allow_loopback: bool) -> SettingEngine {
+    let mut se = SettingEngine::default();
+    se.set_network_types(vec![NetworkType::Udp4]);
+    se.set_ice_multicast_dns_mode(MulticastDnsMode::Disabled);
+    if allow_loopback {
+        se.set_include_loopback_candidate(true);
+    }
+    se.set_interface_filter(Box::new(move |name: &str| {
+        is_allowed_ice_interface(name, allow_loopback)
+    }));
+    se.set_ip_filter(Box::new(move |ip: IpAddr| {
+        is_allowed_ice_ip(ip, allow_loopback)
+    }));
+    se
+}
+
 /// 直播状态、WebRTC 实时 RTP 扇出、MSE 分片广播与实时评论中心。
 #[derive(Clone)]
 pub struct LiveHub {
@@ -310,6 +369,10 @@ pub struct LiveHub {
     /// 本场直播实际通过 SRTP 成功向在线观众扇出的视频/音频 RTP 包计数。
     webrtc_video_sent: Arc<AtomicU64>,
     webrtc_audio_sent: Arc<AtomicU64>,
+    /// 最近一次观众连接的服务端 ICE/DTLS/PC 状态（供状态接口诊断）。
+    webrtc_server_ice: Arc<StdRwLock<String>>,
+    webrtc_server_dtls: Arc<StdRwLock<String>>,
+    webrtc_server_pc: Arc<StdRwLock<String>>,
     /// 当前活跃的观众 WebRTC PeerConnection 列表（下播时统一关闭）。
     webrtc_peers: Arc<TokioMutex<Vec<Arc<RTCPeerConnection>>>>,
 }
@@ -426,6 +489,9 @@ impl LiveHub {
             webrtc_audio_pkts: Arc::new(AtomicU64::new(0)),
             webrtc_video_sent: Arc::new(AtomicU64::new(0)),
             webrtc_audio_sent: Arc::new(AtomicU64::new(0)),
+            webrtc_server_ice: Arc::new(StdRwLock::new("None".to_string())),
+            webrtc_server_dtls: Arc::new(StdRwLock::new("None".to_string())),
+            webrtc_server_pc: Arc::new(StdRwLock::new("None".to_string())),
             webrtc_peers: Arc::new(TokioMutex::new(Vec::new())),
         }
     }
@@ -451,12 +517,41 @@ impl LiveHub {
         )
     }
 
+    /// 返回服务端最近一次观众 WebRTC 连接的 `ICE/DTLS/PC` 状态摘要。
+    pub fn webrtc_server_state(&self) -> String {
+        let ice = self
+            .webrtc_server_ice
+            .read()
+            .map(|g| g.clone())
+            .unwrap_or_else(|_| "?".to_string());
+        let dtls = self
+            .webrtc_server_dtls
+            .read()
+            .map(|g| g.clone())
+            .unwrap_or_else(|_| "?".to_string());
+        let pc = self
+            .webrtc_server_pc
+            .read()
+            .map(|g| g.clone())
+            .unwrap_or_else(|_| "?".to_string());
+        format!("{}/{}/{}", ice, dtls, pc)
+    }
+
     fn reset_media_cache(&self) {
         self.webrtc_active.store(false, Ordering::Relaxed);
         self.webrtc_video_pkts.store(0, Ordering::Relaxed);
         self.webrtc_audio_pkts.store(0, Ordering::Relaxed);
         self.webrtc_video_sent.store(0, Ordering::Relaxed);
         self.webrtc_audio_sent.store(0, Ordering::Relaxed);
+        if let Ok(mut g) = self.webrtc_server_ice.write() {
+            *g = "None".to_string();
+        }
+        if let Ok(mut g) = self.webrtc_server_dtls.write() {
+            *g = "None".to_string();
+        }
+        if let Ok(mut g) = self.webrtc_server_pc.write() {
+            *g = "None".to_string();
+        }
         if let Ok(mut g) = self.media.write() {
             g.reset_keep_seq();
         }
@@ -791,9 +886,11 @@ impl LiveHub {
                 "初始化 WebRTC 拦截器失败".into(),
             )
         })?;
+        let setting_engine = build_live_setting_engine(cfg!(test));
         let api = APIBuilder::new()
             .with_media_engine(media_engine)
             .with_interceptor_registry(registry)
+            .with_setting_engine(setting_engine)
             .build();
 
         let pc = Arc::new(
@@ -806,6 +903,16 @@ impl LiveHub {
                     )
                 })?,
         );
+
+        if let Ok(mut g) = self.webrtc_server_ice.write() {
+            *g = "New".to_string();
+        }
+        if let Ok(mut g) = self.webrtc_server_dtls.write() {
+            *g = "New".to_string();
+        }
+        if let Ok(mut g) = self.webrtc_server_pc.write() {
+            *g = "New".to_string();
+        }
 
         if has_video {
             match pc
@@ -840,17 +947,56 @@ impl LiveHub {
             }
         }
 
+        let ice_state_ref = Arc::clone(&self.webrtc_server_ice);
+        pc.on_ice_connection_state_change(Box::new(move |s: RTCIceConnectionState| {
+            let ice_ref = Arc::clone(&ice_state_ref);
+            Box::pin(async move {
+                let label = format!("{:?}", s);
+                if let Ok(mut g) = ice_ref.write() {
+                    *g = label.clone();
+                }
+                crate::logger::info(format!("[WebRTC] ICE 状态 -> {}", label));
+            })
+        }));
+
+        let dtls_state_ref = Arc::clone(&self.webrtc_server_dtls);
+        pc.sctp()
+            .transport()
+            .on_state_change(Box::new(move |s: RTCDtlsTransportState| {
+                let dtls_ref = Arc::clone(&dtls_state_ref);
+                Box::pin(async move {
+                    let label = format!("{:?}", s);
+                    if let Ok(mut g) = dtls_ref.write() {
+                        *g = label.clone();
+                    }
+                    if matches!(s, RTCDtlsTransportState::Failed) {
+                        crate::logger::warn(format!("[WebRTC] DTLS 状态 -> {}", label));
+                    } else {
+                        crate::logger::info(format!("[WebRTC] DTLS 状态 -> {}", label));
+                    }
+                })
+            }));
+
         let pc_weak = Arc::downgrade(&pc);
+        let pc_state_ref = Arc::clone(&self.webrtc_server_pc);
         pc.on_peer_connection_state_change(Box::new(move |s: RTCPeerConnectionState| {
             let pc_w = pc_weak.clone();
+            let pc_ref = Arc::clone(&pc_state_ref);
             Box::pin(async move {
+                let label = format!("{:?}", s);
+                if let Ok(mut g) = pc_ref.write() {
+                    *g = label.clone();
+                }
                 if matches!(
                     s,
                     RTCPeerConnectionState::Failed | RTCPeerConnectionState::Closed
                 ) {
+                    crate::logger::warn(format!("[WebRTC] PeerConnection 状态 -> {}", label));
                     if let Some(p) = pc_w.upgrade() {
                         let _ = p.close().await;
                     }
+                } else {
+                    crate::logger::info(format!("[WebRTC] PeerConnection 状态 -> {}", label));
                 }
             })
         }));
@@ -1223,11 +1369,164 @@ mod tests {
             "Answer SDP should only negotiate H264 packetization-mode=1: {}",
             answer_sdp
         );
+        // 确认服务端仅下发 IPv4 候选（不包含 IPv6 或 198.18.x.x VPN Fake-IP）
+        for line in answer_sdp.lines().filter(|l| l.starts_with("a=candidate:")) {
+            let ip = line.split_whitespace().nth(4).unwrap_or("");
+            assert!(
+                ip.parse::<std::net::Ipv4Addr>().is_ok(),
+                "Answer SDP should only advertise IPv4 candidates, got: {}",
+                line
+            );
+            assert!(
+                !ip.starts_with("198.18.") && !ip.starts_with("198.19."),
+                "Answer SDP should filter VPN Fake-IP candidate: {}",
+                line
+            );
+        }
         // 确认浏览器可接受服务端 Answer SDP
         client_pc
             .set_remote_description(RTCSessionDescription::answer(answer_sdp).unwrap())
             .await
             .expect("client should accept server answer SDP");
+        let _ = client_pc.close().await;
+        hub.stop().await;
+    }
+
+    #[test]
+    fn ice_filters_allow_lan_ipv4_and_reject_ipv6_vpn_and_virtual_interfaces() {
+        assert!(is_allowed_ice_interface("en0", false));
+        assert!(is_allowed_ice_interface("eth0", false));
+        assert!(!is_allowed_ice_interface("utun4", false));
+        assert!(!is_allowed_ice_interface("awdl0", false));
+        assert!(!is_allowed_ice_interface("llw0", false));
+        assert!(!is_allowed_ice_interface("bridge0", false));
+        assert!(!is_allowed_ice_interface("lo0", false));
+        assert!(is_allowed_ice_interface("lo0", true));
+
+        assert!(is_allowed_ice_ip("172.20.10.6".parse().unwrap(), false));
+        assert!(is_allowed_ice_ip("192.168.1.20".parse().unwrap(), false));
+        assert!(!is_allowed_ice_ip("198.18.0.1".parse().unwrap(), false));
+        assert!(!is_allowed_ice_ip("169.254.12.34".parse().unwrap(), false));
+        assert!(!is_allowed_ice_ip("127.0.0.1".parse().unwrap(), false));
+        assert!(is_allowed_ice_ip("127.0.0.1".parse().unwrap(), true));
+        assert!(!is_allowed_ice_ip(
+            "2409:8907:1d3c:383:149e:15b:16ce:7531".parse().unwrap(),
+            false
+        ));
+        assert!(!is_allowed_ice_ip("fe80::1".parse().unwrap(), false));
+    }
+
+    #[tokio::test]
+    async fn whep_end_to_end_prflx_dtls_srtp_delivers_h264_rtp_packets() {
+        use webrtc::rtp_transceiver::{
+            RTCRtpTransceiverInit,
+            rtp_transceiver_direction::RTCRtpTransceiverDirection,
+        };
+
+        if std::net::UdpSocket::bind("127.0.0.1:0").is_err() {
+            // 受限沙箱禁用本地 UDP 端口绑定时跳过回环网络测试
+            return;
+        }
+
+        let hub = LiveHub::new();
+        let mut client_me = MediaEngine::default();
+        register_live_codecs(&mut client_me).unwrap();
+        let client_api = APIBuilder::new()
+            .with_media_engine(client_me)
+            .with_setting_engine(build_live_setting_engine(true))
+            .build();
+        let client_pc = client_api
+            .new_peer_connection(RTCConfiguration::default())
+            .await
+            .unwrap();
+        client_pc
+            .add_transceiver_from_kind(
+                RTPCodecType::Video,
+                Some(RTCRtpTransceiverInit {
+                    direction: RTCRtpTransceiverDirection::Recvonly,
+                    send_encodings: vec![],
+                }),
+            )
+            .await
+            .unwrap();
+
+        let (rx_tx, mut rx_rx) = tokio::sync::mpsc::channel::<usize>(4);
+        client_pc.on_track(Box::new(move |track, _, _| {
+            let tx = rx_tx.clone();
+            Box::pin(async move {
+                if let Ok((pkt, _)) = track.read_rtp().await {
+                    let _ = tx.send(pkt.payload.len()).await;
+                }
+            })
+        }));
+
+        let offer = client_pc.create_offer(None).await.unwrap();
+        client_pc.set_local_description(offer.clone()).await.unwrap();
+
+        // 剥离 Offer 中的全部 a=candidate 行，模拟 HTTP 页面下浏览器只给 mDNS 候选导致服务端必须走 prflx 的真实场景
+        let offer_no_cands: String = offer
+            .sdp
+            .lines()
+            .filter(|l| !l.starts_with("a=candidate:"))
+            .map(|l| format!("{}\r\n", l))
+            .collect();
+
+        let answer_sdp = hub
+            .negotiate_whep_offer(offer_no_cands, true, false)
+            .await
+            .expect("WHEP negotiation with prflx-only offer should succeed");
+        assert!(
+            answer_sdp.contains("a=candidate:"),
+            "Answer SDP should contain at least one IPv4 host candidate"
+        );
+
+        client_pc
+            .set_remote_description(RTCSessionDescription::answer(answer_sdp).unwrap())
+            .await
+            .expect("client should accept answer SDP");
+
+        // 持续推送 H.264 RTP 测试包，等待 ICE + DTLS + SRTP 建链完成并验证客户端真正收到 RTP 媒体包
+        let mut received_bytes = None;
+        for seq in 1u16..=80 {
+            let mut frame = Vec::from(SRTP_FRAME_MAGIC.as_slice());
+            frame.push(SRTP_KIND_VIDEO);
+            let ts = (seq as u32) * 3000;
+            frame.extend_from_slice(&[
+                0x80,
+                102,
+                (seq >> 8) as u8,
+                (seq & 0xFF) as u8,
+                (ts >> 24) as u8,
+                (ts >> 16) as u8,
+                (ts >> 8) as u8,
+                (ts & 0xFF) as u8,
+                0x12,
+                0x34,
+                0x56,
+                0x78,
+                0x65,
+                0x88,
+                0x84,
+                0x00,
+            ]);
+            hub.push_chunk_async(frame).await;
+            if let Ok(n) = rx_rx.try_recv() {
+                received_bytes = Some(n);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+
+        assert!(
+            received_bytes.unwrap_or(0) > 0,
+            "client did not receive SRTP video packet; server state={}, sent={:?}",
+            hub.webrtc_server_state(),
+            hub.webrtc_sent_counts()
+        );
+        assert!(
+            hub.webrtc_sent_counts().0 > 0,
+            "server webrtc_video_sent should be > 0"
+        );
         let _ = client_pc.close().await;
         hub.stop().await;
     }
