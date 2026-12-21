@@ -12,9 +12,10 @@
 use crate::config::{self, AppSetting, SocialLink, ZoneSetting};
 use crate::logger::{self, LogEntry, MAX_LOG_HISTORY};
 use egui::{
-    Align, Align2, Color32, Context, CursorIcon, FontData, FontDefinitions, FontFamily, FontId,
-    FontTweak, Frame, Layout, Margin, Pos2, Rect, Response, RichText, Rounding, ScrollArea, Sense,
-    Shape, Stroke, TextEdit, Ui, Vec2, Visuals, epaint::Mesh,
+    Align, Align2, Color32, ColorImage, Context, CursorIcon, FontData, FontDefinitions, FontFamily,
+    FontId, FontTweak, Frame, Layout, Margin, Pos2, Rect, Response, RichText, Rounding, ScrollArea,
+    Sense, Shape, Stroke, TextEdit, TextureHandle, TextureOptions, Ui, Vec2, Visuals,
+    epaint::Mesh,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -1011,6 +1012,8 @@ struct SanctuaryGuiApp {
     applied_theme_key: (i32, i32),
     active_tab: NavTab,
     settings_sub: SettingsSubTab,
+    avatar_texture: Option<TextureHandle>,
+    avatar_initial: String,
     logs: VecDeque<LogEntry>,
     log_rx: broadcast::Receiver<LogEntry>,
     log_search: String,
@@ -1032,6 +1035,7 @@ impl SanctuaryGuiApp {
         let palette = M3Palette::from_hue_blend(gui_setting.hue, init_dark_t);
         apply_m3_theme(&cc.egui_ctx, &palette);
 
+        let (avatar_texture, avatar_initial) = load_owner_avatar(&cc.egui_ctx);
         let log_rx = logger::subscribe();
         let initial_logs: VecDeque<LogEntry> = logger::recent(MAX_LOG_HISTORY).into();
         let app_fields = load_app_setting_fields();
@@ -1042,6 +1046,8 @@ impl SanctuaryGuiApp {
             gui_setting,
             active_tab: NavTab::Logs,
             settings_sub: SettingsSubTab::Appearance,
+            avatar_texture,
+            avatar_initial,
             logs: initial_logs,
             log_rx,
             log_search: String::new(),
@@ -1097,27 +1103,26 @@ impl SanctuaryGuiApp {
     }
 
     fn draw_nav_drawer(&mut self, ui: &mut Ui, p: &M3Palette) {
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.add_space(12.0);
-            let (dot_rect, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
-            ui.painter()
-                .circle_filled(dot_rect.center(), 4.2, p.log_info);
-            ui.add_space(2.0);
-            ui.label(
-                RichText::new("Sanctuary")
-                    .font(font_medium(15.0))
-                    .color(p.on_surface),
-            );
+        // 顶部透明窗口拖拽区（为 macOS 红黄绿交通灯留出呼吸空间，支持直接拖拽移动窗口）
+        let drag_h = if cfg!(target_os = "macos") { 30.0 } else { 10.0 };
+        let (_drag_rect, drag_resp) =
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), drag_h), Sense::drag());
+        if drag_resp.drag_started() {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+        }
+
+        // 居中圆形头像（自动读取 owner_source 中的博主头像，缺省展示 M3 徽章）
+        ui.vertical_centered(|ui| {
+            draw_sidebar_avatar(ui, p, self.avatar_texture.as_ref(), &self.avatar_initial);
         });
-        ui.add_space(12.0);
+        ui.add_space(18.0);
 
         ui.vertical(|ui| {
             ui.set_width(ui.available_width());
             self.nav_item(ui, p, NavTab::Logs, "日志");
-            ui.add_space(5.0);
+            ui.add_space(6.0);
             self.nav_item(ui, p, NavTab::Settings, "设置");
-            ui.add_space(5.0);
+            ui.add_space(6.0);
             self.nav_item(ui, p, NavTab::About, "关于");
         });
 
@@ -1568,6 +1573,9 @@ impl SanctuaryGuiApp {
                             .and_then(|_| save_zone_setting_fields(&self.zone_fields))
                         {
                             Ok(_) => {
+                                let (tex, initial) = load_owner_avatar(ui.ctx());
+                                self.avatar_texture = tex;
+                                self.avatar_initial = initial;
                                 logger::tagged_info(
                                     "Config",
                                     "已通过原生 GUI 保存 setting.json 与 owner_source/zone_setting.toml",
@@ -1588,6 +1596,9 @@ impl SanctuaryGuiApp {
                     {
                         self.app_fields = load_app_setting_fields();
                         self.zone_fields = load_zone_setting_fields();
+                        let (tex, initial) = load_owner_avatar(ui.ctx());
+                        self.avatar_texture = tex;
+                        self.avatar_initial = initial;
                         self.config_notice =
                             Some(StatusNotice::Ok("已从磁盘重新加载最新配置文件".to_string()));
                     }
@@ -1718,34 +1729,62 @@ impl eframe::App for SanctuaryGuiApp {
         }
 
         let drawer_w = if ctx.screen_rect().width() < 640.0 {
-            138.0
+            154.0
         } else {
-            174.0
+            192.0
         };
 
         egui::SidePanel::left("sanctuary_nav_drawer")
             .resizable(false)
+            .show_separator_line(false)
             .exact_width(drawer_w)
             .frame(
-                Frame::none()
-                    .fill(p.surface_container)
-                    .inner_margin(Margin::symmetric(12.0, 16.0))
-                    .stroke(Stroke::new(1.0_f32, p.outline_variant)),
+                Frame::none().fill(p.surface).inner_margin(Margin {
+                    left: 10.0,
+                    right: 4.0,
+                    top: 8.0,
+                    bottom: 10.0,
+                }),
             )
             .show(ctx, |ui| {
-                self.draw_nav_drawer(ui, &p);
+                // 悬浮圆角侧栏卡片（红黄绿按钮自然落于卡片左上角）
+                Frame::none()
+                    .fill(p.surface_container)
+                    .stroke(Stroke::new(1.0_f32, p.outline_variant))
+                    .rounding(Rounding::same(18.0))
+                    .inner_margin(Margin::symmetric(12.0, 12.0))
+                    .show(ui, |ui| {
+                        ui.set_min_size(ui.available_size());
+                        self.draw_nav_drawer(ui, &p);
+                    });
             });
 
         egui::CentralPanel::default()
             .frame(
-                Frame::none()
-                    .fill(p.surface)
-                    .inner_margin(Margin::same(20.0)),
+                Frame::none().fill(p.surface).inner_margin(Margin {
+                    left: 14.0,
+                    right: 20.0,
+                    top: 18.0,
+                    bottom: 20.0,
+                }),
             )
-            .show(ctx, |ui| match self.active_tab {
-                NavTab::Logs => self.draw_logs_page(ui, &p),
-                NavTab::Settings => self.draw_settings_page(ui, &p),
-                NavTab::About => self.draw_about_page(ui, &p),
+            .show(ctx, |ui| {
+                // 右侧内容区顶部窄条同样支持拖拽移动窗口
+                let top_drag = Rect::from_min_size(
+                    Pos2::new(ui.max_rect().left(), 0.0),
+                    Vec2::new(ui.max_rect().width(), 16.0),
+                );
+                let drag_resp =
+                    ui.interact(top_drag, ui.make_persistent_id("central_drag_bar"), Sense::drag());
+                if drag_resp.drag_started() {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                }
+
+                match self.active_tab {
+                    NavTab::Logs => self.draw_logs_page(ui, &p),
+                    NavTab::Settings => self.draw_settings_page(ui, &p),
+                    NavTab::About => self.draw_about_page(ui, &p),
+                }
             });
     }
 }
@@ -2592,11 +2631,117 @@ fn draw_theme_orb_button(ui: &mut Ui, p: &M3Palette, is_dark: bool) -> Response 
     resp
 }
 
+/// 从 `owner_source` 加载博主头像并裁剪为抗锯齿圆形纹理；若不存在则回退首字母徽章。
+fn load_owner_avatar(ctx: &Context) -> (Option<TextureHandle>, String) {
+    let zone = config::load_zone_setting_sync();
+    let initial = zone
+        .nickname
+        .trim()
+        .chars()
+        .next()
+        .or_else(|| zone.blog_name.trim().chars().next())
+        .unwrap_or('S')
+        .to_uppercase()
+        .to_string();
+
+    let avatar_name = zone.avatar.trim();
+    if avatar_name.is_empty() {
+        return (None, initial);
+    }
+
+    let base = config::app_base_dir();
+    let candidates = [
+        base.join("owner_source").join(avatar_name),
+        base.join("zone_source").join("image").join(avatar_name),
+        PathBuf::from(avatar_name),
+    ];
+
+    for path in candidates {
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue;
+        };
+        let Ok(img) = image::load_from_memory(&bytes) else {
+            continue;
+        };
+        let target = 192u32;
+        let rgba = img
+            .resize_to_fill(target, target, image::imageops::FilterType::Lanczos3)
+            .to_rgba8();
+        let mut pixels = rgba.into_raw();
+        let center = (target as f32 - 1.0) * 0.5;
+        let radius = target as f32 * 0.5;
+        for y in 0..target {
+            for x in 0..target {
+                let dx = x as f32 - center;
+                let dy = y as f32 - center;
+                let dist = (dx * dx + dy * dy).sqrt();
+                let alpha_scale = (radius - dist).clamp(0.0, 1.0);
+                let idx = ((y * target + x) * 4 + 3) as usize;
+                pixels[idx] = (pixels[idx] as f32 * alpha_scale).round() as u8;
+            }
+        }
+        let color_img = ColorImage::from_rgba_unmultiplied([target as usize, target as usize], &pixels);
+        let handle = ctx.load_texture("sanctuary_owner_avatar", color_img, TextureOptions::LINEAR);
+        return (Some(handle), initial);
+    }
+
+    (None, initial)
+}
+
+/// 绘制侧栏顶部居中圆形头像（带柔和阴影与描边环）。
+fn draw_sidebar_avatar(
+    ui: &mut Ui,
+    p: &M3Palette,
+    texture: Option<&TextureHandle>,
+    initial: &str,
+) {
+    let size = 86.0;
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
+    let center = rect.center();
+    let radius = size * 0.5;
+    let painter = ui.painter();
+
+    // 柔和投影环
+    painter.circle_filled(
+        center + Vec2::new(0.0, 2.0),
+        radius + 1.0,
+        Color32::from_black_alpha(if p.dark { 46 } else { 18 }),
+    );
+
+    if let Some(tex) = texture {
+        painter.image(
+            tex.id(),
+            rect,
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+            Color32::WHITE,
+        );
+    } else {
+        painter.circle_filled(center, radius, p.primary_container);
+        painter.circle_filled(
+            center,
+            radius - 6.0,
+            blend_over(p.primary_container, Color32::from_white_alpha(if p.dark { 12 } else { 64 })),
+        );
+        painter.text(
+            center,
+            Align2::CENTER_CENTER,
+            initial,
+            font_medium(32.0),
+            p.on_primary_container,
+        );
+    }
+
+    painter.circle_stroke(center, radius, Stroke::new(1.5_f32, p.outline_variant));
+}
+
 /// 启动原生 Material 3 服务端桌面 GUI 窗口（必须在主线程调用）。
 pub fn run_gui() -> Result<(), String> {
     let native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("Sanctuary Core")
+            .with_title("")
+            .with_title_shown(false)
+            .with_titlebar_shown(false)
+            .with_fullsize_content_view(true)
             .with_inner_size([960.0, 660.0])
             .with_min_inner_size([420.0, 420.0]),
         ..Default::default()
