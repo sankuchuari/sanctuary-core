@@ -58,3 +58,12 @@
     }
   }
 
+  html.is-color-dragging,
+  html.is-color-dragging * {
+    cursor: none !important;
+  }
+  html.is-color-dragging #sanctuaryCursorDot,
+  html.is-color-dragging #sanctuaryCursorRing {
+    opacity: 0 !important;
+  }
+

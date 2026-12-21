@@ -1636,18 +1636,20 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {
     width: 18px;
     height: 18px;
     border-radius: 50%;
-    background: var(--md-sys-color-primary);
-    border: 2.5px solid var(--md-sys-color-surface);
-    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28);
+    background: transparent;
+    border: 2.5px solid #ffffff;
+    box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.42), inset 0 0 0 1px rgba(0, 0, 0, 0.3), 0 2px 6px rgba(0, 0, 0, 0.38);
+    box-sizing: border-box;
     cursor: pointer;
   }
   .live-m3-light-slider::-moz-range-thumb {
     width: 18px;
     height: 18px;
     border-radius: 50%;
-    background: var(--md-sys-color-primary);
-    border: 2.5px solid var(--md-sys-color-surface);
-    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28);
+    background: transparent;
+    border: 2.5px solid #ffffff;
+    box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.42), inset 0 0 0 1px rgba(0, 0, 0, 0.3), 0 2px 6px rgba(0, 0, 0, 0.38);
+    box-sizing: border-box;
     cursor: pointer;
   }
   .live-m3-custom-row {
@@ -1725,14 +1727,15 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {
     position: absolute;
     left: 0%;
     top: 0%;
-    width: 16px;
-    height: 16px;
+    width: 18px;
+    height: 18px;
     border-radius: 50%;
     border: 2.5px solid #ffffff;
-    box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.45);
+    box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.42), inset 0 0 0 1px rgba(0, 0, 0, 0.3), 0 2px 6px rgba(0, 0, 0, 0.42);
+    box-sizing: border-box;
     transform: translate(-50%, -50%);
     pointer-events: none;
-    background: #ffffff;
+    background: transparent;
   }
   .m3-cp-tool-row {
     display: flex;
@@ -1795,10 +1798,11 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {
     height: 18px;
     border-radius: 50%;
     border: 2.5px solid #ffffff;
-    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35), 0 2px 6px rgba(0, 0, 0, 0.38);
+    box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.42), inset 0 0 0 1px rgba(0, 0, 0, 0.3), 0 2px 6px rgba(0, 0, 0, 0.38);
+    box-sizing: border-box;
     transform: translate(-50%, -50%);
     pointer-events: none;
-    background: #ff0000;
+    background: transparent;
   }
   .m3-cp-inputs-row {
     display: flex;

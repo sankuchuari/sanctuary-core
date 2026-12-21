@@ -514,12 +514,10 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                     if (m3CpSvThumb) {{
                       m3CpSvThumb.style.left = s + '%';
                       m3CpSvThumb.style.top = (100 - v) + '%';
-                      m3CpSvThumb.style.background = dmColor;
                     }}
                     if (m3CpSwatchRing) m3CpSwatchRing.style.background = dmColor;
                     if (m3CpHueThumb) {{
                       m3CpHueThumb.style.left = (h / 360 * 100) + '%';
-                      m3CpHueThumb.style.background = 'hsl(' + h + ', 100%, 50%)';
                     }}
                     if (m3CpHueTrack) m3CpHueTrack.setAttribute('aria-valuenow', String(h));
                     if (!m3CpFields || !m3CpIn0) return;
@@ -756,7 +754,16 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                     writePref('sanctuary_dm_color', dmColor);
                     syncDanmakuUi();
                   }};
+                  const setColorDragging = (active) => {{
+                    document.documentElement.classList.toggle('is-color-dragging', !!active);
+                  }};
+                  const stopColorDragging = () => setColorDragging(false);
+                  window.addEventListener('pointerup', stopColorDragging);
+                  window.addEventListener('pointercancel', stopColorDragging);
+                  window.addEventListener('blur', stopColorDragging);
+
                   if (dmHueSlider) {{
+                    dmHueSlider.addEventListener('pointerdown', () => setColorDragging(true));
                     dmHueSlider.addEventListener('input', () => {{
                       if (dmLightSlider && parseInt(dmLightSlider.value, 10) >= 98) {{
                         dmLightSlider.value = '68';
@@ -765,6 +772,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                     }});
                   }}
                   if (dmLightSlider) {{
+                    dmLightSlider.addEventListener('pointerdown', () => setColorDragging(true));
                     dmLightSlider.addEventListener('input', applySliderColor);
                   }}
 
@@ -818,6 +826,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                     m3CpSvBoard.addEventListener('pointerdown', (ev) => {{
                       ev.preventDefault();
                       ev.stopPropagation();
+                      setColorDragging(true);
                       try {{ m3CpSvBoard.setPointerCapture(ev.pointerId); }} catch (_) {{}}
                       pickSvAt(ev);
                     }});
@@ -827,8 +836,10 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                       pickSvAt(ev);
                     }});
                     m3CpSvBoard.addEventListener('pointerup', (ev) => {{
+                      setColorDragging(false);
                       try {{ if (m3CpSvBoard.hasPointerCapture(ev.pointerId)) m3CpSvBoard.releasePointerCapture(ev.pointerId); }} catch (_) {{}}
                     }});
+                    m3CpSvBoard.addEventListener('pointercancel', stopColorDragging);
                   }}
 
                   if (m3CpHueTrack) {{
@@ -842,6 +853,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                     m3CpHueTrack.addEventListener('pointerdown', (ev) => {{
                       ev.preventDefault();
                       ev.stopPropagation();
+                      setColorDragging(true);
                       try {{ m3CpHueTrack.setPointerCapture(ev.pointerId); }} catch (_) {{}}
                       pickHueAt(ev);
                     }});
@@ -851,8 +863,10 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                       pickHueAt(ev);
                     }});
                     m3CpHueTrack.addEventListener('pointerup', (ev) => {{
+                      setColorDragging(false);
                       try {{ if (m3CpHueTrack.hasPointerCapture(ev.pointerId)) m3CpHueTrack.releasePointerCapture(ev.pointerId); }} catch (_) {{}}
                     }});
+                    m3CpHueTrack.addEventListener('pointercancel', stopColorDragging);
                   }}
 
                   if (m3CpEyeDropper && typeof window.EyeDropper === 'function') {{
@@ -2308,6 +2322,10 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
 
                   const cleanup = () => {{
                     disposed = true;
+                    stopColorDragging();
+                    window.removeEventListener('pointerup', stopColorDragging);
+                    window.removeEventListener('pointercancel', stopColorDragging);
+                    window.removeEventListener('blur', stopColorDragging);
                     document.removeEventListener('fullscreenchange', syncFullscreenUi);
                     document.removeEventListener('webkitfullscreenchange', syncFullscreenUi);
                     document.removeEventListener('click', onDocClick);

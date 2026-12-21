@@ -2083,6 +2083,15 @@
         hueSlider.dataset.bound = '1';
         let hueRaf = 0;
         let pendingHue = null;
+        const stopHueDrag = () => {
+          document.documentElement.classList.remove('is-color-dragging');
+        };
+        hueSlider.addEventListener('pointerdown', () => {
+          document.documentElement.classList.add('is-color-dragging');
+          window.addEventListener('pointerup', stopHueDrag, { once: true });
+          window.addEventListener('pointercancel', stopHueDrag, { once: true });
+          window.addEventListener('blur', stopHueDrag, { once: true });
+        });
         hueSlider.addEventListener('input', () => {
           pendingHue = hueSlider.value;
           if (!hueRaf) {
