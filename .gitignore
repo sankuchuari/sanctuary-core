@@ -1,18 +1,93 @@
-/target
-.DS_Store
-.idea/
-.chromium/
-/SanctuaryAdmin.app/Contents/MacOS/SanctuaryAdmin
-/zone_source/
-/owner_source/zone_setting.toml
-/setting.json
-/privkey.pem
-/fullchain.pem
-/favicon.ico
-/favicon-96.png
-/bin/mediamtx
-/bin/mediamtx.exe
-/mediamtx
-/mediamtx.exe
-/mediamtx.yml
+# ==============================================================================
+# Sanctuary Core - .gitignore
+# 防止开发者 Fork 或本地运行后误提交敏感配置、证书私钥、数据库、日志与个人内容
+# ==============================================================================
 
+# --- Rust / Cargo 构建产物 ---
+/target/
+**/*.rs.bk
+*.pdb
+.cargo/config.toml
+
+# --- 敏感配置文件与密钥（含管理员密钥、推流密钥、第三方同步凭据等）---
+setting.json
+gui_setting.json
+zone_setting.toml
+*.local.json
+*.local.toml
+.env
+.env.*
+*.secret
+secrets/
+credentials/
+cookies.txt
+*.cookies
+
+# --- TLS / HTTPS 证书与私钥 ---
+auto.crt
+auto.key
+*.crt
+*.cer
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+certs/
+ssl/
+
+# --- 运行时数据库与状态文件 ---
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.sqlite-shm
+*.sqlite-wal
+sanctuary.db*
+content.db*
+
+# --- 运行日志与临时缓存 ---
+log/
+logs/
+*.log
+tmp/
+temp/
+.cache/
+*.tmp
+
+# --- 个人站点内容、上传媒体与同步缓存 ---
+# 如需在仓库中托管示例内容，请改用专门的示例目录
+owner/
+zones/
+zone_source/
+posts/
+uploads/
+media/
+music/
+live_cache/
+hls/
+.chromium/
+
+# --- 桌面打包临时产物 ---
+*.app/
+*.dmg
+*.pkg
+*.msi
+*.exe
+*.AppImage
+
+# --- 操作系统与编辑器杂项 ---
+.DS_Store
+._*
+.Spotlight-V100
+.Trashes
+Thumbs.db
+ehthumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.iml
+*.swp
+*.swo
+*~

@@ -48,6 +48,9 @@ pub struct AppSetting {
     /// 站点规范公开地址（留空则根据请求 `Host` 动态推导）。
     #[serde(default)]
     pub site_url: String,
+    /// 网页样式组件包名称（对应 `styles/<style_pack>.style/`，默认 `"Material-Design-3"`，修改后需重启生效）。
+    #[serde(default = "default_style_pack")]
+    pub style_pack: String,
     /// 服务监听 IPv4 地址（默认 `"0.0.0.0"`，修改后需重启生效）。
     #[serde(default = "default_server_host")]
     pub server_host: String,
@@ -198,6 +201,7 @@ impl Default for AppSetting {
     fn default() -> Self {
         Self {
             site_url: String::new(),
+            style_pack: default_style_pack(),
             server_host: default_server_host(),
             server_port: default_server_port(),
             enable_ipv6: default_true(),
@@ -252,6 +256,10 @@ impl Default for AppSetting {
 
 fn default_true() -> bool {
     true
+}
+
+fn default_style_pack() -> String {
+    crate::web::style_pack::DEFAULT_STYLE_PACK.to_string()
 }
 
 fn default_server_host() -> String {
@@ -424,6 +432,7 @@ pub fn setting_json_path() -> PathBuf {
 /// 首次启动自动生成的默认 `setting.json` 模板内容。
 pub const DEFAULT_SETTING_JSON: &str = r#"{
   "site_url": "",
+  "style_pack": "Material-Design-3",
   "server_host": "0.0.0.0",
   "server_port": 30087,
   "enable_ipv6": true,
@@ -760,6 +769,16 @@ pub fn tls_paths() -> Option<(PathBuf, PathBuf)> {
 }
 
 /// 返回服务监听的 IPv4 地址（留空时回退为 [`SERVER_HOST`]）。
+/// 返回当前启用的网页 `.style` 样式组件包名称（默认 `"Material-Design-3"`）。
+pub fn style_pack() -> String {
+    let raw = app_setting().style_pack.trim();
+    if raw.is_empty() {
+        crate::web::style_pack::DEFAULT_STYLE_PACK.to_string()
+    } else {
+        raw.to_string()
+    }
+}
+
 pub fn server_host() -> String {
     let h = app_setting().server_host.trim();
     if h.is_empty() {

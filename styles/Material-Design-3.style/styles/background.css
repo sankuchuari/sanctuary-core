@@ -1,0 +1,63 @@
+/* ==========================================================================
+ * Sanctuary Core - 背景样式 (styles/background.css)
+ * 包含：
+ * 1. 可选静态网页背景图层 (#sanctuaryBgImage)，图片统一放在样式包 backgrounds/ 目录，
+ *    通过 manifest.json 中的 background 字段控制日/夜间图片、缩放、模糊、透明度与遮罩。
+ * 2. 全屏动态几何背景画布 (#bgTrianglesCanvas)，可在 manifest.json 中将
+ *    enable_canvas_effect 设为 false 关闭，或设为 true 与背景图叠加渲染。
+ * 3. 明暗主题切换时的 View Transition 过渡层。
+ * ========================================================================== */
+
+  #sanctuaryBgImage {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100vh;
+    height: 100lvh;
+    z-index: 0;
+    pointer-events: none;
+    background-repeat: no-repeat;
+    background-size: var(--sanctuary-bg-size, cover);
+    background-position: var(--sanctuary-bg-position, center center);
+    opacity: var(--sanctuary-bg-opacity, 1);
+    filter: blur(var(--sanctuary-bg-blur, 0px));
+    transform: scale(var(--sanctuary-bg-scale, 1));
+    background-image: var(--sanctuary-bg-image-light, none);
+    transition: opacity 0.35s ease;
+  }
+  [data-theme="dark"] #sanctuaryBgImage {
+    background-image: var(--sanctuary-bg-image-dark, var(--sanctuary-bg-image-light, none));
+  }
+  #sanctuaryBgImage::after {
+    content: "";
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    background: var(--sanctuary-bg-scrim-light, transparent);
+  }
+  [data-theme="dark"] #sanctuaryBgImage::after {
+    background: var(--sanctuary-bg-scrim-dark, transparent);
+  }
+
+  #bgTrianglesCanvas {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100vh;
+    height: 100lvh;
+    z-index: 0;
+    pointer-events: none;
+    display: block;
+  }
+  @media (max-width: 720px), (hover: none) and (pointer: coarse) {
+    #bgTrianglesCanvas {
+      display: none;
+    }
+  }
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation: none;
+    mix-blend-mode: normal;
+  }
+  ::view-transition-old(root) { z-index: 1; }
+  ::view-transition-new(root) { z-index: 9999; }

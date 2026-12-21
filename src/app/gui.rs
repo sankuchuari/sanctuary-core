@@ -49,11 +49,11 @@ pub const HUE_PRESETS: &[(&str, f32)] = &[
 const GUI_SETTING_FILE: &str = "gui_setting.json";
 
 /// 内置开源等宽字体（Google Roboto Mono，SIL OFL 1.1），零外部运行时依赖。
-const EMBEDDED_MONO_REGULAR: &[u8] = include_bytes!("../assets/fonts/RobotoMono-Regular.ttf");
-const EMBEDDED_MONO_BOLD: &[u8] = include_bytes!("../assets/fonts/RobotoMono-Bold.ttf");
+const EMBEDDED_MONO_REGULAR: &[u8] = include_bytes!("../../assets/fonts/RobotoMono-Regular.ttf");
+const EMBEDDED_MONO_BOLD: &[u8] = include_bytes!("../../assets/fonts/RobotoMono-Bold.ttf");
 
 /// 内置项目应用图标（编译期直接嵌入二进制，用于侧栏圆形图标与系统/Dock 圆角图标）。
-const EMBEDDED_PROJECT_ICON: &[u8] = include_bytes!("../project_icon.jpg");
+const EMBEDDED_PROJECT_ICON: &[u8] = include_bytes!("../../project_icon.jpg");
 
 /// 中等字重字体族名称（用于标题、按钮标签与激活态导航项）。
 const FONT_MEDIUM: &str = "medium";
@@ -765,6 +765,7 @@ enum StatusNotice {
 
 const APP_SETTING_SCHEMA: &[(&str, &str, FieldValueKind)] = &[
     ("site_url", "站点规范公开地址（留空则按请求 Host 动态推导）", FieldValueKind::String),
+    ("style_pack", "网页 .style 样式组件包名称（位于 styles/ 目录，修改后需重启生效）", FieldValueKind::String),
     ("server_host", "IPv4 服务监听地址（修改后需重启生效）", FieldValueKind::String),
     ("server_port", "HTTP / HTTPS 监听端口（修改后需重启生效）", FieldValueKind::U16),
     ("enable_ipv6", "启用 IPv6 双栈监听（true / false，重启生效）", FieldValueKind::Bool),

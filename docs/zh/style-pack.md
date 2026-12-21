@@ -1,0 +1,144 @@
+# `.style` 网页样式组件包编写规范
+
+[English](../en/style-pack.md) | **简体中文** · [返回首页](../../README.md) · [使用说明](./usage.md) · [OBS 直播配置](./obs-streaming.md)
+
+Sanctuary Core 将网页前端的样式、交互脚本与静态背景图统一封装为可迁移的 **`.style` 样式组件包**，集中存放在项目根目录的 `styles/` 下。内置默认主题包为 **`styles/Material-Design-3.style/`**。
+
+其他开发者 Fork 项目或分享主题时，只需复制、修改或新增一个 `<主题名>.style` 文件夹，并在 `setting.json` 中切换 `style_pack` 即可完成整套网页外观迁移，无需修改任何 Rust 源码。
+
+---
+
+## 1. 组件包目录结构
+
+每个 `.style` 组件包都是一个独立目录，命名为 `<pack-name>.style`：
+
+```text
+styles/
+└── Material-Design-3.style/
+    ├── manifest.json           # 组件包清单、背景图配置与动效开关（核心入口）
+    ├── backgrounds/            # 网页静态背景图摆放目录（支持日/夜间双图）
+    │   ├── README.md           # 背景图摆放快捷说明
+    │   ├── light.webp          # （示例）日间模式背景图
+    │   └── dark.webp           # （示例）夜间模式背景图
+    ├── styles/                 # 模块化 CSS 文件（按 manifest.json 顺序合并加载）
+    │   ├── base.css            # 主题色变量、全局基础排版与布局框架
+    │   ├── background.css      # 静态背景层 (#sanctuaryBgImage) 与 Canvas 动效层样式
+    │   ├── cards.css           # 内容卡片、文章与动态皮肤
+    │   └── cursor.css          # 自定义跟随光标样式
+    └── scripts/                # 前端交互与动效脚本（按 manifest.json 顺序合并加载）
+        ├── core.js             # 页面核心交互、主题切换、媒体播放与内容渲染
+        ├── background.js       # Canvas 动态几何背景脚本
+        └── cursor.js           # 自定义光标交互脚本
+```
+
+> **加载与回退机制**：服务端优先从磁盘读取 `styles/<style_pack>.style/` 中的实时文件（修改后刷新页面即可生效）；若磁盘文件缺失，则自动回退到编译期内置的 `Material-Design-3.style` 资源，保证站点永不白屏。
+
+---
+
+## 2. `manifest.json` 规范说明
+
+`manifest.json` 定义了组件包的元信息、资源加载顺序、静态背景图策略以及动效开关：
+
+```json
+{
+  "name": "Material-Design-3",
+  "display_name": "Material Design 3",
+  "version": "1.0.0",
+  "author": "Sanctuary Project",
+  "description": "Sanctuary Core 默认 Material Design 3 动态色相主题包，支持自定义静态背景图以及动态几何画布的关闭或叠加。",
+  "styles": [
+    "styles/base.css",
+    "styles/background.css",
+    "styles/cards.css",
+    "styles/cursor.css"
+  ],
+  "scripts": [
+    "scripts/core.js",
+    "scripts/background.js",
+    "scripts/cursor.js"
+  ],
+  "background": {
+    "image_light": "",
+    "image_dark": "",
+    "size": "cover",
+    "position": "center center",
+    "opacity": 1.0,
+    "blur_px": 0,
+    "overlay_scrim_light": "rgba(255, 255, 255, 0.25)",
+    "overlay_scrim_dark": "rgba(12, 13, 18, 0.45)",
+    "enable_canvas_effect": true
+  },
+  "effects": {
+    "enable_custom_cursor": true
+  }
+}
+```
+
+### 字段详解
+
+- **`name` / `display_name` / `version` / `author` / `description`**：组件包标识与展示元数据。
+- **`styles`**：CSS 相对路径数组，服务端会按数组顺序拼接并在必要时压缩输出。
+- **`scripts`**：JS 相对路径数组，服务端按顺序拼接输出。
+- **`background`**：静态背景图与 Canvas 动效组合控制区（详见第 3 节）。
+- **`effects.enable_custom_cursor`**：是否启用自定义跟随光标（`true` / `false`）。
+
+---
+
+## 3. 网页背景图摆放与动效叠加规则
+
+网页底层 DOM 结构固定为两层叠加（由 `src/web/page/shell.rs` 渲染）：
+
+```html
+<!-- 底层：静态背景图与可读性遮罩 -->
+<div id="sanctuaryBgImage" aria-hidden="true"></div>
+<!-- 顶层：可选的 Canvas 几何动效 -->
+<canvas id="bgTrianglesCanvas" aria-hidden="true"></canvas>
+```
+
+### 3.1 摆放背景图
+
+1. 将图片放入当前组件包的 `backgrounds/` 目录中（例如 `styles/Material-Design-3.style/backgrounds/wallpaper.webp`）。
+2. 支持的图片格式：`.jpg`、`.jpeg`、`.png`、`.webp`、`.avif`、`.gif`、`.svg`。
+3. 服务端会自动通过安全路由 `/style-assets/backgrounds/<文件名>` 提供访问（已做路径穿越防护，禁止 `..`）。
+4. 在 `manifest.json` 的 `background` 字段中填入文件名即可（仅填文件名或 `backgrounds/<文件名>` 均可）。
+
+### 3.2 三种常见背景组合方案
+
+| 场景 | `image_light` / `image_dark` | `enable_canvas_effect` | 效果 |
+| :--- | :--- | :--- | :--- |
+| **纯动效（默认）** | 均留空 `""` | `true` | 仅显示默认主题底色与动态 Canvas 几何背景 |
+| **纯静态背景图（关闭动效）** | 填入图片文件名 | **`false`** | 隐藏 Canvas 动效层，仅显示静态背景图 + 可读性遮罩 |
+| **静态背景图 + 叠加动效** | 填入图片文件名 | **`true`** | 静态背景图在底层，半透明 Canvas 动效叠加在背景图上方 |
+
+### 3.3 背景视觉微调参数
+
+- **`image_light` / `image_dark`**：分别指定日间与夜间模式的背景图；如果只填了 `image_light`，夜间模式会自动复用该图片并叠加 `overlay_scrim_dark` 暗色遮罩。
+- **`size` / `position`**：对应 CSS `background-size`（如 `cover`、`contain`）与 `background-position`（如 `center center`、`center top`）。
+- **`opacity`**：背景图透明度（`0.0` – `1.0`）。
+- **`blur_px`**：背景图高斯模糊半径（像素，如 `4.0` 可做出柔和磨砂壁纸效果）。
+- **`overlay_scrim_light` / `overlay_scrim_dark`**：日/夜间可读性遮罩层颜色，保证前景卡片与文字在复杂背景图上依然清晰可读；不需要遮罩时可设为 `"transparent"`。
+
+---
+
+## 4. 如何制作并切换自定义 `.style` 组件包
+
+1. **复制模板**：
+   ```bash
+   cp -r styles/Material-Design-3.style styles/My-Custom-Theme.style
+   ```
+2. **修改清单**：编辑 `styles/My-Custom-Theme.style/manifest.json`，将 `name` 改为 `"My-Custom-Theme"`，按需修改 `display_name`、`author`、`background` 与 `effects`。
+3. **定制样式**：
+   - 仅换配色、排版与圆角：重点修改 `styles/base.css` 中的 CSS 变量与基础规则。
+   - 修改卡片与皮肤：调整 `styles/cards.css` 与 `styles/background.css`。
+   - 更换背景图：将图片放入 `backgrounds/` 并更新 `manifest.json`。
+4. **启用新组件包**：
+   - 在 `setting.json`（或桌面端 **设置 → 配置设置**）中将 `style_pack` 修改为 `"My-Custom-Theme"`（无需写 `.style` 后缀）。
+   - 保存后刷新网页即可看到新样式生效。
+
+---
+
+## 5. 开发与迁移注意事项
+
+- **禁止跨目录路径引用**：`manifest.json` 中的 `styles`、`scripts` 和 `background` 路径仅允许引用当前 `.style` 包内的相对路径，任何包含 `..` 或绝对路径的引用都会被安全校验拦截。
+- **保留核心 DOM 钩子 ID**：若重写 `styles/` 或 `scripts/`，请保留 `#sanctuaryBgImage`、`#bgTrianglesCanvas` 以及页面核心交互节点 ID，以确保服务端渲染的 HTML 壳层正常挂载。
+- **图片体积建议**：网页背景图推荐使用 `.webp` 或 `.avif` 格式，单张大小控制在 `300 KB – 1.5 MB` 以内，以获得最佳首屏加载体验。

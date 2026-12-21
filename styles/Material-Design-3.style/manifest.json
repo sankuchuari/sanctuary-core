@@ -1,0 +1,32 @@
+{
+  "name": "Material-Design-3",
+  "display_name": "Material Design 3",
+  "version": "1.0.0",
+  "author": "Sanctuary Project",
+  "description": "Sanctuary Core 默认 Material Design 3 动态色相主题包，支持自定义静态背景图以及动态几何画布的关闭或叠加。",
+  "styles": [
+    "styles/base.css",
+    "styles/background.css",
+    "styles/cards.css",
+    "styles/cursor.css"
+  ],
+  "scripts": [
+    "scripts/core.js",
+    "scripts/background.js",
+    "scripts/cursor.js"
+  ],
+  "background": {
+    "image_light": "",
+    "image_dark": "",
+    "size": "cover",
+    "position": "center center",
+    "opacity": 1.0,
+    "blur_px": 0,
+    "overlay_scrim_light": "rgba(255, 255, 255, 0.25)",
+    "overlay_scrim_dark": "rgba(12, 13, 18, 0.45)",
+    "enable_canvas_effect": true
+  },
+  "effects": {
+    "enable_custom_cursor": true
+  }
+}

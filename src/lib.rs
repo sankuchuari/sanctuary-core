@@ -2,34 +2,32 @@
 //!
 //! 基于 Rust（`axum` + `tokio` + `sqlx`）构建的自托管个人空间与博客引擎。
 //!
-//! ## 系统架构
+//! ## 模块目录结构
 //!
-//! - **Web 路由与中间件层**（[`crate`]）：双栈 IPv4/IPv6 与可选 `rustls` TLS 监听、
-//!   安全响应头、HTML 自动压缩（[`minify`]）、Brotli/Gzip 文本压缩以及反 DDoS 防护（[`ddos`]）。
-//! - **服务端渲染与静态资源层**（[`page`]）：内置 Material 3 页面、动态流分页 API、
-//!   图片缩略图/外链代理缓存与视频封面提取。
-//! - **数据持久化层**（[`db`]、[`content_db`]）：双 SQLite 库分别承载用户会话/留言板与说说/日志/相册/评论/提问箱。
-//! - **配置与权限层**（[`config`]、[`auth`]）：`setting.json` 与 `owner_source/zone_setting.toml` 自动模板初始化与密钥校验。
-//! - **实时交互与扩展层**（[`live`]、[`protocol`]、[`music`]、[`gui`]、[`logger`]、[`x_sync`]、[`qzone_sync`]）：
-//!   WebSocket 直播推流与桌面控制端同步、音乐播放器与 `.ncm` 解码、原生服务端 GUI 以及可选的 X / QQ 空间同步。
+//! 源码按业务职责划分为 7 个功能目录，并在根 crate 保留扁平重导出以兼容外部调用：
+//! - [`core`]（[`config`]、[`auth`]、[`logger`]、[`protocol`]）：配置加载、鉴权、日志落盘与控制协议；
+//! - [`storage`]（[`db`]、[`content_db`]）：双 SQLite 数据库（用户/留言板 + 说说/日志/相册/评论/提问箱）；
+//! - [`net`]（[`ddos`]、[`net_probe`]）：分片限流防护与 IPv4/IPv6 公网连通性探测；
+//! - [`media`]（[`live`]、[`live_ingest`]、[`music`]、[`link_preview`]）：OBS RTMP/SRT 直播推流、WebRTC/LL-HLS/FLV 播放、音乐曲库与外链预览；
+//! - [`sync`]（[`x_sync`]、[`qzone_sync`]）：可选的 X 与 QQ 空间内容同步；
+//! - [`web`]（[`page`]、[`style_pack`]、[`minify`]）：服务端渲染页面、可迁移 `.style` 样式组件包与轻量压缩；
+//! - [`app`]（[`gui`]）：原生 Material 3 服务端管理界面。
 
-pub mod gui;
-pub mod auth;
-pub mod config;
-pub mod content_db;
-pub mod db;
-pub mod ddos;
-pub mod link_preview;
-pub mod live;
-pub mod live_ingest;
-pub mod logger;
-pub mod minify;
-pub mod music;
-pub mod net_probe;
-pub mod page;
-pub mod protocol;
-pub mod qzone_sync;
-pub mod x_sync;
+pub mod app;
+pub mod core;
+pub mod media;
+pub mod net;
+pub mod storage;
+pub mod sync;
+pub mod web;
+
+pub use app::gui;
+pub use core::{auth, config, logger, protocol};
+pub use media::{link_preview, live, live_ingest, music};
+pub use net::{ddos, net_probe};
+pub use storage::{content_db, db};
+pub use sync::{qzone_sync, x_sync};
+pub use web::{minify, page, style_pack};
 
 use auth::require_owner;
 use axum::{
@@ -564,6 +562,7 @@ pub async fn run() {
         .route("/favicon-96.png", get(serve_favicon_png))
         .route("/static/shell-css/:file", get(serve_shell_css))
         .route("/static/shell-js/:file", get(serve_shell_js))
+        .route("/style-assets/*path", get(serve_style_asset))
         .route("/sitemap.xml", get(serve_sitemap_xml))
         .route("/robots.txt", get(serve_robots_txt))
         .route("/api/video_poster", get(api_video_poster))
@@ -1237,6 +1236,37 @@ async fn serve_shell_css(Path(req_hash): Path<String>, headers: HeaderMap) -> Re
         .header(header::CACHE_CONTROL, cache_ctrl)
         .body(Body::from(css))
         .unwrap()
+}
+
+async fn serve_style_asset(Path(rel): Path<String>) -> Response {
+    let Some(file_path) = style_pack::resolve_style_background_file(&rel) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Ok(bytes) = fs::read(&file_path).await else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let mime = match file_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("jpg") | Some("jpeg") => "image/jpeg",
+        Some("png") => "image/png",
+        Some("webp") => "image/webp",
+        Some("avif") => "image/avif",
+        Some("gif") => "image/gif",
+        Some("svg") => "image/svg+xml",
+        _ => "application/octet-stream",
+    };
+    let mut resp = Response::new(Body::from(bytes));
+    resp.headers_mut()
+        .insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
+    resp.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=86400"),
+    );
+    resp
 }
 
 async fn serve_shell_js(Path(req_hash): Path<String>, headers: HeaderMap) -> Response {

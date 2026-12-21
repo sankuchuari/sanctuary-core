@@ -204,6 +204,7 @@ pub(super) fn m3_shell_with_seo(
   </div>
   <div id="pjaxProgressBar" aria-hidden="true"></div>
   <canvas id="sanctuarySplashCanvas" aria-hidden="true"></canvas>
+  <div id="sanctuaryBgImage" aria-hidden="true"></div>
   <canvas id="bgTrianglesCanvas" aria-hidden="true"></canvas>
   <div id="sanctuaryCursorDot" aria-hidden="true"></div>
   <div id="sanctuaryCursorRing" aria-hidden="true"></div>
