@@ -353,24 +353,64 @@ fn default_live_srt_port() -> u16 {
 
 static APP_SETTING_CACHE: std::sync::OnceLock<AppSetting> = std::sync::OnceLock::new();
 
+/// 根据可执行文件路径解析运行期数据根目录（支持 Cargo `target/` 与 macOS `.app` 包）。
+fn resolve_base_dir_from_exe(exe: &std::path::Path) -> Option<PathBuf> {
+    let dir = exe.parent()?;
+
+    // macOS .app 包：`<dir>/<App>.app/Contents/MacOS/<bin>`
+    if dir.file_name().and_then(|n| n.to_str()) == Some("MacOS") {
+        if let Some(contents_dir) = dir.parent() {
+            if contents_dir.file_name().and_then(|n| n.to_str()) == Some("Contents") {
+                if let Some(app_bundle) = contents_dir.parent() {
+                    let is_app = app_bundle
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .map(|e| e.eq_ignore_ascii_case("app"))
+                        .unwrap_or(false);
+                    if is_app {
+                        // 若 `.app` 位于 `target/{debug,release}/bundle/...` 下，返回项目根目录（`target` 上级）
+                        if let Some(target_dir) = app_bundle
+                            .ancestors()
+                            .take(6)
+                            .find(|p| p.file_name().and_then(|n| n.to_str()) == Some("target"))
+                        {
+                            if let Some(project_root) = target_dir.parent() {
+                                return Some(project_root.to_path_buf());
+                            }
+                        }
+                        // 否则返回 `.app` 所在的外部目录（而非 `Contents/MacOS`）
+                        if let Some(bundle_parent) = app_bundle.parent() {
+                            return Some(bundle_parent.to_path_buf());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let in_cargo_target = dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|n| n == "debug" || n == "release" || n == "deps")
+        .unwrap_or(false)
+        && dir
+            .ancestors()
+            .take(3)
+            .any(|p| p.file_name().and_then(|n| n.to_str()) == Some("target"));
+    if !in_cargo_target {
+        return Some(dir.to_path_buf());
+    }
+    None
+}
+
 /// 解析运行期数据根目录：
+/// - 在 macOS `.app` 包内运行时：若位于 `target/.../bundle/` 下则回到项目根目录，否则使用 `.app` 所在目录；
 /// - 独立运行（如移动后的 exe / 可执行文件）时使用可执行文件所在目录；
 /// - 通过 `cargo run` 在 `target/{debug,release}` 下运行时使用当前工作目录（项目根目录）。
 pub fn app_base_dir() -> PathBuf {
     if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            let in_cargo_target = dir
-                .file_name()
-                .and_then(|n| n.to_str())
-                .map(|n| n == "debug" || n == "release" || n == "deps")
-                .unwrap_or(false)
-                && dir
-                    .ancestors()
-                    .take(3)
-                    .any(|p| p.file_name().and_then(|n| n.to_str()) == Some("target"));
-            if !in_cargo_target {
-                return dir.to_path_buf();
-            }
+        if let Some(base) = resolve_base_dir_from_exe(&exe) {
+            return base;
         }
     }
     std::env::current_dir().unwrap_or_else(|_| PathBuf::from(env!("CARGO_MANIFEST_DIR")))

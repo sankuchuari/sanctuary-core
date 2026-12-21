@@ -32,3 +32,12 @@ egui = "0.29"
 
 [patch.crates-io]
 webrtc-ice = { path = "patches/webrtc-ice" }
+
+[package.metadata.bundle]
+name = "Sanctuary Core"
+identifier = "org.sanctuary.core"
+icon = ["assets/icon.icns"]
+version = "1.0.0"
+copyright = "Copyright (c) 2025-2026 Sanctuary Project (BSD-3-Clause)"
+category = "public.app-category.utilities"
+short_description = "Sanctuary Core"
