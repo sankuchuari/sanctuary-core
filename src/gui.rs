@@ -12,13 +12,14 @@
 use crate::config::{self, AppSetting, SocialLink, ZoneSetting};
 use crate::logger::{self, LogEntry, MAX_LOG_HISTORY};
 use egui::{
-    Align, Color32, Context, FontData, FontDefinitions, FontFamily, FontId, Frame, Layout, Margin,
-    Pos2, Rect, Response, RichText, Rounding, ScrollArea, Sense, Shape, Stroke, TextEdit, Ui, Vec2,
-    Visuals, epaint::Mesh,
+    Align, Align2, Color32, Context, CursorIcon, FontData, FontDefinitions, FontFamily, FontId,
+    FontTweak, Frame, Layout, Margin, Pos2, Rect, Response, RichText, Rounding, ScrollArea, Sense,
+    Shape, Stroke, TextEdit, Ui, Vec2, Visuals, epaint::Mesh,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::broadcast;
 
@@ -42,6 +43,32 @@ pub const HUE_PRESETS: &[(&str, f32)] = &[
 
 /// GUI 本地持久化配置文件名（存放在运行期根目录）。
 const GUI_SETTING_FILE: &str = "gui_setting.json";
+
+/// 内置开源等宽字体（Google Roboto Mono，SIL OFL 1.1），零外部运行时依赖。
+const EMBEDDED_MONO_REGULAR: &[u8] = include_bytes!("../assets/fonts/RobotoMono-Regular.ttf");
+const EMBEDDED_MONO_BOLD: &[u8] = include_bytes!("../assets/fonts/RobotoMono-Bold.ttf");
+
+/// 中等字重字体族名称（用于标题、按钮标签与激活态导航项）。
+const FONT_MEDIUM: &str = "medium";
+
+/// 粗体等宽字体族名称（用于配置项键名与强调代码片段）。
+const FONT_MONO_BOLD: &str = "mono_bold";
+
+fn font_regular(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Proportional)
+}
+
+fn font_medium(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name(Arc::from(FONT_MEDIUM)))
+}
+
+fn font_mono(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Monospace)
+}
+
+fn font_mono_bold(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name(Arc::from(FONT_MONO_BOLD)))
+}
 
 /// 原生 GUI 界面设置（持久化至 `gui_setting.json`）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -140,20 +167,20 @@ impl M3Palette {
             Self {
                 dark: true,
                 hue: h,
-                primary: hsl(h, 0.78, 0.76),
-                on_primary: hsl(h, 0.58, 0.15),
-                primary_container: hsl(h, 0.40, 0.27),
-                on_primary_container: hsl(h, 0.85, 0.91),
-                secondary_container: hsl(h_sec, 0.22, 0.24),
-                on_secondary_container: hsl(h_sec, 0.50, 0.88),
-                surface: hsl(h, 0.13, 0.08),
-                surface_dim: hsl(h, 0.14, 0.06),
-                surface_container: hsl(h, 0.14, 0.12),
-                surface_container_high: hsl(h, 0.15, 0.17),
-                on_surface: Color32::from_rgb(233, 235, 241),
+                primary: hsl(h, 0.76, 0.75),
+                on_primary: hsl(h, 0.58, 0.14),
+                primary_container: hsl(h, 0.38, 0.25),
+                on_primary_container: hsl(h, 0.85, 0.92),
+                secondary_container: hsl(h_sec, 0.24, 0.23),
+                on_secondary_container: hsl(h_sec, 0.52, 0.90),
+                surface: hsl(h, 0.12, 0.08),
+                surface_dim: hsl(h, 0.13, 0.06),
+                surface_container: hsl(h, 0.13, 0.115),
+                surface_container_high: hsl(h, 0.14, 0.165),
+                on_surface: Color32::from_rgb(235, 237, 242),
                 on_surface_variant: Color32::from_rgb(164, 171, 186),
                 outline: hsl(h, 0.14, 0.38),
-                outline_variant: hsl(h, 0.15, 0.23),
+                outline_variant: hsl(h, 0.14, 0.21),
                 log_info: Color32::from_rgb(122, 224, 145),
                 log_warn_err: Color32::from_rgb(255, 212, 102),
                 log_exception: Color32::from_rgb(255, 114, 114),
@@ -162,24 +189,40 @@ impl M3Palette {
             Self {
                 dark: false,
                 hue: h,
-                primary: hsl(h, 0.68, 0.42),
+                primary: hsl(h, 0.68, 0.41),
                 on_primary: Color32::WHITE,
                 primary_container: hsl(h, 0.78, 0.90),
                 on_primary_container: hsl(h, 0.62, 0.18),
-                secondary_container: hsl(h_sec, 0.34, 0.88),
-                on_secondary_container: hsl(h_sec, 0.42, 0.18),
-                surface: hsl(h, 0.20, 0.98),
-                surface_dim: hsl(h, 0.18, 0.94),
-                surface_container: hsl(h, 0.20, 0.94),
-                surface_container_high: hsl(h, 0.22, 0.89),
-                on_surface: Color32::from_rgb(28, 29, 34),
-                on_surface_variant: Color32::from_rgb(92, 97, 110),
-                outline: hsl(h, 0.16, 0.62),
-                outline_variant: hsl(h, 0.18, 0.83),
-                log_info: Color32::from_rgb(26, 127, 55),
+                secondary_container: hsl(h_sec, 0.36, 0.89),
+                on_secondary_container: hsl(h_sec, 0.46, 0.17),
+                surface: hsl(h, 0.22, 0.985),
+                surface_dim: hsl(h, 0.18, 0.95),
+                surface_container: hsl(h, 0.22, 0.95),
+                surface_container_high: hsl(h, 0.22, 0.905),
+                on_surface: Color32::from_rgb(26, 28, 33),
+                on_surface_variant: Color32::from_rgb(95, 100, 114),
+                outline: hsl(h, 0.15, 0.62),
+                outline_variant: hsl(h, 0.18, 0.86),
+                log_info: Color32::from_rgb(24, 128, 56),
                 log_warn_err: Color32::from_rgb(176, 114, 0),
                 log_exception: Color32::from_rgb(207, 34, 46),
             }
+        }
+    }
+
+    fn state_hover(&self) -> Color32 {
+        if self.dark {
+            Color32::from_white_alpha(16)
+        } else {
+            Color32::from_black_alpha(13)
+        }
+    }
+
+    fn state_press(&self) -> Color32 {
+        if self.dark {
+            Color32::from_white_alpha(28)
+        } else {
+            Color32::from_black_alpha(24)
         }
     }
 }
@@ -204,6 +247,16 @@ pub fn hsl(h: f32, s: f32, l: f32) -> Color32 {
     )
 }
 
+fn blend_over(base: Color32, overlay: Color32) -> Color32 {
+    let a = overlay.a() as f32 / 255.0;
+    let inv = 1.0 - a;
+    Color32::from_rgb(
+        (base.r() as f32 * inv + overlay.r() as f32 * a).round() as u8,
+        (base.g() as f32 * inv + overlay.g() as f32 * a).round() as u8,
+        (base.b() as f32 * inv + overlay.b() as f32 * a).round() as u8,
+    )
+}
+
 fn apply_m3_theme(ctx: &Context, p: &M3Palette) {
     let mut visuals = if p.dark {
         Visuals::dark()
@@ -222,6 +275,7 @@ fn apply_m3_theme(ctx: &Context, p: &M3Palette) {
     visuals.window_rounding = Rounding::same(16.0);
     visuals.window_stroke = Stroke::new(1.0_f32, p.outline_variant);
     visuals.menu_rounding = Rounding::same(12.0);
+    visuals.text_cursor.stroke = Stroke::new(1.8_f32, p.primary);
 
     let rounding = Rounding::same(12.0);
     visuals.widgets.noninteractive.bg_fill = p.surface_container;
@@ -234,13 +288,13 @@ fn apply_m3_theme(ctx: &Context, p: &M3Palette) {
     visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, p.on_surface);
     visuals.widgets.inactive.rounding = rounding;
 
-    visuals.widgets.hovered.bg_fill = p.primary_container;
-    visuals.widgets.hovered.bg_stroke = Stroke::new(1.2_f32, p.primary);
-    visuals.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, p.on_primary_container);
+    visuals.widgets.hovered.bg_fill = blend_over(p.surface_container_high, p.state_hover());
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, p.outline);
+    visuals.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, p.on_surface);
     visuals.widgets.hovered.rounding = rounding;
 
     visuals.widgets.active.bg_fill = p.primary_container;
-    visuals.widgets.active.bg_stroke = Stroke::new(1.4_f32, p.primary);
+    visuals.widgets.active.bg_stroke = Stroke::new(1.2_f32, p.primary);
     visuals.widgets.active.fg_stroke = Stroke::new(1.0_f32, p.on_primary_container);
     visuals.widgets.active.rounding = rounding;
 
@@ -248,8 +302,9 @@ fn apply_m3_theme(ctx: &Context, p: &M3Palette) {
 
     let mut style = (*ctx.style()).clone();
     style.spacing.item_spacing = Vec2::new(8.0, 8.0);
-    style.spacing.button_padding = Vec2::new(12.0, 6.0);
-    style.spacing.window_margin = Margin::same(14.0);
+    style.spacing.button_padding = Vec2::new(14.0, 7.0);
+    style.spacing.window_margin = Margin::same(16.0);
+    style.spacing.scroll = egui::style::ScrollStyle::floating();
     ctx.set_style(style);
 }
 
@@ -258,43 +313,263 @@ fn m3_card(p: &M3Palette) -> Frame {
         .fill(p.surface_container)
         .stroke(Stroke::new(1.0_f32, p.outline_variant))
         .rounding(Rounding::same(18.0))
-        .inner_margin(Margin::same(16.0))
+        .inner_margin(Margin::same(18.0))
 }
 
-fn install_cjk_fonts(ctx: &Context) {
-    let candidates: &[&str] = &[
-        "/System/Library/Fonts/PingFang.ttc",
-        "/System/Library/Fonts/Hiragino Sans GB.ttc",
-        "/System/Library/Fonts/STHeiti Medium.ttc",
-        "/System/Library/Fonts/Supplemental/Songti.ttc",
-        "C:\\Windows\\Fonts\\msyh.ttc",
-        "C:\\Windows\\Fonts\\msyhbd.ttc",
-        "C:\\Windows\\Fonts\\simhei.ttf",
-        "C:\\Windows\\Fonts\\Deng.ttf",
-        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
-    ];
-    for path in candidates {
-        if let Ok(bytes) = std::fs::read(path) {
-            let mut fonts = FontDefinitions::default();
-            fonts
-                .font_data
-                .insert("cjk".to_owned(), FontData::from_owned(bytes));
-            fonts
-                .families
-                .entry(FontFamily::Proportional)
-                .or_default()
-                .insert(0, "cjk".to_owned());
-            fonts
-                .families
-                .entry(FontFamily::Monospace)
-                .or_default()
-                .push("cjk".to_owned());
-            ctx.set_fonts(fonts);
-            return;
+/// 解析 TrueType Collection (`.ttc`) 中指定 PostScript 名称对应的子字体索引。
+fn find_ttc_face_index(data: &[u8], target_postscript: &str) -> Option<u32> {
+    if data.len() < 12 || &data[0..4] != b"ttcf" {
+        return None;
+    }
+    let num_fonts = u32::from_be_bytes([data[8], data[9], data[10], data[11]]) as usize;
+    if data.len() < 12 + num_fonts * 4 {
+        return None;
+    }
+    for idx in 0..num_fonts {
+        let off_pos = 12 + idx * 4;
+        let off = u32::from_be_bytes([
+            data[off_pos],
+            data[off_pos + 1],
+            data[off_pos + 2],
+            data[off_pos + 3],
+        ]) as usize;
+        if off + 12 > data.len() {
+            continue;
+        }
+        let num_tables = u16::from_be_bytes([data[off + 4], data[off + 5]]) as usize;
+        let mut name_off = None;
+        for t in 0..num_tables {
+            let rec = off + 12 + t * 16;
+            if rec + 16 > data.len() {
+                break;
+            }
+            if &data[rec..rec + 4] == b"name" {
+                name_off = Some(u32::from_be_bytes([
+                    data[rec + 8],
+                    data[rec + 9],
+                    data[rec + 10],
+                    data[rec + 11],
+                ]) as usize);
+                break;
+            }
+        }
+        let Some(noff) = name_off else { continue };
+        if noff + 6 > data.len() {
+            continue;
+        }
+        let count = u16::from_be_bytes([data[noff + 2], data[noff + 3]]) as usize;
+        let str_off = u16::from_be_bytes([data[noff + 4], data[noff + 5]]) as usize;
+        for r in 0..count {
+            let rec = noff + 6 + r * 12;
+            if rec + 12 > data.len() {
+                break;
+            }
+            let pid = u16::from_be_bytes([data[rec], data[rec + 1]]);
+            let nid = u16::from_be_bytes([data[rec + 6], data[rec + 7]]);
+            if nid != 6 {
+                continue;
+            }
+            let len = u16::from_be_bytes([data[rec + 8], data[rec + 9]]) as usize;
+            let soff = u16::from_be_bytes([data[rec + 10], data[rec + 11]]) as usize;
+            let start = noff + str_off + soff;
+            let end = start + len;
+            if end > data.len() {
+                continue;
+            }
+            let raw = &data[start..end];
+            let ps_name = if pid == 0 || pid == 3 {
+                let u16s: Vec<u16> = raw
+                    .chunks_exact(2)
+                    .map(|c| u16::from_be_bytes([c[0], c[1]]))
+                    .collect();
+                String::from_utf16_lossy(&u16s)
+            } else {
+                String::from_utf8_lossy(raw).into_owned()
+            };
+            if ps_name == target_postscript {
+                return Some(idx as u32);
+            }
         }
     }
+    None
+}
+
+/// 探测 macOS 上的 PingFang.ttc（兼容旧路径与 macOS AssetsV2 动态资产目录）。
+fn find_macos_pingfang_path() -> Option<PathBuf> {
+    let direct = Path::new("/System/Library/Fonts/PingFang.ttc");
+    if direct.exists() {
+        return Some(direct.to_path_buf());
+    }
+    let assets_root = Path::new("/System/Library/AssetsV2");
+    let Ok(entries) = std::fs::read_dir(assets_root) else {
+        return None;
+    };
+    let mut font_dirs: Vec<PathBuf> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("com_apple_MobileAsset_Font"))
+        })
+        .collect();
+    font_dirs.sort();
+    font_dirs.reverse();
+    for dir in font_dirs {
+        if let Ok(sub_entries) = std::fs::read_dir(&dir) {
+            for sub in sub_entries.flatten() {
+                let candidate = sub.path().join("AssetData").join("PingFang.ttc");
+                if candidate.exists() {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// 挂载内置开源等宽字体（Google Roboto Mono Regular / Bold）及系统高清晰度中文字体。
+fn install_cjk_fonts(ctx: &Context) {
+    let mut fonts = FontDefinitions::default();
+    fonts.font_data.insert(
+        "roboto_mono_regular".to_owned(),
+        FontData::from_static(EMBEDDED_MONO_REGULAR),
+    );
+    fonts.font_data.insert(
+        "roboto_mono_bold".to_owned(),
+        FontData::from_static(EMBEDDED_MONO_BOLD),
+    );
+    let mut loaded_regular = false;
+    let mut loaded_medium = false;
+
+    // 1. macOS 优先加载 PingFang SC Regular + Medium（精准定位 TTC 子字体索引）
+    if let Some(pf_path) = find_macos_pingfang_path() {
+        if let Ok(bytes) = std::fs::read(&pf_path) {
+            let shared: Arc<[u8]> = Arc::from(bytes);
+            if let Some(reg_idx) = find_ttc_face_index(&shared, "PingFangSC-Regular") {
+                let mut reg = FontData::from_owned(shared.to_vec());
+                reg.index = reg_idx;
+                fonts.font_data.insert("cjk_regular".to_owned(), reg);
+                loaded_regular = true;
+            }
+            if let Some(med_idx) = find_ttc_face_index(&shared, "PingFangSC-Medium")
+                .or_else(|| find_ttc_face_index(&shared, "PingFangSC-Semibold"))
+            {
+                let mut med = FontData::from_owned(shared.to_vec());
+                med.index = med_idx;
+                fonts.font_data.insert("cjk_medium".to_owned(), med);
+                loaded_medium = true;
+            }
+        }
+    }
+
+    // 2. 其他平台或回退字体探测
+    if !loaded_regular {
+        let regular_candidates: &[(&str, Option<&str>)] = &[
+            ("/System/Library/Fonts/STHeiti Medium.ttc", Some("STHeitiSC-Medium")),
+            ("/System/Library/Fonts/Hiragino Sans GB.ttc", Some("HiraginoSansGB-W3")),
+            ("C:\\Windows\\Fonts\\msyh.ttc", None),
+            ("C:\\Windows\\Fonts\\Deng.ttf", None),
+            ("C:\\Windows\\Fonts\\simhei.ttf", None),
+            ("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", None),
+            ("/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc", None),
+            ("/usr/share/fonts/truetype/wqy/wqy-microhei.ttc", None),
+        ];
+        for &(path, target_ps) in regular_candidates {
+            if let Ok(bytes) = std::fs::read(path) {
+                let mut fd = FontData::from_owned(bytes);
+                if let Some(ps) = target_ps {
+                    if let Some(idx) = find_ttc_face_index(&fd.font, ps) {
+                        fd.index = idx;
+                    }
+                }
+                fonts.font_data.insert("cjk_regular".to_owned(), fd);
+                loaded_regular = true;
+                break;
+            }
+        }
+    }
+
+    if !loaded_medium {
+        let medium_candidates: &[(&str, Option<&str>)] = &[
+            ("/System/Library/Fonts/Hiragino Sans GB.ttc", Some("HiraginoSansGB-W6")),
+            ("/System/Library/Fonts/STHeiti Medium.ttc", Some("STHeitiSC-Medium")),
+            ("C:\\Windows\\Fonts\\msyhbd.ttc", None),
+            ("/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc", None),
+            ("/usr/share/fonts/noto-cjk/NotoSansCJK-Bold.ttc", None),
+        ];
+        for &(path, target_ps) in medium_candidates {
+            if let Ok(bytes) = std::fs::read(path) {
+                let mut fd = FontData::from_owned(bytes);
+                if let Some(ps) = target_ps {
+                    if let Some(idx) = find_ttc_face_index(&fd.font, ps) {
+                        fd.index = idx;
+                    }
+                }
+                fonts.font_data.insert("cjk_medium".to_owned(), fd);
+                loaded_medium = true;
+                break;
+            }
+        }
+    }
+
+    // 为等宽日志视图提供略微对齐基线的 CJK 补充字体
+    if let Some(reg_data) = fonts.font_data.get("cjk_regular").cloned() {
+        let mut mono_cjk = reg_data;
+        mono_cjk.tweak = FontTweak {
+            scale: 1.0,
+            y_offset_factor: -0.02,
+            ..Default::default()
+        };
+        fonts.font_data.insert("cjk_mono".to_owned(), mono_cjk);
+    }
+
+    // 等宽字体族：优先使用内置开源 Roboto Mono Regular，中文回退到基线对齐的 CJK 字体
+    let mono_family = fonts.families.entry(FontFamily::Monospace).or_default();
+    mono_family.insert(0, "roboto_mono_regular".to_owned());
+    if loaded_regular {
+        mono_family.insert(1, "cjk_mono".to_owned());
+    }
+
+    // 粗体等宽字体族：优先使用内置开源 Roboto Mono Bold，中文回退到 Medium / Regular CJK
+    let mut mono_bold_chain = vec!["roboto_mono_bold".to_owned()];
+    if loaded_medium {
+        mono_bold_chain.push("cjk_medium".to_owned());
+    }
+    if loaded_regular {
+        mono_bold_chain.push("cjk_regular".to_owned());
+    }
+    fonts
+        .families
+        .insert(FontFamily::Name(Arc::from(FONT_MONO_BOLD)), mono_bold_chain);
+
+    if loaded_regular {
+        fonts
+            .families
+            .entry(FontFamily::Proportional)
+            .or_default()
+            .insert(0, "cjk_regular".to_owned());
+    }
+
+    let mut med_chain = Vec::new();
+    if loaded_medium {
+        med_chain.push("cjk_medium".to_owned());
+    }
+    if loaded_regular {
+        med_chain.push("cjk_regular".to_owned());
+    }
+    if let Some(prop) = fonts.families.get(&FontFamily::Proportional) {
+        for name in prop {
+            if !med_chain.contains(name) {
+                med_chain.push(name.clone());
+            }
+        }
+    }
+    fonts
+        .families
+        .insert(FontFamily::Name(Arc::from(FONT_MEDIUM)), med_chain);
+
+    ctx.set_fonts(fonts);
 }
 
 fn open_url_in_browser(url: &str) -> Result<(), String> {
@@ -685,6 +960,7 @@ struct SanctuaryGuiApp {
     log_search: String,
     log_level_filter: LogLevelFilter,
     log_auto_scroll: bool,
+    log_copied_hint: bool,
     app_fields: Vec<ConfigField>,
     zone_fields: Vec<ConfigField>,
     config_search: String,
@@ -714,6 +990,7 @@ impl SanctuaryGuiApp {
             log_search: String::new(),
             log_level_filter: LogLevelFilter::All,
             log_auto_scroll: true,
+            log_copied_hint: false,
             app_fields,
             zone_fields,
             config_search: String::new(),
@@ -755,13 +1032,27 @@ impl SanctuaryGuiApp {
     }
 
     fn draw_nav_drawer(&mut self, ui: &mut Ui, p: &M3Palette) {
-        ui.add_space(6.0);
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.add_space(12.0);
+            let (dot_rect, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
+            ui.painter()
+                .circle_filled(dot_rect.center(), 4.2, p.log_info);
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new("Sanctuary")
+                    .font(font_medium(15.0))
+                    .color(p.on_surface),
+            );
+        });
+        ui.add_space(12.0);
+
         ui.vertical(|ui| {
             ui.set_width(ui.available_width());
             self.nav_item(ui, p, NavTab::Logs, "日志");
-            ui.add_space(4.0);
+            ui.add_space(5.0);
             self.nav_item(ui, p, NavTab::Settings, "设置");
-            ui.add_space(4.0);
+            ui.add_space(5.0);
             self.nav_item(ui, p, NavTab::About, "关于");
         });
     }
@@ -770,6 +1061,7 @@ impl SanctuaryGuiApp {
         let active = self.active_tab == tab;
         let desired = Vec2::new(ui.available_width(), 44.0);
         let (rect, resp) = ui.allocate_exact_size(desired, Sense::click());
+        let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
         if resp.clicked() {
             self.active_tab = tab;
         }
@@ -777,14 +1069,18 @@ impl SanctuaryGuiApp {
         let painter = ui.painter();
         let rounding = Rounding::same(22.0);
         if active {
-            painter.rect_filled(rect, rounding, p.secondary_container);
-        } else if resp.hovered() {
-            let hover_bg = if p.dark {
-                Color32::from_white_alpha(14)
+            let fill = if resp.is_pointer_button_down_on() {
+                blend_over(p.secondary_container, p.state_press())
+            } else if resp.hovered() {
+                blend_over(p.secondary_container, p.state_hover())
             } else {
-                Color32::from_black_alpha(12)
+                p.secondary_container
             };
-            painter.rect_filled(rect, rounding, hover_bg);
+            painter.rect_filled(rect, rounding, fill);
+        } else if resp.is_pointer_button_down_on() {
+            painter.rect_filled(rect, rounding, p.state_press());
+        } else if resp.hovered() {
+            painter.rect_filled(rect, rounding, p.state_hover());
         }
 
         let fg = if active {
@@ -802,40 +1098,44 @@ impl SanctuaryGuiApp {
 
         painter.text(
             Pos2::new(rect.left() + 48.0, rect.center().y),
-            egui::Align2::LEFT_CENTER,
+            Align2::LEFT_CENTER,
             label,
-            FontId::proportional(15.0),
+            if active {
+                font_medium(14.5)
+            } else {
+                font_regular(14.5)
+            },
             fg,
         );
     }
 
     fn draw_logs_page(&mut self, ui: &mut Ui, p: &M3Palette) {
-        ui.horizontal_wrapped(|ui| {
+        ui.horizontal(|ui| {
             ui.label(
                 RichText::new("运行日志")
-                    .size(20.0)
-                    .strong()
+                    .font(font_medium(21.0))
                     .color(p.on_surface),
             );
-            ui.add_space(8.0);
-            ui.label(
-                RichText::new(format!("共 {} 条", self.logs.len()))
-                    .size(12.5)
-                    .color(p.on_surface_variant),
-            );
+            ui.add_space(6.0);
+            draw_m3_badge(ui, p, &format!("{} 条", self.logs.len()));
         });
 
-        ui.add_space(8.0);
+        ui.add_space(10.0);
 
-        // 顶部筛选与操作栏
+        // 顶部筛选与操作栏（统一 32px 控件高度，垂直居中对齐）
         m3_card(p)
-            .inner_margin(Margin::symmetric(12.0, 10.0))
+            .inner_margin(Margin::symmetric(14.0, 10.0))
             .show(ui, |ui| {
+                ui.set_width(ui.available_width());
                 ui.horizontal_wrapped(|ui| {
-                    ui.add(
-                        TextEdit::singleline(&mut self.log_search)
-                            .hint_text("按标签或关键字筛选...")
-                            .desired_width(180.0),
+                    ui.spacing_mut().item_spacing = Vec2::new(7.0, 7.0);
+
+                    draw_m3_search_box(
+                        ui,
+                        p,
+                        &mut self.log_search,
+                        "按标签或关键字筛选...",
+                        196.0,
                     );
 
                     for (filter, title, accent) in [
@@ -845,50 +1145,31 @@ impl SanctuaryGuiApp {
                         (LogLevelFilter::Exception, "异常", p.log_exception),
                     ] {
                         let selected = self.log_level_filter == filter;
-                        let fill = if selected {
-                            p.primary_container
-                        } else {
-                            p.surface_container_high
-                        };
-                        let text_color = if selected {
-                            p.on_primary_container
-                        } else {
-                            accent
-                        };
-                        let btn = egui::Button::new(RichText::new(title).size(12.5).color(text_color))
-                            .fill(fill)
-                            .rounding(Rounding::same(14.0));
-                        if ui.add(btn).clicked() {
+                        if draw_m3_filter_chip(ui, p, title, selected, accent).clicked() {
                             self.log_level_filter = filter;
                         }
                     }
 
-                    ui.separator();
+                    ui.add_space(4.0);
 
-                    let scroll_btn = egui::Button::new(
-                        RichText::new(if self.log_auto_scroll {
-                            "自动滚动: 开"
-                        } else {
-                            "自动滚动: 关"
-                        })
-                        .size(12.5),
+                    if draw_m3_toggle_pill(
+                        ui,
+                        p,
+                        "自动滚动",
+                        self.log_auto_scroll,
+                        p.primary,
                     )
-                    .fill(if self.log_auto_scroll {
-                        p.primary_container
-                    } else {
-                        p.surface_container_high
-                    })
-                    .rounding(Rounding::same(14.0));
-                    if ui.add(scroll_btn).clicked() {
+                    .clicked()
+                    {
                         self.log_auto_scroll = !self.log_auto_scroll;
                     }
 
-                    if ui
-                        .add(
-                            egui::Button::new(RichText::new("复制全部").size(12.5))
-                                .rounding(Rounding::same(14.0)),
-                        )
-                        .clicked()
+                    let copy_label = if self.log_copied_hint {
+                        "已复制"
+                    } else {
+                        "复制全部"
+                    };
+                    if draw_m3_pill_button(ui, p, copy_label, ButtonVariant::Tonal, 32.0).clicked()
                     {
                         let all_text = self
                             .logs
@@ -897,17 +1178,13 @@ impl SanctuaryGuiApp {
                             .collect::<Vec<_>>()
                             .join("\n");
                         ui.ctx().copy_text(all_text);
+                        self.log_copied_hint = true;
                     }
 
-                    if ui
-                        .add(
-                            egui::Button::new(RichText::new("清空").size(12.5))
-                                .rounding(Rounding::same(14.0)),
-                        )
-                        .clicked()
-                    {
+                    if draw_m3_pill_button(ui, p, "清空", ButtonVariant::Outlined, 32.0).clicked() {
                         logger::clear();
                         self.logs.clear();
+                        self.log_copied_hint = false;
                     }
                 });
             });
@@ -950,7 +1227,7 @@ impl SanctuaryGuiApp {
             .fill(log_bg)
             .stroke(Stroke::new(1.0_f32, p.outline_variant))
             .rounding(Rounding::same(16.0))
-            .inner_margin(Margin::same(12.0))
+            .inner_margin(Margin::same(14.0))
             .show(ui, |ui| {
                 let avail = ui.available_size();
                 ui.set_min_size(avail);
@@ -966,11 +1243,12 @@ impl SanctuaryGuiApp {
                     .auto_shrink([false, false])
                     .stick_to_bottom(self.log_auto_scroll)
                     .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 4.0;
                         let font_size = self.gui_setting.log_font_size;
                         if filtered.is_empty() {
                             ui.label(
                                 RichText::new("暂无匹配的运行日志")
-                                    .size(font_size)
+                                    .font(font_regular(font_size + 1.0))
                                     .color(p.on_surface_variant),
                             );
                             return;
@@ -980,7 +1258,7 @@ impl SanctuaryGuiApp {
                             let line = entry.formatted_line();
                             let mut label = egui::Label::new(
                                 RichText::new(line)
-                                    .font(FontId::monospace(font_size))
+                                    .font(font_mono(font_size))
                                     .color(color),
                             )
                             .selectable(true);
@@ -996,17 +1274,17 @@ impl SanctuaryGuiApp {
     }
 
     fn draw_settings_page(&mut self, ui: &mut Ui, p: &M3Palette) {
-        ui.horizontal_wrapped(|ui| {
+        ui.horizontal(|ui| {
             ui.label(
                 RichText::new("设置")
-                    .size(20.0)
-                    .strong()
+                    .font(font_medium(21.0))
                     .color(p.on_surface),
             );
-            ui.add_space(12.0);
+            ui.add_space(14.0);
             draw_m3_segmented(
                 ui,
                 p,
+                "settings_sub_tab",
                 &mut self.settings_sub,
                 &[
                     (SettingsSubTab::Appearance, "界面设置"),
@@ -1015,7 +1293,7 @@ impl SanctuaryGuiApp {
             );
         });
 
-        ui.add_space(12.0);
+        ui.add_space(14.0);
 
         match self.settings_sub {
             SettingsSubTab::Appearance => self.draw_appearance_settings(ui, p),
@@ -1030,28 +1308,33 @@ impl SanctuaryGuiApp {
             .id_salt("appearance_settings_scroll")
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                // 1. 外观模式 + 界面色调
+                // 1. 外观与色调卡片
                 m3_card(p).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.label(
                         RichText::new("外观与色调")
-                            .size(16.0)
-                            .strong()
+                            .font(font_medium(16.0))
                             .color(p.on_surface),
                     );
-                    ui.add_space(10.0);
+                    ui.add_space(14.0);
 
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(
-                            RichText::new("日 / 夜间模式")
-                                .size(14.0)
-                                .color(p.on_surface),
+                    ui.horizontal(|ui| {
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(96.0, 34.0),
+                            Layout::left_to_right(Align::Center),
+                            |ui| {
+                                ui.label(
+                                    RichText::new("日 / 夜间模式")
+                                        .font(font_regular(14.0))
+                                        .color(p.on_surface),
+                                );
+                            },
                         );
-                        ui.add_space(12.0);
                         let mut is_dark = self.gui_setting.dark;
                         if draw_m3_segmented(
                             ui,
                             p,
+                            "theme_mode_seg",
                             &mut is_dark,
                             &[(false, "日间模式"), (true, "夜间模式")],
                         ) {
@@ -1060,39 +1343,56 @@ impl SanctuaryGuiApp {
                         }
                     });
 
-                    ui.add_space(14.0);
+                    ui.add_space(16.0);
+
                     ui.horizontal_wrapped(|ui| {
                         ui.label(
                             RichText::new("界面色调")
-                                .size(14.0)
+                                .font(font_regular(14.0))
                                 .color(p.on_surface),
                         );
                         ui.add_space(6.0);
+                        draw_m3_badge(
+                            ui,
+                            p,
+                            &format!("{}°", self.gui_setting.hue.round() as i32),
+                        );
+                        ui.add_space(4.0);
                         ui.label(
-                            RichText::new(format!(
-                                "{}°（与网页端自定义空间色调逻辑一致）",
-                                self.gui_setting.hue.round() as i32
-                            ))
-                            .size(12.5)
-                            .color(p.on_surface_variant),
+                            RichText::new("与网页端自定义空间色调逻辑一致")
+                                .font(font_regular(12.5))
+                                .color(p.on_surface_variant),
                         );
                     });
 
-                    ui.add_space(8.0);
+                    ui.add_space(10.0);
+
                     ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = 10.0;
                         for &(name, h) in HUE_PRESETS {
                             let swatch = hsl(h, 0.72, if p.dark { 0.62 } else { 0.48 });
                             let selected = (self.gui_setting.hue - h).abs() < 2.5;
                             let (rect, resp) =
-                                ui.allocate_exact_size(Vec2::splat(28.0), Sense::click());
+                                ui.allocate_exact_size(Vec2::splat(30.0), Sense::click());
+                            let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
                             let painter = ui.painter();
-                            painter.circle_filled(rect.center(), 11.0, swatch);
                             if selected {
                                 painter.circle_stroke(
                                     rect.center(),
-                                    13.5,
-                                    Stroke::new(2.0_f32, p.on_surface),
+                                    14.0,
+                                    Stroke::new(2.0_f32, swatch),
                                 );
+                                painter.circle_filled(rect.center(), 10.2, swatch);
+                            } else {
+                                let r = if resp.hovered() { 12.2 } else { 11.2 };
+                                painter.circle_filled(rect.center(), r, swatch);
+                                if resp.hovered() {
+                                    painter.circle_stroke(
+                                        rect.center(),
+                                        14.0,
+                                        Stroke::new(1.2_f32, p.outline),
+                                    );
+                                }
                             }
                             if resp.on_hover_text(name).clicked() {
                                 self.gui_setting.hue = h;
@@ -1101,18 +1401,15 @@ impl SanctuaryGuiApp {
                         }
                     });
 
-                    ui.add_space(10.0);
+                    ui.add_space(12.0);
+
                     ui.horizontal(|ui| {
-                        let slider_w = (ui.available_width() - 96.0).clamp(160.0, 420.0);
+                        let slider_w = (ui.available_width() - 108.0).clamp(160.0, 440.0);
                         if draw_hue_slider(ui, &mut self.gui_setting.hue, slider_w).changed() {
                             changed = true;
                         }
-                        ui.add_space(6.0);
-                        if ui
-                            .add(
-                                egui::Button::new(RichText::new("恢复默认").size(12.5))
-                                    .rounding(Rounding::same(14.0)),
-                            )
+                        ui.add_space(10.0);
+                        if draw_m3_pill_button(ui, p, "恢复默认", ButtonVariant::Tonal, 32.0)
                             .clicked()
                         {
                             self.gui_setting.hue = DEFAULT_HUE;
@@ -1123,19 +1420,19 @@ impl SanctuaryGuiApp {
 
                 ui.add_space(14.0);
 
-                // 2. 日志显示设置（参考图 4：日志字号刻度滑块 + 自动换行 M3 开关）
+                // 2. 日志显示设置卡片（日志字号刻度滑块 + 自动换行 M3 开关）
                 m3_card(p).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.horizontal(|ui| {
                         ui.label(
                             RichText::new("日志")
-                                .size(16.0)
-                                .strong()
+                                .font(font_medium(16.0))
                                 .color(p.on_surface),
                         );
-                        ui.add_space(8.0);
+                        ui.add_space(10.0);
                         let line_w = ui.available_width().max(20.0);
-                        let (r, _) = ui.allocate_exact_size(Vec2::new(line_w, 1.0), Sense::hover());
+                        let (r, _) =
+                            ui.allocate_exact_size(Vec2::new(line_w, 1.0), Sense::hover());
                         ui.painter().line_segment(
                             [r.left_center(), r.right_center()],
                             Stroke::new(1.0_f32, p.outline_variant),
@@ -1146,18 +1443,18 @@ impl SanctuaryGuiApp {
 
                     ui.horizontal(|ui| {
                         ui.allocate_ui_with_layout(
-                            Vec2::new(72.0, 28.0),
+                            Vec2::new(76.0, 34.0),
                             Layout::left_to_right(Align::Center),
                             |ui| {
                                 ui.label(
                                     RichText::new("日志字号")
-                                        .size(14.0)
+                                        .font(font_regular(14.0))
                                         .color(p.on_surface),
                                 );
                             },
                         );
 
-                        let slider_w = (ui.available_width() - 68.0).clamp(140.0, 380.0);
+                        let slider_w = (ui.available_width() - 78.0).clamp(140.0, 400.0);
                         if draw_tick_slider(
                             ui,
                             p,
@@ -1171,24 +1468,33 @@ impl SanctuaryGuiApp {
                             changed = true;
                         }
 
-                        ui.add_space(10.0);
-                        ui.label(
-                            RichText::new(format!("{} pt", self.gui_setting.log_font_size as i32))
-                                .size(14.0)
-                                .color(p.on_surface),
+                        ui.add_space(12.0);
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(48.0, 34.0),
+                            Layout::left_to_right(Align::Center),
+                            |ui| {
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{} pt",
+                                        self.gui_setting.log_font_size as i32
+                                    ))
+                                    .font(font_medium(13.5))
+                                    .color(p.on_surface),
+                                );
+                            },
                         );
                     });
 
-                    ui.add_space(12.0);
+                    ui.add_space(10.0);
 
                     ui.horizontal(|ui| {
                         ui.allocate_ui_with_layout(
-                            Vec2::new(72.0, 28.0),
+                            Vec2::new(76.0, 28.0),
                             Layout::left_to_right(Align::Center),
                             |ui| {
                                 ui.label(
                                     RichText::new("自动换行")
-                                        .size(14.0)
+                                        .font(font_regular(14.0))
                                         .color(p.on_surface),
                                 );
                             },
@@ -1209,18 +1515,14 @@ impl SanctuaryGuiApp {
     fn draw_config_settings(&mut self, ui: &mut Ui, p: &M3Palette) {
         // 顶部操作栏
         m3_card(p)
-            .inner_margin(Margin::symmetric(12.0, 10.0))
+            .inner_margin(Margin::symmetric(14.0, 10.0))
             .show(ui, |ui| {
+                ui.set_width(ui.available_width());
                 ui.horizontal_wrapped(|ui| {
-                    let save_btn = egui::Button::new(
-                        RichText::new("保存配置")
-                            .size(13.5)
-                            .strong()
-                            .color(p.on_primary),
-                    )
-                    .fill(p.primary)
-                    .rounding(Rounding::same(16.0));
-                    if ui.add(save_btn).clicked() {
+                    ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
+
+                    if draw_m3_pill_button(ui, p, "保存配置", ButtonVariant::Filled, 34.0).clicked()
+                    {
                         match save_app_setting_fields(&self.app_fields)
                             .and_then(|_| save_zone_setting_fields(&self.zone_fields))
                         {
@@ -1241,30 +1543,30 @@ impl SanctuaryGuiApp {
                         }
                     }
 
-                    let reload_btn = egui::Button::new(RichText::new("重新加载").size(13.0))
-                        .fill(p.surface_container_high)
-                        .rounding(Rounding::same(16.0));
-                    if ui.add(reload_btn).clicked() {
+                    if draw_m3_pill_button(ui, p, "重新加载", ButtonVariant::Tonal, 34.0).clicked()
+                    {
                         self.app_fields = load_app_setting_fields();
                         self.zone_fields = load_zone_setting_fields();
                         self.config_notice =
                             Some(StatusNotice::Ok("已从磁盘重新加载最新配置文件".to_string()));
                     }
 
-                    ui.add(
-                        TextEdit::singleline(&mut self.config_search)
-                            .hint_text("筛选配置项或说明...")
-                            .desired_width(200.0),
+                    draw_m3_search_box(
+                        ui,
+                        p,
+                        &mut self.config_search,
+                        "筛选配置项或说明...",
+                        220.0,
                     );
                 });
 
                 if let Some(notice) = &self.config_notice {
-                    ui.add_space(6.0);
+                    ui.add_space(8.0);
                     let (txt, color) = match notice {
                         StatusNotice::Ok(m) => (m.as_str(), p.log_info),
                         StatusNotice::Err(m) => (m.as_str(), p.log_exception),
                     };
-                    ui.label(RichText::new(txt).size(12.5).color(color));
+                    ui.label(RichText::new(txt).font(font_regular(12.5)).color(color));
                 }
             });
 
@@ -1278,7 +1580,6 @@ impl SanctuaryGuiApp {
             .id_salt("config_settings_scroll")
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                // setting.json 区块
                 draw_config_section(
                     ui,
                     p,
@@ -1291,7 +1592,6 @@ impl SanctuaryGuiApp {
 
                 ui.add_space(16.0);
 
-                // zone_setting.toml 区块
                 draw_config_section(
                     ui,
                     p,
@@ -1309,44 +1609,33 @@ impl SanctuaryGuiApp {
     fn draw_about_page(&mut self, ui: &mut Ui, p: &M3Palette) {
         ui.add_space(6.0);
         m3_card(p)
-            .inner_margin(Margin::same(24.0))
+            .inner_margin(Margin::same(26.0))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width().min(540.0));
 
                 ui.label(
                     RichText::new(format!("Sanctuary Core ({})", platform_label()))
-                        .size(24.0)
-                        .strong()
+                        .font(font_medium(23.0))
                         .color(p.on_surface),
                 );
                 ui.add_space(12.0);
 
                 ui.label(
                     RichText::new(format!("版本: {}", env!("CARGO_PKG_VERSION")))
-                        .size(14.5)
+                        .font(font_regular(14.5))
                         .color(p.on_surface),
                 );
                 ui.add_space(8.0);
 
                 ui.label(
                     RichText::new("版权所有 © 2025-2026 Sanctuary Project (BSD-3-Clause)")
-                        .size(14.0)
+                        .font(font_regular(13.5))
                         .color(p.on_surface_variant),
                 );
 
-                ui.add_space(20.0);
+                ui.add_space(22.0);
 
-                let btn = egui::Button::new(
-                    RichText::new("前往 GitHub 仓库  ↗")
-                        .size(14.0)
-                        .strong()
-                        .color(p.on_primary),
-                )
-                .fill(p.primary)
-                .rounding(Rounding::same(20.0))
-                .min_size(Vec2::new(168.0, 38.0));
-
-                if ui.add(btn).clicked() {
+                if draw_m3_external_link_button(ui, p, "前往 GitHub 仓库").clicked() {
                     match open_url_in_browser(GITHUB_REPO_URL) {
                         Ok(_) => {
                             self.about_notice = Some(StatusNotice::Ok(format!(
@@ -1368,7 +1657,7 @@ impl SanctuaryGuiApp {
                         StatusNotice::Ok(m) => (m.as_str(), p.log_info),
                         StatusNotice::Err(m) => (m.as_str(), p.log_exception),
                     };
-                    ui.label(RichText::new(txt).size(12.5).color(color));
+                    ui.label(RichText::new(txt).font(font_regular(12.5)).color(color));
                 }
             });
     }
@@ -1383,9 +1672,9 @@ impl eframe::App for SanctuaryGuiApp {
         ctx.request_repaint_after(Duration::from_millis(120));
 
         let drawer_w = if ctx.screen_rect().width() < 640.0 {
-            132.0
+            138.0
         } else {
-            168.0
+            174.0
         };
 
         egui::SidePanel::left("sanctuary_nav_drawer")
@@ -1394,7 +1683,7 @@ impl eframe::App for SanctuaryGuiApp {
             .frame(
                 Frame::none()
                     .fill(p.surface_container)
-                    .inner_margin(Margin::symmetric(10.0, 14.0))
+                    .inner_margin(Margin::symmetric(12.0, 16.0))
                     .stroke(Stroke::new(1.0_f32, p.outline_variant)),
             )
             .show(ctx, |ui| {
@@ -1405,7 +1694,7 @@ impl eframe::App for SanctuaryGuiApp {
             .frame(
                 Frame::none()
                     .fill(p.surface)
-                    .inner_margin(Margin::same(18.0)),
+                    .inner_margin(Margin::same(20.0)),
             )
             .show(ctx, |ui| match self.active_tab {
                 NavTab::Logs => self.draw_logs_page(ui, &p),
@@ -1413,6 +1702,297 @@ impl eframe::App for SanctuaryGuiApp {
                 NavTab::About => self.draw_about_page(ui, &p),
             });
     }
+}
+
+#[derive(Clone, Copy)]
+enum ButtonVariant {
+    Filled,
+    Tonal,
+    Outlined,
+}
+
+/// 精致的自定义 Material 3 胶囊按钮（统一高度、精准文字居中、柔和平滑的状态层反馈）。
+fn draw_m3_pill_button(
+    ui: &mut Ui,
+    p: &M3Palette,
+    label: &str,
+    variant: ButtonVariant,
+    height: f32,
+) -> Response {
+    let font = match variant {
+        ButtonVariant::Filled => font_medium(13.5),
+        ButtonVariant::Tonal | ButtonVariant::Outlined => font_regular(13.0),
+    };
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), font.clone(), p.on_surface);
+    let pad_x = if height >= 36.0 { 18.0 } else { 14.0 };
+    let desired = Vec2::new((galley.size().x + pad_x * 2.0).max(58.0), height);
+    let (rect, resp) = ui.allocate_exact_size(desired, Sense::click());
+    let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+
+    let (base_fill, fg, stroke) = match variant {
+        ButtonVariant::Filled => (p.primary, p.on_primary, Stroke::NONE),
+        ButtonVariant::Tonal => (p.surface_container_high, p.on_surface, Stroke::NONE),
+        ButtonVariant::Outlined => (
+            Color32::TRANSPARENT,
+            p.on_surface,
+            Stroke::new(1.0_f32, p.outline_variant),
+        ),
+    };
+
+    let fill = if resp.is_pointer_button_down_on() {
+        if base_fill == Color32::TRANSPARENT {
+            p.state_press()
+        } else {
+            blend_over(base_fill, p.state_press())
+        }
+    } else if resp.hovered() {
+        if base_fill == Color32::TRANSPARENT {
+            p.state_hover()
+        } else {
+            blend_over(base_fill, p.state_hover())
+        }
+    } else {
+        base_fill
+    };
+
+    let rounding = Rounding::same(height * 0.5);
+    let painter = ui.painter();
+    painter.rect(rect, rounding, fill, stroke);
+    painter.text(rect.center(), Align2::CENTER_CENTER, label, font, fg);
+    resp
+}
+
+/// 带外链矢量箭头的 M3 主按钮（用于“前往 GitHub 仓库”）。
+fn draw_m3_external_link_button(ui: &mut Ui, p: &M3Palette, label: &str) -> Response {
+    let font = font_medium(14.0);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), font.clone(), p.on_primary);
+    let height = 40.0;
+    let width = galley.size().x + 52.0;
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
+    let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+
+    let fill = if resp.is_pointer_button_down_on() {
+        blend_over(p.primary, p.state_press())
+    } else if resp.hovered() {
+        blend_over(p.primary, p.state_hover())
+    } else {
+        p.primary
+    };
+
+    let painter = ui.painter();
+    painter.rect_filled(rect, Rounding::same(height * 0.5), fill);
+
+    let text_x = rect.left() + 20.0;
+    painter.text(
+        Pos2::new(text_x, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        font,
+        p.on_primary,
+    );
+
+    // 右侧自绘矢量外链箭头
+    let ax = rect.right() - 21.0;
+    let ay = rect.center().y;
+    let s = Stroke::new(1.7_f32, p.on_primary);
+    painter.line_segment([Pos2::new(ax - 4.0, ay + 4.0), Pos2::new(ax + 4.0, ay - 4.0)], s);
+    painter.line_segment([Pos2::new(ax - 1.5, ay - 4.0), Pos2::new(ax + 4.0, ay - 4.0)], s);
+    painter.line_segment([Pos2::new(ax + 4.0, ay - 4.0), Pos2::new(ax + 4.0, ay + 1.5)], s);
+
+    resp
+}
+
+/// M3 筛选标签 Chip（支持语义色小圆点与激活态高亮）。
+fn draw_m3_filter_chip(
+    ui: &mut Ui,
+    p: &M3Palette,
+    label: &str,
+    selected: bool,
+    accent: Color32,
+) -> Response {
+    let font = if selected {
+        font_medium(13.0)
+    } else {
+        font_regular(13.0)
+    };
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), font.clone(), p.on_surface);
+    let height = 32.0;
+    let width = galley.size().x + 34.0;
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
+    let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+
+    let base_fill = if selected {
+        p.primary_container
+    } else {
+        p.surface
+    };
+    let fill = if resp.is_pointer_button_down_on() {
+        blend_over(base_fill, p.state_press())
+    } else if resp.hovered() {
+        blend_over(base_fill, p.state_hover())
+    } else {
+        base_fill
+    };
+    let stroke = if selected {
+        Stroke::NONE
+    } else {
+        Stroke::new(1.0_f32, p.outline_variant)
+    };
+    let fg = if selected {
+        p.on_primary_container
+    } else {
+        p.on_surface
+    };
+
+    let painter = ui.painter();
+    painter.rect(rect, Rounding::same(16.0), fill, stroke);
+    painter.circle_filled(Pos2::new(rect.left() + 13.0, rect.center().y), 3.6, accent);
+    painter.text(
+        Pos2::new(rect.left() + 22.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        font,
+        fg,
+    );
+    resp
+}
+
+/// M3 切换胶囊按钮（带激活状态指示点）。
+fn draw_m3_toggle_pill(
+    ui: &mut Ui,
+    p: &M3Palette,
+    label: &str,
+    on: bool,
+    accent: Color32,
+) -> Response {
+    let font = if on {
+        font_medium(13.0)
+    } else {
+        font_regular(13.0)
+    };
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), font.clone(), p.on_surface);
+    let height = 32.0;
+    let width = galley.size().x + 34.0;
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
+    let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+
+    let base_fill = if on {
+        p.primary_container
+    } else {
+        p.surface_container_high
+    };
+    let fill = if resp.is_pointer_button_down_on() {
+        blend_over(base_fill, p.state_press())
+    } else if resp.hovered() {
+        blend_over(base_fill, p.state_hover())
+    } else {
+        base_fill
+    };
+    let fg = if on {
+        p.on_primary_container
+    } else {
+        p.on_surface_variant
+    };
+    let dot_color = if on { accent } else { p.outline };
+
+    let painter = ui.painter();
+    painter.rect_filled(rect, Rounding::same(16.0), fill);
+    painter.circle_filled(Pos2::new(rect.left() + 13.0, rect.center().y), 3.6, dot_color);
+    painter.text(
+        Pos2::new(rect.left() + 22.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        font,
+        fg,
+    );
+    resp
+}
+
+/// 轻量 M3 信息徽章（用于日志总数、色相角度等）。
+fn draw_m3_badge(ui: &mut Ui, p: &M3Palette, text: &str) {
+    let font = font_medium(12.0);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_string(), font.clone(), p.on_secondary_container);
+    let desired = Vec2::new(galley.size().x + 16.0, 22.0);
+    let (rect, _) = ui.allocate_exact_size(desired, Sense::hover());
+    ui.painter()
+        .rect_filled(rect, Rounding::same(11.0), p.secondary_container);
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        text,
+        font,
+        p.on_secondary_container,
+    );
+}
+
+/// M3 圆角胶囊搜索框（统一 32px 高度，带放大镜图标与一键清空）。
+fn draw_m3_search_box(
+    ui: &mut Ui,
+    p: &M3Palette,
+    query: &mut String,
+    hint: &str,
+    width: f32,
+) {
+    let height = 32.0;
+    Frame::none()
+        .fill(p.surface)
+        .stroke(Stroke::new(1.0_f32, p.outline_variant))
+        .rounding(Rounding::same(16.0))
+        .inner_margin(Margin::symmetric(10.0, 0.0))
+        .show(ui, |ui| {
+            ui.set_height(height);
+            ui.set_width((width - 20.0).max(110.0));
+            ui.horizontal_centered(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                // 自绘放大镜图标
+                let (icon_rect, _) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
+                let c = Pos2::new(icon_rect.center().x - 1.5, icon_rect.center().y - 1.5);
+                let s = Stroke::new(1.4_f32, p.on_surface_variant);
+                ui.painter().circle_stroke(c, 4.3, s);
+                ui.painter().line_segment(
+                    [Pos2::new(c.x + 3.1, c.y + 3.1), Pos2::new(c.x + 6.4, c.y + 6.4)],
+                    s,
+                );
+
+                let clear_w = if query.is_empty() { 0.0 } else { 18.0 };
+                let edit_w = (ui.available_width() - clear_w).max(60.0);
+                ui.add_sized(
+                    Vec2::new(edit_w, 22.0),
+                    TextEdit::singleline(query)
+                        .frame(false)
+                        .font(font_regular(13.0))
+                        .hint_text(hint),
+                );
+
+                if !query.is_empty() {
+                    let (cr, cresp) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::click());
+                    let cresp = cresp.on_hover_cursor(CursorIcon::PointingHand);
+                    let cs = Stroke::new(1.5_f32, p.on_surface_variant);
+                    let cc = cr.center();
+                    ui.painter().line_segment(
+                        [Pos2::new(cc.x - 3.5, cc.y - 3.5), Pos2::new(cc.x + 3.5, cc.y + 3.5)],
+                        cs,
+                    );
+                    ui.painter().line_segment(
+                        [Pos2::new(cc.x + 3.5, cc.y - 3.5), Pos2::new(cc.x - 3.5, cc.y + 3.5)],
+                        cs,
+                    );
+                    if cresp.clicked() {
+                        query.clear();
+                    }
+                }
+            });
+        });
 }
 
 fn draw_config_section(
@@ -1427,16 +2007,21 @@ fn draw_config_section(
     m3_card(p).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(title).size(17.0).strong().color(p.on_surface));
-            ui.add_space(8.0);
+            ui.label(
+                RichText::new(title)
+                    .font(font_medium(16.5))
+                    .color(p.on_surface),
+            );
+            ui.add_space(6.0);
+            draw_m3_badge(ui, p, &format!("{} 项", fields.len()));
+            ui.add_space(6.0);
             ui.label(
                 RichText::new(path_hint)
-                    .size(11.5)
-                    .monospace()
+                    .font(font_mono(11.5))
                     .color(p.on_surface_variant),
             );
         });
-        ui.add_space(10.0);
+        ui.add_space(12.0);
 
         let mut shown = 0usize;
         for field in fields.iter_mut() {
@@ -1448,14 +2033,14 @@ fn draw_config_section(
                 continue;
             }
             if shown > 0 {
-                ui.add_space(8.0);
+                ui.add_space(10.0);
                 let line_w = ui.available_width().max(10.0);
                 let (r, _) = ui.allocate_exact_size(Vec2::new(line_w, 1.0), Sense::hover());
                 ui.painter().line_segment(
                     [r.left_center(), r.right_center()],
-                    Stroke::new(0.7_f32, p.outline_variant),
+                    Stroke::new(0.8_f32, p.outline_variant),
                 );
-                ui.add_space(8.0);
+                ui.add_space(10.0);
             }
             shown += 1;
 
@@ -1465,17 +2050,16 @@ fn draw_config_section(
                 ui.vertical(|ui| {
                     ui.label(
                         RichText::new(&field.desc)
-                            .size(12.0)
+                            .font(font_regular(12.0))
                             .color(p.on_surface_variant),
                     );
+                    ui.add_space(2.0);
                     ui.label(
                         RichText::new(&field.key)
-                            .size(13.5)
-                            .monospace()
-                            .strong()
+                            .font(font_mono_bold(13.5))
                             .color(p.on_surface),
                     );
-                    ui.add_space(4.0);
+                    ui.add_space(6.0);
                     draw_autogrow_input(ui, p, &mut field.value, inner_w);
                 });
             } else {
@@ -1491,17 +2075,15 @@ fn draw_config_section(
                             ui.add(
                                 egui::Label::new(
                                     RichText::new(&field.desc)
-                                        .size(12.0)
+                                        .font(font_regular(12.0))
                                         .color(p.on_surface_variant),
                                 )
                                 .wrap(),
                             );
-                            ui.add_space(2.0);
+                            ui.add_space(3.0);
                             ui.label(
                                 RichText::new(&field.key)
-                                    .size(13.5)
-                                    .monospace()
-                                    .strong()
+                                    .font(font_mono_bold(13.5))
                                     .color(p.on_surface),
                             );
                         },
@@ -1515,32 +2097,40 @@ fn draw_config_section(
         if shown == 0 {
             ui.label(
                 RichText::new("该配置文件中无匹配项")
-                    .size(13.0)
+                    .font(font_regular(13.0))
                     .color(p.on_surface_variant),
             );
         }
     });
 }
 
-/// 圆角多行输入框，随内容自动向下拉长。
+/// 圆角多行输入框，随内容自动向下拉长，聚焦时呈现 M3 主色描边。
 fn draw_autogrow_input(ui: &mut Ui, p: &M3Palette, value: &mut String, width: f32) {
-    Frame::none()
+    let edit_w = (width - 26.0).max(80.0);
+    let inner = Frame::none()
         .fill(p.surface)
         .stroke(Stroke::new(1.0_f32, p.outline_variant))
         .rounding(Rounding::same(14.0))
         .inner_margin(Margin::symmetric(12.0, 8.0))
         .show(ui, |ui| {
-            let edit_w = (width - 26.0).max(80.0);
             ui.add_sized(
                 Vec2::new(edit_w, 22.0),
                 TextEdit::multiline(value)
                     .frame(false)
                     .desired_rows(1)
                     .desired_width(edit_w)
-                    .font(FontId::monospace(13.0))
+                    .font(font_mono(13.0))
                     .lock_focus(false),
-            );
+            )
         });
+
+    if inner.inner.has_focus() {
+        ui.painter().rect_stroke(
+            inner.response.rect,
+            Rounding::same(14.0),
+            Stroke::new(1.5_f32, p.primary),
+        );
+    }
 }
 
 fn log_color_for(level: &str, p: &M3Palette) -> Color32 {
@@ -1551,56 +2141,101 @@ fn log_color_for(level: &str, p: &M3Palette) -> Color32 {
     }
 }
 
-/// M3 分段切换按钮组。
+/// 精致的自定义 M3 分段切换控件（带平滑滑动胶囊指示器，无生硬方框悬停边）。
 fn draw_m3_segmented<T: Copy + PartialEq>(
     ui: &mut Ui,
     p: &M3Palette,
+    id_salt: &str,
     current: &mut T,
     options: &[(T, &str)],
 ) -> bool {
     let mut changed = false;
-    Frame::none()
-        .fill(p.surface_container_high)
-        .stroke(Stroke::new(1.0_f32, p.outline_variant))
-        .rounding(Rounding::same(18.0))
-        .inner_margin(Margin::same(3.0))
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 3.0;
-                for &(val, label) in options {
-                    let active = *current == val;
-                    let fill = if active {
-                        p.primary
-                    } else {
-                        Color32::TRANSPARENT
-                    };
-                    let fg = if active {
-                        p.on_primary
-                    } else {
-                        p.on_surface
-                    };
-                    let btn = egui::Button::new(RichText::new(label).size(13.0).color(fg))
-                        .fill(fill)
-                        .stroke(Stroke::NONE)
-                        .rounding(Rounding::same(15.0));
-                    if ui.add(btn).clicked() && !active {
-                        *current = val;
-                        changed = true;
-                    }
-                }
-            });
-        });
+    let count = options.len().max(1);
+    let active_idx = options
+        .iter()
+        .position(|(v, _)| *v == *current)
+        .unwrap_or(0);
+
+    let font = font_medium(13.0);
+    let max_text_w = options
+        .iter()
+        .map(|(_, label)| {
+            ui.painter()
+                .layout_no_wrap((*label).to_string(), font.clone(), p.on_surface)
+                .size()
+                .x
+        })
+        .fold(0.0_f32, f32::max);
+
+    let seg_w = (max_text_w + 30.0).max(84.0);
+    let seg_h = 30.0;
+    let pad = 3.0;
+    let total_size = Vec2::new(seg_w * count as f32 + pad * 2.0, seg_h + pad * 2.0);
+    let (outer_rect, _) = ui.allocate_exact_size(total_size, Sense::hover());
+
+    let painter = ui.painter();
+    painter.rect(
+        outer_rect,
+        Rounding::same(total_size.y * 0.5),
+        p.surface_container_high,
+        Stroke::new(1.0_f32, p.outline_variant),
+    );
+
+    let anim_idx = ui.ctx().animate_value_with_time(
+        ui.make_persistent_id(id_salt),
+        active_idx as f32,
+        0.16,
+    );
+    let indicator_x = outer_rect.left() + pad + anim_idx * seg_w;
+    let indicator_rect = Rect::from_min_size(
+        Pos2::new(indicator_x, outer_rect.top() + pad),
+        Vec2::new(seg_w, seg_h),
+    );
+    painter.rect_filled(indicator_rect, Rounding::same(seg_h * 0.5), p.primary);
+
+    for (idx, &(val, label)) in options.iter().enumerate() {
+        let seg_rect = Rect::from_min_size(
+            Pos2::new(outer_rect.left() + pad + idx as f32 * seg_w, outer_rect.top() + pad),
+            Vec2::new(seg_w, seg_h),
+        );
+        let resp = ui
+            .interact(seg_rect, ui.make_persistent_id((id_salt, idx)), Sense::click())
+            .on_hover_cursor(CursorIcon::PointingHand);
+
+        let is_active = idx == active_idx;
+        if !is_active && resp.hovered() {
+            painter.rect_filled(seg_rect, Rounding::same(seg_h * 0.5), p.state_hover());
+        }
+        if resp.clicked() && !is_active {
+            *current = val;
+            changed = true;
+        }
+
+        let fg = if is_active {
+            p.on_primary
+        } else {
+            p.on_surface
+        };
+        let label_font = if is_active {
+            font_medium(13.0)
+        } else {
+            font_regular(13.0)
+        };
+        painter.text(seg_rect.center(), Align2::CENTER_CENTER, label, label_font, fg);
+    }
+
     changed
 }
 
 /// 彩虹色相滑块（中间透明圆环滑钮，可透出所选色调）。
 fn draw_hue_slider(ui: &mut Ui, hue: &mut f32, width: f32) -> Response {
-    let height = 26.0;
+    let height = 32.0;
     let (rect, mut resp) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click_and_drag());
+    resp = resp.on_hover_cursor(CursorIcon::PointingHand);
 
     if resp.dragged() || resp.clicked() {
         if let Some(pos) = resp.interact_pointer_pos() {
-            let t = ((pos.x - (rect.left() + 10.0)) / (rect.width() - 20.0)).clamp(0.0, 1.0);
+            let t = ((pos.x - (rect.left() + 12.0)) / (rect.width() - 24.0)).clamp(0.0, 1.0);
             *hue = (t * 360.0).round().clamp(0.0, 360.0);
             resp.mark_changed();
         }
@@ -1608,12 +2243,23 @@ fn draw_hue_slider(ui: &mut Ui, hue: &mut f32, width: f32) -> Response {
 
     let painter = ui.painter();
     let track = Rect::from_min_max(
-        Pos2::new(rect.left() + 10.0, rect.center().y - 5.0),
-        Pos2::new(rect.right() - 10.0, rect.center().y + 5.0),
+        Pos2::new(rect.left() + 12.0, rect.center().y - 5.5),
+        Pos2::new(rect.right() - 12.0, rect.center().y + 5.5),
     );
 
-    // 用分段顶点网格绘制平滑彩虹色相条
-    let steps = 36usize;
+    // 两侧半圆端盖 + 中间平滑彩虹网格
+    painter.circle_filled(
+        Pos2::new(track.left(), rect.center().y),
+        5.5,
+        hsl(0.0, 0.85, 0.55),
+    );
+    painter.circle_filled(
+        Pos2::new(track.right(), rect.center().y),
+        5.5,
+        hsl(360.0, 0.85, 0.55),
+    );
+
+    let steps = 48usize;
     let mut mesh = Mesh::default();
     for i in 0..=steps {
         let t = i as f32 / steps as f32;
@@ -1628,15 +2274,18 @@ fn draw_hue_slider(ui: &mut Ui, hue: &mut f32, width: f32) -> Response {
         }
     }
     painter.add(Shape::mesh(mesh));
-    painter.rect_stroke(track, Rounding::same(5.0), Stroke::new(1.0_f32, Color32::from_black_alpha(45)));
 
     let t = (hue.rem_euclid(360.0) / 360.0).clamp(0.0, 1.0);
     let cx = egui::lerp(track.left()..=track.right(), t);
     let center = Pos2::new(cx, rect.center().y);
 
+    if resp.hovered() || resp.dragged() {
+        painter.circle_filled(center, 15.0, Color32::from_black_alpha(18));
+    }
+
     // 透明中空圆环滑钮（可看到下方彩虹颜色）
-    painter.circle_stroke(center, 10.5, Stroke::new(1.5_f32, Color32::from_black_alpha(110)));
-    painter.circle_stroke(center, 9.0, Stroke::new(2.6_f32, Color32::WHITE));
+    painter.circle_stroke(center, 11.0, Stroke::new(1.5_f32, Color32::from_black_alpha(110)));
+    painter.circle_stroke(center, 9.2, Stroke::new(2.8_f32, Color32::WHITE));
 
     resp
 }
@@ -1652,6 +2301,7 @@ fn draw_tick_slider(
 ) -> Response {
     let height = 34.0;
     let (rect, mut resp) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click_and_drag());
+    resp = resp.on_hover_cursor(CursorIcon::PointingHand);
 
     let track_left = rect.left() + 12.0;
     let track_right = rect.right() - 12.0;
@@ -1693,10 +2343,17 @@ fn draw_tick_slider(
         painter.circle_filled(Pos2::new(dx, dot_y), 1.6, p.outline);
     }
 
-    // M3 白色圆角滑钮
+    if resp.hovered() || resp.dragged() {
+        let halo = Rect::from_center_size(Pos2::new(knob_x, track_y), Vec2::new(30.0, 24.0));
+        painter.rect_filled(halo, Rounding::same(12.0), p.state_hover());
+    }
+
+    // M3 白色圆角滑钮（带轻微投影）
+    let shadow = Rect::from_center_size(Pos2::new(knob_x, track_y + 1.0), Vec2::new(22.0, 16.0));
+    painter.rect_filled(shadow, Rounding::same(8.0), Color32::from_black_alpha(28));
     let knob = Rect::from_center_size(Pos2::new(knob_x, track_y), Vec2::new(22.0, 16.0));
     painter.rect_filled(knob, Rounding::same(8.0), Color32::WHITE);
-    painter.rect_stroke(knob, Rounding::same(8.0), Stroke::new(1.0_f32, Color32::from_black_alpha(40)));
+    painter.rect_stroke(knob, Rounding::same(8.0), Stroke::new(1.0_f32, Color32::from_black_alpha(38)));
 
     resp
 }
@@ -1705,6 +2362,7 @@ fn draw_tick_slider(
 fn draw_m3_switch(ui: &mut Ui, p: &M3Palette, on: &mut bool) -> Response {
     let desired = Vec2::new(48.0, 26.0);
     let (rect, mut resp) = ui.allocate_exact_size(desired, Sense::click());
+    resp = resp.on_hover_cursor(CursorIcon::PointingHand);
     if resp.clicked() {
         *on = !*on;
         resp.mark_changed();
@@ -1713,7 +2371,13 @@ fn draw_m3_switch(ui: &mut Ui, p: &M3Palette, on: &mut bool) -> Response {
     let t = ui.ctx().animate_bool(resp.id, *on);
     let painter = ui.painter();
     let track_fill = if *on {
-        p.primary
+        if resp.hovered() {
+            blend_over(p.primary, p.state_hover())
+        } else {
+            p.primary
+        }
+    } else if resp.hovered() {
+        blend_over(p.surface_container_high, p.state_hover())
     } else {
         p.surface_container_high
     };
