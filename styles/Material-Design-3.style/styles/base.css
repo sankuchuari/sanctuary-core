@@ -1832,14 +1832,30 @@
      Twemoji 全局规范与 Material 3 表情选择器
      ========================================================= */
   img.emoji {
-    height: 1.15em;
-    width: 1.15em;
+    height: 1.15em !important;
+    width: 1.15em !important;
+    max-width: 1.15em !important;
+    max-height: 1.15em !important;
+    object-fit: contain !important;
     margin: 0 0.08em 0 0.06em;
     vertical-align: -0.18em;
-    display: inline-block;
+    display: inline-block !important;
     pointer-events: none;
     user-select: none;
     -webkit-user-drag: none;
+  }
+  .ui-inline-svg {
+    flex-shrink: 0;
+    display: inline-block;
+    vertical-align: -0.15em;
+  }
+  .heat-flame-svg {
+    color: #f97316;
+  }
+  .qz-views-text {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
   }
 
   .m3-emoji-popover {

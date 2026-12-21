@@ -44,7 +44,8 @@ pub async fn logs_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
         let _created_str = format_cn_full_date(d.created_at);
         let _updated_str = if d.updated_at > d.created_at + 60 {
             format!(
-                r#"<span class="log-meta-updated">↻ 更新于 {}</span>"#,
+                r#"<span class="log-meta-updated" style="display:inline-flex;align-items:center;gap:4px;">{}更新于 {}</span>"#,
+                refresh_svg(),
                 format_cn_full_date(d.updated_at)
             )
         } else {
@@ -565,7 +566,8 @@ pub async fn log_detail_page(
     let _created_str = format_cn_full_date(diary.created_at);
     let _updated_str = if diary.updated_at > diary.created_at + 60 {
         format!(
-            r#"<span>↻ 更新于 {}</span>"#,
+            r#"<span style="display:inline-flex;align-items:center;gap:4px;">{}更新于 {}</span>"#,
+            refresh_svg(),
             format_cn_full_date(diary.updated_at)
         )
     } else {
@@ -591,8 +593,9 @@ pub async fn log_detail_page(
 
     let edit_btn_html = if is_owner {
         format!(
-            r#"<a href="/edit/diaries?id={}" class="back-link">✎ 编辑文章</a>"#,
-            diary.id
+            r#"<a href="/edit/diaries?id={}" class="back-link" style="display:inline-flex;align-items:center;gap:5px;">{}编辑文章</a>"#,
+            diary.id,
+            edit_pencil_svg()
         )
     } else {
         String::new()

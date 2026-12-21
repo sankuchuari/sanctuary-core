@@ -62,7 +62,7 @@ pub async fn albums_page(State(state): State<AppState>, headers: HeaderMap) -> H
             r#"<div class="album-empty-cover">暂无照片</div>"#.to_string()
         } else if is_video_url(&cover) {
             format!(
-                r#"<video src="{src}#t=0.1" muted playsinline preload="metadata"></video><span class="album-video-badge">▶ 视频</span>"#,
+                r#"<video src="{src}#t=0.1" muted playsinline preload="metadata"></video>"#,
                 src = escape_html(&cover)
             )
         } else {
@@ -350,15 +350,15 @@ pub async fn albums_page(State(state): State<AppState>, headers: HeaderMap) -> H
             box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
             transition: transform 0.25s ease;
           }}
-          .album-stack-back img,
-          .album-stack-back video {{
+          .album-stack-back > img,
+          .album-stack-back > video {{
             width: 100%;
             height: 100%;
             object-fit: cover;
             display: block;
             dynamic-range-limit: high;
           }}
-          .album-stack-back video {{
+          .album-stack-back > video {{
             background: #000;
           }}
           .album-stack-front {{
@@ -373,32 +373,16 @@ pub async fn albums_page(State(state): State<AppState>, headers: HeaderMap) -> H
             box-shadow: 0 10px 24px rgba(0, 0, 0, 0.22);
             transition: transform 0.25s ease;
           }}
-          .album-stack-front img,
-          .album-stack-front video {{
+          .album-stack-front > img,
+          .album-stack-front > video {{
             width: 100%;
             height: 100%;
             object-fit: cover;
             display: block;
             dynamic-range-limit: high;
           }}
-          .album-stack-front video {{
+          .album-stack-front > video {{
             background: #000;
-          }}
-          .album-video-badge {{
-            position: absolute;
-            left: 10px;
-            bottom: 10px;
-            z-index: 3;
-            padding: 3px 9px;
-            border-radius: 999px;
-            background: rgba(0, 0, 0, 0.62);
-            backdrop-filter: blur(8px);
-            -webkit-backdrop-filter: blur(8px);
-            color: #FFFFFF;
-            font-size: 11px;
-            font-weight: 700;
-            letter-spacing: 0.3px;
-            pointer-events: none;
           }}
           .album-new-badge {{
             position: absolute;
@@ -1302,8 +1286,8 @@ pub async fn album_detail_page(
         <!-- 图片查看灯箱 -->
         <div id="photoLightbox" class="photo-lightbox-backdrop" onclick="if(event.target===this)closePhotoLightbox()">
           <button type="button" class="lb-close-btn" onclick="closePhotoLightbox()" aria-label="关闭">×</button>
-          <button type="button" id="lbPrevBtn" class="lb-nav-btn lb-prev" onclick="stepPhotoLightbox(-1)">‹</button>
-          <button type="button" id="lbNextBtn" class="lb-nav-btn lb-next" onclick="stepPhotoLightbox(1)">›</button>
+          <button type="button" id="lbPrevBtn" class="lb-nav-btn lb-prev" onclick="stepPhotoLightbox(-1)" aria-label="上一张"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button>
+          <button type="button" id="lbNextBtn" class="lb-nav-btn lb-next" onclick="stepPhotoLightbox(1)" aria-label="下一张"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
 
           <div id="lbStageCard" class="lb-stage-card">
             <div id="lbMediaSlot"></div>

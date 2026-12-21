@@ -1295,8 +1295,10 @@ pub fn render_edit_diaries_page(
             currentDiags = collectMarkdownDiagnostics(rawVal, lines, bodyStartLine);
             if (diagSummaryBtn) {{
               if (currentDiags.length > 0) {{
-                diagSummaryBtn.style.display = 'inline-block';
-                diagSummaryBtn.textContent = `⚠ ${{currentDiags.length}} 处可优化`;
+                diagSummaryBtn.style.display = 'inline-flex';
+                diagSummaryBtn.style.alignItems = 'center';
+                diagSummaryBtn.style.gap = '4px';
+                diagSummaryBtn.innerHTML = `<svg class="ui-inline-svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>${{currentDiags.length}} 处可优化`;
               }} else {{
                 diagSummaryBtn.style.display = 'none';
               }}

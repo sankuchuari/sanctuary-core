@@ -326,7 +326,7 @@ pub async fn moments_page(State(state): State<AppState>, headers: HeaderMap) -> 
                 <div class="qz-body-text">${escHtml(text)}</div>
                 ${imgsHtml}
                 <div class="qz-action-bar">
-                  <span class="qz-views-text" id="qz-heat-${newId}" data-comments="0" data-likes="0" data-views="0">🔥 热度 0°C</span>
+                  <span class="qz-views-text" id="qz-heat-${newId}" data-comments="0" data-likes="0" data-views="0"><svg class="ui-inline-svg heat-flame-svg" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13.5 2.2c.4 2.5-.9 4.5-2.3 5.9-.5.5-1.1 1-1.6 1.6-.4-.7-.6-1.5-.5-2.4-1.8 1.5-3.1 3.9-3.1 6.4 0 3.7 2.8 6.5 6.4 6.5 3.6 0 6.6-2.8 6.6-6.7 0-3.9-2.2-8.4-5.5-11.3zm-1.1 15.5c-1.5 0-2.6-1.1-2.6-2.7 0-1.1.6-2.1 1.6-2.9.2 1.1.9 1.7 1.7 2.1.7.4 1.3 1 1.3 1.9 0 1-.8 1.6-2 1.6z"/></svg>热度 0°C</span>
                   <div class="qz-action-icons">
                     <button type="button" class="qz-icon-btn" id="qz-like-btn-${newId}" title="点赞" onclick="toggleQzoneLike('moment', ${newId}, this)">
                       <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3"/></svg>

@@ -40,7 +40,11 @@ pub(super) fn render_diary_meta_items(
     }
     parts.push(format!("<span>发布于 {}</span>", format_cn_full_date(created_at)));
     if updated_at > created_at + 60 {
-        parts.push(format!("<span>↻ 更新于 {}</span>", format_cn_full_date(updated_at)));
+        parts.push(format!(
+            r#"<span style="display:inline-flex;align-items:center;gap:4px;">{}更新于 {}</span>"#,
+            refresh_svg(),
+            format_cn_full_date(updated_at)
+        ));
     }
     parts.push(format!("<span>约 {} 字 · {} 分钟阅读</span>", char_count, read_mins));
     if source == "qzone" {
@@ -923,7 +927,7 @@ pub(super) fn render_moment_card(
 
           <div class="qz-action-bar">
             <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-              <span class="qz-views-text" id="qz-heat-{id}" data-comments="{comment_cnt}" data-likes="{likes}" data-views="{views}">🔥 热度 {heat}°C</span>
+              <span class="qz-views-text" id="qz-heat-{id}" data-comments="{comment_cnt}" data-likes="{likes}" data-views="{views}">{heat_svg}热度 {heat}°C</span>
               {x_origin_btn}
             </div>
             <div class="qz-action-icons">
@@ -966,6 +970,7 @@ pub(super) fn render_moment_card(
         media_html = media_html,
         quoted_html = quoted_html,
         comment_cnt = comments.len(),
+        heat_svg = heat_flame_svg(),
         heat = heat,
         like_cls = like_cls,
         like_fill = like_fill,

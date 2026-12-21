@@ -453,7 +453,7 @@
       const v = typeof viewsCnt === 'number' ? viewsCnt : parseInt(el.dataset.views || '0', 10);
       el.dataset.views = String(v);
       const heat = Math.pow(2, Math.min(c, 30)) + 3 * l + v;
-      el.textContent = `🔥 热度 ${heat}°C`;
+      el.innerHTML = `<svg class="ui-inline-svg heat-flame-svg" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13.5 2.2c.4 2.5-.9 4.5-2.3 5.9-.5.5-1.1 1-1.6 1.6-.4-.7-.6-1.5-.5-2.4-1.8 1.5-3.1 3.9-3.1 6.4 0 3.7 2.8 6.5 6.4 6.5 3.6 0 6.6-2.8 6.6-6.7 0-3.9-2.2-8.4-5.5-11.3zm-1.1 15.5c-1.5 0-2.6-1.1-2.6-2.7 0-1.1.6-2.1 1.6-2.9.2 1.1.9 1.7 1.7 2.1.7.4 1.3 1 1.3 1.9 0 1-.8 1.6-2 1.6z"/></svg>热度 ${heat}°C`;
     };
 
     window.toggleQzoneLike = async (targetType, targetId, btn) => {
@@ -609,8 +609,8 @@
         lb.className = 'm3-lb-backdrop';
         lb.innerHTML = `
           <button type="button" class="m3-lb-close" id="m3LbClose" aria-label="关闭">×</button>
-          <button type="button" class="m3-lb-nav m3-lb-prev" id="m3LbPrev" aria-label="上一张">‹</button>
-          <button type="button" class="m3-lb-nav m3-lb-next" id="m3LbNext" aria-label="下一张">›</button>
+          <button type="button" class="m3-lb-nav m3-lb-prev" id="m3LbPrev" aria-label="上一张"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button>
+          <button type="button" class="m3-lb-nav m3-lb-next" id="m3LbNext" aria-label="下一张"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
           <div class="m3-lb-stage" id="m3LbStage"></div>
           <div class="m3-lb-dots" id="m3LbDots"></div>
         `;
@@ -4012,10 +4012,10 @@ window.SanctuaryLinkPreview = (() => {
       stats.push(`<span class="lp-gh-stat"><span class="lp-gh-lang-dot"></span>${escHtml(meta.language)}</span>`);
     }
     if (meta.stars) {
-      stats.push(`<span class="lp-gh-stat">★ ${escHtml(meta.stars)}</span>`);
+      stats.push(`<span class="lp-gh-stat"><svg class="ui-inline-svg" width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.5l2.9 5.88 6.49.94-4.7 4.58 1.11 6.46L12 17.3l-5.8 3.06 1.11-6.46-4.7-4.58 6.49-.94L12 2.5z"/></svg> ${escHtml(meta.stars)}</span>`);
     }
     if (meta.forks) {
-      stats.push(`<span class="lp-gh-stat">⑂ ${escHtml(meta.forks)}</span>`);
+      stats.push(`<span class="lp-gh-stat"><svg class="ui-inline-svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><path d="M18 9v2c0 .6-.4 1-1 1H7c-.6 0-1-.4-1-1V9"/><path d="M12 12v3"/></svg> ${escHtml(meta.forks)}</span>`);
     }
     if (!stats.length && d.followers_text) {
       stats.push(`<span class="lp-gh-stat">${escHtml(d.followers_text)}</span>`);
