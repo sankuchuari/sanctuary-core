@@ -484,12 +484,12 @@ pub fn load_app_setting_fresh() -> AppSetting {
         Ok(content) => match serde_json::from_str::<AppSetting>(&content) {
             Ok(s) => s,
             Err(e) => {
-                eprintln!("解析 {:?} 失败: {}", path, e);
+                eprintln!("[Config] 解析 {:?} 失败: {}", path, e);
                 AppSetting::default()
             }
         },
         Err(e) => {
-            eprintln!("读取 {:?} 失败（请确认根目录存在 setting.json）: {}", path, e);
+            eprintln!("[Config] 读取 {:?} 失败（请确认根目录存在 setting.json）: {}", path, e);
             AppSetting::default()
         }
     }
@@ -1141,12 +1141,12 @@ pub async fn load_zone_setting() -> ZoneSetting {
         Ok(content) => match toml::from_str::<ZoneSetting>(&content) {
             Ok(setting) => setting,
             Err(e) => {
-                eprintln!("解析 {:?} 失败: {}", path, e);
+                eprintln!("[Config] 解析 {:?} 失败: {}", path, e);
                 ZoneSetting::default()
             }
         },
         Err(e) => {
-            eprintln!("读取 {:?} 失败: {}", path, e);
+            eprintln!("[Config] 读取 {:?} 失败: {}", path, e);
             ZoneSetting::default()
         }
     }

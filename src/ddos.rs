@@ -243,8 +243,7 @@ fn classify_request(path: &str, method: &axum::http::Method) -> Option<BucketKin
     if p == "/login" && method == axum::http::Method::POST {
         return Some(BucketKind::Auth);
     }
-    if p == "/api/admin/auth"
-        || p == "/api/auth/x"
+    if p == "/api/auth/x"
         || p == "/api/check_username"
     {
         return Some(BucketKind::Auth);
@@ -252,7 +251,6 @@ fn classify_request(path: &str, method: &axum::http::Method) -> Option<BucketKin
     if p == "/api/social_icon"
         || p == "/api/owner/upload_media"
         || p == "/api/owner/music/upload"
-        || p == "/api/admin/files/upload"
         || (p == "/guestbook" && method == axum::http::Method::POST)
         || p.starts_with("/api/comments") && method == axum::http::Method::POST
     {
@@ -332,7 +330,7 @@ mod tests {
         ));
         assert!(classify_request("/login", &Method::GET).is_none());
         assert!(matches!(
-            classify_request("/api/admin/auth", &Method::POST),
+            classify_request("/api/auth/x", &Method::POST),
             Some(BucketKind::Auth)
         ));
         assert!(matches!(
