@@ -1216,9 +1216,17 @@ impl SanctuaryGuiApp {
     }
 
     fn draw_nav_drawer(&mut self, ui: &mut Ui, p: &M3Palette) {
-        // 悬浮卡片左上角自绘窗口控制按钮（红关闭 / 黄最小化 / 绿最大化）+ 顶部拖拽区
-        draw_window_controls(ui);
-        ui.add_space(12.0);
+        // macOS / Linux：悬浮卡片左上角自绘红黄绿窗口控制按钮；Windows：仅保留顶部拖拽条，控制按钮移至右上角
+        #[cfg(not(target_os = "windows"))]
+        {
+            draw_window_controls(ui);
+            ui.add_space(12.0);
+        }
+        #[cfg(target_os = "windows")]
+        {
+            draw_sidebar_drag_strip(ui);
+            ui.add_space(6.0);
+        }
 
         // 居中圆形项目图标（基于 project_icon.jpg 主体裁切并做抗锯齿圆形遮罩）
         ui.vertical_centered(|ui| {
@@ -2032,15 +2040,28 @@ impl eframe::App for SanctuaryGuiApp {
                 }),
             )
             .show(ctx, |ui| {
-                // 右侧内容区顶部窄条同样支持拖拽移动窗口
+                // 右侧内容区顶部窄条同样支持拖拽移动窗口与双击最大化；Windows 下避开右上角控制按钮区域
+                let right_reserved = if cfg!(target_os = "windows") {
+                    136.0
+                } else {
+                    0.0
+                };
+                let drag_h = if cfg!(target_os = "windows") { 28.0 } else { 16.0 };
                 let top_drag = Rect::from_min_size(
                     Pos2::new(ui.max_rect().left(), 0.0),
-                    Vec2::new(ui.max_rect().width(), 16.0),
+                    Vec2::new((ui.max_rect().width() - right_reserved).max(0.0), drag_h),
                 );
-                let drag_resp =
-                    ui.interact(top_drag, ui.make_persistent_id("central_drag_bar"), Sense::drag());
+                let drag_resp = ui.interact(
+                    top_drag,
+                    ui.make_persistent_id("central_drag_bar"),
+                    Sense::click_and_drag(),
+                );
                 if drag_resp.drag_started() {
                     ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                }
+                if drag_resp.double_clicked() {
+                    let is_max = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!is_max));
                 }
 
                 match self.active_tab {
@@ -2050,6 +2071,7 @@ impl eframe::App for SanctuaryGuiApp {
                 }
             });
 
+        draw_windows_caption_buttons(ctx, &p);
         self.draw_feedback_modal(ctx, &p);
     }
 }
@@ -3024,6 +3046,7 @@ fn draw_theme_orb_button(ui: &mut Ui, p: &M3Palette, is_dark: bool) -> Response 
 
 /// 在悬浮侧栏左上角绘制舒适内缩的 macOS 风格窗口控制按钮（红关闭 / 黄最小化 / 绿最大化），
 /// 右侧空白区域支持直接拖拽移动窗口与双击切换最大化。
+#[cfg(not(target_os = "windows"))]
 fn draw_window_controls(ui: &mut Ui) {
     let row_h = 22.0;
     let total_w = ui.available_width();
@@ -3179,6 +3202,178 @@ fn draw_window_controls(ui: &mut Ui) {
         }
     }
 }
+
+/// Windows 侧栏顶部无按钮拖拽条（隐藏 macOS 三色圆点，仅保留窗口拖动与双击最大化）。
+#[cfg(target_os = "windows")]
+fn draw_sidebar_drag_strip(ui: &mut Ui) {
+    let total_w = ui.available_width();
+    let (row_rect, _) = ui.allocate_exact_size(Vec2::new(total_w, 12.0), Sense::hover());
+    let drag_resp = ui.interact(
+        row_rect,
+        ui.make_persistent_id("sidebar_top_drag_win"),
+        Sense::click_and_drag(),
+    );
+    if drag_resp.drag_started() {
+        ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+    }
+    if drag_resp.double_clicked() {
+        let is_max = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
+        ui.ctx()
+            .send_viewport_cmd(egui::ViewportCommand::Maximized(!is_max));
+    }
+}
+
+/// Windows 无边框窗口右上角三枚矢量控制按钮（最小化 `—` / 最大化或还原 `□` / 关闭 `×`）。
+#[cfg(target_os = "windows")]
+fn draw_windows_caption_buttons(ctx: &Context, p: &M3Palette) {
+    let is_max = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+    egui::Area::new(egui::Id::new("windows_caption_buttons"))
+        .anchor(egui::Align2::RIGHT_TOP, Vec2::new(-14.0, 12.0))
+        .order(egui::Order::Foreground)
+        .interactable(true)
+        .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+
+                let btn_size = Vec2::new(38.0, 30.0);
+                let rounding = Rounding::same(8.0);
+                let hover_neutral = if p.dark {
+                    Color32::from_white_alpha(24)
+                } else {
+                    Color32::from_black_alpha(16)
+                };
+                let press_neutral = if p.dark {
+                    Color32::from_white_alpha(40)
+                } else {
+                    Color32::from_black_alpha(28)
+                };
+
+                // 1. 最小化 (—)
+                let (min_rect, min_resp) = ui.allocate_exact_size(btn_size, Sense::click());
+                let min_resp = min_resp
+                    .on_hover_cursor(CursorIcon::PointingHand)
+                    .on_hover_text("最小化");
+                let min_hover_t = ctx.animate_bool(
+                    min_resp.id.with("hover"),
+                    min_resp.hovered() || min_resp.is_pointer_button_down_on(),
+                );
+                if min_hover_t > 0.001 {
+                    let base = if min_resp.is_pointer_button_down_on() {
+                        press_neutral
+                    } else {
+                        hover_neutral
+                    };
+                    let fill = Color32::from_rgba_unmultiplied(
+                        base.r(),
+                        base.g(),
+                        base.b(),
+                        (base.a() as f32 * min_hover_t).round() as u8,
+                    );
+                    ui.painter().rect_filled(min_rect, rounding, fill);
+                }
+                let mc = min_rect.center();
+                ui.painter().line_segment(
+                    [Pos2::new(mc.x - 5.5, mc.y), Pos2::new(mc.x + 5.5, mc.y)],
+                    Stroke::new(1.3_f32, p.on_surface),
+                );
+                if min_resp.clicked() {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                }
+
+                // 2. 最大化 / 还原 (□)
+                let (max_rect, max_resp) = ui.allocate_exact_size(btn_size, Sense::click());
+                let max_resp = max_resp
+                    .on_hover_cursor(CursorIcon::PointingHand)
+                    .on_hover_text(if is_max { "向下还原" } else { "最大化" });
+                let max_hover_t = ctx.animate_bool(
+                    max_resp.id.with("hover"),
+                    max_resp.hovered() || max_resp.is_pointer_button_down_on(),
+                );
+                if max_hover_t > 0.001 {
+                    let base = if max_resp.is_pointer_button_down_on() {
+                        press_neutral
+                    } else {
+                        hover_neutral
+                    };
+                    let fill = Color32::from_rgba_unmultiplied(
+                        base.r(),
+                        base.g(),
+                        base.b(),
+                        (base.a() as f32 * max_hover_t).round() as u8,
+                    );
+                    ui.painter().rect_filled(max_rect, rounding, fill);
+                }
+                let xc = max_rect.center();
+                let stroke = Stroke::new(1.25_f32, p.on_surface);
+                if is_max {
+                    // 还原双叠框
+                    let front = Rect::from_center_size(
+                        Pos2::new(xc.x - 1.2, xc.y + 1.2),
+                        Vec2::splat(8.2),
+                    );
+                    ui.painter().rect_stroke(front, Rounding::same(1.5), stroke);
+                    let back_top_left = Pos2::new(front.left() + 2.2, front.top() - 2.2);
+                    let back_top_right = Pos2::new(front.right() + 2.2, front.top() - 2.2);
+                    let back_bottom_right = Pos2::new(front.right() + 2.2, front.bottom() - 2.2);
+                    ui.painter()
+                        .line_segment([back_top_left, back_top_right], stroke);
+                    ui.painter()
+                        .line_segment([back_top_right, back_bottom_right], stroke);
+                } else {
+                    let sq = Rect::from_center_size(xc, Vec2::splat(9.8));
+                    ui.painter().rect_stroke(sq, Rounding::same(1.6), stroke);
+                }
+                if max_resp.clicked() {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!is_max));
+                }
+
+                // 3. 关闭 (×)
+                let (close_rect, close_resp) = ui.allocate_exact_size(btn_size, Sense::click());
+                let close_resp = close_resp
+                    .on_hover_cursor(CursorIcon::PointingHand)
+                    .on_hover_text("关闭窗口");
+                let close_hover_t = ctx.animate_bool(
+                    close_resp.id.with("hover"),
+                    close_resp.hovered() || close_resp.is_pointer_button_down_on(),
+                );
+                if close_hover_t > 0.001 {
+                    let red = if close_resp.is_pointer_button_down_on() {
+                        Color32::from_rgb(196, 18, 34)
+                    } else {
+                        Color32::from_rgb(232, 17, 35)
+                    };
+                    let fill = Color32::from_rgba_unmultiplied(
+                        red.r(),
+                        red.g(),
+                        red.b(),
+                        (255.0 * close_hover_t).round() as u8,
+                    );
+                    ui.painter().rect_filled(close_rect, rounding, fill);
+                }
+                let cc = close_rect.center();
+                let close_fg = if close_hover_t > 0.35 {
+                    Color32::WHITE
+                } else {
+                    p.on_surface
+                };
+                let cs = Stroke::new(1.35_f32, close_fg);
+                ui.painter().line_segment(
+                    [Pos2::new(cc.x - 4.8, cc.y - 4.8), Pos2::new(cc.x + 4.8, cc.y + 4.8)],
+                    cs,
+                );
+                ui.painter().line_segment(
+                    [Pos2::new(cc.x + 4.8, cc.y - 4.8), Pos2::new(cc.x - 4.8, cc.y + 4.8)],
+                    cs,
+                );
+                if close_resp.clicked() {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            });
+        });
+}
+
+#[cfg(not(target_os = "windows"))]
+fn draw_windows_caption_buttons(_ctx: &Context, _p: &M3Palette) {}
 
 /// 对 `project_icon.jpg` 按主体区域居中裁切为正方形并高质量缩放。
 fn crop_project_icon_square(img: &image::DynamicImage, target: u32) -> image::RgbaImage {
