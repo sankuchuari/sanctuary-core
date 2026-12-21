@@ -4,8 +4,25 @@
 //! 同时在后台线程运行 Tokio 多线程 Web 与直播推流服务（[`sanctuary_core::run`]）。
 //! 传入 `-nogui` 或 `--nogui` 参数时将以纯命令行无头模式运行。
 
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+
 use sanctuary_core::logger;
 use std::process::ExitCode;
+
+#[cfg(target_os = "windows")]
+fn attach_parent_console_for_cli() {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn AttachConsole(dw_process_id: u32) -> i32;
+    }
+    const ATTACH_PARENT_PROCESS: u32 = 0xFFFF_FFFF;
+    unsafe {
+        let _ = AttachConsole(ATTACH_PARENT_PROCESS);
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn attach_parent_console_for_cli() {}
 
 fn print_usage() {
     println!(
@@ -42,6 +59,7 @@ fn main() -> ExitCode {
         match arg.as_str() {
             "-nogui" | "--nogui" => no_gui = true,
             "-h" | "--help" => {
+                attach_parent_console_for_cli();
                 print_usage();
                 return ExitCode::SUCCESS;
             }
@@ -49,6 +67,7 @@ fn main() -> ExitCode {
                 // macOS Finder / LaunchServices 历史启动参数，安全忽略
             }
             other => {
+                attach_parent_console_for_cli();
                 logger::tagged_error(
                     "main",
                     format!(
@@ -59,6 +78,10 @@ fn main() -> ExitCode {
                 return ExitCode::from(2);
             }
         }
+    }
+
+    if no_gui {
+        attach_parent_console_for_cli();
     }
 
     // 通过 macOS `.app` 包或双击启动时默认工作目录可能为 `/`（只读根目录），

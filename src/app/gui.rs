@@ -1198,8 +1198,8 @@ impl SanctuaryGuiApp {
             self.applied_theme_key = key;
         }
 
-        // 仅在首次启动或日夜渐变完全结束后同步原生 NSWindow 外观与底色，
-        // 避免动画期间触发 AppKit 同步重绘导致掉帧卡顿。
+        // 仅在首次启动或日夜渐变完全结束后同步原生窗口外观与底色（macOS NSWindow / Windows DWM），
+        // 避免动画期间触发系统窗口同步重绘导致掉帧卡顿。
         if !animating && (self.applied_os_dark != Some(self.gui_setting.dark) || !self.macos_window_synced) {
             let sys_theme = if self.gui_setting.dark {
                 egui::SystemTheme::Dark
@@ -1208,6 +1208,7 @@ impl SanctuaryGuiApp {
             };
             ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(sys_theme));
             macos_native::sync_window_surface(p.surface);
+            windows_native::sync_window_surface(p.surface, self.gui_setting.dark);
             self.applied_os_dark = Some(self.gui_setting.dark);
             self.macos_window_synced = true;
         }
@@ -1980,6 +1981,7 @@ impl eframe::App for SanctuaryGuiApp {
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         self.drain_logs();
         let (p, theme_animating) = self.sync_theme_if_needed(ctx);
+        handle_frameless_window_resize(ctx);
 
         if theme_animating {
             // 全局日/夜间渐变过渡期间以高帧率重绘，保证丝滑流畅
@@ -3534,6 +3536,196 @@ mod macos_native {
     }
 }
 
+#[cfg(target_os = "windows")]
+mod windows_native {
+    use egui::Color32;
+    use std::ffi::c_void;
+
+    type Hwnd = *mut c_void;
+    type Bool = i32;
+    type Hresult = i32;
+
+    #[repr(C)]
+    struct Margins {
+        cx_left_width: i32,
+        cx_right_width: i32,
+        cy_top_height: i32,
+        cy_bottom_height: i32,
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentProcessId() -> u32;
+    }
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn EnumWindows(
+            lp_enum_func: unsafe extern "system" fn(Hwnd, isize) -> Bool,
+            l_param: isize,
+        ) -> Bool;
+        fn GetWindowThreadProcessId(h_wnd: Hwnd, lpdw_process_id: *mut u32) -> u32;
+        fn IsWindowVisible(h_wnd: Hwnd) -> Bool;
+        fn GetWindow(h_wnd: Hwnd, u_cmd: u32) -> Hwnd;
+    }
+
+    #[link(name = "dwmapi")]
+    unsafe extern "system" {
+        fn DwmSetWindowAttribute(
+            hwnd: Hwnd,
+            dw_attribute: u32,
+            pv_attribute: *const c_void,
+            cb_attribute: u32,
+        ) -> Hresult;
+        fn DwmExtendFrameIntoClientArea(hwnd: Hwnd, p_mar_inset: *const Margins) -> Hresult;
+    }
+
+    struct EnumCtx {
+        pid: u32,
+        hwnd: Hwnd,
+    }
+
+    unsafe extern "system" fn enum_proc(hwnd: Hwnd, lparam: isize) -> Bool {
+        const GW_OWNER: u32 = 4;
+        let ctx = unsafe { &mut *(lparam as *mut EnumCtx) };
+        let mut win_pid: u32 = 0;
+        unsafe {
+            GetWindowThreadProcessId(hwnd, &mut win_pid);
+        }
+        if win_pid == ctx.pid {
+            let visible = unsafe { IsWindowVisible(hwnd) } != 0;
+            let owner = unsafe { GetWindow(hwnd, GW_OWNER) };
+            if visible && owner.is_null() {
+                ctx.hwnd = hwnd;
+                return 0;
+            }
+        }
+        1
+    }
+
+    fn find_main_hwnd() -> Option<Hwnd> {
+        let pid = unsafe { GetCurrentProcessId() };
+        let mut ctx = EnumCtx {
+            pid,
+            hwnd: std::ptr::null_mut(),
+        };
+        unsafe {
+            EnumWindows(enum_proc, (&mut ctx as *mut EnumCtx) as isize);
+        }
+        if ctx.hwnd.is_null() {
+            None
+        } else {
+            Some(ctx.hwnd)
+        }
+    }
+
+    /// 同步 Windows DWM 无边框圆角、原生阴影、深浅色模式与边框底色，使外观与 macOS 保持一致。
+    pub fn sync_window_surface(surface: Color32, dark: bool) {
+        let Some(hwnd) = find_main_hwnd() else {
+            return;
+        };
+        const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+        const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+        const DWMWA_BORDER_COLOR: u32 = 34;
+        const DWMWCP_ROUND: u32 = 2;
+
+        let dark_val: i32 = if dark { 1 } else { 0 };
+        let corner_val: u32 = DWMWCP_ROUND;
+        // Win32 COLORREF 为 0x00BBGGRR
+        let colorref: u32 = (surface.r() as u32)
+            | ((surface.g() as u32) << 8)
+            | ((surface.b() as u32) << 16);
+        let margins = Margins {
+            cx_left_width: 1,
+            cx_right_width: 1,
+            cy_top_height: 1,
+            cy_bottom_height: 1,
+        };
+
+        unsafe {
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_USE_IMMERSIVE_DARK_MODE,
+                (&dark_val as *const i32).cast(),
+                std::mem::size_of::<i32>() as u32,
+            );
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_WINDOW_CORNER_PREFERENCE,
+                (&corner_val as *const u32).cast(),
+                std::mem::size_of::<u32>() as u32,
+            );
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_BORDER_COLOR,
+                (&colorref as *const u32).cast(),
+                std::mem::size_of::<u32>() as u32,
+            );
+            let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+mod windows_native {
+    use egui::Color32;
+    pub fn sync_window_surface(_surface: Color32, _dark: bool) {}
+}
+
+/// Windows 无边框模式下支持 8 方向边缘/四角拖拽缩放，还原与 macOS 一致的交互手感。
+#[cfg(target_os = "windows")]
+fn handle_frameless_window_resize(ctx: &Context) {
+    if ctx.input(|i| i.viewport().maximized.unwrap_or(false)) {
+        return;
+    }
+    let Some(pos) = ctx.input(|i| i.pointer.hover_pos()) else {
+        return;
+    };
+    let rect = ctx.screen_rect();
+    let edge = 6.0_f32;
+    let corner = 12.0_f32;
+
+    let left = pos.x <= rect.left() + edge;
+    let right = pos.x >= rect.right() - edge;
+    let top = pos.y <= rect.top() + edge;
+    let bottom = pos.y >= rect.bottom() - edge;
+
+    let near_left = pos.x <= rect.left() + corner;
+    let near_right = pos.x >= rect.right() - corner;
+    let near_top = pos.y <= rect.top() + corner;
+    let near_bottom = pos.y >= rect.bottom() - corner;
+
+    let dir = if (top && near_left) || (left && near_top) {
+        Some((egui::ResizeDirection::NorthWest, egui::CursorIcon::ResizeNwSe))
+    } else if (top && near_right) || (right && near_top) {
+        Some((egui::ResizeDirection::NorthEast, egui::CursorIcon::ResizeNeSw))
+    } else if (bottom && near_left) || (left && near_bottom) {
+        Some((egui::ResizeDirection::SouthWest, egui::CursorIcon::ResizeNeSw))
+    } else if (bottom && near_right) || (right && near_bottom) {
+        Some((egui::ResizeDirection::SouthEast, egui::CursorIcon::ResizeNwSe))
+    } else if left {
+        Some((egui::ResizeDirection::West, egui::CursorIcon::ResizeHorizontal))
+    } else if right {
+        Some((egui::ResizeDirection::East, egui::CursorIcon::ResizeHorizontal))
+    } else if top {
+        Some((egui::ResizeDirection::North, egui::CursorIcon::ResizeVertical))
+    } else if bottom {
+        Some((egui::ResizeDirection::South, egui::CursorIcon::ResizeVertical))
+    } else {
+        None
+    };
+
+    if let Some((resize_dir, cursor)) = dir {
+        ctx.set_cursor_icon(cursor);
+        if ctx.input(|i| i.pointer.primary_pressed()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(resize_dir));
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn handle_frameless_window_resize(_ctx: &Context) {}
+
 /// 启动原生 Material 3 服务端桌面 GUI 窗口（必须在主线程调用）。
 pub fn run_gui() -> Result<(), String> {
     let mut viewport = egui::ViewportBuilder::default()
@@ -3545,6 +3737,11 @@ pub fn run_gui() -> Result<(), String> {
         .with_fullsize_content_view(true)
         .with_inner_size([960.0, 660.0])
         .with_min_inner_size([420.0, 420.0]);
+    #[cfg(target_os = "windows")]
+    {
+        // Windows 下隐藏系统默认标题栏，配合 DWM 圆角阴影与自绘左上角控制按钮，与 macOS 界面保持一致
+        viewport = viewport.with_decorations(false);
+    }
     if let Some(icon) = build_app_icon_data() {
         viewport = viewport.with_icon(Arc::new(icon));
     }
