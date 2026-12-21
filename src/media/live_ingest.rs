@@ -676,16 +676,7 @@ impl AvccRtpPacketizer {
     }
 }
 
-async fn run_rtmp_server(live: LiveHub, port: u16) {
-    let addr = format!("0.0.0.0:{}", port);
-    let listener = match TcpListener::bind(&addr).await {
-        Ok(l) => l,
-        Err(e) => {
-            crate::logger::warn(format!("[RTMP] 监听 {} 失败（跳过 RTMP 接入）: {}", addr, e));
-            return;
-        }
-    };
-    crate::logger::info(format!("[RTMP] OBS 推流接入服务已启动，监听 {}", addr));
+async fn accept_rtmp_loop(listener: TcpListener, live: LiveHub) {
     loop {
         match listener.accept().await {
             Ok((stream, peer)) => {
@@ -699,6 +690,54 @@ async fn run_rtmp_server(live: LiveHub, port: u16) {
             Err(e) => {
                 crate::logger::warn(format!("[RTMP] accept 异常: {}", e));
                 tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        }
+    }
+}
+
+async fn run_rtmp_server(live: LiveHub, port: u16) {
+    let v4_addr = format!("0.0.0.0:{}", port);
+    let v6_addr = format!("[::]:{}", port);
+    if !crate::config::enable_ipv6() {
+        match TcpListener::bind(&v4_addr).await {
+            Ok(l) => {
+                crate::logger::info(format!("[RTMP] OBS 推流接入服务已启动，监听 {} (IPv4 only)", v4_addr));
+                accept_rtmp_loop(l, live).await;
+            }
+            Err(e) => {
+                crate::logger::warn(format!("[RTMP] 监听 {} 失败（跳过 RTMP 接入）: {}", v4_addr, e));
+            }
+        }
+        return;
+    }
+    match TcpListener::bind(&v6_addr).await {
+        Ok(v6_listener) => match TcpListener::bind(&v4_addr).await {
+            Ok(v4_listener) => {
+                crate::logger::info(format!("[RTMP] OBS 推流接入服务已启动，监听 {} (IPv6) 与 {} (IPv4)", v6_addr, v4_addr));
+                tokio::join!(
+                    accept_rtmp_loop(v6_listener, live.clone()),
+                    accept_rtmp_loop(v4_listener, live),
+                );
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
+                crate::logger::info(format!("[RTMP] OBS 推流接入服务已启动，双栈监听 {} (IPv4 + IPv6)", v6_addr));
+                accept_rtmp_loop(v6_listener, live).await;
+            }
+            Err(e) => {
+                crate::logger::warn(format!("[RTMP] IPv4 绑定 {} 失败 ({})，仅监听 IPv6 {}", v4_addr, e, v6_addr));
+                accept_rtmp_loop(v6_listener, live).await;
+            }
+        },
+        Err(e) => {
+            crate::logger::warn(format!("[RTMP] IPv6 绑定 {} 不可用 ({})，回退到 IPv4 {}", v6_addr, e, v4_addr));
+            match TcpListener::bind(&v4_addr).await {
+                Ok(v4_listener) => {
+                    crate::logger::info(format!("[RTMP] OBS 推流接入服务已启动，监听 {}", v4_addr));
+                    accept_rtmp_loop(v4_listener, live).await;
+                }
+                Err(bind_err) => {
+                    crate::logger::warn(format!("[RTMP] 监听 {} 失败（跳过 RTMP 接入）: {}", v4_addr, bind_err));
+                }
             }
         }
     }
@@ -1079,15 +1118,54 @@ fn srt_build_ack(dest_socket_id: u32, ack_seq: u32, next_expected_seq: u32) -> V
 }
 
 async fn run_srt_server(live: LiveHub, port: u16) {
-    let addr = format!("0.0.0.0:{}", port);
-    let sock = match UdpSocket::bind(&addr).await {
-        Ok(s) => s,
-        Err(e) => {
-            crate::logger::warn(format!("[SRT] 监听 {} 失败（跳过 SRT 接入）: {}", addr, e));
-            return;
+    let v4_addr = format!("0.0.0.0:{}", port);
+    let v6_addr = format!("[::]:{}", port);
+    if !crate::config::enable_ipv6() {
+        match UdpSocket::bind(&v4_addr).await {
+            Ok(s) => {
+                crate::logger::info(format!("[SRT] OBS SRT v5 推流接入服务已启动，监听 UDP {} (IPv4 only)", v4_addr));
+                serve_srt_socket(s, live).await;
+            }
+            Err(e) => {
+                crate::logger::warn(format!("[SRT] 监听 {} 失败（跳过 SRT 接入）: {}", v4_addr, e));
+            }
         }
-    };
-    crate::logger::info(format!("[SRT] OBS SRT v5 推流接入服务已启动，监听 UDP {}", addr));
+        return;
+    }
+    match UdpSocket::bind(&v6_addr).await {
+        Ok(v6_sock) => match UdpSocket::bind(&v4_addr).await {
+            Ok(v4_sock) => {
+                crate::logger::info(format!("[SRT] OBS SRT v5 推流接入服务已启动，监听 UDP {} (IPv6) 与 {} (IPv4)", v6_addr, v4_addr));
+                tokio::join!(
+                    serve_srt_socket(v6_sock, live.clone()),
+                    serve_srt_socket(v4_sock, live),
+                );
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
+                crate::logger::info(format!("[SRT] OBS SRT v5 推流接入服务已启动，双栈监听 UDP {} (IPv4 + IPv6)", v6_addr));
+                serve_srt_socket(v6_sock, live).await;
+            }
+            Err(e) => {
+                crate::logger::warn(format!("[SRT] IPv4 绑定 {} 失败 ({})，仅监听 IPv6 {}", v4_addr, e, v6_addr));
+                serve_srt_socket(v6_sock, live).await;
+            }
+        },
+        Err(e) => {
+            crate::logger::warn(format!("[SRT] IPv6 绑定 {} 不可用 ({})，回退到 IPv4 {}", v6_addr, e, v4_addr));
+            match UdpSocket::bind(&v4_addr).await {
+                Ok(v4_sock) => {
+                    crate::logger::info(format!("[SRT] OBS SRT v5 推流接入服务已启动，监听 UDP {}", v4_addr));
+                    serve_srt_socket(v4_sock, live).await;
+                }
+                Err(bind_err) => {
+                    crate::logger::warn(format!("[SRT] 监听 {} 失败（跳过 SRT 接入）: {}", v4_addr, bind_err));
+                }
+            }
+        }
+    }
+}
+
+async fn serve_srt_socket(sock: UdpSocket, live: LiveHub) {
 
     let mut active: Option<SrtClientSession> = None;
     let mut next_local_id: u32 = 0x1000_0001;
