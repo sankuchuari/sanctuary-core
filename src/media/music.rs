@@ -14,7 +14,6 @@ use serde::{Deserialize, Serialize};
 use std::{
     io::SeekFrom,
     path::{Path as StdPath, PathBuf},
-    process::Command,
     time::{SystemTime, UNIX_EPOCH},
 };
 use tokio::{
@@ -164,7 +163,7 @@ async fn convert_ncm_files_in_dir(dir: &StdPath) {
                 // 若内部为 FLAC，优先尝试 ffmpeg 转为带封面/标签的 MP3
                 let tmp_flac = ncm_path.with_file_name(format!(".{}.tmp.flac", stem));
                 if std::fs::write(&tmp_flac, &audio_data).is_ok() {
-                    let ff_ok = Command::new("ffmpeg")
+                    let ff_ok = crate::core::new_background_command("ffmpeg")
                         .arg("-y")
                         .arg("-i")
                         .arg(&tmp_flac)
@@ -363,7 +362,7 @@ fn read_ncm_album_pic_from_meta(ncm_path: &StdPath) -> Option<String> {
         .ok()?;
 
     // INFO_KEY: #14ljk_!\]&0U<'(( -> hex 2331346c6a6b5f215c5d2630553c2728
-    let mut child = Command::new("openssl")
+    let mut child = crate::core::new_background_command("openssl")
         .args([
             "enc",
             "-d",
@@ -412,7 +411,7 @@ fn extract_ncm_album_pic_url(ncm_path: &StdPath, music_id: u64) -> Option<String
     }
     let api_host = ["music", "163", "com"].join(".");
     let api_url = format!("https://{}/api/song/detail/?ids=[{}]", api_host, music_id);
-    let out = Command::new("curl")
+    let out = crate::core::new_background_command("curl")
         .args(["-fsSL", "--max-time", "8", "-A", "Mozilla/5.0", &api_url])
         .output()
         .ok()?;
@@ -429,7 +428,7 @@ fn extract_ncm_album_pic_url(ncm_path: &StdPath, music_id: u64) -> Option<String
 }
 
 fn download_cover_bytes(url: &str) -> Option<Vec<u8>> {
-    let out = Command::new("curl")
+    let out = crate::core::new_background_command("curl")
         .args(["-fsSL", "--max-time", "8", "-A", "Mozilla/5.0", url])
         .output()
         .ok()?;

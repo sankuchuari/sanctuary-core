@@ -11,7 +11,6 @@ macro_rules! eprintln {
 }
 
 use std::collections::HashMap;
-use std::process::Command;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -162,7 +161,7 @@ fn apply_since_and_limit(
 
 fn curl_x_json(url: &str, bearer: &str) -> Result<Value, String> {
     let auth = format!("Authorization: Bearer {}", bearer);
-    let out = Command::new("curl")
+    let out = crate::core::new_background_command("curl")
         .args([
             "-sS",
             "--max-time",
@@ -668,7 +667,7 @@ fn fetch_tweets_via_syndication(
         syndication_base(),
         username
     );
-    let out = Command::new("curl")
+    let out = crate::core::new_background_command("curl")
         .args([
             "-fsSL",
             "--max-time",
@@ -848,7 +847,7 @@ fn fetch_tweets_via_rss(
     since_ts: Option<i64>,
     max_results: usize,
 ) -> Result<Vec<FetchedTweet>, String> {
-    let out = Command::new("curl")
+    let out = crate::core::new_background_command("curl")
         .args(["-fsSL", "--max-time", "12", "-A", "SanctuaryCore/1.0", rss_url])
         .output()
         .map_err(|e| format!("RSS 请求失败: {}", e))?;

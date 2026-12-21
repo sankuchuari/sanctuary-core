@@ -281,7 +281,7 @@ async fn curl_http_request(
     body: Option<&str>,
     accept_json: bool,
 ) -> Option<String> {
-    let mut cmd = tokio::process::Command::new("curl");
+    let mut cmd = crate::core::new_background_tokio_command("curl");
     cmd.args(["-sS", "--connect-timeout", "3", "--max-time", "5"]);
     if accept_json {
         cmd.args(["-H", "Accept: application/json"]);
@@ -497,9 +497,9 @@ fn probe_interface_public_ips() -> (Option<Ipv4Addr>, Option<Ipv6Addr>) {
     let mut found_v6: Option<Ipv6Addr> = None;
 
     #[cfg(not(windows))]
-    let output = std::process::Command::new("ifconfig").output().ok();
+    let output = crate::core::new_background_command("ifconfig").output().ok();
     #[cfg(windows)]
-    let output = std::process::Command::new("ipconfig").output().ok();
+    let output = crate::core::new_background_command("ipconfig").output().ok();
 
     let Some(out) = output else {
         return (None, None);

@@ -1783,7 +1783,7 @@ impl LiveHub {
                 if prefer_h264_pipe && use_video {
                     let args = build_origin_relay_h264_pipe_args();
                     hub.set_origin_relay_status("零UDP直连管道封装首帧中");
-                    let mut cmd = tokio::process::Command::new(&ffmpeg_bin);
+                    let mut cmd = crate::core::new_background_tokio_command(&ffmpeg_bin);
                     cmd.args(&args)
                         .stdin(Stdio::piped())
                         .stdout(Stdio::piped())
@@ -1970,7 +1970,7 @@ impl LiveHub {
                     a_port.is_some(),
                 );
                 hub.set_origin_relay_status("正在启动 ffmpeg 封装首帧");
-                let mut cmd = tokio::process::Command::new(&ffmpeg_bin);
+                let mut cmd = crate::core::new_background_tokio_command(&ffmpeg_bin);
                 cmd.args(&args)
                     .stdin(Stdio::null())
                     .stdout(Stdio::piped())
@@ -2624,7 +2624,7 @@ impl LiveHub {
                 return;
             };
 
-            let mut cmd = tokio::process::Command::new(&ffmpeg_bin);
+            let mut cmd = crate::core::new_background_tokio_command(&ffmpeg_bin);
             cmd.args([
                 "-hide_banner",
                 "-loglevel",

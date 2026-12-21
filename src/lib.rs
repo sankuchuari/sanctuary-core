@@ -1502,7 +1502,7 @@ async fn ensure_video_poster(video_path: PathBuf, wants_webp: bool) -> Option<Pa
     let ok = tokio::task::spawn_blocking(move || {
         for seek in ["0.5", "0"] {
             let _ = std::fs::remove_file(&t_owned);
-            let mut cmd = std::process::Command::new(&ffmpeg);
+            let mut cmd = crate::core::new_background_command(&ffmpeg);
             cmd.args([
                 "-y",
                 "-hide_banner",
@@ -1686,7 +1686,7 @@ async fn ensure_image_thumb(img_path: PathBuf, req_w: Option<u32>, wants_webp: b
         if use_webp {
             if let Some(ref ffmpeg) = ffmpeg_opt {
                 let _ = std::fs::remove_file(&tmp_owned);
-                let status = std::process::Command::new(ffmpeg)
+                let status = crate::core::new_background_command(ffmpeg)
                     .args([
                         "-y",
                         "-hide_banner",
@@ -1744,7 +1744,7 @@ async fn ensure_image_thumb(img_path: PathBuf, req_w: Option<u32>, wants_webp: b
         // WebP/HEIC/AVIF 等格式走 ffmpeg 兜底转 JPEG
         if let Some(ffmpeg) = ffmpeg_opt {
             let _ = std::fs::remove_file(&tmp_owned);
-            let status = std::process::Command::new(&ffmpeg)
+            let status = crate::core::new_background_command(&ffmpeg)
                 .args([
                     "-y",
                     "-hide_banner",
@@ -1947,7 +1947,7 @@ async fn ensure_ext_image_cached(url: &str) -> Option<PathBuf> {
     let fail_owned = fail_path.clone();
 
     tokio::task::spawn_blocking(move || -> Option<PathBuf> {
-        let out = std::process::Command::new("curl")
+        let out = crate::core::new_background_command("curl")
             .args([
                 "-fsSL",
                 "--proto",
@@ -3550,7 +3550,7 @@ async fn api_social_icon(Query(q): Query<SocialIconQuery>) -> Response {
             if !is_safe_public_url(target) {
                 return None;
             }
-            let out = std::process::Command::new("curl")
+            let out = crate::core::new_background_command("curl")
                 .args([
                     "-s",
                     "--proto", "=http,https",
@@ -3681,7 +3681,7 @@ async fn verify_supabase_x_token(
         let endpoint = format!("{}/auth/v1/user", base_url);
         let auth_header = format!("Authorization: Bearer {}", token);
         let apikey_header = format!("apikey: {}", api_key);
-        let out = std::process::Command::new("curl")
+        let out = crate::core::new_background_command("curl")
             .args([
                 "-sS",
                 "--max-time",

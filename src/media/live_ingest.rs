@@ -1258,7 +1258,7 @@ fn spawn_ffmpeg_remux_to_fmp4(live: LiveHub, input_fmt: &'static str) -> Option<
     let (tx, mut rx) = mpsc::channel::<Vec<u8>>(256);
 
     tokio::spawn(async move {
-        let mut cmd = tokio::process::Command::new(&ffmpeg_bin);
+        let mut cmd = crate::core::new_background_tokio_command(&ffmpeg_bin);
         cmd.args([
             "-hide_banner",
             "-loglevel",

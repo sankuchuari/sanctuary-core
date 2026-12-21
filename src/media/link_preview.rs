@@ -16,7 +16,6 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     path::PathBuf,
-    process::Command,
     sync::{OnceLock, RwLock},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -547,7 +546,7 @@ fn curl_resolve_final_url(raw_url: &str) -> Option<String> {
     if !crate::is_safe_public_url(raw_url) {
         return None;
     }
-    let out = Command::new("curl")
+    let out = crate::core::new_background_command("curl")
         .args([
             "-sSLI",
             "--proto",
@@ -583,7 +582,7 @@ fn curl_fetch_text(url: &str, referer: Option<&str>, max_bytes: usize) -> Option
         return None;
     }
     let max_size_str = max_bytes.to_string();
-    let mut cmd = Command::new("curl");
+    let mut cmd = crate::core::new_background_command("curl");
     cmd.args([
         "-sSL",
         "--compressed",
@@ -622,7 +621,7 @@ fn curl_fetch_json(url: &str, referer: Option<&str>, extra_headers: &[&str]) -> 
     if !crate::is_safe_public_url(url) {
         return None;
     }
-    let mut cmd = Command::new("curl");
+    let mut cmd = crate::core::new_background_command("curl");
     cmd.args([
         "-sSL",
         "--compressed",
@@ -674,7 +673,7 @@ fn cache_remote_image(img_url: &str, referer: Option<&str>) -> String {
         }
     }
 
-    let mut cmd = Command::new("curl");
+    let mut cmd = crate::core::new_background_command("curl");
     cmd.args([
         "-fsSL",
         "--proto",
@@ -1493,7 +1492,7 @@ fn find_headless_browser() -> Option<String> {
             if std::path::Path::new(c).exists() {
                 return Some(c.to_string());
             }
-        } else if Command::new(c)
+        } else if crate::core::new_background_command(c)
             .arg("--version")
             .output()
             .map(|o| o.status.success())
@@ -1559,7 +1558,7 @@ fn capture_webpage_snapshot(target_url: &str) -> String {
     let _ = std::fs::remove_file(&tmp_png);
     let screenshot_arg = format!("--screenshot={}", tmp_png.to_string_lossy());
 
-    let status = Command::new(&browser)
+    let status = crate::core::new_background_command(&browser)
         .args([
             "--headless=new",
             "--disable-gpu",

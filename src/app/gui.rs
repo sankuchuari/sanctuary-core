@@ -678,13 +678,13 @@ fn install_cjk_fonts(ctx: &Context) {
 
 fn open_url_in_browser(url: &str) -> Result<(), String> {
     #[cfg(target_os = "macos")]
-    let status = std::process::Command::new("open").arg(url).spawn();
+    let status = crate::core::new_background_command("open").arg(url).spawn();
     #[cfg(target_os = "windows")]
-    let status = std::process::Command::new("cmd")
+    let status = crate::core::new_background_command("cmd")
         .args(["/C", "start", "", url])
         .spawn();
     #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
-    let status = std::process::Command::new("xdg-open").arg(url).spawn();
+    let status = crate::core::new_background_command("xdg-open").arg(url).spawn();
 
     status.map(|_| ()).map_err(|e| e.to_string())
 }
@@ -694,11 +694,11 @@ fn open_dir_in_file_manager(dir: &std::path::Path) -> Result<(), String> {
         return Err(format!("创建目录失败: {}", e));
     }
     #[cfg(target_os = "macos")]
-    let status = std::process::Command::new("open").arg(dir).spawn();
+    let status = crate::core::new_background_command("open").arg(dir).spawn();
     #[cfg(target_os = "windows")]
-    let status = std::process::Command::new("explorer").arg(dir).spawn();
+    let status = crate::core::new_background_command("explorer").arg(dir).spawn();
     #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
-    let status = std::process::Command::new("xdg-open").arg(dir).spawn();
+    let status = crate::core::new_background_command("xdg-open").arg(dir).spawn();
 
     status.map(|_| ()).map_err(|e| e.to_string())
 }

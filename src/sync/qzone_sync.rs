@@ -11,7 +11,7 @@ macro_rules! eprintln {
 }
 
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -110,7 +110,7 @@ fn find_existing_chromium() -> Option<PathBuf> {
             }
         }
         for bin in ["chrome.exe", "msedge.exe", "chromium.exe"] {
-            if let Ok(out) = Command::new("where").arg(bin).output() {
+            if let Ok(out) = crate::core::new_background_command("where").arg(bin).output() {
                 if out.status.success() {
                     if let Some(line) = String::from_utf8_lossy(&out.stdout).lines().next() {
                         let p = PathBuf::from(line.trim());
@@ -215,7 +215,7 @@ pub fn chromium_status_json() -> Value {
 pub async fn get_cdp_ws_url_once(port: u16) -> Result<String, String> {
     let url = format!("http://127.0.0.1:{}/json/list", port);
     let out = tokio::task::spawn_blocking(move || {
-        Command::new("curl").args(["-fsS", "--max-time", "2", &url]).output()
+        crate::core::new_background_command("curl").args(["-fsS", "--max-time", "2", &url]).output()
     })
     .await
     .map_err(|e| e.to_string())?
@@ -466,7 +466,7 @@ impl Drop for BrowserGuard {
     fn drop(&mut self) {
         #[cfg(target_os = "windows")]
         {
-            let _ = Command::new("taskkill")
+            let _ = crate::core::new_background_command("taskkill")
                 .args(["/F", "/T", "/PID", &self.child.id().to_string()])
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
@@ -492,7 +492,7 @@ fn launch_chromium(exe: &Path, _headless: bool) -> Result<BrowserGuard, String> 
     for lock_name in ["SingletonLock", "SingletonSocket", "SingletonCookie", "lockfile"] {
         let _ = std::fs::remove_file(profile_dir.join(lock_name));
     }
-    let mut cmd = Command::new(exe);
+    let mut cmd = crate::core::new_background_command(exe);
     cmd.arg(format!("--remote-debugging-port={}", port))
         .arg(format!("--user-data-dir={}", profile_dir.to_string_lossy()))
         .arg("--remote-allow-origins=*")
@@ -1054,7 +1054,7 @@ pub(crate) fn find_ffmpeg() -> Option<PathBuf> {
     }
     #[cfg(target_os = "windows")]
     {
-        if let Ok(out) = Command::new("where").arg("ffmpeg").output() {
+        if let Ok(out) = crate::core::new_background_command("where").arg("ffmpeg").output() {
             if out.status.success() {
                 if let Some(line) = String::from_utf8_lossy(&out.stdout).lines().next() {
                     let p = PathBuf::from(line.trim());
@@ -1067,7 +1067,7 @@ pub(crate) fn find_ffmpeg() -> Option<PathBuf> {
     }
     #[cfg(not(target_os = "windows"))]
     {
-        if let Ok(out) = Command::new("which").arg("ffmpeg").output() {
+        if let Ok(out) = crate::core::new_background_command("which").arg("ffmpeg").output() {
             if out.status.success() {
                 let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
                 if !s.is_empty() {
@@ -1124,7 +1124,7 @@ async fn download_hls_with_ffmpeg(
 
     tokio::task::spawn_blocking(move || {
         // 先尝试无损流拷贝封装为 MP4
-        let copy_ok = Command::new(&ffmpeg)
+        let copy_ok = crate::core::new_background_command(&ffmpeg)
             .args([
                 "-y",
                 "-hide_banner",
@@ -1155,7 +1155,7 @@ async fn download_hls_with_ffmpeg(
         if !valid_copy {
             let _ = std::fs::remove_file(&tmp_owned);
             // 流拷贝失败时回退为标准 H.264/AAC 转码
-            let enc_out = Command::new(&ffmpeg)
+            let enc_out = crate::core::new_background_command(&ffmpeg)
                 .args([
                     "-y",
                     "-hide_banner",
@@ -1260,7 +1260,7 @@ async fn download_qzone_media(
     let url_owned = url.clone();
 
     let ok = tokio::task::spawn_blocking(move || {
-        let mut cmd = Command::new("curl");
+        let mut cmd = crate::core::new_background_command("curl");
         cmd.args([
             "-fsSL",
             "--max-time",
@@ -1664,7 +1664,7 @@ async fn fetch_qzone_api_jsonp(
     let referer_arg = format!("{}/", referer.trim_end_matches('/'));
     let cookie_owned = cookie_header.to_string();
     let raw = tokio::task::spawn_blocking(move || {
-        let mut cmd = Command::new("curl");
+        let mut cmd = crate::core::new_background_command("curl");
         cmd.args([
             "-fsSL",
             "--max-time",
@@ -3634,7 +3634,7 @@ async fn fetch_private_media_album_items(
 
 /// 使用 ffmpeg 提取图片或视频首帧的 16x16 灰度缩略特征（256 字节），用于识别并消除重复的视频预览图
 fn extract_gray_thumb_16x16(ffmpeg: &Path, path: &Path, is_video: bool) -> Option<[u8; 256]> {
-    let mut cmd = Command::new(ffmpeg);
+    let mut cmd = crate::core::new_background_command(ffmpeg);
     cmd.args(["-hide_banner", "-loglevel", "error"]);
     if is_video {
         cmd.args(["-ss", "0"]);
