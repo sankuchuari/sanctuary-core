@@ -388,9 +388,12 @@ pub async fn edit_moments_page(
 
     let body = format!(
         r#"
-        <div class="subpage-header">
+        <div class="subpage-header" style="gap:10px;flex-wrap:wrap;">
           <h2 style="font-size:18px;font-weight:700;">管理说说</h2>
-          <a class="back-link" href="/moments">← 返回说说页</a>
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <button type="button" class="like-pill-btn" onclick="triggerGlobalRescan(this)" title="重新扫描起始时间后的所有 QQ 空间说说与 X 推文并补录遗漏动态" style="height:30px;font-size:12px;"><svg class="ui-inline-svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg><span>重新扫描未同步动态</span></button>
+            <a class="back-link" href="/moments">← 返回说说页</a>
+          </div>
         </div>
         {rows}
         <script>

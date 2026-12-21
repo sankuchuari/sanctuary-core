@@ -3298,7 +3298,7 @@ pub async fn backfill_qzone_moment_quote_url(
     let Ok(mut qt) = serde_json::from_str::<QuotedTweet>(&quoted_json) else {
         return Ok(false);
     };
-    if !qt.url.trim().is_empty() {
+    if qt.url.trim() == clean_url {
         return Ok(false);
     }
     qt.url = clean_url.to_string();

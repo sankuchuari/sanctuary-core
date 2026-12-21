@@ -983,18 +983,31 @@ async fn backfill_missing_quoted_tweets(pool: &SqlitePool) {
 }
 
 pub async fn sync_owner_x_tweets(pool: &SqlitePool) -> Result<usize, String> {
+    sync_owner_x_tweets_inner(pool, false).await
+}
+
+/// 全局重新扫描起始时间之后的全部 X 推文（忽略 since_id，仅补录数据库遗漏条目）
+pub async fn rescan_owner_x_tweets(pool: &SqlitePool) -> Result<usize, String> {
+    sync_owner_x_tweets_inner(pool, true).await
+}
+
+async fn sync_owner_x_tweets_inner(pool: &SqlitePool, full_rescan: bool) -> Result<usize, String> {
     let raw_max = crate::config::x_max_results();
     if raw_max < 0 {
         return Ok(0);
     }
-    let max_results = raw_max as usize;
+    let max_results = if full_rescan { 0 } else { raw_max as usize };
     let since_ts = crate::config::x_since_ts();
 
     let setting = load_zone_setting().await;
     let rss_url = crate::config::x_rss_url();
     let bearer_opt = crate::config::x_bearer_token();
     let username_opt = crate::config::x_username(&setting);
-    let since_id = content_db::get_x_last_tweet_id(pool).await;
+    let since_id = if full_rescan {
+        None
+    } else {
+        content_db::get_x_last_tweet_id(pool).await
+    };
 
     // 先为历史已同步但尚未检查引用的推文补齐引用卡片
     backfill_missing_quoted_tweets(pool).await;

@@ -136,12 +136,15 @@ pub async fn moments_page(State(state): State<AppState>, headers: HeaderMap) -> 
         format!(
             r#"
             <section id="moment-publisher-card" class="m3-card" style="margin-bottom:16px;">
-              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
                 <div style="display:flex;align-items:center;gap:8px;">
                   {edit_svg}
                   <strong style="font-size:15px;">发布新说说</strong>
                 </div>
-                <a href="/edit/moments?manage=1" class="back-link">批量管理 →</a>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <button type="button" class="like-pill-btn" id="globalRescanMomentsBtn" onclick="triggerGlobalRescan(this)" title="重新扫描起始时间后的所有 QQ 空间说说与 X 推文并补录遗漏动态" style="height:28px;font-size:12px;">{rescan_svg}<span>重新扫描未同步动态</span></button>
+                  <a href="/edit/moments?manage=1" class="back-link">批量管理 →</a>
+                </div>
               </div>
               <textarea id="new-moment-text" rows="3" placeholder="记录此刻的想法..." style="width:100%;padding:12px 14px;border-radius:16px;border:1px solid var(--md-sys-color-outline-variant);background:var(--md-sys-color-surface-container-low);color:var(--md-sys-color-on-surface);font-size:14px;line-height:1.6;resize:vertical;outline:none;margin-bottom:12px;"></textarea>
               <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
@@ -156,7 +159,10 @@ pub async fn moments_page(State(state): State<AppState>, headers: HeaderMap) -> 
                 <button type="button" class="m3-btn" style="height:36px;padding:0 20px;font-size:13px;border-radius:999px;" onclick="submitNewMoment(this)">发布说说</button>
               </div>
             </section>
-            "#
+            "#,
+            edit_svg = edit_svg,
+            image_svg = image_svg,
+            rescan_svg = refresh_svg(),
         )
     } else {
         String::new()

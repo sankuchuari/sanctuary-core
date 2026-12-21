@@ -44,6 +44,7 @@ mod markdown;
 mod moments;
 mod shell;
 
+pub(crate) use common::is_owner_logged_in;
 pub use albums::{album_detail_page, albums_page};
 pub use ama::ama_page;
 pub use edit_albums::edit_albums_page;

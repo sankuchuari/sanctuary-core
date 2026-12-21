@@ -81,6 +81,38 @@
     } catch (_) {}
   }
 
+  window.triggerGlobalRescan = async (btn) => {
+    if (!btn || btn.disabled) return;
+    const labelEl = btn.querySelector('span');
+    const origText = labelEl ? labelEl.textContent : btn.textContent;
+    btn.disabled = true;
+    if (labelEl) labelEl.textContent = '正在全局扫描...';
+    try {
+      const res = await fetch('/api/owner/sync/rescan', { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        alert(data.error || '全局重新扫描失败');
+        return;
+      }
+      const xCnt = Number(data.x_inserted || 0);
+      const qzCnt = Number(data.qzone_inserted || 0);
+      const errs = [];
+      if (data.x_error) errs.push('X: ' + data.x_error);
+      if (data.qzone_error) errs.push('QQ空间: ' + data.qzone_error);
+      let msg = `全局扫描完成：补录 QQ 空间说说 ${qzCnt} 条、X 推文 ${xCnt} 条`;
+      if (errs.length) msg += `\n部分错误：${errs.join('；')}`;
+      alert(msg);
+      if (xCnt > 0 || qzCnt > 0) {
+        window.location.reload();
+      }
+    } catch (e) {
+      alert('全局重新扫描请求失败：' + (e && e.message ? e.message : e));
+    } finally {
+      btn.disabled = false;
+      if (labelEl) labelEl.textContent = origText;
+    }
+  };
+
   window.setCommentReply = (targetType, targetId, commentUid, username) => {
     const inp = targetType === 'moment' && document.getElementById(`qz-comment-input-${targetId}`)
       ? document.getElementById(`qz-comment-input-${targetId}`)
@@ -1780,9 +1812,17 @@
           } catch (_) {}
         };
         fsBtn.onclick = () => {
-          if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-          else if (wrap.requestFullscreen) wrap.requestFullscreen().catch(() => {});
-          else if (video.webkitEnterFullscreen) video.webkitEnterFullscreen();
+          const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+          if (fsEl) {
+            if (document.exitFullscreen) document.exitFullscreen().catch(() => {});
+            else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+          } else if (wrap.requestFullscreen) {
+            wrap.requestFullscreen().catch(() => {});
+          } else if (wrap.webkitRequestFullscreen) {
+            wrap.webkitRequestFullscreen();
+          } else if (video.webkitEnterFullscreen) {
+            video.webkitEnterFullscreen();
+          }
         };
         wrap.addEventListener('keydown', (e) => {
           if (e.key === 'ArrowLeft') {

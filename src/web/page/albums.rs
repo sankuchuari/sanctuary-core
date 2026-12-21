@@ -1167,6 +1167,25 @@ pub async fn album_detail_page(
             max-height: 82vh !important;
             object-fit: contain;
           }}
+          .lb-stage-card .m3-video-wrap:fullscreen,
+          .lb-stage-card .m3-video-wrap:-webkit-full-screen {{
+            width: 100vw !important;
+            height: 100vh !important;
+            max-width: 100vw !important;
+            max-height: 100vh !important;
+            border-radius: 0 !important;
+            border: none !important;
+            background: #000 !important;
+          }}
+          .lb-stage-card .m3-video-wrap:fullscreen video,
+          .lb-stage-card .m3-video-wrap:-webkit-full-screen video {{
+            width: 100% !important;
+            height: 100% !important;
+            max-width: 100vw !important;
+            max-height: 100vh !important;
+            border-radius: 0 !important;
+            object-fit: contain !important;
+          }}
           .lb-stage-card .m3-video-controls {{
             opacity: 1;
             transform: translateY(0);

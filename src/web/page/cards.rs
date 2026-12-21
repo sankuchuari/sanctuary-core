@@ -417,12 +417,12 @@ pub(super) fn render_media_grid(urls: &[String]) -> String {
         let inner = if is_video {
             match video_poster_url(url) {
                 Some(p) => format!(
-                    r#"<div class="m3-media-tile single" data-lb-src="{u}" data-lb-video="1" onclick="openFeedLightbox(this)"><img src="{p}" loading="lazy" decoding="async" alt="视频封面" width="480" height="360" class="m3-video-poster-img" style="max-width:100%;max-height:480px;width:auto;height:auto;display:block;"><span class="m3-video-play-badge" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 20 12 7 20 7 4"/></svg></span></div>"#,
+                    r#"<div class="m3-media-tile single" data-lb-src="{u}" data-lb-video="1" onclick="event.stopPropagation();openFeedLightbox(this)"><img src="{p}" loading="lazy" decoding="async" alt="视频封面" width="480" height="360" class="m3-video-poster-img" style="max-width:100%;max-height:480px;width:auto;height:auto;display:block;"><span class="m3-video-play-badge" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 20 12 7 20 7 4"/></svg></span></div>"#,
                     u = esc,
                     p = p,
                 ),
                 None => format!(
-                    r#"<div class="m3-media-tile single" data-lb-src="{u}" data-lb-video="1" onclick="openFeedLightbox(this)"><video src="{u}#t=0.1" muted playsinline preload="metadata" style="max-width:100%;max-height:480px;width:auto;height:auto;display:block;"></video><span class="m3-video-play-badge" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 20 12 7 20 7 4"/></svg></span></div>"#,
+                    r#"<div class="m3-media-tile single" data-lb-src="{u}" data-lb-video="1" onclick="event.stopPropagation();openFeedLightbox(this)"><video src="{u}#t=0.1" muted playsinline preload="metadata" style="max-width:100%;max-height:480px;width:auto;height:auto;display:block;"></video><span class="m3-video-play-badge" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 20 12 7 20 7 4"/></svg></span></div>"#,
                     u = esc,
                 ),
             }
@@ -430,7 +430,7 @@ pub(super) fn render_media_grid(urls: &[String]) -> String {
             let thumb = feed_image_thumb_url(url);
             let full = feed_image_full_url(url);
             format!(
-                r#"<img src="{thumb}" data-lb-src="{u}" data-lb-video="0" loading="lazy" decoding="async" alt="动态配图" width="480" height="360" onclick="openFeedLightbox(this)" style="max-width:100%;max-height:480px;width:auto;height:auto;border-radius:16px;border:1px solid var(--md-sys-color-outline-variant);display:block;cursor:zoom-in;background:var(--md-sys-color-surface-container-high);">"#,
+                r#"<img src="{thumb}" data-lb-src="{u}" data-lb-video="0" loading="lazy" decoding="async" alt="动态配图" width="480" height="360" onclick="event.stopPropagation();openFeedLightbox(this)" style="max-width:100%;max-height:480px;width:auto;height:auto;border-radius:16px;border:1px solid var(--md-sys-color-outline-variant);display:block;cursor:zoom-in;background:var(--md-sys-color-surface-container-high);">"#,
                 thumb = thumb,
                 u = full
             )
@@ -445,19 +445,19 @@ pub(super) fn render_media_grid(urls: &[String]) -> String {
             if is_video_url(url) {
                 match video_poster_url(url) {
                     Some(p) => format!(
-                        r#"<div class="m3-media-tile grid-item" data-lb-src="{u}" data-lb-video="1" onclick="openFeedLightbox(this)"><img src="{p}" loading="lazy" decoding="async" alt="视频封面" width="480" height="360" class="m3-video-poster-img" style="width:100%;height:100%;object-fit:cover;display:block;"><span class="m3-video-play-badge" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 20 12 7 20 7 4"/></svg></span></div>"#,
+                        r#"<div class="m3-media-tile grid-item" data-lb-src="{u}" data-lb-video="1" onclick="event.stopPropagation();openFeedLightbox(this)"><img src="{p}" loading="lazy" decoding="async" alt="视频封面" width="480" height="360" class="m3-video-poster-img" style="width:100%;height:100%;object-fit:cover;display:block;"><span class="m3-video-play-badge" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 20 12 7 20 7 4"/></svg></span></div>"#,
                         u = esc,
                         p = p,
                     ),
                     None => format!(
-                        r#"<div class="m3-media-tile grid-item" data-lb-src="{u}" data-lb-video="1" onclick="openFeedLightbox(this)"><video src="{u}#t=0.1" muted playsinline preload="metadata" style="width:100%;height:100%;object-fit:cover;display:block;"></video><span class="m3-video-play-badge" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 20 12 7 20 7 4"/></svg></span></div>"#,
+                        r#"<div class="m3-media-tile grid-item" data-lb-src="{u}" data-lb-video="1" onclick="event.stopPropagation();openFeedLightbox(this)"><video src="{u}#t=0.1" muted playsinline preload="metadata" style="width:100%;height:100%;object-fit:cover;display:block;"></video><span class="m3-video-play-badge" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 20 12 7 20 7 4"/></svg></span></div>"#,
                         u = esc,
                     ),
                 }
             } else {
                 let thumb = feed_image_thumb_url(url);
                 let full = feed_image_full_url(url);
-                format!(r#"<img src="{thumb}" data-lb-src="{u}" data-lb-video="0" loading="lazy" decoding="async" alt="动态配图" width="360" height="360" onclick="openFeedLightbox(this)" style="cursor:zoom-in;background:var(--md-sys-color-surface-container-high);">"#, thumb = thumb, u = full)
+                format!(r#"<img src="{thumb}" data-lb-src="{u}" data-lb-video="0" loading="lazy" decoding="async" alt="动态配图" width="360" height="360" onclick="event.stopPropagation();openFeedLightbox(this)" style="cursor:zoom-in;background:var(--md-sys-color-surface-container-high);">"#, thumb = thumb, u = full)
             }
         })
         .collect();
@@ -491,7 +491,7 @@ pub(super) fn render_quoted_tweet_node(q: &content_db::QuotedTweet, depth: usize
     let host = ["x", "com"].join(".");
     let user_seg = q.author_username.trim().trim_start_matches('@');
     let explicit_url = q.url.trim();
-    let url = if explicit_url.starts_with("http://") || explicit_url.starts_with("https://") {
+    let raw_url = if explicit_url.starts_with("http://") || explicit_url.starts_with("https://") {
         explicit_url.to_string()
     } else if let Some(u) = extract_first_http_url(&q.text) {
         u
@@ -506,6 +506,11 @@ pub(super) fn render_quoted_tweet_node(q: &content_db::QuotedTweet, depth: usize
         format!("https://{}/{}/status/{}", host, u, q.id.trim())
     } else {
         String::new()
+    };
+    let url = if raw_url.is_empty() {
+        String::new()
+    } else {
+        crate::sync::qzone_sync::normalize_qzone_external_url(&raw_url)
     };
 
     let avatar_html = if !q.author_avatar.trim().is_empty() {
@@ -565,26 +570,7 @@ pub(super) fn render_quoted_tweet_node(q: &content_db::QuotedTweet, depth: usize
         String::new()
     };
 
-    let is_shared_link_card = !url.is_empty() && !explicit_url.is_empty() && !q.media_urls.is_empty();
-    let media_html = if is_shared_link_card {
-        let esc_url = escape_html(&url);
-        let mut items = String::new();
-        for m in &q.media_urls {
-            let raw = m.trim();
-            if raw.is_empty() {
-                continue;
-            }
-            let src = feed_image_thumb_url(raw);
-            items.push_str(&format!(
-                r#"<a class="x-quote-media-link" href="{esc_url}" target="_blank" rel="noopener noreferrer" title="打开引用链接"><img src="{src}" alt="引用封面" loading="lazy" decoding="async"></a>"#
-            ));
-        }
-        if items.is_empty() {
-            String::new()
-        } else {
-            format!(r#"<div class="x-quote-media">{items}</div>"#)
-        }
-    } else if !q.media_urls.is_empty() {
+    let media_html = if !q.media_urls.is_empty() {
         format!(r#"<div class="x-quote-media">{}</div>"#, render_media_grid(&q.media_urls))
     } else {
         String::new()
@@ -599,7 +585,7 @@ pub(super) fn render_quoted_tweet_node(q: &content_db::QuotedTweet, depth: usize
     if !url.is_empty() {
         let js_url = escape_html(&url.replace('\\', "\\\\").replace('\'', "\\'"));
         format!(
-            r#"<div class="{base_cls} is-clickable" onclick="if(!event.target.closest('a,button,video,input'))window.open('{js_url}','_blank','noopener,noreferrer')">{header_html}{text_html}{media_html}{nested_html}</div>"#
+            r#"<div class="{base_cls} is-clickable" onclick="if(!event.target.closest('a,button,video,img,input,.x-quote-media,.m3-media-tile,.qz-media-tile'))window.open('{js_url}','_blank','noopener,noreferrer')">{header_html}{text_html}{media_html}{nested_html}</div>"#
         )
     } else {
         format!(

@@ -69,7 +69,8 @@ pub(super) fn escape_html(raw: &str) -> String {
 }
 
 pub(super) fn render_text_with_qzone_em(raw: &str) -> String {
-    let escaped = escape_html(raw);
+    let normalized = crate::sync::qzone_sync::normalize_urls_in_text(raw);
+    let escaped = escape_html(&normalized);
     if !escaped.contains("[em]") {
         return escaped;
     }

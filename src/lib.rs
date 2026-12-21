@@ -447,6 +447,7 @@ pub async fn run() {
     let all_users = db::list_all_users_basic(&pool).await;
     content_db::backfill_user_bindings(&content_pool, &all_users).await;
 
+    sync::register_global_sync_pool(tokio::runtime::Handle::current(), content_pool.clone());
     x_sync::spawn_x_sync_loop(content_pool.clone());
     qzone_sync::spawn_qzone_sync_loop(content_pool.clone());
 
@@ -480,6 +481,7 @@ pub async fn run() {
         .route("/api/time", get(api_standard_time))
         .route("/api/owner/x/sync", post(x_sync::api_owner_x_sync))
         .route("/api/owner/qzone/sync", post(qzone_sync::api_owner_qzone_sync))
+        .route("/api/owner/sync/rescan", post(sync::api_owner_global_rescan))
         .route("/api/music/list", get(music::api_music_list))
         .route("/api/music/stream/:filename", get(music::api_music_stream))
         .route("/api/music/cover/:filename", get(music::api_music_cover))

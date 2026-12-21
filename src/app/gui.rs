@@ -1437,6 +1437,28 @@ impl SanctuaryGuiApp {
                         self.log_auto_scroll = !self.log_auto_scroll;
                     }
 
+                    let rescan_busy = crate::sync::is_global_rescan_running();
+                    let rescan_label = if rescan_busy {
+                        "正在全局扫描..."
+                    } else {
+                        "全局重扫动态"
+                    };
+                    if draw_m3_toggle_pill(
+                        ui,
+                        p,
+                        rescan_label,
+                        rescan_busy,
+                        p.primary,
+                    )
+                    .on_hover_text("重新扫描起始时间后的所有 QQ 空间说说与 X 推文并补录遗漏动态")
+                    .clicked()
+                        && !rescan_busy
+                    {
+                        if let Err(err) = crate::sync::trigger_global_rescan_background() {
+                            logger::error(format!("[Global Rescan] {}", err));
+                        }
+                    }
+
                     let (copy_icon, copy_tip) = if self.log_copied_hint {
                         (IconKind::Check, "已复制")
                     } else {
