@@ -159,6 +159,7 @@ struct ChromiumRuntime {
     active_port: AtomicU16,
     needs_login: AtomicBool,
     manual_guard: Mutex<Option<BrowserGuard>>,
+    active_pids: Mutex<Vec<u32>>,
     status: Mutex<String>,
     last_url: Mutex<String>,
 }
@@ -170,6 +171,7 @@ fn chromium_state() -> &'static ChromiumRuntime {
         active_port: AtomicU16::new(0),
         needs_login: AtomicBool::new(false),
         manual_guard: Mutex::new(None),
+        active_pids: Mutex::new(Vec::new()),
         status: Mutex::new("未运行".to_string()),
         last_url: Mutex::new(String::new()),
     })
@@ -457,6 +459,255 @@ pub async fn chromium_press_key(key: &str) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(target_os = "windows")]
+mod windows_job {
+    use std::ffi::c_void;
+    use std::os::windows::io::AsRawHandle;
+    use std::process::Child;
+    use std::sync::OnceLock;
+
+    type Handle = *mut c_void;
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct IoCounters {
+        read_operation_count: u64,
+        write_operation_count: u64,
+        other_operation_count: u64,
+        read_transfer_count: u64,
+        write_transfer_count: u64,
+        other_transfer_count: u64,
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct JobObjectBasicLimitInformation {
+        per_process_user_time_limit: i64,
+        per_job_user_time_limit: i64,
+        limit_flags: u32,
+        minimum_working_set_size: usize,
+        maximum_working_set_size: usize,
+        active_process_limit: u32,
+        affinity: usize,
+        priority_class: u32,
+        scheduling_class: u32,
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct JobObjectExtendedLimitInformation {
+        basic_limit_information: JobObjectBasicLimitInformation,
+        io_info: IoCounters,
+        process_memory_limit: usize,
+        job_memory_limit: usize,
+        peak_process_memory_used: usize,
+        peak_job_memory_used: usize,
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateJobObjectW(lp_job_attributes: *mut c_void, lp_name: *const u16) -> Handle;
+        fn SetInformationJobObject(
+            h_job: Handle,
+            job_object_information_class: u32,
+            lp_job_object_information: *const c_void,
+            cb_job_object_information_length: u32,
+        ) -> i32;
+        fn AssignProcessToJobObject(h_job: Handle, h_process: Handle) -> i32;
+    }
+
+    struct GlobalJob(usize);
+
+    static CHROMIUM_JOB: OnceLock<Option<GlobalJob>> = OnceLock::new();
+
+    fn get_or_init_job() -> Option<Handle> {
+        let job = CHROMIUM_JOB.get_or_init(|| {
+            const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION: u32 = 9;
+            const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x0000_2000;
+            unsafe {
+                let h = CreateJobObjectW(std::ptr::null_mut(), std::ptr::null());
+                if h.is_null() {
+                    return None;
+                }
+                let mut info = JobObjectExtendedLimitInformation::default();
+                info.basic_limit_information.limit_flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+                let ok = SetInformationJobObject(
+                    h,
+                    JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
+                    (&info as *const JobObjectExtendedLimitInformation).cast(),
+                    std::mem::size_of::<JobObjectExtendedLimitInformation>() as u32,
+                );
+                if ok == 0 {
+                    None
+                } else {
+                    Some(GlobalJob(h as usize))
+                }
+            }
+        });
+        job.as_ref().map(|g| g.0 as Handle)
+    }
+
+    /// 将 Chromium 进程绑定至带 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` 的 Win32 Job Object，
+    /// 即使主进程崩溃、被任务管理器强杀或断电退出，Windows 内核也会自动清理整棵 Chromium 进程树。
+    pub fn assign_child(child: &Child) {
+        if let Some(job) = get_or_init_job() {
+            let proc_handle = child.as_raw_handle() as Handle;
+            unsafe {
+                let _ = AssignProcessToJobObject(job, proc_handle);
+            }
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+mod windows_job {
+    use std::process::Child;
+    pub fn assign_child(_child: &Child) {}
+}
+
+fn register_chromium_pid(pid: u32) {
+    if let Ok(mut pids) = chromium_state().active_pids.lock() {
+        if !pids.contains(&pid) {
+            pids.push(pid);
+        }
+    }
+}
+
+fn unregister_chromium_pid(pid: u32) {
+    if let Ok(mut pids) = chromium_state().active_pids.lock() {
+        pids.retain(|&p| p != pid);
+    }
+}
+
+/// 先温和关闭（让 Chromium 落盘 Cookie 与 Profile），超时后强制结束整棵进程树。
+fn terminate_pid_safely(pid: u32) {
+    #[cfg(target_os = "windows")]
+    {
+        let pid_str = pid.to_string();
+        // 先尝试优雅关闭进程树，允许 Chrome 刷写 Profile
+        let _ = crate::core::new_background_command("taskkill")
+            .args(["/T", "/PID", &pid_str])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        std::thread::sleep(Duration::from_millis(220));
+        // 兜底强制终止残留子进程树
+        let _ = crate::core::new_background_command("taskkill")
+            .args(["/F", "/T", "/PID", &pid_str])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let pid_str = pid.to_string();
+        let _ = crate::core::new_background_command("kill")
+            .args(["-TERM", &pid_str])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        for _ in 0..8 {
+            let alive = crate::core::new_background_command("kill")
+                .args(["-0", &pid_str])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false);
+            if !alive {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let _ = crate::core::new_background_command("kill")
+            .args(["-KILL", &pid_str])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+}
+
+fn remove_chromium_lockfiles(profile_dir: &Path) {
+    for lock_name in ["SingletonLock", "SingletonSocket", "SingletonCookie", "lockfile"] {
+        let _ = std::fs::remove_file(profile_dir.join(lock_name));
+    }
+}
+
+/// 清理仍占用本站专属 `.chromium/profile` 的孤儿 Chromium 进程（绝不影响用户自己的日常浏览器）。
+pub fn cleanup_orphan_chromium_for_profile() {
+    let profile_dir = chromium_profile_dir();
+    let profile_str = profile_dir.to_string_lossy().to_string();
+    if profile_str.trim().is_empty() {
+        return;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let escaped = profile_str.replace('\'', "''");
+        let ps_cmd = format!(
+            "Get-CimInstance Win32_Process | Where-Object {{ $_.CommandLine -like '*{}*' -and ($_.Name -match 'chrome|chromium|msedge') }} | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }}",
+            escaped
+        );
+        let _ = crate::core::new_background_command("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &ps_cmd])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = crate::core::new_background_command("pkill")
+            .args(["-TERM", "-f", &profile_str])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        std::thread::sleep(Duration::from_millis(120));
+        let _ = crate::core::new_background_command("pkill")
+            .args(["-KILL", "-f", &profile_str])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    remove_chromium_lockfiles(&profile_dir);
+}
+
+/// 安全关闭所有由 Sanctuary Core 启动或挂起的后台 Chromium 进程（适用于任何退出路径：
+/// 窗口关闭、Ctrl+C、SIGTERM、Panic 异常或服务退出）。
+pub fn shutdown_all_chromium() {
+    // 1. 先释放手动启动的 BrowserGuard
+    let manual = chromium_state()
+        .manual_guard
+        .lock()
+        .ok()
+        .and_then(|mut g| g.take());
+    drop(manual);
+
+    // 2. 终止所有仍在追踪中的 Chromium PID（含后台同步任务持有的实例）
+    let remaining_pids: Vec<u32> = chromium_state()
+        .active_pids
+        .lock()
+        .ok()
+        .map(|mut v| std::mem::take(&mut *v))
+        .unwrap_or_default();
+    let had_any = !remaining_pids.is_empty();
+    for pid in remaining_pids {
+        terminate_pid_safely(pid);
+    }
+
+    // 3. 按专属 profile 路径兜底清扫可能脱离父树的残留子进程与锁文件
+    let st = chromium_state();
+    let was_running = st.active_port.swap(0, Ordering::Relaxed) != 0;
+    st.needs_login.store(false, Ordering::Relaxed);
+    set_chromium_status("未运行");
+    set_chromium_url("");
+
+    if had_any || was_running {
+        cleanup_orphan_chromium_for_profile();
+        crate::logger::info("[Chromium] 已安全关闭所有后台 Chromium 进程并清理锁文件");
+    } else {
+        remove_chromium_lockfiles(&chromium_profile_dir());
+    }
+}
+
 struct BrowserGuard {
     child: Child,
     port: u16,
@@ -464,16 +715,12 @@ struct BrowserGuard {
 
 impl Drop for BrowserGuard {
     fn drop(&mut self) {
-        #[cfg(target_os = "windows")]
-        {
-            let _ = crate::core::new_background_command("taskkill")
-                .args(["/F", "/T", "/PID", &self.child.id().to_string()])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
-        }
+        let pid = self.child.id();
+        unregister_chromium_pid(pid);
+        terminate_pid_safely(pid);
         let _ = self.child.kill();
         let _ = self.child.wait();
+        remove_chromium_lockfiles(&chromium_profile_dir());
         let st = chromium_state();
         if st.active_port.load(Ordering::Relaxed) == self.port {
             st.active_port.store(0, Ordering::Relaxed);
@@ -489,9 +736,8 @@ fn launch_chromium(exe: &Path, _headless: bool) -> Result<BrowserGuard, String> 
     let port = find_free_port()?;
     let profile_dir = chromium_profile_dir();
     std::fs::create_dir_all(&profile_dir).map_err(|e| e.to_string())?;
-    for lock_name in ["SingletonLock", "SingletonSocket", "SingletonCookie", "lockfile"] {
-        let _ = std::fs::remove_file(profile_dir.join(lock_name));
-    }
+    // 启动前先清理上次异常退出可能残留的同 profile 孤儿进程与锁文件，彻底避免 exit code 21
+    cleanup_orphan_chromium_for_profile();
     let mut cmd = crate::core::new_background_command(exe);
     cmd.arg(format!("--remote-debugging-port={}", port))
         .arg(format!("--user-data-dir={}", profile_dir.to_string_lossy()))
@@ -508,6 +754,8 @@ fn launch_chromium(exe: &Path, _headless: bool) -> Result<BrowserGuard, String> 
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     let child = cmd.spawn().map_err(|e| format!("启动 Chromium 失败: {}", e))?;
+    windows_job::assign_child(&child);
+    register_chromium_pid(child.id());
     let st = chromium_state();
     st.active_port.store(port, Ordering::Relaxed);
     st.needs_login.store(false, Ordering::Relaxed);

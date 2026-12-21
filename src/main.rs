@@ -9,6 +9,14 @@
 use sanctuary_core::logger;
 use std::process::ExitCode;
 
+struct ChromiumShutdownGuard;
+
+impl Drop for ChromiumShutdownGuard {
+    fn drop(&mut self) {
+        sanctuary_core::qzone_sync::shutdown_all_chromium();
+    }
+}
+
 #[cfg(target_os = "windows")]
 fn attach_parent_console_for_cli() {
     #[link(name = "kernel32")]
@@ -23,6 +31,44 @@ fn attach_parent_console_for_cli() {
 
 #[cfg(not(target_os = "windows"))]
 fn attach_parent_console_for_cli() {}
+
+fn install_chromium_panic_cleanup() {
+    let prev = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        prev(info);
+        sanctuary_core::qzone_sync::shutdown_all_chromium();
+    }));
+}
+
+async fn wait_for_shutdown_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        let mut sigterm = signal(SignalKind::terminate()).ok();
+        let mut sigint = signal(SignalKind::interrupt()).ok();
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = async {
+                if let Some(ref mut s) = sigterm {
+                    s.recv().await;
+                } else {
+                    std::future::pending::<()>().await;
+                }
+            } => {}
+            _ = async {
+                if let Some(ref mut s) = sigint {
+                    s.recv().await;
+                } else {
+                    std::future::pending::<()>().await;
+                }
+            } => {}
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
+}
 
 fn print_usage() {
     println!(
@@ -53,6 +99,8 @@ fn build_runtime() -> Result<tokio::runtime::Runtime, std::io::Error> {
 
 fn main() -> ExitCode {
     logger::install_panic_hook();
+    install_chromium_panic_cleanup();
+    let _chromium_guard = ChromiumShutdownGuard;
 
     let mut no_gui = false;
     for arg in std::env::args().skip(1) {
@@ -98,11 +146,22 @@ fn main() -> ExitCode {
         logger::tagged_error("Log", e);
     }
 
+    // 启动时自动清理上次异常强退可能残留的专属 profile Chromium 孤儿进程与锁文件
+    sanctuary_core::qzone_sync::cleanup_orphan_chromium_for_profile();
+
     if no_gui {
         logger::tagged_info("main", "以无头命令行模式 (-nogui) 启动 Sanctuary Core...");
         match build_runtime() {
             Ok(rt) => {
-                rt.block_on(sanctuary_core::run());
+                rt.block_on(async {
+                    tokio::select! {
+                        _ = sanctuary_core::run() => {}
+                        _ = wait_for_shutdown_signal() => {
+                            logger::tagged_info("main", "收到退出信号，正在安全关闭后台 Chromium 与服务...");
+                            sanctuary_core::qzone_sync::shutdown_all_chromium();
+                        }
+                    }
+                });
                 ExitCode::SUCCESS
             }
             Err(e) => {
@@ -115,7 +174,15 @@ fn main() -> ExitCode {
         let _server_thread = std::thread::Builder::new()
             .name("sanctuary-server".to_string())
             .spawn(|| match build_runtime() {
-                Ok(rt) => rt.block_on(sanctuary_core::run()),
+                Ok(rt) => rt.block_on(async {
+                    tokio::spawn(async {
+                        wait_for_shutdown_signal().await;
+                        logger::tagged_info("main", "收到退出信号，正在安全关闭后台 Chromium...");
+                        sanctuary_core::qzone_sync::shutdown_all_chromium();
+                        std::process::exit(0);
+                    });
+                    sanctuary_core::run().await;
+                }),
                 Err(e) => {
                     logger::tagged_exception(
                         "main",
@@ -129,7 +196,9 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
 
-        if let Err(e) = sanctuary_core::gui::run_gui() {
+        let res = sanctuary_core::gui::run_gui();
+        sanctuary_core::qzone_sync::shutdown_all_chromium();
+        if let Err(e) = res {
             logger::tagged_exception("GUI", format!("服务端 GUI 启动失败: {}", e));
             return ExitCode::FAILURE;
         }

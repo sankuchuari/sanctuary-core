@@ -2566,6 +2566,10 @@ impl eframe::App for SanctuaryGuiApp {
         draw_windows_caption_buttons(ctx, &p);
         self.draw_feedback_modal(ctx, &p);
     }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        crate::sync::qzone_sync::shutdown_all_chromium();
+    }
 }
 
 #[derive(Clone, Copy)]
