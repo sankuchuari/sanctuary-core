@@ -3190,6 +3190,7 @@
         container.__m3EmojiOnSelect = onSelect;
         if (container.dataset.m3EmojiMounted === '1') {
           parseNode(container);
+          if (typeof container.__m3EmojiSync === 'function') container.__m3EmojiSync();
           return;
         }
         container.dataset.m3EmojiMounted = '1';
@@ -3205,13 +3206,61 @@
 
         const tabs = document.createElement('div');
         tabs.className = 'm3-emoji-tabs';
-        const grid = document.createElement('div');
-        grid.className = 'm3-emoji-grid';
+        const indicator = document.createElement('div');
+        indicator.className = 'm3-emoji-tab-indicator';
+        indicator.style.width = `calc((100% - 6px) / ${CATEGORIES.length})`;
+        tabs.appendChild(indicator);
 
-        let activeId = CATEGORIES[0].id;
-        const renderGrid = () => {
-          const cat = CATEGORIES.find((c) => c.id === activeId) || CATEGORIES[0];
-          grid.innerHTML = '';
+        const pager = document.createElement('div');
+        pager.className = 'm3-emoji-pager';
+
+        const dotsWrap = document.createElement('div');
+        dotsWrap.className = 'm3-emoji-dots';
+
+        let activeIndex = 0;
+        let suppressClickUntil = 0;
+        const tabEls = [];
+        const dotEls = [];
+
+        const applyVisualProgress = (progress) => {
+          const clamped = Math.max(0, Math.min(CATEGORIES.length - 1, progress));
+          indicator.style.transform = `translate3d(${(clamped * 100).toFixed(3)}%, 0, 0)`;
+          const nearest = Math.round(clamped);
+          if (nearest !== activeIndex) {
+            activeIndex = nearest;
+          }
+          tabEls.forEach((t, idx) => t.classList.toggle('is-active', idx === activeIndex));
+          dotEls.forEach((d, idx) => d.classList.toggle('is-active', idx === activeIndex));
+        };
+
+        const scrollToPage = (idx, smooth = true) => {
+          const targetIdx = Math.max(0, Math.min(CATEGORIES.length - 1, idx));
+          const pageW = pager.clientWidth;
+          activeIndex = targetIdx;
+          if (pageW > 0) {
+            pager.scrollTo({ left: targetIdx * pageW, behavior: smooth ? 'smooth' : 'auto' });
+          } else {
+            applyVisualProgress(targetIdx);
+          }
+        };
+
+        CATEGORIES.forEach((cat, idx) => {
+          const tab = document.createElement('button');
+          tab.type = 'button';
+          tab.className = 'm3-emoji-tab' + (idx === 0 ? ' is-active' : '');
+          tab.textContent = cat.label;
+          tab.addEventListener('click', (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            scrollToPage(idx, true);
+          });
+          tabs.appendChild(tab);
+          tabEls.push(tab);
+
+          const page = document.createElement('div');
+          page.className = 'm3-emoji-page';
+          const grid = document.createElement('div');
+          grid.className = 'm3-emoji-grid';
           cat.items.forEach((em) => {
             const btn = document.createElement('button');
             btn.type = 'button';
@@ -3222,36 +3271,112 @@
             btn.addEventListener('click', (ev) => {
               ev.preventDefault();
               ev.stopPropagation();
+              if (performance.now() < suppressClickUntil) return;
               if (typeof container.__m3EmojiOnSelect === 'function') {
                 container.__m3EmojiOnSelect(em);
               }
             });
             grid.appendChild(btn);
           });
-          parseNode(grid);
-        };
+          page.appendChild(grid);
+          pager.appendChild(page);
 
-        CATEGORIES.forEach((cat) => {
-          const tab = document.createElement('button');
-          tab.type = 'button';
-          tab.className = 'm3-emoji-tab' + (cat.id === activeId ? ' is-active' : '');
-          tab.textContent = cat.label;
-          tab.addEventListener('click', (ev) => {
+          const dot = document.createElement('button');
+          dot.type = 'button';
+          dot.className = 'm3-emoji-dot' + (idx === 0 ? ' is-active' : '');
+          dot.setAttribute('aria-label', cat.label);
+          dot.addEventListener('click', (ev) => {
             ev.preventDefault();
             ev.stopPropagation();
-            activeId = cat.id;
-            tabs.querySelectorAll('.m3-emoji-tab').forEach((t, idx) => {
-              t.classList.toggle('is-active', CATEGORIES[idx].id === activeId);
-            });
-            renderGrid();
+            scrollToPage(idx, true);
           });
-          tabs.appendChild(tab);
+          dotsWrap.appendChild(dot);
+          dotEls.push(dot);
         });
+
+        let scrollRaf = 0;
+        pager.addEventListener('scroll', () => {
+          if (scrollRaf) return;
+          scrollRaf = requestAnimationFrame(() => {
+            scrollRaf = 0;
+            const pageW = pager.clientWidth;
+            if (pageW > 0) {
+              applyVisualProgress(pager.scrollLeft / pageW);
+            }
+          });
+        }, { passive: true });
+
+        // 桌面端鼠标左右拖拽连贯滑动（触屏/触控板原生支持 scroll-snap + 惯性滑动）
+        let dragState = null;
+        pager.addEventListener('pointerdown', (ev) => {
+          if (ev.pointerType !== 'mouse' || ev.button !== 0) return;
+          dragState = {
+            pointerId: ev.pointerId,
+            startX: ev.clientX,
+            startScrollLeft: pager.scrollLeft,
+            lastX: ev.clientX,
+            lastTime: performance.now(),
+            velocity: 0,
+            moved: false
+          };
+        });
+
+        const onMouseMove = (ev) => {
+          if (!dragState || ev.pointerId !== dragState.pointerId) return;
+          const dx = ev.clientX - dragState.startX;
+          if (!dragState.moved && Math.abs(dx) > 6) {
+            dragState.moved = true;
+            pager.classList.add('is-dragging');
+            try { pager.setPointerCapture(ev.pointerId); } catch (_) {}
+          }
+          if (!dragState.moved) return;
+          const now = performance.now();
+          const dt = Math.max(1, now - dragState.lastTime);
+          dragState.velocity = (ev.clientX - dragState.lastX) / dt;
+          dragState.lastX = ev.clientX;
+          dragState.lastTime = now;
+          pager.scrollLeft = dragState.startScrollLeft - dx;
+          const pageW = pager.clientWidth;
+          if (pageW > 0) applyVisualProgress(pager.scrollLeft / pageW);
+        };
+
+        const endMouseDrag = (ev) => {
+          if (!dragState || ev.pointerId !== dragState.pointerId) return;
+          const st = dragState;
+          dragState = null;
+          try { if (pager.hasPointerCapture(ev.pointerId)) pager.releasePointerCapture(ev.pointerId); } catch (_) {}
+          if (st.moved) {
+            suppressClickUntil = performance.now() + 260;
+            const pageW = pager.clientWidth || 1;
+            // 结合释放瞬时速度预测落点，实现类似手机桌面的连贯惯性翻页
+            const projected = pager.scrollLeft - st.velocity * 180;
+            const targetIdx = Math.max(0, Math.min(CATEGORIES.length - 1, Math.round(projected / pageW)));
+            pager.classList.remove('is-dragging');
+            pager.scrollTo({ left: targetIdx * pageW, behavior: 'smooth' });
+          }
+        };
+
+        pager.addEventListener('pointermove', onMouseMove);
+        pager.addEventListener('pointerup', endMouseDrag);
+        pager.addEventListener('pointercancel', endMouseDrag);
+
+        // 桌面端鼠标滚轮在表情面板上支持 Shift+滚轮 或横向触控板平滑滑动，无需额外拦截原生横向滚动
+        container.__m3EmojiSync = () => {
+          requestAnimationFrame(() => {
+            const pageW = pager.clientWidth;
+            if (pageW > 0) {
+              pager.scrollLeft = activeIndex * pageW;
+              applyVisualProgress(activeIndex);
+            }
+          });
+        };
 
         container.appendChild(header);
         container.appendChild(tabs);
-        container.appendChild(grid);
-        renderGrid();
+        container.appendChild(pager);
+        container.appendChild(dotsWrap);
+        parseNode(pager);
+        applyVisualProgress(0);
       }
 
       return { parse: parseNode, observe, mountPicker };

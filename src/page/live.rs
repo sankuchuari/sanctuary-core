@@ -181,13 +181,40 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                               <input id="liveDmLightSlider" class="live-m3-light-slider" type="range" min="40" max="100" value="100" aria-label="明度调节">
                             </div>
                           </div>
-                          <label class="live-m3-custom-row">
+                          <button type="button" id="liveDmCustomToggle" class="live-m3-custom-row" aria-expanded="false" aria-controls="liveDmM3PickerPanel">
                             <span style="display:inline-flex;align-items:center;gap:6px;">
                               <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2 22 1-1h3l9-9"/><path d="M3 21v-3l9-9"/><path d="m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4Z"/></svg>
                               <span>取色器自定义</span>
                             </span>
-                            <input id="liveDmColorNative" class="live-color-native" type="color" value="#ffffff" aria-label="自定义颜色">
-                          </label>
+                            <span class="live-m3-custom-right">
+                              <span id="liveDmCustomChip" class="live-m3-custom-chip"></span>
+                              <svg class="live-m3-custom-chevron" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+                            </span>
+                          </button>
+                          <div id="liveDmM3PickerPanel" class="m3-cp-panel" aria-label="M3 自定义取色器">
+                            <div id="m3CpSvBoard" class="m3-cp-sv-board">
+                              <div id="m3CpSvThumb" class="m3-cp-sv-thumb"></div>
+                            </div>
+                            <div class="m3-cp-tool-row">
+                              <button type="button" id="m3CpEyeDropper" class="m3-cp-eyedropper" title="屏幕吸管取色" aria-label="屏幕吸管取色" style="display:none;">
+                                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2 22 1-1h3l9-9"/><path d="M3 21v-3l9-9"/><path d="m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4Z"/></svg>
+                              </button>
+                              <span id="m3CpSwatchRing" class="m3-cp-swatch-ring"></span>
+                              <div id="m3CpHueTrack" class="m3-cp-hue-track" role="slider" aria-label="色相" aria-valuemin="0" aria-valuemax="360">
+                                <div id="m3CpHueThumb" class="m3-cp-hue-thumb"></div>
+                              </div>
+                            </div>
+                            <div class="m3-cp-inputs-row">
+                              <div id="m3CpFields" class="m3-cp-fields">
+                                <label class="m3-cp-field"><input id="m3CpIn0" class="m3-cp-input" type="text" inputmode="numeric" maxlength="4" aria-label="通道 1"><span id="m3CpLbl0" class="m3-cp-field-label">R</span></label>
+                                <label class="m3-cp-field" id="m3CpWrap1"><input id="m3CpIn1" class="m3-cp-input" type="text" inputmode="numeric" maxlength="4" aria-label="通道 2"><span id="m3CpLbl1" class="m3-cp-field-label">G</span></label>
+                                <label class="m3-cp-field" id="m3CpWrap2"><input id="m3CpIn2" class="m3-cp-input" type="text" inputmode="numeric" maxlength="4" aria-label="通道 3"><span id="m3CpLbl2" class="m3-cp-field-label">B</span></label>
+                              </div>
+                              <button type="button" id="m3CpModeBtn" class="m3-cp-mode-btn" title="切换 RGB / HEX / HSL" aria-label="切换颜色格式">
+                                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="7 15 12 20 17 15"/><polyline points="7 9 12 4 17 9"/></svg>
+                              </button>
+                            </div>
+                          </div>
                         </div>
                       </div>
 
@@ -278,7 +305,25 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                   const dmColorDot = document.getElementById('liveDmColorDot');
                   const dmColorPreviewDot = document.getElementById('liveDmColorPreviewDot');
                   const dmColorGrid = document.getElementById('liveDmColorGrid');
-                  const dmColorNative = document.getElementById('liveDmColorNative');
+                  const dmCustomToggle = document.getElementById('liveDmCustomToggle');
+                  const dmCustomChip = document.getElementById('liveDmCustomChip');
+                  const dmM3PickerPanel = document.getElementById('liveDmM3PickerPanel');
+                  const m3CpSvBoard = document.getElementById('m3CpSvBoard');
+                  const m3CpSvThumb = document.getElementById('m3CpSvThumb');
+                  const m3CpEyeDropper = document.getElementById('m3CpEyeDropper');
+                  const m3CpSwatchRing = document.getElementById('m3CpSwatchRing');
+                  const m3CpHueTrack = document.getElementById('m3CpHueTrack');
+                  const m3CpHueThumb = document.getElementById('m3CpHueThumb');
+                  const m3CpFields = document.getElementById('m3CpFields');
+                  const m3CpIn0 = document.getElementById('m3CpIn0');
+                  const m3CpIn1 = document.getElementById('m3CpIn1');
+                  const m3CpIn2 = document.getElementById('m3CpIn2');
+                  const m3CpWrap1 = document.getElementById('m3CpWrap1');
+                  const m3CpWrap2 = document.getElementById('m3CpWrap2');
+                  const m3CpLbl0 = document.getElementById('m3CpLbl0');
+                  const m3CpLbl1 = document.getElementById('m3CpLbl1');
+                  const m3CpLbl2 = document.getElementById('m3CpLbl2');
+                  const m3CpModeBtn = document.getElementById('m3CpModeBtn');
                   const dmColorHex = document.getElementById('liveDmColorHex');
                   const dmHueSlider = document.getElementById('liveDmHueSlider');
                   const dmHueVal = document.getElementById('liveDmHueVal');
@@ -391,7 +436,7 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                     }}
                     if (dmColorDot) dmColorDot.style.background = dmColor;
                     if (dmColorPreviewDot) dmColorPreviewDot.style.background = dmColor;
-                    if (dmColorNative) dmColorNative.value = dmColor;
+                    if (dmCustomChip) dmCustomChip.style.background = dmColor;
                     if (dmColorHex) dmColorHex.textContent = dmColor.toUpperCase();
                     if (dmColorGrid) {{
                       dmColorGrid.querySelectorAll('.live-m3-swatch').forEach((btn) => {{
@@ -409,6 +454,111 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                       dmLightVal.textContent = clampedL + '%';
                       dmLightSlider.style.background = 'linear-gradient(90deg, hsl(' + hsl.h + ', 88%, 40%), hsl(' + hsl.h + ', 88%, 70%), #ffffff)';
                     }}
+                    syncM3ColorPickerUi();
+                  }}
+
+                  let m3CpMode = 'rgb';
+                  let m3CpHsv = hexToHsv(dmColor);
+
+                  function hexToRgb(hex) {{
+                    const clean = (hex || '#ffffff').replace('#', '');
+                    return {{
+                      r: parseInt(clean.slice(0, 2), 16) || 0,
+                      g: parseInt(clean.slice(2, 4), 16) || 0,
+                      b: parseInt(clean.slice(4, 6), 16) || 0
+                    }};
+                  }}
+
+                  function rgbToHex(r, g, b) {{
+                    const clamp = (v) => Math.max(0, Math.min(255, Math.round(v) || 0));
+                    return '#' + [clamp(r), clamp(g), clamp(b)].map((v) => v.toString(16).padStart(2, '0')).join('');
+                  }}
+
+                  function hexToHsv(hex, prevH) {{
+                    const {{ r, g, b }} = hexToRgb(hex);
+                    const rn = r / 255, gn = g / 255, bn = b / 255;
+                    const max = Math.max(rn, gn, bn), min = Math.min(rn, gn, bn);
+                    const d = max - min;
+                    let h = typeof prevH === 'number' ? prevH : 0;
+                    if (d !== 0) {{
+                      if (max === rn) h = ((gn - bn) / d + (gn < bn ? 6 : 0)) * 60;
+                      else if (max === gn) h = ((bn - rn) / d + 2) * 60;
+                      else h = ((rn - gn) / d + 4) * 60;
+                    }}
+                    const s = max === 0 ? 0 : (d / max) * 100;
+                    const v = max * 100;
+                    return {{ h: Math.round(h) % 360, s: Math.round(s), v: Math.round(v) }};
+                  }}
+
+                  function hsvToHex(h, s, v) {{
+                    const hn = ((h % 360) + 360) % 360;
+                    const sn = Math.max(0, Math.min(100, s)) / 100;
+                    const vn = Math.max(0, Math.min(100, v)) / 100;
+                    const c = vn * sn;
+                    const x = c * (1 - Math.abs(((hn / 60) % 2) - 1));
+                    const m = vn - c;
+                    let r = 0, g = 0, b = 0;
+                    if (hn < 60) {{ r = c; g = x; }}
+                    else if (hn < 120) {{ r = x; g = c; }}
+                    else if (hn < 180) {{ g = c; b = x; }}
+                    else if (hn < 240) {{ g = x; b = c; }}
+                    else if (hn < 300) {{ r = x; b = c; }}
+                    else {{ r = c; b = x; }}
+                    return rgbToHex((r + m) * 255, (g + m) * 255, (b + m) * 255);
+                  }}
+
+                  function syncM3ColorPickerUi(preserveHsv) {{
+                    if (!preserveHsv) {{ m3CpHsv = hexToHsv(dmColor, m3CpHsv ? m3CpHsv.h : 0); }}
+                    const h = m3CpHsv.h, s = m3CpHsv.s, v = m3CpHsv.v;
+                    if (m3CpSvBoard) m3CpSvBoard.style.backgroundColor = 'hsl(' + h + ', 100%, 50%)';
+                    if (m3CpSvThumb) {{
+                      m3CpSvThumb.style.left = s + '%';
+                      m3CpSvThumb.style.top = (100 - v) + '%';
+                      m3CpSvThumb.style.background = dmColor;
+                    }}
+                    if (m3CpSwatchRing) m3CpSwatchRing.style.background = dmColor;
+                    if (m3CpHueThumb) {{
+                      m3CpHueThumb.style.left = (h / 360 * 100) + '%';
+                      m3CpHueThumb.style.background = 'hsl(' + h + ', 100%, 50%)';
+                    }}
+                    if (m3CpHueTrack) m3CpHueTrack.setAttribute('aria-valuenow', String(h));
+                    if (!m3CpFields || !m3CpIn0) return;
+                    const activeEl = document.activeElement;
+                    if (m3CpMode === 'hex') {{
+                      m3CpFields.classList.add('is-hex');
+                      if (m3CpWrap1) m3CpWrap1.style.display = 'none';
+                      if (m3CpWrap2) m3CpWrap2.style.display = 'none';
+                      m3CpIn0.maxLength = 7;
+                      m3CpIn0.inputMode = 'text';
+                      if (activeEl !== m3CpIn0) m3CpIn0.value = dmColor.toUpperCase();
+                      if (m3CpLbl0) m3CpLbl0.textContent = 'HEX';
+                    }} else if (m3CpMode === 'hsl') {{
+                      m3CpFields.classList.remove('is-hex');
+                      if (m3CpWrap1) m3CpWrap1.style.display = '';
+                      if (m3CpWrap2) m3CpWrap2.style.display = '';
+                      const hsl = hexToHsl(dmColor);
+                      m3CpIn0.maxLength = 3;
+                      m3CpIn0.inputMode = 'numeric';
+                      if (activeEl !== m3CpIn0) m3CpIn0.value = String(hsl.h);
+                      if (activeEl !== m3CpIn1) m3CpIn1.value = String(hsl.s);
+                      if (activeEl !== m3CpIn2) m3CpIn2.value = String(hsl.l);
+                      if (m3CpLbl0) m3CpLbl0.textContent = 'H';
+                      if (m3CpLbl1) m3CpLbl1.textContent = 'S';
+                      if (m3CpLbl2) m3CpLbl2.textContent = 'L';
+                    }} else {{
+                      m3CpFields.classList.remove('is-hex');
+                      if (m3CpWrap1) m3CpWrap1.style.display = '';
+                      if (m3CpWrap2) m3CpWrap2.style.display = '';
+                      const rgb = hexToRgb(dmColor);
+                      m3CpIn0.maxLength = 3;
+                      m3CpIn0.inputMode = 'numeric';
+                      if (activeEl !== m3CpIn0) m3CpIn0.value = String(rgb.r);
+                      if (activeEl !== m3CpIn1) m3CpIn1.value = String(rgb.g);
+                      if (activeEl !== m3CpIn2) m3CpIn2.value = String(rgb.b);
+                      if (m3CpLbl0) m3CpLbl0.textContent = 'R';
+                      if (m3CpLbl1) m3CpLbl1.textContent = 'G';
+                      if (m3CpLbl2) m3CpLbl2.textContent = 'B';
+                    }}
                   }}
 
                   function hexToHsl(hex) {{
@@ -417,16 +567,17 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                     const g = parseInt(clean.slice(2, 4), 16) / 255;
                     const b = parseInt(clean.slice(4, 6), 16) / 255;
                     const max = Math.max(r, g, b), min = Math.min(r, g, b);
-                    let h = 0, l = (max + min) / 2;
+                    let h = 0, s = 0, l = (max + min) / 2;
                     if (max !== min) {{
                       const d = max - min;
+                      s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
                       switch (max) {{
                         case r: h = ((g - b) / d + (g < b ? 6 : 0)) * 60; break;
                         case g: h = ((b - r) / d + 2) * 60; break;
                         case b: h = ((r - g) / d + 4) * 60; break;
                       }}
                     }}
-                    return {{ h: Math.round(h), l: Math.round(l * 100) }};
+                    return {{ h: Math.round(h), s: Math.round(s * 100), l: Math.round(l * 100) }};
                   }}
 
                   function hslToHex(h, s, l) {{
@@ -617,15 +768,147 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
                     dmLightSlider.addEventListener('input', applySliderColor);
                   }}
 
-                  if (dmColorNative) {{
-                    dmColorNative.addEventListener('input', () => {{
-                      if (/^#[0-9a-fA-F]{{6}}$/.test(dmColorNative.value)) {{
-                        dmColor = dmColorNative.value.toLowerCase();
+                  if (dmCustomToggle && dmM3PickerPanel) {{
+                    dmCustomToggle.addEventListener('click', (e) => {{
+                      e.stopPropagation();
+                      const willOpen = !dmM3PickerPanel.classList.contains('is-open');
+                      dmM3PickerPanel.classList.toggle('is-open', willOpen);
+                      dmCustomToggle.classList.toggle('is-expanded', willOpen);
+                      dmCustomToggle.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+                      if (willOpen) syncM3ColorPickerUi();
+                    }});
+                  }}
+
+                  const commitM3PickerHsv = () => {{
+                    dmColor = hsvToHex(m3CpHsv.h, m3CpHsv.s, m3CpHsv.v);
+                    writePref('sanctuary_dm_color', dmColor);
+                    if (dmColorDot) dmColorDot.style.background = dmColor;
+                    if (dmColorPreviewDot) dmColorPreviewDot.style.background = dmColor;
+                    if (dmCustomChip) dmCustomChip.style.background = dmColor;
+                    if (dmColorHex) dmColorHex.textContent = dmColor.toUpperCase();
+                    if (dmColorGrid) {{
+                      dmColorGrid.querySelectorAll('.live-m3-swatch').forEach((btn) => {{
+                        btn.classList.toggle('is-active', (btn.dataset.color || '').toLowerCase() === dmColor);
+                      }});
+                    }}
+                    const hsl = hexToHsl(dmColor);
+                    if (dmHueSlider && dmHueVal) {{
+                      dmHueSlider.value = String(m3CpHsv.h);
+                      dmHueVal.textContent = m3CpHsv.h + '°';
+                    }}
+                    if (dmLightSlider && dmLightVal) {{
+                      const clampedL = Math.max(40, Math.min(100, hsl.l));
+                      dmLightSlider.value = String(clampedL);
+                      dmLightVal.textContent = clampedL + '%';
+                      dmLightSlider.style.background = 'linear-gradient(90deg, hsl(' + m3CpHsv.h + ', 88%, 40%), hsl(' + m3CpHsv.h + ', 88%, 70%), #ffffff)';
+                    }}
+                    syncM3ColorPickerUi(true);
+                  }};
+
+                  if (m3CpSvBoard) {{
+                    const pickSvAt = (ev) => {{
+                      const rect = m3CpSvBoard.getBoundingClientRect();
+                      if (!rect.width || !rect.height) return;
+                      const x = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
+                      const y = Math.max(0, Math.min(1, (ev.clientY - rect.top) / rect.height));
+                      m3CpHsv.s = Math.round(x * 100);
+                      m3CpHsv.v = Math.round((1 - y) * 100);
+                      commitM3PickerHsv();
+                    }};
+                    m3CpSvBoard.addEventListener('pointerdown', (ev) => {{
+                      ev.preventDefault();
+                      ev.stopPropagation();
+                      try {{ m3CpSvBoard.setPointerCapture(ev.pointerId); }} catch (_) {{}}
+                      pickSvAt(ev);
+                    }});
+                    m3CpSvBoard.addEventListener('pointermove', (ev) => {{
+                      if (ev.buttons === 0 && !m3CpSvBoard.hasPointerCapture(ev.pointerId)) return;
+                      ev.preventDefault();
+                      pickSvAt(ev);
+                    }});
+                    m3CpSvBoard.addEventListener('pointerup', (ev) => {{
+                      try {{ if (m3CpSvBoard.hasPointerCapture(ev.pointerId)) m3CpSvBoard.releasePointerCapture(ev.pointerId); }} catch (_) {{}}
+                    }});
+                  }}
+
+                  if (m3CpHueTrack) {{
+                    const pickHueAt = (ev) => {{
+                      const rect = m3CpHueTrack.getBoundingClientRect();
+                      if (!rect.width) return;
+                      const x = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
+                      m3CpHsv.h = Math.round(x * 360) % 360;
+                      commitM3PickerHsv();
+                    }};
+                    m3CpHueTrack.addEventListener('pointerdown', (ev) => {{
+                      ev.preventDefault();
+                      ev.stopPropagation();
+                      try {{ m3CpHueTrack.setPointerCapture(ev.pointerId); }} catch (_) {{}}
+                      pickHueAt(ev);
+                    }});
+                    m3CpHueTrack.addEventListener('pointermove', (ev) => {{
+                      if (ev.buttons === 0 && !m3CpHueTrack.hasPointerCapture(ev.pointerId)) return;
+                      ev.preventDefault();
+                      pickHueAt(ev);
+                    }});
+                    m3CpHueTrack.addEventListener('pointerup', (ev) => {{
+                      try {{ if (m3CpHueTrack.hasPointerCapture(ev.pointerId)) m3CpHueTrack.releasePointerCapture(ev.pointerId); }} catch (_) {{}}
+                    }});
+                  }}
+
+                  if (m3CpEyeDropper && typeof window.EyeDropper === 'function') {{
+                    m3CpEyeDropper.style.display = 'inline-flex';
+                    m3CpEyeDropper.addEventListener('click', async (ev) => {{
+                      ev.stopPropagation();
+                      try {{
+                        const picker = new window.EyeDropper();
+                        const res = await picker.open();
+                        if (res && /^#[0-9a-fA-F]{{6}}$/.test(res.sRGBHex)) {{
+                          dmColor = res.sRGBHex.toLowerCase();
+                          writePref('sanctuary_dm_color', dmColor);
+                          syncDanmakuUi();
+                        }}
+                      }} catch (_) {{}}
+                    }});
+                  }}
+
+                  if (m3CpModeBtn) {{
+                    m3CpModeBtn.addEventListener('click', (ev) => {{
+                      ev.stopPropagation();
+                      m3CpMode = m3CpMode === 'rgb' ? 'hex' : (m3CpMode === 'hex' ? 'hsl' : 'rgb');
+                      syncM3ColorPickerUi(true);
+                    }});
+                  }}
+
+                  const onM3CpInput = () => {{
+                    if (m3CpMode === 'hex') {{
+                      let raw = (m3CpIn0.value || '').trim();
+                      if (!raw.startsWith('#')) raw = '#' + raw;
+                      if (/^#[0-9a-fA-F]{{6}}$/.test(raw)) {{
+                        dmColor = raw.toLowerCase();
                         writePref('sanctuary_dm_color', dmColor);
                         syncDanmakuUi();
                       }}
-                    }});
-                  }}
+                    }} else if (m3CpMode === 'hsl') {{
+                      const h = Math.max(0, Math.min(360, parseInt(m3CpIn0.value, 10) || 0));
+                      const s = Math.max(0, Math.min(100, parseInt(m3CpIn1.value, 10) || 0));
+                      const l = Math.max(0, Math.min(100, parseInt(m3CpIn2.value, 10) || 0));
+                      dmColor = hslToHex(h, s, l);
+                      writePref('sanctuary_dm_color', dmColor);
+                      syncDanmakuUi();
+                    }} else {{
+                      const r = Math.max(0, Math.min(255, parseInt(m3CpIn0.value, 10) || 0));
+                      const g = Math.max(0, Math.min(255, parseInt(m3CpIn1.value, 10) || 0));
+                      const b = Math.max(0, Math.min(255, parseInt(m3CpIn2.value, 10) || 0));
+                      dmColor = rgbToHex(r, g, b);
+                      writePref('sanctuary_dm_color', dmColor);
+                      syncDanmakuUi();
+                    }}
+                  }};
+                  [m3CpIn0, m3CpIn1, m3CpIn2].forEach((inp) => {{
+                    if (!inp) return;
+                    inp.addEventListener('input', onM3CpInput);
+                    inp.addEventListener('blur', () => syncM3ColorPickerUi(true));
+                  }});
 
                   if (dmToggleBtn) {{
                     dmToggleBtn.addEventListener('click', (e) => {{

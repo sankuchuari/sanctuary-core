@@ -1838,16 +1838,30 @@
   }
 
   .m3-emoji-tabs {
+    position: relative;
     display: flex;
     align-items: center;
-    gap: 4px;
     margin-bottom: 10px;
     padding: 3px;
     border-radius: 999px;
     background: var(--md-sys-color-surface-container);
   }
 
+  .m3-emoji-tab-indicator {
+    position: absolute;
+    top: 3px;
+    bottom: 3px;
+    left: 3px;
+    border-radius: 999px;
+    background: var(--md-sys-color-secondary-container);
+    pointer-events: none;
+    will-change: transform;
+    z-index: 0;
+  }
+
   .m3-emoji-tab {
+    position: relative;
+    z-index: 1;
     flex: 1;
     height: 28px;
     border: none;
@@ -1858,7 +1872,7 @@
     font-weight: 600;
     cursor: pointer;
     padding: 0 6px;
-    transition: background 0.16s ease, color 0.16s ease;
+    transition: color 0.16s ease;
     white-space: nowrap;
   }
 
@@ -1867,8 +1881,38 @@
   }
 
   .m3-emoji-tab.is-active {
-    background: var(--md-sys-color-secondary-container);
     color: var(--md-sys-color-on-secondary-container);
+  }
+
+  .m3-emoji-pager {
+    display: flex;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scroll-snap-type: x mandatory;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    overscroll-behavior-x: contain;
+    touch-action: pan-x pan-y;
+    cursor: grab;
+    user-select: none;
+  }
+
+  .m3-emoji-pager::-webkit-scrollbar {
+    display: none;
+  }
+
+  .m3-emoji-pager.is-dragging {
+    scroll-snap-type: none;
+    cursor: grabbing;
+  }
+
+  .m3-emoji-page {
+    flex: 0 0 100%;
+    width: 100%;
+    min-width: 100%;
+    scroll-snap-align: start;
+    scroll-snap-stop: normal;
+    box-sizing: border-box;
   }
 
   .m3-emoji-grid {
@@ -1877,7 +1921,32 @@
     gap: 4px;
     max-height: 196px;
     overflow-y: auto;
+    overscroll-behavior-y: contain;
     padding-right: 2px;
+  }
+
+  .m3-emoji-dots {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    margin-top: 8px;
+  }
+
+  .m3-emoji-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    border: none;
+    padding: 0;
+    background: var(--md-sys-color-outline-variant);
+    cursor: pointer;
+    transition: width 0.2s cubic-bezier(0.2, 0, 0, 1), background 0.2s ease;
+  }
+
+  .m3-emoji-dot.is-active {
+    width: 16px;
+    background: var(--md-sys-color-primary);
   }
 
   .m3-emoji-btn {
