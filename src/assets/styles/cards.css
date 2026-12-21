@@ -1791,3 +1791,538 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {
       width: 60px;
     }
   }
+
+/* ==========================================================================
+ * 动态外链富媒体解析卡片 (Bilibili / 音乐 / 小红书 / X / YouTube / Twitch /
+ * AcFun / Facebook / GitHub / 知乎 / 普通网页快照)
+ * ========================================================================== */
+.lp-cards-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+  margin-bottom: 12px;
+  max-width: 520px;
+}
+.md-rich-body .lp-cards-stack {
+  margin-top: 16px;
+  margin-bottom: 16px;
+}
+.lp-card-link {
+  display: block;
+  text-decoration: none !important;
+  color: inherit !important;
+  border-radius: 16px;
+  overflow: hidden;
+  transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+}
+.lp-card-link:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+}
+.lp-inline-url {
+  color: var(--md-sys-color-primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  word-break: break-all;
+}
+
+/* 骨架屏 */
+.lp-card-skeleton {
+  height: 84px;
+  border-radius: 14px;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: linear-gradient(
+    110deg,
+    var(--md-sys-color-surface-container) 8%,
+    var(--md-sys-color-surface-container-high) 18%,
+    var(--md-sys-color-surface-container) 33%
+  );
+  background-size: 220% 100%;
+  animation: m3MediaShimmer 1.35s linear infinite;
+}
+
+/* 1. 视频封面底图大卡 (Bilibili视频 / YouTube / Twitch / AcFun) */
+.lp-card-hero {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 16px;
+  overflow: hidden;
+  background: #14161a;
+  border: 1px solid var(--md-sys-color-outline-variant);
+}
+.lp-hero-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: transform 0.35s ease;
+}
+.lp-card-link:hover .lp-hero-bg {
+  transform: scale(1.025);
+}
+.lp-hero-scrim-top {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 52%;
+  background: linear-gradient(to bottom, rgba(0, 0, 0, 0.68), rgba(0, 0, 0, 0.22) 55%, transparent);
+  pointer-events: none;
+}
+.lp-hero-scrim-bottom {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 44%;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.78), rgba(0, 0, 0, 0.24) 60%, transparent);
+  pointer-events: none;
+}
+.lp-hero-top {
+  position: absolute;
+  top: 12px;
+  left: 14px;
+  right: 14px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  z-index: 2;
+}
+.lp-hero-avatar {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex-shrink: 0;
+  border: 1.5px solid rgba(255, 255, 255, 0.85);
+  background: rgba(255, 255, 255, 0.14);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  font-size: 15px;
+  font-weight: 700;
+}
+.lp-hero-author-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+}
+.lp-hero-author-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.lp-hero-author-name {
+  font-size: 15px;
+  font-weight: 700;
+  color: #fff;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.75);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lp-hero-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.35;
+  flex-shrink: 0;
+  border: 1px solid #fb7299;
+  color: #fb7299;
+  background: rgba(20, 12, 16, 0.42);
+}
+.lp-hero-badge.is-youtube {
+  border-color: #ff4e45;
+  color: #fff;
+  background: rgba(255, 0, 0, 0.82);
+}
+.lp-hero-badge.is-twitch {
+  border-color: #a970ff;
+  color: #fff;
+  background: rgba(145, 70, 255, 0.85);
+}
+.lp-hero-badge.is-acfun {
+  border-color: #fd4c5d;
+  color: #fd4c5d;
+  background: rgba(20, 12, 14, 0.45);
+}
+.lp-hero-followers {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.92);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
+}
+.lp-hero-play {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.45));
+  transition: transform 0.2s ease;
+}
+.lp-card-link:hover .lp-hero-play {
+  transform: translate(-50%, -50%) scale(1.08);
+}
+.lp-hero-bottom {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: 11px;
+  z-index: 2;
+}
+.lp-hero-title {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: #fff;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* 2. 横向紧凑卡片 (Bilibili个人空间 / 音乐 / 小红书 / 知乎 / Facebook) */
+.lp-card-compact {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--md-sys-color-surface-container);
+  border: 1px solid var(--md-sys-color-outline-variant);
+}
+.lp-compact-thumb {
+  width: 68px;
+  height: 68px;
+  border-radius: 11px;
+  overflow: hidden;
+  flex-shrink: 0;
+  background: var(--md-sys-color-surface-container-highest);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.lp-compact-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.lp-compact-fallback {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  font-weight: 800;
+  font-size: 20px;
+  letter-spacing: 1px;
+}
+.lp-compact-fallback.is-zhihu {
+  background: linear-gradient(145deg, #0091ff, #0066ff);
+  font-size: 22px;
+}
+.lp-compact-fallback.is-bilibili {
+  background: linear-gradient(145deg, #fb7299, #f25d8e);
+  font-size: 18px;
+}
+.lp-compact-fallback.is-xiaohongshu {
+  background: linear-gradient(145deg, #ff385c, #e61e43);
+  font-size: 16px;
+}
+.lp-compact-fallback.is-music {
+  background: linear-gradient(145deg, #ec4141, #c62f2f);
+}
+.lp-compact-fallback.is-facebook {
+  background: linear-gradient(145deg, #1877f2, #0d5bd9);
+  font-size: 28px;
+  font-family: Georgia, serif;
+}
+.lp-compact-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+.lp-compact-title {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--md-sys-color-on-surface);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.lp-compact-desc {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--md-sys-color-on-surface-variant);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.lp-compact-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--md-sys-color-on-surface-variant);
+  opacity: 0.82;
+  margin-top: 2px;
+}
+
+/* 3. X (Twitter) 样式卡片 */
+.lp-card-x {
+  padding: 14px 16px;
+  border-radius: 16px;
+  background: var(--md-sys-color-surface-container-low);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.lp-x-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.lp-x-author {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.lp-x-avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex-shrink: 0;
+  background: var(--md-sys-color-surface-container-highest);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  font-size: 14px;
+  color: var(--md-sys-color-on-surface);
+}
+.lp-x-names {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.lp-x-name {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--md-sys-color-on-surface);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lp-x-handle {
+  font-size: 12.5px;
+  color: var(--md-sys-color-on-surface-variant);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lp-x-logo {
+  flex-shrink: 0;
+  color: var(--md-sys-color-on-surface);
+  opacity: 0.9;
+}
+.lp-x-body {
+  font-size: 14.5px;
+  line-height: 1.58;
+  color: var(--md-sys-color-on-surface);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.lp-x-media {
+  width: 100%;
+  max-height: 280px;
+  object-fit: cover;
+  border-radius: 12px;
+  display: block;
+  border: 1px solid var(--md-sys-color-outline-variant);
+}
+.lp-x-foot {
+  font-size: 12px;
+  color: var(--md-sys-color-on-surface-variant);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+/* 4. GitHub 仓库 / 用户卡片 */
+.lp-card-github {
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--md-sys-color-surface-container);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.lp-gh-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.lp-gh-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+.lp-gh-avatar {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex-shrink: 0;
+  background: var(--md-sys-color-surface-container-highest);
+}
+.lp-gh-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--md-sys-color-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lp-gh-desc {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--md-sys-color-on-surface-variant);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.lp-gh-stats {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+  font-size: 12px;
+  color: var(--md-sys-color-on-surface-variant);
+  margin-top: 2px;
+}
+.lp-gh-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.lp-gh-lang-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--md-sys-color-primary);
+  display: inline-block;
+}
+
+/* 5. 普通网站快照卡片 (1.9:1 裁剪快照 + 标题与域名) */
+.lp-card-web {
+  border-radius: 16px;
+  overflow: hidden;
+  background: var(--md-sys-color-surface-container);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  display: flex;
+  flex-direction: column;
+}
+.lp-web-snap-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 19 / 10;
+  background: var(--md-sys-color-surface-container-highest);
+  overflow: hidden;
+  border-bottom: 1px solid var(--md-sys-color-outline-variant);
+}
+.lp-web-snap-wrap img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.lp-web-snap-badge {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(15, 17, 22, 0.68);
+  color: rgba(255, 255, 255, 0.92);
+  font-size: 10.5px;
+  font-weight: 600;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+.lp-web-info {
+  padding: 11px 14px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.lp-web-domain {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+.lp-web-title {
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--md-sys-color-on-surface);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.lp-web-desc {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--md-sys-color-on-surface-variant);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+@media (max-width: 600px) {
+  .lp-compact-thumb {
+    width: 60px;
+    height: 60px;
+  }
+  .lp-hero-avatar {
+    width: 32px;
+    height: 32px;
+  }
+  .lp-hero-author-name {
+    font-size: 13.5px;
+  }
+}

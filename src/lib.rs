@@ -19,6 +19,7 @@ pub mod config;
 pub mod content_db;
 pub mod db;
 pub mod ddos;
+pub mod link_preview;
 pub mod live;
 pub mod live_ingest;
 pub mod logger;
@@ -569,6 +570,8 @@ pub async fn run() {
         .route("/api/video_poster", get(api_video_poster))
         .route("/api/thumb", get(api_thumb))
         .route("/api/ext_img", get(api_ext_img))
+        .route("/api/link_preview", get(link_preview::api_link_preview))
+        .route("/api/link_preview/img/:name", get(link_preview::api_link_preview_img))
         .route("/api/home_feed", get(page::api_home_feed))
         .route("/api/moments", get(page::api_moments_page))
         .route("/user_source/:uid/:filename", get(serve_user_source))
@@ -2011,7 +2014,7 @@ async fn serve_static_file(file_path: PathBuf, headers: &HeaderMap) -> Response 
     serve_static_file_with_cache(file_path, headers, cache_ctrl).await
 }
 
-async fn serve_static_file_with_cache(
+pub(crate) async fn serve_static_file_with_cache(
     file_path: PathBuf,
     headers: &HeaderMap,
     cache_ctrl: &'static str,
@@ -3367,7 +3370,7 @@ pub fn is_disallowed_ip(ip: std::net::IpAddr) -> bool {
     }
 }
 
-fn is_safe_public_url(target: &str) -> bool {
+pub(crate) fn is_safe_public_url(target: &str) -> bool {
     use std::net::ToSocketAddrs;
     let Some((scheme, rest)) = target.split_once("://") else {
         return false;

@@ -2000,6 +2000,10 @@
       };
       window.initSanctuaryVideoPlayers(document);
       window.initSanctuaryMediaPreviews(document);
+      if (window.SanctuaryLinkPreview) {
+        window.SanctuaryLinkPreview.enhance(document.getElementById('pjaxMain') || document.body);
+        window.SanctuaryLinkPreview.observe();
+      }
       syncThemeIcons();
       const initialHue = localStorage.getItem('sanctuary_hue') || '32';
       applyHue(initialHue);
@@ -3651,3 +3655,372 @@ window.addEventListener('load', ensureHighlightAssetsAndRun);
     screen.orientation.addEventListener('change', onDeviceRotate);
   }
 })();
+
+// =========================================================================
+// 动态（说说 / 日志）外链富媒体卡片自动识别与懒加载渲染
+// =========================================================================
+window.SanctuaryLinkPreview = (() => {
+  const URL_RE = /https?:\/\/[^\s<>"'\u3000\u3002\uff0c\uff01\uff1f\uff1b\uff1a\u3001\u201c\u201d\u2018\u2019\uff08\uff09\u3010\u3011]+/gi;
+  const MEDIA_EXT_RE = /\.(?:png|jpe?g|gif|webp|avif|svg|bmp|ico|mp4|webm|mov|m4v|mkv|mp3|wav|flac|ogg|m4a|pdf|zip|rar|7z|tar|gz)(?:\?|$)/i;
+  const CLIENT_CACHE = new Map();
+  const INFLIGHT = new Map();
+  let io = null;
+  let mo = null;
+
+  const BILI_TV_SVG = '<svg width="54" height="46" viewBox="0 0 54 46" fill="none"><path d="M17 4L23 10M37 4L31 10" stroke="rgba(255,255,255,0.86)" stroke-width="3.2" stroke-linecap="round"/><rect x="4" y="10" width="46" height="32" rx="10" fill="rgba(255,255,255,0.82)"/><polygon points="23,19 35,26 23,33" fill="rgba(20,22,26,0.86)"/></svg>';
+  const YT_PLAY_SVG = '<svg width="56" height="40" viewBox="0 0 56 40" fill="none"><rect width="56" height="40" rx="11" fill="rgba(255,0,0,0.88)"/><polygon points="22,12 38,20 22,28" fill="#fff"/></svg>';
+  const GEN_PLAY_SVG = '<svg width="50" height="50" viewBox="0 0 50 50" fill="none"><circle cx="25" cy="25" r="24" fill="rgba(15,17,22,0.62)" stroke="rgba(255,255,255,0.8)" stroke-width="1.8"/><polygon points="20,16 35,25 20,34" fill="#fff"/></svg>';
+  const X_LOGO_SVG = '<svg class="lp-x-logo" width="17" height="17" viewBox="0 0 24 24" fill="currentColor"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg>';
+  const GH_LOGO_SVG = '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" style="flex-shrink:0;opacity:0.85;"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.7-3.88-1.54-3.88-1.54-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.19-3.08-.12-.29-.52-1.46.11-3.04 0 0 .97-.31 3.17 1.18a11.02 11.02 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.58.23 2.75.11 3.04.74.8 1.19 1.83 1.19 3.08 0 4.41-2.69 5.38-5.26 5.67.41.36.78 1.06.78 2.14 0 1.55-.01 2.8-.01 3.18 0 .31.21.68.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/></svg>';
+  const LINK_MINI_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>';
+  const GLOBE_MINI_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>';
+  const MUSIC_NOTE_SVG = '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>';
+
+  function cleanExtractedUrl(raw) {
+    return String(raw || '').replace(/[.,;:!?\])}>]+$/, '').trim();
+  }
+
+  function isPreviewableExternalUrl(raw) {
+    try {
+      const u = new URL(raw);
+      if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+      if (u.origin === location.origin) return false;
+      if (MEDIA_EXT_RE.test(u.pathname)) return false;
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function linkifyContainerText(el) {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, {
+      acceptNode(node) {
+        const p = node.parentElement;
+        if (!p || p.closest('a, code, pre, script, style, .lp-cards-stack')) {
+          return NodeFilter.FILTER_REJECT;
+        }
+        return node.nodeValue && /https?:\/\//i.test(node.nodeValue)
+          ? NodeFilter.FILTER_ACCEPT
+          : NodeFilter.FILTER_SKIP;
+      }
+    });
+    const nodes = [];
+    let n;
+    while ((n = walker.nextNode())) nodes.push(n);
+    nodes.forEach((textNode) => {
+      const txt = textNode.nodeValue || '';
+      URL_RE.lastIndex = 0;
+      let lastIdx = 0;
+      let match;
+      const frag = document.createDocumentFragment();
+      let changed = false;
+      while ((match = URL_RE.exec(txt)) !== null) {
+        const raw = cleanExtractedUrl(match[0]);
+        if (!isPreviewableExternalUrl(raw)) continue;
+        if (match.index > lastIdx) {
+          frag.appendChild(document.createTextNode(txt.slice(lastIdx, match.index)));
+        }
+        const a = document.createElement('a');
+        a.href = raw;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.className = 'lp-inline-url';
+        a.textContent = raw;
+        frag.appendChild(a);
+        lastIdx = match.index + raw.length;
+        changed = true;
+      }
+      if (changed) {
+        if (lastIdx < txt.length) {
+          frag.appendChild(document.createTextNode(txt.slice(lastIdx)));
+        }
+        textNode.parentNode && textNode.parentNode.replaceChild(frag, textNode);
+      }
+    });
+  }
+
+  function collectPreviewUrls(el, maxCount) {
+    const seen = new Set();
+    const urls = [];
+    el.querySelectorAll('a[href]').forEach((a) => {
+      if (urls.length >= maxCount) return;
+      if (a.closest('.lp-cards-stack, pre, code')) return;
+      if (a.querySelector('img')) return;
+      const href = cleanExtractedUrl(a.getAttribute('href') || '');
+      if (!isPreviewableExternalUrl(href) || seen.has(href)) return;
+      seen.add(href);
+      urls.push(href);
+    });
+    return urls;
+  }
+
+  function fetchPreview(url) {
+    if (CLIENT_CACHE.has(url)) return Promise.resolve(CLIENT_CACHE.get(url));
+    if (INFLIGHT.has(url)) return INFLIGHT.get(url);
+    const p = fetch('/api/link_preview?url=' + encodeURIComponent(url))
+      .then((r) => (r.ok ? r.json() : null))
+      .then((res) => {
+        const data = res && res.ok && res.data ? res.data : null;
+        CLIENT_CACHE.set(url, data);
+        return data;
+      })
+      .catch(() => {
+        CLIENT_CACHE.set(url, null);
+        return null;
+      })
+      .finally(() => {
+        INFLIGHT.delete(url);
+      });
+    INFLIGHT.set(url, p);
+    return p;
+  }
+
+  function renderHeroVideoCard(d) {
+    const p = d.platform || '';
+    const badgeCls = p === 'youtube' ? ' is-youtube' : p === 'twitch' ? ' is-twitch' : p === 'acfun' ? ' is-acfun' : '';
+    const playSvg = p === 'bilibili_video' ? BILI_TV_SVG : p === 'youtube' ? YT_PLAY_SVG : GEN_PLAY_SVG;
+    const avatarHtml = d.author_avatar
+      ? `<img class="lp-hero-avatar" src="${escHtml(d.author_avatar)}" alt="" loading="lazy">`
+      : (d.author_name ? `<span class="lp-hero-avatar">${escHtml(d.author_name.slice(0, 1).toUpperCase())}</span>` : '');
+    const badgeHtml = d.author_badge ? `<span class="lp-hero-badge${badgeCls}">${escHtml(d.author_badge)}</span>` : '';
+    const followersHtml = d.followers_text ? `<div class="lp-hero-followers">${escHtml(d.followers_text)}</div>` : '';
+    const bgHtml = d.cover_image
+      ? `<img class="lp-hero-bg" src="${escHtml(d.cover_image)}" alt="" loading="lazy">`
+      : '';
+    return `
+      <div class="lp-card-hero">
+        ${bgHtml}
+        <div class="lp-hero-scrim-top"></div>
+        <div class="lp-hero-scrim-bottom"></div>
+        <div class="lp-hero-top">
+          ${avatarHtml}
+          <div class="lp-hero-author-meta">
+            <div class="lp-hero-author-row">
+              ${d.author_name ? `<span class="lp-hero-author-name">${escHtml(d.author_name)}</span>` : ''}
+              ${badgeHtml}
+            </div>
+            ${followersHtml}
+          </div>
+        </div>
+        <div class="lp-hero-play">${playSvg}</div>
+        ${d.title ? `<div class="lp-hero-bottom"><div class="lp-hero-title">${escHtml(d.title)}</div></div>` : ''}
+      </div>
+    `;
+  }
+
+  function renderCompactCard(d) {
+    const p = d.platform || '';
+    let thumbHtml = '';
+    if (d.cover_image) {
+      thumbHtml = `<img src="${escHtml(d.cover_image)}" alt="" loading="lazy">`;
+    } else if (p === 'zhihu') {
+      thumbHtml = '<div class="lp-compact-fallback is-zhihu">知乎</div>';
+    } else if (p === 'bilibili_profile') {
+      thumbHtml = '<div class="lp-compact-fallback is-bilibili">B站</div>';
+    } else if (p === 'xiaohongshu') {
+      thumbHtml = '<div class="lp-compact-fallback is-xiaohongshu">小红书</div>';
+    } else if (p === 'music') {
+      thumbHtml = `<div class="lp-compact-fallback is-music">${MUSIC_NOTE_SVG}</div>`;
+    } else if (p === 'facebook') {
+      thumbHtml = '<div class="lp-compact-fallback is-facebook">f</div>';
+    } else {
+      thumbHtml = `<div class="lp-compact-fallback is-bilibili">${escHtml((d.site_name || '链').slice(0, 1))}</div>`;
+    }
+    const descHtml = d.description ? `<div class="lp-compact-desc">${escHtml(d.description)}</div>` : '';
+    const showSource = d.site_name && d.site_name !== d.description && p !== 'bilibili_profile';
+    const sourceHtml = showSource
+      ? `<div class="lp-compact-source">${LINK_MINI_SVG}<span>${escHtml(d.site_name)}</span></div>`
+      : '';
+    return `
+      <div class="lp-card-compact">
+        <div class="lp-compact-thumb">${thumbHtml}</div>
+        <div class="lp-compact-body">
+          <div class="lp-compact-title">${escHtml(d.title || d.domain || d.final_url)}</div>
+          ${descHtml}
+          ${sourceHtml}
+        </div>
+      </div>
+    `;
+  }
+
+  function renderXCard(d) {
+    const avatarHtml = d.author_avatar
+      ? `<img class="lp-x-avatar" src="${escHtml(d.author_avatar)}" alt="" loading="lazy">`
+      : `<span class="lp-x-avatar">${escHtml((d.author_name || 'X').slice(0, 1).toUpperCase())}</span>`;
+    const mediaHtml = d.cover_image
+      ? `<img class="lp-x-media" src="${escHtml(d.cover_image)}" alt="" loading="lazy">`
+      : '';
+    return `
+      <div class="lp-card-x">
+        <div class="lp-x-head">
+          <div class="lp-x-author">
+            ${avatarHtml}
+            <div class="lp-x-names">
+              <div class="lp-x-name">${escHtml(d.author_name || 'X')}</div>
+              ${d.author_handle ? `<div class="lp-x-handle">${escHtml(d.author_handle)}</div>` : ''}
+            </div>
+          </div>
+          ${X_LOGO_SVG}
+        </div>
+        ${d.description ? `<div class="lp-x-body">${escHtml(d.description)}</div>` : ''}
+        ${mediaHtml}
+        <div class="lp-x-foot"><span>${escHtml(d.domain || 'X')}</span><span>查看原帖 ↗</span></div>
+      </div>
+    `;
+  }
+
+  function renderGithubCard(d) {
+    const meta = d.extra_meta || {};
+    const avHtml = d.author_avatar
+      ? `<img class="lp-gh-avatar" src="${escHtml(d.author_avatar)}" alt="" loading="lazy">`
+      : '';
+    const stats = [];
+    if (meta.language) {
+      stats.push(`<span class="lp-gh-stat"><span class="lp-gh-lang-dot"></span>${escHtml(meta.language)}</span>`);
+    }
+    if (meta.stars) {
+      stats.push(`<span class="lp-gh-stat">★ ${escHtml(meta.stars)}</span>`);
+    }
+    if (meta.forks) {
+      stats.push(`<span class="lp-gh-stat">⑂ ${escHtml(meta.forks)}</span>`);
+    }
+    if (!stats.length && d.followers_text) {
+      stats.push(`<span class="lp-gh-stat">${escHtml(d.followers_text)}</span>`);
+    }
+    return `
+      <div class="lp-card-github">
+        <div class="lp-gh-head">
+          <div class="lp-gh-title-wrap">
+            ${avHtml}
+            <div class="lp-gh-title">${escHtml(d.title || 'GitHub')}</div>
+          </div>
+          ${GH_LOGO_SVG}
+        </div>
+        ${d.description ? `<div class="lp-gh-desc">${escHtml(d.description)}</div>` : ''}
+        ${stats.length ? `<div class="lp-gh-stats">${stats.join('')}</div>` : ''}
+      </div>
+    `;
+  }
+
+  function renderWebSnapshotCard(d) {
+    const isSnap = d.extra_meta && d.extra_meta.snapshot === '1';
+    const snapHtml = d.cover_image
+      ? `<div class="lp-web-snap-wrap"><img src="${escHtml(d.cover_image)}" alt="" loading="lazy">${isSnap ? '<span class="lp-web-snap-badge">页面快照</span>' : ''}</div>`
+      : '';
+    return `
+      <div class="lp-card-web">
+        ${snapHtml}
+        <div class="lp-web-info">
+          <div class="lp-web-domain">${GLOBE_MINI_SVG}<span>${escHtml(d.domain || d.site_name || '')}</span></div>
+          <div class="lp-web-title">${escHtml(d.title || d.domain || d.final_url)}</div>
+          ${d.description ? `<div class="lp-web-desc">${escHtml(d.description)}</div>` : ''}
+        </div>
+      </div>
+    `;
+  }
+
+  function renderCardHtml(d) {
+    if (d.card_type === 'hero_video') return renderHeroVideoCard(d);
+    if (d.card_type === 'x_post') return renderXCard(d);
+    if (d.card_type === 'github') return renderGithubCard(d);
+    if (d.card_type === 'web_snapshot') return renderWebSnapshotCard(d);
+    return renderCompactCard(d);
+  }
+
+  function hydrateSlot(slot) {
+    if (!slot || slot.dataset.lpHydrated === '1') return;
+    slot.dataset.lpHydrated = '1';
+    const url = slot.dataset.lpUrl || '';
+    if (!url) { slot.remove(); return; }
+    fetchPreview(url).then((data) => {
+      if (!slot.isConnected) return;
+      if (!data) {
+        const stack = slot.parentElement;
+        slot.remove();
+        if (stack && stack.children.length === 0) stack.remove();
+        return;
+      }
+      const a = document.createElement('a');
+      a.className = 'lp-card-link';
+      a.href = data.final_url || data.url || url;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.dataset.noPjax = '1';
+      a.innerHTML = renderCardHtml(data);
+      slot.replaceWith(a);
+    });
+  }
+
+  function ensureObserver() {
+    if (io || typeof IntersectionObserver !== 'function') return io;
+    io = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (entry.isIntersecting) {
+          io.unobserve(entry.target);
+          hydrateSlot(entry.target);
+        }
+      });
+    }, { rootMargin: '240px 0px' });
+    return io;
+  }
+
+  function processBlock(el, maxCount) {
+    if (!el || el.dataset.lpDone === '1') return;
+    el.dataset.lpDone = '1';
+    linkifyContainerText(el);
+    const urls = collectPreviewUrls(el, maxCount);
+    if (!urls.length) return;
+
+    const stack = document.createElement('div');
+    stack.className = 'lp-cards-stack';
+    const obs = ensureObserver();
+    urls.forEach((url) => {
+      const slot = document.createElement('div');
+      slot.className = 'lp-card-skeleton';
+      slot.dataset.lpUrl = url;
+      stack.appendChild(slot);
+      if (obs) obs.observe(slot);
+      else hydrateSlot(slot);
+    });
+
+    if (el.classList.contains('qz-body-text') && el.parentNode) {
+      el.insertAdjacentElement('afterend', stack);
+    } else {
+      el.appendChild(stack);
+    }
+  }
+
+  function enhance(root) {
+    const scope = root || document;
+    if (!scope || !scope.querySelectorAll) return;
+    scope.querySelectorAll('.qz-body-text').forEach((el) => processBlock(el, 4));
+    scope.querySelectorAll('.md-rich-body').forEach((el) => processBlock(el, 6));
+  }
+
+  function observe() {
+    if (mo || !document.body || typeof MutationObserver !== 'function') return;
+    mo = new MutationObserver((mutations) => {
+      for (const m of mutations) {
+        m.addedNodes.forEach((node) => {
+          if (node.nodeType !== 1) return;
+          if (node.matches && node.matches('.qz-body-text')) processBlock(node, 4);
+          else if (node.matches && node.matches('.md-rich-body')) processBlock(node, 6);
+          else if (node.querySelectorAll) enhance(node);
+        });
+      }
+    });
+    mo.observe(document.body, { childList: true, subtree: true });
+  }
+
+  return { enhance, observe };
+})();
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', () => {
+    window.SanctuaryLinkPreview.enhance(document.getElementById('pjaxMain') || document.body);
+    window.SanctuaryLinkPreview.observe();
+  }, { once: true });
+} else {
+  window.SanctuaryLinkPreview.enhance(document.getElementById('pjaxMain') || document.body);
+  window.SanctuaryLinkPreview.observe();
+}
