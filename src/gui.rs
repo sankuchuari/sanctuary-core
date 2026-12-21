@@ -134,10 +134,11 @@ impl GuiSetting {
     }
 }
 
-/// Material 3 动态色板。
+/// Material 3 动态色板（支持日/夜间全局平滑渐变插值）。
 #[derive(Debug, Clone, Copy)]
 pub struct M3Palette {
     pub dark: bool,
+    pub dark_t: f32,
     pub hue: f32,
     pub primary: Color32,
     pub on_primary: Color32,
@@ -166,6 +167,7 @@ impl M3Palette {
         if dark {
             Self {
                 dark: true,
+                dark_t: 1.0,
                 hue: h,
                 primary: hsl(h, 0.76, 0.75),
                 on_primary: hsl(h, 0.58, 0.14),
@@ -188,6 +190,7 @@ impl M3Palette {
         } else {
             Self {
                 dark: false,
+                dark_t: 0.0,
                 hue: h,
                 primary: hsl(h, 0.68, 0.41),
                 on_primary: Color32::WHITE,
@@ -210,21 +213,74 @@ impl M3Palette {
         }
     }
 
-    fn state_hover(&self) -> Color32 {
-        if self.dark {
-            Color32::from_white_alpha(16)
-        } else {
-            Color32::from_black_alpha(13)
+    /// 按 `dark_t`（`0.0` 日间 .. `1.0` 夜间）在日/夜两套色板之间做全局平滑渐变插值。
+    pub fn from_hue_blend(hue: f32, dark_t: f32) -> Self {
+        let t = dark_t.clamp(0.0, 1.0);
+        if t <= 0.0005 {
+            return Self::from_hue(hue, false);
+        }
+        if t >= 0.9995 {
+            return Self::from_hue(hue, true);
+        }
+        let l = Self::from_hue(hue, false);
+        let d = Self::from_hue(hue, true);
+        Self {
+            dark: t >= 0.5,
+            dark_t: t,
+            hue: l.hue,
+            primary: lerp_color(l.primary, d.primary, t),
+            on_primary: lerp_color(l.on_primary, d.on_primary, t),
+            primary_container: lerp_color(l.primary_container, d.primary_container, t),
+            on_primary_container: lerp_color(l.on_primary_container, d.on_primary_container, t),
+            secondary_container: lerp_color(l.secondary_container, d.secondary_container, t),
+            on_secondary_container: lerp_color(
+                l.on_secondary_container,
+                d.on_secondary_container,
+                t,
+            ),
+            surface: lerp_color(l.surface, d.surface, t),
+            surface_dim: lerp_color(l.surface_dim, d.surface_dim, t),
+            surface_container: lerp_color(l.surface_container, d.surface_container, t),
+            surface_container_high: lerp_color(
+                l.surface_container_high,
+                d.surface_container_high,
+                t,
+            ),
+            on_surface: lerp_color(l.on_surface, d.on_surface, t),
+            on_surface_variant: lerp_color(l.on_surface_variant, d.on_surface_variant, t),
+            outline: lerp_color(l.outline, d.outline, t),
+            outline_variant: lerp_color(l.outline_variant, d.outline_variant, t),
+            log_info: lerp_color(l.log_info, d.log_info, t),
+            log_warn_err: lerp_color(l.log_warn_err, d.log_warn_err, t),
+            log_exception: lerp_color(l.log_exception, d.log_exception, t),
         }
     }
 
-    fn state_press(&self) -> Color32 {
-        if self.dark {
-            Color32::from_white_alpha(28)
-        } else {
-            Color32::from_black_alpha(24)
-        }
+    fn state_hover(&self) -> Color32 {
+        lerp_color(
+            Color32::from_black_alpha(13),
+            Color32::from_white_alpha(16),
+            self.dark_t,
+        )
     }
+
+    fn state_press(&self) -> Color32 {
+        lerp_color(
+            Color32::from_black_alpha(24),
+            Color32::from_white_alpha(28),
+            self.dark_t,
+        )
+    }
+}
+
+fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
+    let inv = 1.0 - t;
+    Color32::from_rgba_unmultiplied(
+        (a.r() as f32 * inv + b.r() as f32 * t).round() as u8,
+        (a.g() as f32 * inv + b.g() as f32 * t).round() as u8,
+        (a.b() as f32 * inv + b.b() as f32 * t).round() as u8,
+        (a.a() as f32 * inv + b.a() as f32 * t).round() as u8,
+    )
 }
 
 /// 将 HSL（`h: 0..360, s: 0..1, l: 0..1`）转换为 `egui::Color32`。
@@ -952,7 +1008,7 @@ fn save_zone_setting_fields(fields: &[ConfigField]) -> Result<(), String> {
 
 struct SanctuaryGuiApp {
     gui_setting: GuiSetting,
-    applied_theme_key: (bool, i32),
+    applied_theme_key: (i32, i32),
     active_tab: NavTab,
     settings_sub: SettingsSubTab,
     logs: VecDeque<LogEntry>,
@@ -972,7 +1028,8 @@ impl SanctuaryGuiApp {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         install_cjk_fonts(&cc.egui_ctx);
         let gui_setting = GuiSetting::load();
-        let palette = M3Palette::from_hue(gui_setting.hue, gui_setting.dark);
+        let init_dark_t = if gui_setting.dark { 1.0 } else { 0.0 };
+        let palette = M3Palette::from_hue_blend(gui_setting.hue, init_dark_t);
         apply_m3_theme(&cc.egui_ctx, &palette);
 
         let log_rx = logger::subscribe();
@@ -981,7 +1038,7 @@ impl SanctuaryGuiApp {
         let zone_fields = load_zone_setting_fields();
 
         Self {
-            applied_theme_key: (gui_setting.dark, gui_setting.hue.round() as i32),
+            applied_theme_key: ((init_dark_t * 1000.0) as i32, gui_setting.hue.round() as i32),
             gui_setting,
             active_tab: NavTab::Logs,
             settings_sub: SettingsSubTab::Appearance,
@@ -1021,14 +1078,22 @@ impl SanctuaryGuiApp {
         }
     }
 
-    fn sync_theme_if_needed(&mut self, ctx: &Context) -> M3Palette {
-        let p = M3Palette::from_hue(self.gui_setting.hue, self.gui_setting.dark);
-        let key = (self.gui_setting.dark, self.gui_setting.hue.round() as i32);
+    fn sync_theme_if_needed(&mut self, ctx: &Context) -> (M3Palette, bool) {
+        let target = if self.gui_setting.dark { 1.0 } else { 0.0 };
+        let raw_t = ctx.animate_value_with_time(
+            egui::Id::new("sanctuary_global_dark_t"),
+            target,
+            0.36,
+        );
+        let eased = raw_t * raw_t * (3.0 - 2.0 * raw_t);
+        let animating = (raw_t - target).abs() > 0.001;
+        let p = M3Palette::from_hue_blend(self.gui_setting.hue, eased);
+        let key = ((eased * 1000.0).round() as i32, self.gui_setting.hue.round() as i32);
         if key != self.applied_theme_key {
             apply_m3_theme(ctx, &p);
             self.applied_theme_key = key;
         }
-        p
+        (p, animating)
     }
 
     fn draw_nav_drawer(&mut self, ui: &mut Ui, p: &M3Palette) {
@@ -1054,6 +1119,18 @@ impl SanctuaryGuiApp {
             self.nav_item(ui, p, NavTab::Settings, "设置");
             ui.add_space(5.0);
             self.nav_item(ui, p, NavTab::About, "关于");
+        });
+
+        // 侧栏左下角日 / 夜间圆点切换按钮（全局平滑渐变）
+        ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
+            ui.add_space(2.0);
+            ui.horizontal(|ui| {
+                ui.add_space(4.0);
+                if draw_theme_orb_button(ui, p, self.gui_setting.dark).clicked() {
+                    self.gui_setting.dark = !self.gui_setting.dark;
+                    self.gui_setting.save();
+                }
+            });
         });
     }
 
@@ -1217,11 +1294,7 @@ impl SanctuaryGuiApp {
             })
             .collect();
 
-        let log_bg = if p.dark {
-            Color32::from_rgb(15, 17, 21)
-        } else {
-            p.surface_dim
-        };
+        let log_bg = lerp_color(p.surface_dim, Color32::from_rgb(15, 17, 21), p.dark_t);
 
         Frame::none()
             .fill(log_bg)
@@ -1318,33 +1391,6 @@ impl SanctuaryGuiApp {
                     );
                     ui.add_space(14.0);
 
-                    ui.horizontal(|ui| {
-                        ui.allocate_ui_with_layout(
-                            Vec2::new(96.0, 34.0),
-                            Layout::left_to_right(Align::Center),
-                            |ui| {
-                                ui.label(
-                                    RichText::new("日 / 夜间模式")
-                                        .font(font_regular(14.0))
-                                        .color(p.on_surface),
-                                );
-                            },
-                        );
-                        let mut is_dark = self.gui_setting.dark;
-                        if draw_m3_segmented(
-                            ui,
-                            p,
-                            "theme_mode_seg",
-                            &mut is_dark,
-                            &[(false, "日间模式"), (true, "夜间模式")],
-                        ) {
-                            self.gui_setting.dark = is_dark;
-                            changed = true;
-                        }
-                    });
-
-                    ui.add_space(16.0);
-
                     ui.horizontal_wrapped(|ui| {
                         ui.label(
                             RichText::new("界面色调")
@@ -1357,20 +1403,15 @@ impl SanctuaryGuiApp {
                             p,
                             &format!("{}°", self.gui_setting.hue.round() as i32),
                         );
-                        ui.add_space(4.0);
-                        ui.label(
-                            RichText::new("与网页端自定义空间色调逻辑一致")
-                                .font(font_regular(12.5))
-                                .color(p.on_surface_variant),
-                        );
                     });
 
-                    ui.add_space(10.0);
+                    ui.add_space(12.0);
 
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing.x = 10.0;
+                        let swatch_l = egui::lerp(0.48..=0.62, p.dark_t);
                         for &(name, h) in HUE_PRESETS {
-                            let swatch = hsl(h, 0.72, if p.dark { 0.62 } else { 0.48 });
+                            let swatch = hsl(h, 0.72, swatch_l);
                             let selected = (self.gui_setting.hue - h).abs() < 2.5;
                             let (rect, resp) =
                                 ui.allocate_exact_size(Vec2::splat(30.0), Sense::click());
@@ -1666,10 +1707,15 @@ impl SanctuaryGuiApp {
 impl eframe::App for SanctuaryGuiApp {
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         self.drain_logs();
-        let p = self.sync_theme_if_needed(ctx);
+        let (p, theme_animating) = self.sync_theme_if_needed(ctx);
 
-        // 定时轻微刷新以实时接收后台服务端推送日志
-        ctx.request_repaint_after(Duration::from_millis(120));
+        if theme_animating {
+            // 全局日/夜间渐变过渡期间以高帧率重绘，保证丝滑流畅
+            ctx.request_repaint();
+        } else {
+            // 定时轻微刷新以实时接收后台服务端推送日志
+            ctx.request_repaint_after(Duration::from_millis(120));
+        }
 
         let drawer_w = if ctx.screen_rect().width() < 640.0 {
             138.0
@@ -2468,6 +2514,82 @@ fn paint_info_icon(painter: &egui::Painter, center: Pos2, size: f32, color: Colo
         ],
         Stroke::new(1.8_f32, color),
     );
+}
+
+/// 侧栏左下角日 / 夜间圆点切换按钮（太阳 ↔ 弯月平滑形变）。
+fn draw_theme_orb_button(ui: &mut Ui, p: &M3Palette, is_dark: bool) -> Response {
+    let size = 38.0;
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
+    let resp = resp
+        .on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text(if is_dark { "切换至日间模式" } else { "切换至夜间模式" });
+
+    let base_fill = p.surface_container_high;
+    let fill = if resp.is_pointer_button_down_on() {
+        blend_over(base_fill, p.state_press())
+    } else if resp.hovered() {
+        blend_over(base_fill, p.state_hover())
+    } else {
+        base_fill
+    };
+
+    let center = rect.center();
+    let painter = ui.painter();
+    painter.circle_filled(center, size * 0.5, fill);
+    painter.circle_stroke(center, size * 0.5, Stroke::new(1.0_f32, p.outline_variant));
+
+    let t = p.dark_t;
+    let icon_color = lerp_color(p.primary, p.on_secondary_container, t);
+
+    // 日间太阳光芒（随 dark_t 平滑收缩淡出）
+    let ray_vis = (1.0 - t * 1.6).clamp(0.0, 1.0);
+    if ray_vis > 0.02 {
+        let ray_color = Color32::from_rgba_unmultiplied(
+            icon_color.r(),
+            icon_color.g(),
+            icon_color.b(),
+            (255.0 * ray_vis).round() as u8,
+        );
+        let r_in = 6.2;
+        let r_out = 6.2 + 2.8 * ray_vis;
+        let rot = t * 0.6;
+        for i in 0..8 {
+            let a = rot + (i as f32) * std::f32::consts::FRAC_PI_4;
+            let dir = Vec2::new(a.cos(), a.sin());
+            painter.line_segment(
+                [center + dir * r_in, center + dir * r_out],
+                Stroke::new(1.6_f32, ray_color),
+            );
+        }
+    }
+
+    // 核心圆盘（日间为太阳圆盘，夜间通过偏移遮罩平滑变为弯月）
+    let disc_r = egui::lerp(4.4..=7.2, t);
+    painter.circle_filled(center, disc_r, icon_color);
+
+    if t > 0.05 {
+        let cut_offset = Vec2::new(
+            egui::lerp(11.5..=3.3, t),
+            egui::lerp(-11.5..=-2.7, t),
+        );
+        let cut_r = egui::lerp(3.0..=6.2, t);
+        painter.circle_filled(center + cut_offset, cut_r, fill);
+    }
+
+    // 夜间点缀小星点（随 dark_t 淡入）
+    let star_vis = ((t - 0.55) / 0.45).clamp(0.0, 1.0);
+    if star_vis > 0.02 {
+        let star_color = Color32::from_rgba_unmultiplied(
+            icon_color.r(),
+            icon_color.g(),
+            icon_color.b(),
+            (220.0 * star_vis).round() as u8,
+        );
+        painter.circle_filled(center + Vec2::new(5.6, -5.0), 1.15 * star_vis, star_color);
+        painter.circle_filled(center + Vec2::new(7.4, -1.6), 0.85 * star_vis, star_color);
+    }
+
+    resp
 }
 
 /// 启动原生 Material 3 服务端桌面 GUI 窗口（必须在主线程调用）。
