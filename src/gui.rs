@@ -1013,6 +1013,10 @@ fn save_zone_setting_fields(fields: &[ConfigField]) -> Result<(), String> {
 struct SanctuaryGuiApp {
     gui_setting: GuiSetting,
     applied_theme_key: (i32, i32),
+    applied_os_dark: Option<bool>,
+    last_surface: Color32,
+    macos_window_synced: bool,
+    macos_menu_named: bool,
     active_tab: NavTab,
     settings_sub: SettingsSubTab,
     app_icon_texture: Option<TextureHandle>,
@@ -1045,6 +1049,10 @@ impl SanctuaryGuiApp {
 
         Self {
             applied_theme_key: ((init_dark_t * 1000.0) as i32, gui_setting.hue.round() as i32),
+            applied_os_dark: None,
+            last_surface: palette.surface,
+            macos_window_synced: false,
+            macos_menu_named: false,
             gui_setting,
             active_tab: NavTab::Logs,
             settings_sub: SettingsSubTab::Appearance,
@@ -1095,10 +1103,28 @@ impl SanctuaryGuiApp {
         let eased = raw_t * raw_t * (3.0 - 2.0 * raw_t);
         let animating = (raw_t - target).abs() > 0.001;
         let p = M3Palette::from_hue_blend(self.gui_setting.hue, eased);
+        self.last_surface = p.surface;
+
+        if self.applied_os_dark != Some(self.gui_setting.dark) {
+            let sys_theme = if self.gui_setting.dark {
+                egui::SystemTheme::Dark
+            } else {
+                egui::SystemTheme::Light
+            };
+            ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(sys_theme));
+            self.applied_os_dark = Some(self.gui_setting.dark);
+        }
+
+        if !self.macos_menu_named {
+            self.macos_menu_named = macos_native::set_app_menu_name("Sanctuary Core");
+        }
+
         let key = ((eased * 1000.0).round() as i32, self.gui_setting.hue.round() as i32);
-        if key != self.applied_theme_key {
+        if key != self.applied_theme_key || !self.macos_window_synced {
             apply_m3_theme(ctx, &p);
+            macos_native::sync_window_surface(p.surface);
             self.applied_theme_key = key;
+            self.macos_window_synced = true;
         }
         (p, animating)
     }
@@ -1727,6 +1753,15 @@ impl SanctuaryGuiApp {
 }
 
 impl eframe::App for SanctuaryGuiApp {
+    fn clear_color(&self, _visuals: &Visuals) -> [f32; 4] {
+        [
+            self.last_surface.r() as f32 / 255.0,
+            self.last_surface.g() as f32 / 255.0,
+            self.last_surface.b() as f32 / 255.0,
+            1.0,
+        ]
+    }
+
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         self.drain_logs();
         let (p, theme_animating) = self.sync_theme_if_needed(ctx);
@@ -2922,10 +2957,192 @@ fn draw_sidebar_app_icon(ui: &mut Ui, p: &M3Palette, texture: Option<&TextureHan
     painter.circle_stroke(center, radius, Stroke::new(1.5_f32, p.outline_variant));
 }
 
+#[cfg(target_os = "macos")]
+mod macos_native {
+    use egui::Color32;
+    use std::ffi::{CStr, CString, c_char, c_void};
+
+    #[link(name = "objc")]
+    unsafe extern "C" {
+        fn objc_getClass(name: *const c_char) -> *mut c_void;
+        fn sel_registerName(name: *const c_char) -> *mut c_void;
+        fn objc_msgSend();
+    }
+
+    type Msg0 = unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void;
+    type Msg1Void = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void);
+    type Msg1IsizeVoid = unsafe extern "C" fn(*mut c_void, *mut c_void, isize);
+    type Msg1Usize = unsafe extern "C" fn(*mut c_void, *mut c_void, usize) -> *mut c_void;
+    type MsgUsize = unsafe extern "C" fn(*mut c_void, *mut c_void) -> usize;
+    type MsgBool1 = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> bool;
+    type Msg4F64 = unsafe extern "C" fn(*mut c_void, *mut c_void, f64, f64, f64, f64) -> *mut c_void;
+    type Msg1CStr = unsafe extern "C" fn(*mut c_void, *mut c_void, *const c_char) -> *mut c_void;
+    type MsgCStr = unsafe extern "C" fn(*mut c_void, *mut c_void) -> *const c_char;
+
+    unsafe fn sel(name: &[u8]) -> *mut c_void {
+        unsafe { sel_registerName(name.as_ptr().cast()) }
+    }
+
+    unsafe fn cls(name: &[u8]) -> *mut c_void {
+        unsafe { objc_getClass(name.as_ptr().cast()) }
+    }
+
+    unsafe fn ns_string(s: &str) -> *mut c_void {
+        let Ok(cstr) = CString::new(s) else {
+            return std::ptr::null_mut();
+        };
+        unsafe {
+            let f: Msg1CStr = std::mem::transmute(objc_msgSend as *const ());
+            f(cls(b"NSString\0"), sel(b"stringWithUTF8String:\0"), cstr.as_ptr())
+        }
+    }
+
+    unsafe fn ns_string_to_rust(obj: *mut c_void) -> Option<String> {
+        if obj.is_null() {
+            return None;
+        }
+        unsafe {
+            let f: MsgCStr = std::mem::transmute(objc_msgSend as *const ());
+            let ptr = f(obj, sel(b"UTF8String\0"));
+            if ptr.is_null() {
+                None
+            } else {
+                Some(CStr::from_ptr(ptr).to_string_lossy().into_owned())
+            }
+        }
+    }
+
+    /// 同步 macOS NSWindow 背景色与无标题栏分隔线，彻底消除深色模式顶部极细白边。
+    pub fn sync_window_surface(surface: Color32) {
+        unsafe {
+            let f0: Msg0 = std::mem::transmute(objc_msgSend as *const ());
+            let f_usize: MsgUsize = std::mem::transmute(objc_msgSend as *const ());
+            let f_idx: Msg1Usize = std::mem::transmute(objc_msgSend as *const ());
+            let f_void1: Msg1Void = std::mem::transmute(objc_msgSend as *const ());
+            let f_isize: Msg1IsizeVoid = std::mem::transmute(objc_msgSend as *const ());
+            let f_bool1: MsgBool1 = std::mem::transmute(objc_msgSend as *const ());
+            let f_color: Msg4F64 = std::mem::transmute(objc_msgSend as *const ());
+
+            let app = f0(cls(b"NSApplication\0"), sel(b"sharedApplication\0"));
+            if app.is_null() {
+                return;
+            }
+            let windows = f0(app, sel(b"windows\0"));
+            if windows.is_null() {
+                return;
+            }
+            let count = f_usize(windows, sel(b"count\0"));
+            if count == 0 {
+                return;
+            }
+
+            let bg = f_color(
+                cls(b"NSColor\0"),
+                sel(b"colorWithSRGBRed:green:blue:alpha:\0"),
+                surface.r() as f64 / 255.0,
+                surface.g() as f64 / 255.0,
+                surface.b() as f64 / 255.0,
+                1.0,
+            );
+            let sel_set_bg = sel(b"setBackgroundColor:\0");
+            let sel_responds = sel(b"respondsToSelector:\0");
+            let sel_sep = sel(b"setTitlebarSeparatorStyle:\0");
+
+            for i in 0..count {
+                let win = f_idx(windows, sel(b"objectAtIndex:\0"), i);
+                if win.is_null() {
+                    continue;
+                }
+                if !bg.is_null() {
+                    f_void1(win, sel_set_bg, bg);
+                }
+                // NSTitlebarSeparatorStyleNone = 2 (macOS 11+)
+                if f_bool1(win, sel_responds, sel_sep) {
+                    f_isize(win, sel_sep, 2);
+                }
+            }
+        }
+    }
+
+    /// 将 macOS 顶部菜单栏应用名称及菜单项中的进程名统一更新为 `Sanctuary Core`。
+    pub fn set_app_menu_name(app_name: &str) -> bool {
+        unsafe {
+            let f0: Msg0 = std::mem::transmute(objc_msgSend as *const ());
+            let f_usize: MsgUsize = std::mem::transmute(objc_msgSend as *const ());
+            let f_idx: Msg1Usize = std::mem::transmute(objc_msgSend as *const ());
+            let f_void1: Msg1Void = std::mem::transmute(objc_msgSend as *const ());
+
+            let app = f0(cls(b"NSApplication\0"), sel(b"sharedApplication\0"));
+            if app.is_null() {
+                return false;
+            }
+            let main_menu = f0(app, sel(b"mainMenu\0"));
+            if main_menu.is_null() {
+                return false;
+            }
+            let count = f_usize(main_menu, sel(b"numberOfItems\0"));
+            if count == 0 {
+                return false;
+            }
+            let app_item = f_idx(main_menu, sel(b"itemAtIndex:\0"), 0);
+            if app_item.is_null() {
+                return false;
+            }
+
+            let proc_info = f0(cls(b"NSProcessInfo\0"), sel(b"processInfo\0"));
+            let proc_name = if !proc_info.is_null() {
+                ns_string_to_rust(f0(proc_info, sel(b"processName\0")))
+            } else {
+                None
+            }
+            .unwrap_or_else(|| "sanctuary-core".to_string());
+
+            let ns_name = ns_string(app_name);
+            if !ns_name.is_null() {
+                f_void1(app_item, sel(b"setTitle:\0"), ns_name);
+            }
+
+            let submenu = f0(app_item, sel(b"submenu\0"));
+            if !submenu.is_null() {
+                if !ns_name.is_null() {
+                    f_void1(submenu, sel(b"setTitle:\0"), ns_name);
+                }
+                let sub_count = f_usize(submenu, sel(b"numberOfItems\0"));
+                for i in 0..sub_count {
+                    let item = f_idx(submenu, sel(b"itemAtIndex:\0"), i);
+                    if item.is_null() {
+                        continue;
+                    }
+                    if let Some(title) = ns_string_to_rust(f0(item, sel(b"title\0"))) {
+                        if title.contains(&proc_name) {
+                            let replaced = title.replace(&proc_name, app_name);
+                            let ns_new = ns_string(&replaced);
+                            if !ns_new.is_null() {
+                                f_void1(item, sel(b"setTitle:\0"), ns_new);
+                            }
+                        }
+                    }
+                }
+            }
+            true
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+mod macos_native {
+    use egui::Color32;
+    pub fn sync_window_surface(_surface: Color32) {}
+    pub fn set_app_menu_name(_app_name: &str) -> bool {
+        true
+    }
+}
+
 /// 启动原生 Material 3 服务端桌面 GUI 窗口（必须在主线程调用）。
 pub fn run_gui() -> Result<(), String> {
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title("")
+        .with_title("Sanctuary Core")
+        .with_app_id("Sanctuary Core")
         .with_title_shown(false)
         .with_titlebar_shown(false)
         .with_titlebar_buttons_shown(false)
