@@ -58,6 +58,10 @@ fn main() -> ExitCode {
         }
     }
 
+    if let Err(e) = logger::init_file_logging() {
+        logger::tagged_error("Log", e);
+    }
+
     if no_gui {
         logger::tagged_info("main", "以无头命令行模式 (-nogui) 启动 Sanctuary Core...");
         match build_runtime() {

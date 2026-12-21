@@ -27,6 +27,9 @@ use tokio::sync::broadcast;
 /// Sanctuary Core 官方 GitHub 仓库地址。
 pub const GITHUB_REPO_URL: &str = "https://github.com/sankuchuari/sanctuary-core";
 
+/// Sanctuary Core 官方 GitHub 问题反馈地址。
+pub const GITHUB_ISSUES_NEW_URL: &str = "https://github.com/sankuchuari/sanctuary-core/issues/new";
+
 /// 默认主题色相（与网页端自定义空间色调默认 `32°` 保持一致）。
 pub const DEFAULT_HUE: f32 = 32.0;
 
@@ -315,6 +318,45 @@ fn blend_over(base: Color32, overlay: Color32) -> Color32 {
         (base.g() as f32 * inv + overlay.g() as f32 * a).round() as u8,
         (base.b() as f32 * inv + overlay.b() as f32 * a).round() as u8,
     )
+}
+
+fn scale_alpha(color: Color32, factor: f32) -> Color32 {
+    let a = (color.a() as f32 * factor.clamp(0.0, 1.0))
+        .round()
+        .clamp(0.0, 255.0) as u8;
+    Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), a)
+}
+
+/// 为按钮悬停与按压提供平滑的渐暗/渐亮过渡系数（hover 0.16s, press 0.10s）。
+fn animate_button_state(ctx: &Context, id: egui::Id, hovered: bool, pressed: bool) -> (f32, f32) {
+    let hover_t = ctx.animate_bool_with_time(id.with("hover_fade"), hovered, 0.16);
+    let press_t = ctx.animate_bool_with_time(id.with("press_fade"), pressed, 0.10);
+    (hover_t, press_t)
+}
+
+/// 将平滑插值后的悬停/按压状态层叠加到底色上（兼容透明底色）。
+fn apply_animated_state(base: Color32, p: &M3Palette, hover_t: f32, press_t: f32) -> Color32 {
+    let hover_layer = p.state_hover();
+    let press_layer = p.state_press();
+    if base == Color32::TRANSPARENT {
+        let a_hover = hover_layer.a() as f32 * hover_t.clamp(0.0, 1.0);
+        let a_press = press_layer.a() as f32 * press_t.clamp(0.0, 1.0);
+        let a = a_hover.max(a_press).round().clamp(0.0, 255.0) as u8;
+        if a == 0 {
+            Color32::TRANSPARENT
+        } else {
+            Color32::from_rgba_unmultiplied(hover_layer.r(), hover_layer.g(), hover_layer.b(), a)
+        }
+    } else {
+        let mut color = base;
+        if hover_t > 0.001 {
+            color = blend_over(color, scale_alpha(hover_layer, hover_t));
+        }
+        if press_t > 0.001 {
+            color = blend_over(color, scale_alpha(press_layer, press_t));
+        }
+        color
+    }
 }
 
 fn apply_m3_theme(ctx: &Context, p: &M3Palette) {
@@ -641,6 +683,20 @@ fn open_url_in_browser(url: &str) -> Result<(), String> {
         .spawn();
     #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
     let status = std::process::Command::new("xdg-open").arg(url).spawn();
+
+    status.map(|_| ()).map_err(|e| e.to_string())
+}
+
+fn open_dir_in_file_manager(dir: &std::path::Path) -> Result<(), String> {
+    if let Err(e) = std::fs::create_dir_all(dir) {
+        return Err(format!("创建目录失败: {}", e));
+    }
+    #[cfg(target_os = "macos")]
+    let status = std::process::Command::new("open").arg(dir).spawn();
+    #[cfg(target_os = "windows")]
+    let status = std::process::Command::new("explorer").arg(dir).spawn();
+    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+    let status = std::process::Command::new("xdg-open").arg(dir).spawn();
 
     status.map(|_| ()).map_err(|e| e.to_string())
 }
@@ -1031,6 +1087,7 @@ struct SanctuaryGuiApp {
     config_search: String,
     config_notice: Option<StatusNotice>,
     about_notice: Option<StatusNotice>,
+    feedback_dialog_open: bool,
 }
 
 impl SanctuaryGuiApp {
@@ -1068,6 +1125,7 @@ impl SanctuaryGuiApp {
             config_search: String::new(),
             config_notice: None,
             about_notice: None,
+            feedback_dialog_open: false,
         }
     }
 
@@ -1178,21 +1236,22 @@ impl SanctuaryGuiApp {
             self.active_tab = tab;
         }
 
+        let (hover_t, press_t) = animate_button_state(
+            ui.ctx(),
+            resp.id,
+            resp.hovered(),
+            resp.is_pointer_button_down_on(),
+        );
         let painter = ui.painter();
         let rounding = Rounding::same(22.0);
-        if active {
-            let fill = if resp.is_pointer_button_down_on() {
-                blend_over(p.secondary_container, p.state_press())
-            } else if resp.hovered() {
-                blend_over(p.secondary_container, p.state_hover())
-            } else {
-                p.secondary_container
-            };
+        let base_fill = if active {
+            p.secondary_container
+        } else {
+            Color32::TRANSPARENT
+        };
+        let fill = apply_animated_state(base_fill, p, hover_t, press_t);
+        if fill != Color32::TRANSPARENT {
             painter.rect_filled(rect, rounding, fill);
-        } else if resp.is_pointer_button_down_on() {
-            painter.rect_filled(rect, rounding, p.state_press());
-        } else if resp.hovered() {
-            painter.rect_filled(rect, rounding, p.state_hover());
         }
 
         let fg = if active {
@@ -1276,12 +1335,13 @@ impl SanctuaryGuiApp {
                         self.log_auto_scroll = !self.log_auto_scroll;
                     }
 
-                    let copy_label = if self.log_copied_hint {
-                        "已复制"
+                    let (copy_icon, copy_tip) = if self.log_copied_hint {
+                        (IconKind::Check, "已复制")
                     } else {
-                        "复制全部"
+                        (IconKind::Copy, "复制全部")
                     };
-                    if draw_m3_pill_button(ui, p, copy_label, ButtonVariant::Tonal, 32.0).clicked()
+                    if draw_m3_icon_button(ui, p, copy_icon, copy_tip, ButtonVariant::Tonal)
+                        .clicked()
                     {
                         let all_text = self
                             .logs
@@ -1293,7 +1353,9 @@ impl SanctuaryGuiApp {
                         self.log_copied_hint = true;
                     }
 
-                    if draw_m3_pill_button(ui, p, "清空", ButtonVariant::Outlined, 32.0).clicked() {
+                    if draw_m3_icon_button(ui, p, IconKind::Trash, "清空日志", ButtonVariant::Outlined)
+                        .clicked()
+                    {
                         logger::clear();
                         self.logs.clear();
                         self.log_copied_hint = false;
@@ -1724,21 +1786,30 @@ impl SanctuaryGuiApp {
 
                 ui.add_space(22.0);
 
-                if draw_m3_external_link_button(ui, p, "前往 GitHub 仓库").clicked() {
-                    match open_url_in_browser(GITHUB_REPO_URL) {
-                        Ok(_) => {
-                            self.about_notice = Some(StatusNotice::Ok(format!(
-                                "已在浏览器打开 {}",
-                                GITHUB_REPO_URL
-                            )));
-                        }
-                        Err(e) => {
-                            logger::tagged_error("GUI", format!("打开浏览器失败: {}", e));
-                            self.about_notice =
-                                Some(StatusNotice::Err(format!("无法打开浏览器: {}", e)));
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::new(10.0, 10.0);
+
+                    if draw_m3_external_link_button(ui, p, "前往 GitHub 仓库").clicked() {
+                        match open_url_in_browser(GITHUB_REPO_URL) {
+                            Ok(_) => {
+                                self.about_notice = Some(StatusNotice::Ok(format!(
+                                    "已在浏览器打开 {}",
+                                    GITHUB_REPO_URL
+                                )));
+                            }
+                            Err(e) => {
+                                logger::tagged_error("GUI", format!("打开浏览器失败: {}", e));
+                                self.about_notice =
+                                    Some(StatusNotice::Err(format!("无法打开浏览器: {}", e)));
+                            }
                         }
                     }
-                }
+
+                    if draw_m3_pill_button(ui, p, "提交反馈", ButtonVariant::Tonal, 40.0).clicked()
+                    {
+                        self.feedback_dialog_open = true;
+                    }
+                });
 
                 if let Some(notice) = &self.about_notice {
                     ui.add_space(10.0);
@@ -1748,6 +1819,119 @@ impl SanctuaryGuiApp {
                     };
                     ui.label(RichText::new(txt).font(font_regular(12.5)).color(color));
                 }
+            });
+    }
+
+    fn draw_feedback_modal(&mut self, ctx: &Context, p: &M3Palette) {
+        if !self.feedback_dialog_open {
+            return;
+        }
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.feedback_dialog_open = false;
+            return;
+        }
+
+        let screen = ctx.screen_rect();
+        egui::Area::new(egui::Id::new("sanctuary_feedback_backdrop"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(screen.min)
+            .show(ctx, |ui| {
+                let (rect, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
+                let scrim = Color32::from_black_alpha(if p.dark { 150 } else { 92 });
+                ui.painter().rect_filled(rect, Rounding::ZERO, scrim);
+                if resp.clicked() {
+                    self.feedback_dialog_open = false;
+                }
+            });
+
+        egui::Area::new(egui::Id::new("sanctuary_feedback_modal"))
+            .order(egui::Order::Foreground)
+            .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                Frame::none()
+                    .fill(p.surface_container_high)
+                    .stroke(Stroke::new(1.0_f32, p.outline_variant))
+                    .rounding(Rounding::same(20.0))
+                    .inner_margin(Margin::symmetric(24.0, 22.0))
+                    .show(ui, |ui| {
+                        ui.set_width(340.0);
+
+                        ui.label(
+                            RichText::new("提交反馈")
+                                .font(font_medium(18.0))
+                                .color(p.on_surface),
+                        );
+                        ui.add_space(10.0);
+                        ui.label(
+                            RichText::new("如遇崩溃或功能异常，请附带最近的log文件")
+                                .font(font_regular(14.0))
+                                .color(p.on_surface_variant),
+                        );
+
+                        ui.add_space(22.0);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing = Vec2::new(10.0, 0.0);
+                            if draw_m3_pill_button(
+                                ui,
+                                p,
+                                "查看日志",
+                                ButtonVariant::Outlined,
+                                36.0,
+                            )
+                            .clicked()
+                            {
+                                let dir = logger::log_dir();
+                                match open_dir_in_file_manager(&dir) {
+                                    Ok(_) => {
+                                        self.about_notice = Some(StatusNotice::Ok(format!(
+                                            "已打开日志目录 {}",
+                                            dir.display()
+                                        )));
+                                    }
+                                    Err(e) => {
+                                        logger::tagged_error(
+                                            "GUI",
+                                            format!("打开日志目录失败: {}", e),
+                                        );
+                                        self.about_notice = Some(StatusNotice::Err(format!(
+                                            "无法打开日志目录: {}",
+                                            e
+                                        )));
+                                    }
+                                }
+                            }
+
+                            if draw_m3_pill_button(
+                                ui,
+                                p,
+                                "提交反馈",
+                                ButtonVariant::Filled,
+                                36.0,
+                            )
+                            .clicked()
+                            {
+                                match open_url_in_browser(GITHUB_ISSUES_NEW_URL) {
+                                    Ok(_) => {
+                                        self.about_notice = Some(StatusNotice::Ok(format!(
+                                            "已在浏览器打开 {}",
+                                            GITHUB_ISSUES_NEW_URL
+                                        )));
+                                        self.feedback_dialog_open = false;
+                                    }
+                                    Err(e) => {
+                                        logger::tagged_error(
+                                            "GUI",
+                                            format!("打开反馈页面失败: {}", e),
+                                        );
+                                        self.about_notice = Some(StatusNotice::Err(format!(
+                                            "无法打开浏览器: {}",
+                                            e
+                                        )));
+                                    }
+                                }
+                            }
+                        });
+                    });
             });
     }
 }
@@ -1832,6 +2016,8 @@ impl eframe::App for SanctuaryGuiApp {
                     NavTab::About => self.draw_about_page(ui, &p),
                 }
             });
+
+        self.draw_feedback_modal(ctx, &p);
     }
 }
 
@@ -1872,27 +2058,136 @@ fn draw_m3_pill_button(
         ),
     };
 
-    let fill = if resp.is_pointer_button_down_on() {
-        if base_fill == Color32::TRANSPARENT {
-            p.state_press()
-        } else {
-            blend_over(base_fill, p.state_press())
-        }
-    } else if resp.hovered() {
-        if base_fill == Color32::TRANSPARENT {
-            p.state_hover()
-        } else {
-            blend_over(base_fill, p.state_hover())
-        }
-    } else {
-        base_fill
-    };
+    let (hover_t, press_t) = animate_button_state(
+        ui.ctx(),
+        resp.id,
+        resp.hovered(),
+        resp.is_pointer_button_down_on(),
+    );
+    let fill = apply_animated_state(base_fill, p, hover_t, press_t);
 
     let rounding = Rounding::same(height * 0.5);
     let painter = ui.painter();
     painter.rect(rect, rounding, fill, stroke);
     painter.text(rect.center(), Align2::CENTER_CENTER, label, font, fg);
     resp
+}
+
+#[derive(Clone, Copy)]
+enum IconKind {
+    Copy,
+    Check,
+    Trash,
+}
+
+/// 极简圆形 SVG 风格矢量图标按钮（32×32，带悬停提示与平滑渐暗渐亮动效）。
+fn draw_m3_icon_button(
+    ui: &mut Ui,
+    p: &M3Palette,
+    icon: IconKind,
+    tooltip: &str,
+    variant: ButtonVariant,
+) -> Response {
+    let size = 32.0;
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
+    let resp = resp
+        .on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text(tooltip);
+
+    let (base_fill, fg, stroke) = match variant {
+        ButtonVariant::Filled => (p.primary, p.on_primary, Stroke::NONE),
+        ButtonVariant::Tonal => (p.surface_container_high, p.on_surface, Stroke::NONE),
+        ButtonVariant::Outlined => (
+            Color32::TRANSPARENT,
+            p.on_surface_variant,
+            Stroke::new(1.0_f32, p.outline_variant),
+        ),
+    };
+    let (hover_t, press_t) = animate_button_state(
+        ui.ctx(),
+        resp.id,
+        resp.hovered(),
+        resp.is_pointer_button_down_on(),
+    );
+    let fill = apply_animated_state(base_fill, p, hover_t, press_t);
+
+    let painter = ui.painter();
+    painter.rect(rect, Rounding::same(size * 0.5), fill, stroke);
+
+    let icon_fg = match icon {
+        IconKind::Check => p.log_info,
+        _ => fg,
+    };
+    let c = rect.center();
+    match icon {
+        IconKind::Copy => paint_copy_icon(painter, c, 15.0, icon_fg),
+        IconKind::Check => paint_check_icon(painter, c, 15.0, icon_fg),
+        IconKind::Trash => paint_trash_icon(painter, c, 15.0, icon_fg),
+    }
+
+    resp
+}
+
+fn paint_copy_icon(painter: &egui::Painter, c: Pos2, size: f32, color: Color32) {
+    let s = Stroke::new(1.45_f32, color);
+    let w = size * 0.54;
+    let h = size * 0.64;
+    // 前层矩形（右下偏移）
+    let front = Rect::from_min_size(
+        Pos2::new(c.x - w * 0.30, c.y - h * 0.34),
+        Vec2::new(w, h),
+    );
+    painter.rect_stroke(front, Rounding::same(2.0), s);
+    // 后层轮廓（左上偏移的 L 形边）
+    let bx = front.left() - size * 0.18;
+    let by = front.top() - size * 0.18;
+    painter.line_segment([Pos2::new(bx, by + h * 0.72), Pos2::new(bx, by)], s);
+    painter.line_segment([Pos2::new(bx, by), Pos2::new(bx + w * 0.76, by)], s);
+}
+
+fn paint_check_icon(painter: &egui::Painter, c: Pos2, size: f32, color: Color32) {
+    let s = Stroke::new(1.8_f32, color);
+    let p1 = Pos2::new(c.x - size * 0.34, c.y + size * 0.02);
+    let p2 = Pos2::new(c.x - size * 0.08, c.y + size * 0.28);
+    let p3 = Pos2::new(c.x + size * 0.36, c.y - size * 0.26);
+    painter.line_segment([p1, p2], s);
+    painter.line_segment([p2, p3], s);
+}
+
+fn paint_trash_icon(painter: &egui::Painter, c: Pos2, size: f32, color: Color32) {
+    let s = Stroke::new(1.45_f32, color);
+    let half_w = size * 0.36;
+    let top_y = c.y - size * 0.24;
+    let bot_y = c.y + size * 0.38;
+    // 桶盖与提手
+    painter.line_segment(
+        [Pos2::new(c.x - half_w - 1.5, top_y), Pos2::new(c.x + half_w + 1.5, top_y)],
+        s,
+    );
+    painter.line_segment(
+        [
+            Pos2::new(c.x - size * 0.14, top_y - 2.3),
+            Pos2::new(c.x + size * 0.14, top_y - 2.3),
+        ],
+        s,
+    );
+    // 桶身
+    let body = Rect::from_min_max(
+        Pos2::new(c.x - half_w + 1.0, top_y),
+        Pos2::new(c.x + half_w - 1.0, bot_y),
+    );
+    painter.rect_stroke(body, Rounding::same(2.0), s);
+    // 内部两条竖纹
+    let inner_top = top_y + size * 0.16;
+    let inner_bot = bot_y - size * 0.14;
+    painter.line_segment(
+        [Pos2::new(c.x - size * 0.12, inner_top), Pos2::new(c.x - size * 0.12, inner_bot)],
+        Stroke::new(1.2_f32, color),
+    );
+    painter.line_segment(
+        [Pos2::new(c.x + size * 0.12, inner_top), Pos2::new(c.x + size * 0.12, inner_bot)],
+        Stroke::new(1.2_f32, color),
+    );
 }
 
 /// 带外链矢量箭头的 M3 主按钮（用于“前往 GitHub 仓库”）。
@@ -1906,13 +2201,13 @@ fn draw_m3_external_link_button(ui: &mut Ui, p: &M3Palette, label: &str) -> Resp
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
     let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
 
-    let fill = if resp.is_pointer_button_down_on() {
-        blend_over(p.primary, p.state_press())
-    } else if resp.hovered() {
-        blend_over(p.primary, p.state_hover())
-    } else {
-        p.primary
-    };
+    let (hover_t, press_t) = animate_button_state(
+        ui.ctx(),
+        resp.id,
+        resp.hovered(),
+        resp.is_pointer_button_down_on(),
+    );
+    let fill = apply_animated_state(p.primary, p, hover_t, press_t);
 
     let painter = ui.painter();
     painter.rect_filled(rect, Rounding::same(height * 0.5), fill);
@@ -1963,13 +2258,13 @@ fn draw_m3_filter_chip(
     } else {
         p.surface
     };
-    let fill = if resp.is_pointer_button_down_on() {
-        blend_over(base_fill, p.state_press())
-    } else if resp.hovered() {
-        blend_over(base_fill, p.state_hover())
-    } else {
-        base_fill
-    };
+    let (hover_t, press_t) = animate_button_state(
+        ui.ctx(),
+        resp.id,
+        resp.hovered(),
+        resp.is_pointer_button_down_on(),
+    );
+    let fill = apply_animated_state(base_fill, p, hover_t, press_t);
     let stroke = if selected {
         Stroke::NONE
     } else {
@@ -2020,13 +2315,13 @@ fn draw_m3_toggle_pill(
     } else {
         p.surface_container_high
     };
-    let fill = if resp.is_pointer_button_down_on() {
-        blend_over(base_fill, p.state_press())
-    } else if resp.hovered() {
-        blend_over(base_fill, p.state_hover())
-    } else {
-        base_fill
-    };
+    let (hover_t, press_t) = animate_button_state(
+        ui.ctx(),
+        resp.id,
+        resp.hovered(),
+        resp.is_pointer_button_down_on(),
+    );
+    let fill = apply_animated_state(base_fill, p, hover_t, press_t);
     let fg = if on {
         p.on_primary_container
     } else {
@@ -2343,8 +2638,15 @@ fn draw_m3_segmented<T: Copy + PartialEq>(
             .on_hover_cursor(CursorIcon::PointingHand);
 
         let is_active = idx == active_idx;
-        if !is_active && resp.hovered() {
-            painter.rect_filled(seg_rect, Rounding::same(seg_h * 0.5), p.state_hover());
+        let (hover_t, press_t) = animate_button_state(
+            ui.ctx(),
+            resp.id,
+            !is_active && resp.hovered(),
+            !is_active && resp.is_pointer_button_down_on(),
+        );
+        let seg_overlay = apply_animated_state(Color32::TRANSPARENT, p, hover_t, press_t);
+        if seg_overlay != Color32::TRANSPARENT {
+            painter.rect_filled(seg_rect, Rounding::same(seg_h * 0.5), seg_overlay);
         }
         if resp.clicked() && !is_active {
             *current = val;
@@ -2510,17 +2812,18 @@ fn draw_m3_switch(ui: &mut Ui, p: &M3Palette, on: &mut bool) -> Response {
 
     let t = ui.ctx().animate_bool(resp.id, *on);
     let painter = ui.painter();
-    let track_fill = if *on {
-        if resp.hovered() {
-            blend_over(p.primary, p.state_hover())
-        } else {
-            p.primary
-        }
-    } else if resp.hovered() {
-        blend_over(p.surface_container_high, p.state_hover())
+    let (hover_t, press_t) = animate_button_state(
+        ui.ctx(),
+        resp.id,
+        resp.hovered(),
+        resp.is_pointer_button_down_on(),
+    );
+    let track_base = if *on {
+        p.primary
     } else {
         p.surface_container_high
     };
+    let track_fill = apply_animated_state(track_base, p, hover_t, press_t);
     let track_stroke = if *on {
         Stroke::NONE
     } else {
@@ -2619,13 +2922,13 @@ fn draw_theme_orb_button(ui: &mut Ui, p: &M3Palette, is_dark: bool) -> Response 
         .on_hover_text(if is_dark { "切换至日间模式" } else { "切换至夜间模式" });
 
     let base_fill = p.surface_container_high;
-    let fill = if resp.is_pointer_button_down_on() {
-        blend_over(base_fill, p.state_press())
-    } else if resp.hovered() {
-        blend_over(base_fill, p.state_hover())
-    } else {
-        base_fill
-    };
+    let (hover_t, press_t) = animate_button_state(
+        ui.ctx(),
+        resp.id,
+        resp.hovered(),
+        resp.is_pointer_button_down_on(),
+    );
+    let fill = apply_animated_state(base_fill, p, hover_t, press_t);
 
     let center = rect.center();
     let painter = ui.painter();
