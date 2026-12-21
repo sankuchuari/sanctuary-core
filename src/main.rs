@@ -45,6 +45,9 @@ fn main() -> ExitCode {
                 print_usage();
                 return ExitCode::SUCCESS;
             }
+            other if other.starts_with("-psn_") => {
+                // macOS Finder / LaunchServices 历史启动参数，安全忽略
+            }
             other => {
                 logger::tagged_error(
                     "main",
@@ -56,6 +59,16 @@ fn main() -> ExitCode {
                 return ExitCode::from(2);
             }
         }
+    }
+
+    // 通过 macOS `.app` 包或双击启动时默认工作目录可能为 `/`（只读根目录），
+    // 提前切换到 `app_base_dir()`，确保 SQLite 数据库与各相对路径资源正常读写。
+    let base_dir = sanctuary_core::config::app_base_dir();
+    if let Err(e) = std::env::set_current_dir(&base_dir) {
+        logger::tagged_error(
+            "main",
+            format!("切换运行目录至 {} 失败: {}", base_dir.display(), e),
+        );
     }
 
     if let Err(e) = logger::init_file_logging() {
