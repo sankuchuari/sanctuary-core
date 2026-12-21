@@ -1123,17 +1123,24 @@ impl SanctuaryGuiApp {
             self.nav_item(ui, p, NavTab::About, "关于");
         });
 
-        // 侧栏左下角日 / 夜间圆点切换按钮（全局平滑渐变）
-        ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
-            ui.add_space(2.0);
-            ui.horizontal(|ui| {
-                ui.add_space(4.0);
-                if draw_theme_orb_button(ui, p, self.gui_setting.dark).clicked() {
-                    self.gui_setting.dark = !self.gui_setting.dark;
-                    self.gui_setting.save();
-                }
-            });
-        });
+        // 侧栏左下角日 / 夜间圆点切换按钮（显式定位在卡片内边距左下角，避免 bottom_up + horizontal 行高裁剪）
+        let orb_size = 38.0;
+        let orb_rect = Rect::from_min_size(
+            Pos2::new(
+                ui.max_rect().left() + 4.0,
+                ui.max_rect().bottom() - orb_size - 2.0,
+            ),
+            Vec2::splat(orb_size),
+        );
+        let orb_clicked = ui
+            .allocate_new_ui(egui::UiBuilder::new().max_rect(orb_rect), |ui| {
+                draw_theme_orb_button(ui, p, self.gui_setting.dark).clicked()
+            })
+            .inner;
+        if orb_clicked {
+            self.gui_setting.dark = !self.gui_setting.dark;
+            self.gui_setting.save();
+        }
     }
 
     fn nav_item(&mut self, ui: &mut Ui, p: &M3Palette, tab: NavTab, label: &str) {
