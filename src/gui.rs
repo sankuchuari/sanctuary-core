@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::broadcast;
 
 /// Sanctuary Core 官方 GitHub 仓库地址。
@@ -401,13 +401,15 @@ fn apply_m3_theme(ctx: &Context, p: &M3Palette) {
     visuals.widgets.active.rounding = rounding;
 
     ctx.set_visuals(visuals);
+}
 
-    let mut style = (*ctx.style()).clone();
-    style.spacing.item_spacing = Vec2::new(8.0, 8.0);
-    style.spacing.button_padding = Vec2::new(14.0, 7.0);
-    style.spacing.window_margin = Margin::same(16.0);
-    style.spacing.scroll = egui::style::ScrollStyle::floating();
-    ctx.set_style(style);
+fn install_m3_spacing(ctx: &Context) {
+    ctx.style_mut(|style| {
+        style.spacing.item_spacing = Vec2::new(8.0, 8.0);
+        style.spacing.button_padding = Vec2::new(14.0, 7.0);
+        style.spacing.window_margin = Margin::same(16.0);
+        style.spacing.scroll = egui::style::ScrollStyle::floating();
+    });
 }
 
 fn m3_card(p: &M3Palette) -> Frame {
@@ -1071,8 +1073,12 @@ struct SanctuaryGuiApp {
     applied_theme_key: (i32, i32),
     applied_os_dark: Option<bool>,
     last_surface: Color32,
+    dark_t: f32,
+    dark_anim_from: f32,
+    dark_anim_start: Option<Instant>,
     macos_window_synced: bool,
     macos_menu_named: bool,
+    macos_dock_named: bool,
     active_tab: NavTab,
     settings_sub: SettingsSubTab,
     app_icon_texture: Option<TextureHandle>,
@@ -1096,6 +1102,7 @@ impl SanctuaryGuiApp {
         let gui_setting = GuiSetting::load();
         let init_dark_t = if gui_setting.dark { 1.0 } else { 0.0 };
         let palette = M3Palette::from_hue_blend(gui_setting.hue, init_dark_t);
+        install_m3_spacing(&cc.egui_ctx);
         apply_m3_theme(&cc.egui_ctx, &palette);
 
         let app_icon_texture = load_project_sidebar_icon(&cc.egui_ctx);
@@ -1108,8 +1115,12 @@ impl SanctuaryGuiApp {
             applied_theme_key: ((init_dark_t * 1000.0) as i32, gui_setting.hue.round() as i32),
             applied_os_dark: None,
             last_surface: palette.surface,
+            dark_t: init_dark_t,
+            dark_anim_from: init_dark_t,
+            dark_anim_start: None,
             macos_window_synced: false,
             macos_menu_named: false,
+            macos_dock_named: false,
             gui_setting,
             active_tab: NavTab::Logs,
             settings_sub: SettingsSubTab::Appearance,
@@ -1152,36 +1163,51 @@ impl SanctuaryGuiApp {
     }
 
     fn sync_theme_if_needed(&mut self, ctx: &Context) -> (M3Palette, bool) {
+        const THEME_ANIM_DURATION_SECS: f32 = 0.38;
         let target = if self.gui_setting.dark { 1.0 } else { 0.0 };
-        let raw_t = ctx.animate_value_with_time(
-            egui::Id::new("sanctuary_global_dark_t"),
-            target,
-            0.36,
-        );
-        let eased = raw_t * raw_t * (3.0 - 2.0 * raw_t);
-        let animating = (raw_t - target).abs() > 0.001;
-        let p = M3Palette::from_hue_blend(self.gui_setting.hue, eased);
+        let animating = if let Some(started) = self.dark_anim_start {
+            let linear = (started.elapsed().as_secs_f32() / THEME_ANIM_DURATION_SECS).clamp(0.0, 1.0);
+            let smooth = linear * linear * (3.0 - 2.0 * linear);
+            self.dark_t = self.dark_anim_from + (target - self.dark_anim_from) * smooth;
+            if linear >= 1.0 {
+                self.dark_t = target;
+                self.dark_anim_start = None;
+                false
+            } else {
+                true
+            }
+        } else {
+            self.dark_t = target;
+            false
+        };
+
+        let p = M3Palette::from_hue_blend(self.gui_setting.hue, self.dark_t);
         self.last_surface = p.surface;
 
-        if self.applied_os_dark != Some(self.gui_setting.dark) {
+        if !self.macos_menu_named {
+            self.macos_menu_named = macos_native::set_app_menu_name("Sanctuary Core");
+        }
+        if !self.macos_dock_named {
+            self.macos_dock_named = macos_native::set_dock_display_name("Sanctuary Core");
+        }
+
+        let key = ((self.dark_t * 1000.0).round() as i32, self.gui_setting.hue.round() as i32);
+        if key != self.applied_theme_key {
+            apply_m3_theme(ctx, &p);
+            self.applied_theme_key = key;
+        }
+
+        // 仅在首次启动或日夜渐变完全结束后同步原生 NSWindow 外观与底色，
+        // 避免动画期间触发 AppKit 同步重绘导致掉帧卡顿。
+        if !animating && (self.applied_os_dark != Some(self.gui_setting.dark) || !self.macos_window_synced) {
             let sys_theme = if self.gui_setting.dark {
                 egui::SystemTheme::Dark
             } else {
                 egui::SystemTheme::Light
             };
             ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(sys_theme));
-            self.applied_os_dark = Some(self.gui_setting.dark);
-        }
-
-        if !self.macos_menu_named {
-            self.macos_menu_named = macos_native::set_app_menu_name("Sanctuary Core");
-        }
-
-        let key = ((eased * 1000.0).round() as i32, self.gui_setting.hue.round() as i32);
-        if key != self.applied_theme_key || !self.macos_window_synced {
-            apply_m3_theme(ctx, &p);
             macos_native::sync_window_surface(p.surface);
-            self.applied_theme_key = key;
+            self.applied_os_dark = Some(self.gui_setting.dark);
             self.macos_window_synced = true;
         }
         (p, animating)
@@ -1223,7 +1249,11 @@ impl SanctuaryGuiApp {
             .inner;
         if orb_clicked {
             self.gui_setting.dark = !self.gui_setting.dark;
-            self.gui_setting.save();
+            self.dark_anim_from = self.dark_t;
+            self.dark_anim_start = Some(Instant::now());
+            ui.ctx().request_repaint();
+            let to_save = self.gui_setting.clone();
+            std::thread::spawn(move || to_save.save());
         }
     }
 
@@ -3272,6 +3302,11 @@ mod macos_native {
         fn objc_msgSend();
     }
 
+    unsafe extern "C" {
+        fn dlopen(filename: *const c_char, flag: i32) -> *mut c_void;
+        fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+    }
+
     type Msg0 = unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void;
     type Msg1Void = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void);
     type Msg1IsizeVoid = unsafe extern "C" fn(*mut c_void, *mut c_void, isize);
@@ -3430,6 +3465,60 @@ mod macos_native {
             true
         }
     }
+
+    /// 通过 LaunchServices 更新当前进程在 macOS Dock 悬浮提示与切换器中的应用显示名称。
+    pub fn set_dock_display_name(app_name: &str) -> bool {
+        const RTLD_LAZY: i32 = 0x1;
+        const K_LS_DEFAULT_SESSION_ID: i32 = -2;
+        type GetAsnFn = unsafe extern "C" fn() -> *mut c_void;
+        type SetInfoItemFn = unsafe extern "C" fn(
+            i32,
+            *mut c_void,
+            *mut c_void,
+            *mut c_void,
+            *mut *mut c_void,
+        ) -> i32;
+
+        unsafe {
+            let ls_path = b"/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/LaunchServices ";
+            let handle = dlopen(ls_path.as_ptr().cast(), RTLD_LAZY);
+            if handle.is_null() {
+                return false;
+            }
+            let get_asn_ptr = dlsym(handle, b"_LSGetCurrentApplicationASN ".as_ptr().cast());
+            let set_info_ptr = dlsym(handle, b"_LSSetApplicationInformationItem ".as_ptr().cast());
+            let key_sym = dlsym(handle, b"_kLSDisplayNameKey ".as_ptr().cast());
+            if get_asn_ptr.is_null() || set_info_ptr.is_null() || key_sym.is_null() {
+                return false;
+            }
+
+            let get_asn: GetAsnFn = std::mem::transmute(get_asn_ptr);
+            let set_info: SetInfoItemFn = std::mem::transmute(set_info_ptr);
+            let display_name_key = *(key_sym as *const *mut c_void);
+            if display_name_key.is_null() {
+                return false;
+            }
+
+            let asn = get_asn();
+            if asn.is_null() {
+                return false;
+            }
+
+            let ns_name = ns_string(app_name);
+            if ns_name.is_null() {
+                return false;
+            }
+
+            let status = set_info(
+                K_LS_DEFAULT_SESSION_ID,
+                asn,
+                display_name_key,
+                ns_name,
+                std::ptr::null_mut(),
+            );
+            status == 0
+        }
+    }
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -3437,6 +3526,9 @@ mod macos_native {
     use egui::Color32;
     pub fn sync_window_surface(_surface: Color32) {}
     pub fn set_app_menu_name(_app_name: &str) -> bool {
+        true
+    }
+    pub fn set_dock_display_name(_app_name: &str) -> bool {
         true
     }
 }
