@@ -273,6 +273,10 @@ pub(super) fn home_activity_script() -> &'static str {
 
 /// 统一的 Material 3 样式表 + 顶栏（含日/夜间切换、自定义色调控制器与通用 Markdown/评论引擎）
 
+pub(super) fn like_heart_svg() -> &'static str {
+    r#"<svg class="like-heart-svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>"#
+}
+
 pub(super) fn render_like_pill_btn(target_type: &str, target_id: i64, likes: i64, liked: bool) -> String {
     let active_cls = if liked { " liked" } else { "" };
     let active_style = if liked {
@@ -281,11 +285,12 @@ pub(super) fn render_like_pill_btn(target_type: &str, target_id: i64, likes: i64
         ""
     };
     format!(
-        r####"<button type="button" class="like-pill-btn{active_cls}" style="{active_style}" onclick="event.stopPropagation();sendLike('{target_type}', {target_id}, this)">♥ <span class="like-count">{likes}</span></button>"####,
+        r####"<button type="button" class="like-pill-btn{active_cls}" style="{active_style}" onclick="event.stopPropagation();sendLike('{target_type}', {target_id}, this)">{heart_svg}<span class="like-count">{likes}</span></button>"####,
         active_cls = active_cls,
         active_style = active_style,
         target_type = escape_html(target_type),
         target_id = target_id,
+        heart_svg = like_heart_svg(),
         likes = likes,
     )
 }
@@ -456,14 +461,42 @@ pub(super) fn render_media_grid(urls: &[String]) -> String {
     format!(r#"<div class="img-grid {cols_cls}">{items}</div>"#)
 }
 
+fn extract_first_http_url(text: &str) -> Option<String> {
+    for raw_tok in text.split_whitespace() {
+        let idx = raw_tok
+            .find("https://")
+            .or_else(|| raw_tok.find("http://"));
+        let Some(start) = idx else { continue };
+        let cand = raw_tok[start..].trim_end_matches(|c: char| {
+            matches!(
+                c,
+                '.' | ',' | '!' | '?' | ';' | ':' | ')' | ']' | '}' | '\'' | '"' | '>' | '。' | '，' | '！' | '？' | '；' | '：' | '）' | '】' | '》' | '」' | '』'
+            )
+        });
+        if cand.len() > 10 && (cand.starts_with("https://") || cand.starts_with("http://")) {
+            return Some(cand.to_string());
+        }
+    }
+    None
+}
+
 pub(super) fn render_quoted_tweet_node(q: &content_db::QuotedTweet, depth: usize, is_qzone: bool) -> String {
     if depth >= 3 {
         return String::new();
     }
     let host = ["x", "com"].join(".");
     let user_seg = q.author_username.trim().trim_start_matches('@');
-    let url = if is_qzone {
-        String::new()
+    let explicit_url = q.url.trim();
+    let url = if explicit_url.starts_with("http://") || explicit_url.starts_with("https://") {
+        explicit_url.to_string()
+    } else if let Some(u) = extract_first_http_url(&q.text) {
+        u
+    } else if is_qzone {
+        if !user_seg.is_empty() && !q.id.trim().is_empty() {
+            format!("https://user.qzone.qq.com/{}/mood/{}", user_seg, q.id.trim())
+        } else {
+            String::new()
+        }
     } else if !q.id.trim().is_empty() {
         let u = if user_seg.is_empty() { "i/web" } else { user_seg };
         format!("https://{}/{}/status/{}", host, u, q.id.trim())
@@ -511,22 +544,43 @@ pub(super) fn render_quoted_tweet_node(q: &content_db::QuotedTweet, depth: usize
     let header_inner = format!(r#"{avatar_html}<span class="x-quote-name">{display_name}</span>{meta_html}"#);
     let header_html = if !url.is_empty() {
         format!(
-            r#"<a class="x-quote-header" href="{}" target="_blank" rel="noopener noreferrer" title="查看被引用的原帖">{}</a>"#,
+            r#"<a class="x-quote-header" href="{}" target="_blank" rel="noopener noreferrer" title="打开引用链接">{}{}</a>"#,
             escape_html(&url),
-            header_inner
+            header_inner,
+            external_link_svg()
         )
     } else {
         format!(r#"<div class="x-quote-header">{}</div>"#, header_inner)
     };
 
     let cleaned_text = if is_qzone { q.text.trim().to_string() } else { strip_tco_links(&q.text) };
-    let text_html = if !cleaned_text.is_empty() {
+    let dup_title = !q.author_name.trim().is_empty() && cleaned_text == q.author_name.trim();
+    let text_html = if !cleaned_text.is_empty() && !dup_title {
         format!(r#"<div class="x-quote-text">{}</div>"#, if is_qzone { render_text_with_qzone_em(&cleaned_text) } else { escape_html(&cleaned_text) })
     } else {
         String::new()
     };
 
-    let media_html = if !q.media_urls.is_empty() {
+    let is_shared_link_card = !url.is_empty() && !explicit_url.is_empty() && !q.media_urls.is_empty();
+    let media_html = if is_shared_link_card {
+        let esc_url = escape_html(&url);
+        let mut items = String::new();
+        for m in &q.media_urls {
+            let raw = m.trim();
+            if raw.is_empty() {
+                continue;
+            }
+            let src = feed_image_thumb_url(raw);
+            items.push_str(&format!(
+                r#"<a class="x-quote-media-link" href="{esc_url}" target="_blank" rel="noopener noreferrer" title="打开引用链接"><img src="{src}" alt="引用封面" loading="lazy" decoding="async"></a>"#
+            ));
+        }
+        if items.is_empty() {
+            String::new()
+        } else {
+            format!(r#"<div class="x-quote-media">{items}</div>"#)
+        }
+    } else if !q.media_urls.is_empty() {
         format!(r#"<div class="x-quote-media">{}</div>"#, render_media_grid(&q.media_urls))
     } else {
         String::new()
@@ -537,10 +591,17 @@ pub(super) fn render_quoted_tweet_node(q: &content_db::QuotedTweet, depth: usize
         None => String::new(),
     };
 
-    let cls = if depth == 0 { "x-quote-card" } else { "x-quote-card is-nested" };
-    format!(
-        r#"<div class="{cls}">{header_html}{text_html}{media_html}{nested_html}</div>"#
-    )
+    let base_cls = if depth == 0 { "x-quote-card" } else { "x-quote-card is-nested" };
+    if !url.is_empty() {
+        let js_url = escape_html(&url.replace('\\', "\\\\").replace('\'', "\\'"));
+        format!(
+            r#"<div class="{base_cls} is-clickable" onclick="if(!event.target.closest('a,button,video,input'))window.open('{js_url}','_blank','noopener,noreferrer')">{header_html}{text_html}{media_html}{nested_html}</div>"#
+        )
+    } else {
+        format!(
+            r#"<div class="{base_cls}">{header_html}{text_html}{media_html}{nested_html}</div>"#
+        )
+    }
 }
 
 pub(super) fn render_quoted_tweet_html(quoted_json: &str, source: &str) -> String {

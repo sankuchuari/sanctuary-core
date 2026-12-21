@@ -3997,7 +3997,7 @@ window.SanctuaryLinkPreview = (() => {
         </div>
         ${d.description ? `<div class="lp-x-body">${escHtml(d.description)}</div>` : ''}
         ${mediaHtml}
-        <div class="lp-x-foot"><span>${escHtml(d.domain || 'X')}</span><span>查看原帖 ↗</span></div>
+        <div class="lp-x-foot"><span>${escHtml(d.domain || 'X')}</span><span style="display:inline-flex;align-items:center;gap:3px;">查看原帖 <svg class="origin-ext-svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7"/><path d="M8 7h9v9"/></svg></span></div>
       </div>
     `;
   }
@@ -4116,7 +4116,7 @@ window.SanctuaryLinkPreview = (() => {
       else hydrateSlot(slot);
     });
 
-    if (el.classList.contains('qz-body-text') && el.parentNode) {
+    if ((el.classList.contains('qz-body-text') || el.classList.contains('home-moment-body')) && el.parentNode) {
       el.insertAdjacentElement('afterend', stack);
     } else {
       el.appendChild(stack);
@@ -4126,7 +4126,7 @@ window.SanctuaryLinkPreview = (() => {
   function enhance(root) {
     const scope = root || document;
     if (!scope || !scope.querySelectorAll) return;
-    scope.querySelectorAll('.qz-body-text').forEach((el) => processBlock(el, 4));
+    scope.querySelectorAll('.qz-body-text, .home-moment-body, .x-quote-text').forEach((el) => processBlock(el, 4));
     scope.querySelectorAll('.md-rich-body').forEach((el) => processBlock(el, 6));
   }
 
@@ -4136,7 +4136,7 @@ window.SanctuaryLinkPreview = (() => {
       for (const m of mutations) {
         m.addedNodes.forEach((node) => {
           if (node.nodeType !== 1) return;
-          if (node.matches && node.matches('.qz-body-text')) processBlock(node, 4);
+          if (node.matches && node.matches('.qz-body-text, .home-moment-body, .x-quote-text')) processBlock(node, 4);
           else if (node.matches && node.matches('.md-rich-body')) processBlock(node, 6);
           else if (node.querySelectorAll) enhance(node);
         });

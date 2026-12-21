@@ -100,6 +100,8 @@ pub struct QuotedTweet {
     #[serde(default)]
     pub created_at: i64,
     #[serde(default)]
+    pub url: String,
+    #[serde(default)]
     pub quoted: Option<Box<QuotedTweet>>,
 }
 
@@ -3239,17 +3241,21 @@ pub async fn is_qzone_moment_complete(
     let Some((imgs_json, quoted_json)) = row else {
         return false;
     };
-    if imgs_json.contains("http://")
-        || imgs_json.contains("https://")
-        || quoted_json.contains("http://")
-        || quoted_json.contains("https://")
-    {
+    if imgs_json.contains("http://") || imgs_json.contains("https://") {
         return false;
     }
     let mut urls = serde_json::from_str::<Vec<String>>(&imgs_json).unwrap_or_default();
     if !quoted_json.trim().is_empty() {
         if let Ok(qval) = serde_json::from_str::<serde_json::Value>(&quoted_json) {
-            collect_quoted_media_urls(&qval, &mut urls);
+            let mut quoted_media = Vec::new();
+            collect_quoted_media_urls(&qval, &mut quoted_media);
+            if quoted_media
+                .iter()
+                .any(|u| u.starts_with("http://") || u.starts_with("https://"))
+            {
+                return false;
+            }
+            urls.extend(quoted_media);
         }
     }
     if urls.len() < expected_media_count {
@@ -3261,6 +3267,52 @@ pub async fn is_qzone_moment_complete(
         }
     }
     true
+}
+
+/// 为已同步的 QQ 空间说说回填引用链接（仅当 quoted_json 中尚无 url 时写入）
+pub async fn backfill_qzone_moment_quote_url(
+    pool: &SqlitePool,
+    external_id: &str,
+    url: &str,
+) -> Result<bool, String> {
+    let ext_id = external_id.trim();
+    let clean_url = url.trim();
+    if ext_id.is_empty()
+        || (!clean_url.starts_with("http://") && !clean_url.starts_with("https://"))
+    {
+        return Ok(false);
+    }
+    let row: Option<(String,)> = sqlx::query_as(
+        "SELECT quoted_json FROM moments WHERE source = 'qzone' AND external_id = ?1 LIMIT 1",
+    )
+    .bind(ext_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| format!("查询 quoted_json 失败: {}", e))?;
+    let Some((quoted_json,)) = row else {
+        return Ok(false);
+    };
+    if quoted_json.trim().is_empty() || quoted_json.trim() == "none" {
+        return Ok(false);
+    }
+    let Ok(mut qt) = serde_json::from_str::<QuotedTweet>(&quoted_json) else {
+        return Ok(false);
+    };
+    if !qt.url.trim().is_empty() {
+        return Ok(false);
+    }
+    qt.url = clean_url.to_string();
+    let updated = serde_json::to_string(&qt)
+        .map_err(|e| format!("序列化 quoted_json 失败: {}", e))?;
+    sqlx::query(
+        "UPDATE moments SET quoted_json = ?1 WHERE source = 'qzone' AND external_id = ?2",
+    )
+    .bind(&updated)
+    .bind(ext_id)
+    .execute(pool)
+    .await
+    .map_err(|e| format!("回填 quoted_json.url 失败: {}", e))?;
+    Ok(true)
 }
 
 /// 检查已有 QQ 空间相册是否已完备（无外链且全部本地文件存在），若完备则返回本地媒体数量

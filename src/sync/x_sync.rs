@@ -389,6 +389,7 @@ fn build_quoted_tweet_from_api(
             text,
             media_urls,
             created_at,
+            url: String::new(),
             quoted: nested,
         });
     }
@@ -446,6 +447,7 @@ fn build_quoted_tweet_from_api(
         text,
         media_urls,
         created_at,
+        url: String::new(),
         quoted: nested,
     })
 }
@@ -652,6 +654,7 @@ fn parse_syndication_quoted(qt: &Value, depth: usize) -> Option<QuotedTweet> {
         text,
         media_urls,
         created_at,
+        url: String::new(),
         quoted: nested,
     })
 }

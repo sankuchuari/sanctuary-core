@@ -233,6 +233,10 @@ pub(super) fn strip_tco_links(text: &str) -> String {
         .to_string()
 }
 
+pub(super) fn external_link_svg() -> &'static str {
+    r#"<svg class="origin-ext-svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7"/><path d="M8 7h9v9"/></svg>"#
+}
+
 pub(super) fn x_origin_btn_html(source: &str, external_id: &str, x_handle: Option<&str>) -> String {
     let ext = external_id.trim();
     if source != "x" || ext.is_empty() {
@@ -245,8 +249,9 @@ pub(super) fn x_origin_btn_html(source: &str, external_id: &str, x_handle: Optio
         .unwrap_or("i/web");
     let url = format!("https://{}/{}/status/{}", host, user_seg, ext);
     format!(
-        r#"<a href="{}" target="_blank" rel="noopener noreferrer" class="x-origin-btn" title="打开 X 原文">查看𝕏原文 ↗</a>"#,
-        escape_html(&url)
+        r#"<a href="{}" target="_blank" rel="noopener noreferrer" class="x-origin-btn" title="打开 X 原文">查看𝕏原文 {}</a>"#,
+        escape_html(&url),
+        external_link_svg()
     )
 }
 
@@ -270,8 +275,9 @@ pub(super) fn qzone_origin_btn_html(source: &str, external_id: &str) -> String {
     let host = ["user", "qzone", "qq", "com"].join(".");
     let url = format!("https://{}/{}/mood/{}", host, qq, ext);
     format!(
-        r#"<a href="{}" target="_blank" rel="noopener noreferrer" class="x-origin-btn" title="打开 QQ空间 原文">查看QQ空间原文 ↗</a>"#,
-        escape_html(&url)
+        r#"<a href="{}" target="_blank" rel="noopener noreferrer" class="x-origin-btn" title="打开 QQ空间 原文">查看QQ空间原文 {}</a>"#,
+        escape_html(&url),
+        external_link_svg()
     )
 }
 

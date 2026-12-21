@@ -140,7 +140,7 @@ async fn render_home_feed_cards(
                     </div>
                     <span style="font-size:12px;color:var(--md-sys-color-on-surface-variant);white-space:nowrap;flex-shrink:0;">{time_str}</span>
                   </div>
-                  <div style="font-size:15px;line-height:1.65;white-space:pre-wrap;word-break:break-word;">{body_text}</div>
+                  <div class="home-moment-body" style="font-size:15px;line-height:1.65;white-space:pre-wrap;word-break:break-word;">{body_text}</div>
                   {imgs_html}
                   {quoted_html}
                   {owner_btns}

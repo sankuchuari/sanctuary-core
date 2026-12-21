@@ -530,6 +530,15 @@
   .like-pill-btn:hover {
     border-color: var(--md-sys-color-primary);
   }
+  .like-pill-btn .like-heart-svg {
+    flex-shrink: 0;
+    display: block;
+    transition: fill 0.16s ease, stroke 0.16s ease, transform 0.16s ease;
+  }
+  .like-pill-btn.liked .like-heart-svg {
+    fill: #e55365;
+    stroke: #e55365;
+  }
   /* 全站富文本渲染（表格、徽章、代码块、引用、居中容器防溢出） */
   .md-rich-body {
     font-size: 15px;

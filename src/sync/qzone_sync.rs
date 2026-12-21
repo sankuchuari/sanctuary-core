@@ -2165,7 +2165,59 @@ async fn scrape_moments_via_api(
             let rt_created_at = parse_qzone_api_ts(
                 m.get("rt_created_time").or_else(|| m.get("rt_createTime")),
             );
-            let is_repost = !rt_text.is_empty() || !rt_author.is_empty() || !rt_tid.is_empty();
+            let is_valid_rt_url = |raw: &str| -> bool {
+                let s = raw.trim();
+                if !(s.starts_with("http://") || s.starts_with("https://")) {
+                    return false;
+                }
+                let low = s.to_ascii_lowercase();
+                if low.contains("qzonestyle.gtimg.cn") || low.contains("qlogo.cn") {
+                    return false;
+                }
+                if low.contains("user.qzone.qq.com/") && !low.contains("/mood/") && !low.contains("/blog/") {
+                    return false;
+                }
+                true
+            };
+            let mut rt_url = m
+                .get("rt_url")
+                .or_else(|| m.get("rt_source").and_then(|s| s.get("url")))
+                .or_else(|| rt_con_obj.and_then(|o| o.get("url")))
+                .or_else(|| m.get("share_url"))
+                .or_else(|| m.get("url"))
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| is_valid_rt_url(s))
+                .map(String::from)
+                .unwrap_or_default();
+            if rt_url.is_empty() {
+                for list_opt in [
+                    m.pointer("/rt_con/conlist").and_then(|v| v.as_array()),
+                    m.get("conlist").and_then(|v| v.as_array()),
+                ] {
+                    if let Some(arr) = list_opt {
+                        for item in arr {
+                            if let Some(u) = item
+                                .get("url")
+                                .or_else(|| item.get("href"))
+                                .and_then(|v| v.as_str())
+                                .map(str::trim)
+                                .filter(|s| is_valid_rt_url(s))
+                            {
+                                rt_url = u.to_string();
+                                break;
+                            }
+                        }
+                    }
+                    if !rt_url.is_empty() {
+                        break;
+                    }
+                }
+            }
+            let is_repost = !rt_text.is_empty()
+                || !rt_author.is_empty()
+                || !rt_tid.is_empty()
+                || !rt_url.is_empty();
 
             out.push(json!({
                 "tid": tid,
@@ -2177,7 +2229,8 @@ async fn scrape_moments_via_api(
                 "rt_author": rt_author,
                 "rt_uin": rt_uin,
                 "rt_tid": rt_tid,
-                "rt_created_at": rt_created_at
+                "rt_created_at": rt_created_at,
+                "rt_url": rt_url
             }));
             if out.len() >= limit {
                 break;
@@ -2521,11 +2574,48 @@ async fn scrape_moments(
           const content = contentRaw.replace(/\n?\s*(展开查看全文|展开全文|收起)\s*$/g, '').trim();
           let rt_author = '';
           let rt_text = '';
+          let rt_url = '';
           let is_repost = false;
+          const extractExternalUrl = (raw) => {{
+            let s = (raw || '').trim();
+            if (!s || s.startsWith('javascript:') || s.startsWith('#')) return '';
+            if (s.startsWith('//')) s = 'https:' + s;
+            if (!/^https?:\/\//i.test(s)) return '';
+            try {{
+              const u = new URL(s);
+              const host = u.hostname.toLowerCase();
+              if (host.includes('qzonestyle.gtimg.cn') || host.includes('qlogo.cn')) return '';
+              if ((host === 'c.pc.qq.com' || host.endsWith('.qzone.qq.com') || host === 'url.cn') && u.searchParams.get('url')) {{
+                const inner = u.searchParams.get('url').trim();
+                if (/^https?:\/\//i.test(inner)) s = inner;
+              }}
+              const u2 = new URL(s);
+              const h2 = u2.hostname.toLowerCase();
+              if (h2 === 'user.qzone.qq.com' && !u2.pathname.includes('/mood/') && !u2.pathname.includes('/blog/')) return '';
+              return s;
+            }} catch (_) {{
+              return '';
+            }}
+          }};
+          const findRtUrlIn = (root) => {{
+            if (!root) return '';
+            const anchors = Array.from(root.querySelectorAll('a[href], [data-url], [data-href], [data-link]'));
+            for (const a of anchors) {{
+              for (const attr of ['href', 'data-url', 'data-href', 'data-link']) {{
+                const cand = extractExternalUrl(a.getAttribute(attr));
+                if (cand) return cand;
+              }}
+            }}
+            return '';
+          }};
           if (rtBox) {{
             is_repost = true;
             rt_author = (rtBox.querySelector('.txt-box-title a, .f-nick a, .nickname')?.innerText || '').trim();
             rt_text = (rtBox.querySelector('.txt-box-title, .f-info, .content')?.innerText || rtBox.innerText || '').trim();
+            rt_url = findRtUrlIn(rtBox);
+            if (!rt_url) {{
+              rt_url = findRtUrlIn(el.querySelector('.f-ct-txtimg, .f-single-content, .f-info, .f-ct-txt'));
+            }}
           }}
           const absTs = parseInt(el.getAttribute('data-abstime') || el.querySelector('[data-abstime]')?.getAttribute('data-abstime') || '0', 10) || 0;
           let created_at = absTs > 1000000000 ? absTs : 0;
@@ -2635,7 +2725,7 @@ async fn scrape_moments(
 
           if (!content && media.length === 0 && !is_repost) return;
           seen.add(tid);
-          results.push({{ tid, content, created_at, media, is_repost, rt_author, rt_text, video_tasks: videoClickTasks }});
+          results.push({{ tid, content, created_at, media, is_repost, rt_author, rt_text, rt_url, video_tasks: videoClickTasks }});
         }});
       }}
       return results;
@@ -4070,11 +4160,12 @@ fn moment_remote_sig(m: &Value, text: &str, parsed_ts: i64, is_repost: bool) -> 
     let rt_uin = m.get("rt_uin").and_then(|v| v.as_str()).unwrap_or("").trim();
     let rt_tid = m.get("rt_tid").and_then(|v| v.as_str()).unwrap_or("").trim();
     let rt_ts = m.get("rt_created_at").and_then(|v| v.as_i64()).unwrap_or(0);
+    let rt_url = m.get("rt_url").and_then(|v| v.as_str()).unwrap_or("").trim();
     let payload = serde_json::json!({
         "t": text,
         "ts": parsed_ts,
         "r": is_repost,
-        "rt": [rt_tid, rt_uin, rt_author, rt_text, rt_ts],
+        "rt": [rt_tid, rt_uin, rt_author, rt_text, rt_ts, rt_url],
         "m": media_keys,
     });
     fnv1a_hex(&payload.to_string())
@@ -4204,6 +4295,12 @@ pub async fn sync_qzone_content(pool: &SqlitePool) -> Result<(usize, usize, usiz
                     if existing_moment_ids.contains(tid) {
                         // 只有确实缺失图片/视频时才重新拉取；本地文件完备且数量不少于远端时直接跳过
                         if content_db::is_qzone_moment_complete(pool, tid, remote_media_count).await {
+                            if is_repost {
+                                let rt_url = m.get("rt_url").and_then(|v| v.as_str()).unwrap_or("").trim();
+                                if !rt_url.is_empty() {
+                                    let _ = content_db::backfill_qzone_moment_quote_url(pool, tid, rt_url).await;
+                                }
+                            }
                             if content_db::get_sync_state(pool, &sig_key).await.as_deref() != Some(new_sig.as_str()) {
                                 let _ = content_db::set_sync_state(pool, &sig_key, &new_sig).await;
                             }
@@ -4345,6 +4442,7 @@ pub async fn sync_qzone_content(pool: &SqlitePool) -> Result<(usize, usize, usiz
                         let rt_uin = m.get("rt_uin").and_then(|v| v.as_str()).unwrap_or("").trim();
                         let rt_tid = m.get("rt_tid").and_then(|v| v.as_str()).unwrap_or("").trim();
                         let rt_created_at = m.get("rt_created_at").and_then(|v| v.as_i64()).unwrap_or(0);
+                        let rt_url = m.get("rt_url").and_then(|v| v.as_str()).unwrap_or("").trim();
                         let qt = content_db::QuotedTweet {
                             id: rt_tid.to_string(),
                             author_name: if rt_author.is_empty() { "QQ空间用户".to_string() } else { rt_author.to_string() },
@@ -4353,6 +4451,7 @@ pub async fn sync_qzone_content(pool: &SqlitePool) -> Result<(usize, usize, usiz
                             text: rt_text.to_string(),
                             media_urls: local_media.clone(),
                             created_at: rt_created_at,
+                            url: rt_url.to_string(),
                             quoted: None,
                         };
                         let qj = serde_json::to_string(&qt).unwrap_or_default();
