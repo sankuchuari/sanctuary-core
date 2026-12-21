@@ -1,31 +1,32 @@
 # ==============================================================================
 # Sanctuary Core - .gitignore
 # 防止开发者 Fork 或本地运行后误提交敏感配置、证书私钥、数据库、日志与个人内容
+# 所有顶层运行时/内容目录均使用前导斜杠 `/` 限定于仓库根目录，避免误伤 src/ 子模块
 # ==============================================================================
 
 # --- Rust / Cargo 构建产物 ---
 /target/
 **/*.rs.bk
 *.pdb
-.cargo/config.toml
+/.cargo/config.toml
 
 # --- 敏感配置文件与密钥（含管理员密钥、推流密钥、第三方同步凭据等）---
-setting.json
-gui_setting.json
-zone_setting.toml
+/setting.json
+/gui_setting.json
+/zone_setting.toml
 *.local.json
 *.local.toml
 .env
 .env.*
 *.secret
-secrets/
-credentials/
-cookies.txt
+/secrets/
+/credentials/
+/cookies.txt
 *.cookies
 
 # --- TLS / HTTPS 证书与私钥 ---
-auto.crt
-auto.key
+/auto.crt
+/auto.key
 *.crt
 *.cer
 *.pem
@@ -33,8 +34,8 @@ auto.key
 *.p12
 *.pfx
 *.jks
-certs/
-ssl/
+/certs/
+/ssl/
 
 # --- 运行时数据库与状态文件 ---
 *.db
@@ -48,28 +49,28 @@ sanctuary.db*
 content.db*
 
 # --- 运行日志与临时缓存 ---
-log/
-logs/
+/log/
+/logs/
 *.log
-tmp/
-temp/
-.cache/
+/tmp/
+/temp/
+/.cache/
 *.tmp
 
 # --- 个人站点内容、上传媒体与同步缓存 ---
 # 如需在仓库中托管示例内容，请改用专门的示例目录
-owner/
-owner_source/
-user_source/
-zones/
-zone_source/
-posts/
-uploads/
-media/
-music/
-live_cache/
-hls/
-.chromium/
+/owner/
+/owner_source/
+/user_source/
+/zones/
+/zone_source/
+/posts/
+/uploads/
+/media/
+/music/
+/live_cache/
+/hls/
+/.chromium/
 
 # --- 桌面打包临时产物 ---
 *.app/
@@ -87,8 +88,8 @@ hls/
 Thumbs.db
 ehthumbs.db
 desktop.ini
-.vscode/
-.idea/
+/.vscode/
+/.idea/
 *.iml
 *.swp
 *.swo
