@@ -59,6 +59,8 @@ temp/
 # --- 个人站点内容、上传媒体与同步缓存 ---
 # 如需在仓库中托管示例内容，请改用专门的示例目录
 owner/
+owner_source/
+user_source/
 zones/
 zone_source/
 posts/
