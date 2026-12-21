@@ -49,6 +49,9 @@ const GUI_SETTING_FILE: &str = "gui_setting.json";
 const EMBEDDED_MONO_REGULAR: &[u8] = include_bytes!("../assets/fonts/RobotoMono-Regular.ttf");
 const EMBEDDED_MONO_BOLD: &[u8] = include_bytes!("../assets/fonts/RobotoMono-Bold.ttf");
 
+/// 内置项目应用图标（编译期直接嵌入二进制，用于侧栏圆形图标与系统/Dock 圆角图标）。
+const EMBEDDED_PROJECT_ICON: &[u8] = include_bytes!("../project_icon.jpg");
+
 /// 中等字重字体族名称（用于标题、按钮标签与激活态导航项）。
 const FONT_MEDIUM: &str = "medium";
 
@@ -1012,8 +1015,7 @@ struct SanctuaryGuiApp {
     applied_theme_key: (i32, i32),
     active_tab: NavTab,
     settings_sub: SettingsSubTab,
-    avatar_texture: Option<TextureHandle>,
-    avatar_initial: String,
+    app_icon_texture: Option<TextureHandle>,
     logs: VecDeque<LogEntry>,
     log_rx: broadcast::Receiver<LogEntry>,
     log_search: String,
@@ -1035,7 +1037,7 @@ impl SanctuaryGuiApp {
         let palette = M3Palette::from_hue_blend(gui_setting.hue, init_dark_t);
         apply_m3_theme(&cc.egui_ctx, &palette);
 
-        let (avatar_texture, avatar_initial) = load_owner_avatar(&cc.egui_ctx);
+        let app_icon_texture = load_project_sidebar_icon(&cc.egui_ctx);
         let log_rx = logger::subscribe();
         let initial_logs: VecDeque<LogEntry> = logger::recent(MAX_LOG_HISTORY).into();
         let app_fields = load_app_setting_fields();
@@ -1046,8 +1048,7 @@ impl SanctuaryGuiApp {
             gui_setting,
             active_tab: NavTab::Logs,
             settings_sub: SettingsSubTab::Appearance,
-            avatar_texture,
-            avatar_initial,
+            app_icon_texture,
             logs: initial_logs,
             log_rx,
             log_search: String::new(),
@@ -1103,17 +1104,13 @@ impl SanctuaryGuiApp {
     }
 
     fn draw_nav_drawer(&mut self, ui: &mut Ui, p: &M3Palette) {
-        // 顶部透明窗口拖拽区（为 macOS 红黄绿交通灯留出呼吸空间，支持直接拖拽移动窗口）
-        let drag_h = if cfg!(target_os = "macos") { 30.0 } else { 10.0 };
-        let (_drag_rect, drag_resp) =
-            ui.allocate_exact_size(Vec2::new(ui.available_width(), drag_h), Sense::drag());
-        if drag_resp.drag_started() {
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
-        }
+        // 悬浮卡片左上角自绘窗口控制按钮（红关闭 / 黄最小化 / 绿最大化）+ 顶部拖拽区
+        draw_window_controls(ui);
+        ui.add_space(12.0);
 
-        // 居中圆形头像（自动读取 owner_source 中的博主头像，缺省展示 M3 徽章）
+        // 居中圆形项目图标（基于 project_icon.jpg 主体裁切并做抗锯齿圆形遮罩）
         ui.vertical_centered(|ui| {
-            draw_sidebar_avatar(ui, p, self.avatar_texture.as_ref(), &self.avatar_initial);
+            draw_sidebar_app_icon(ui, p, self.app_icon_texture.as_ref());
         });
         ui.add_space(18.0);
 
@@ -1299,56 +1296,66 @@ impl SanctuaryGuiApp {
             })
             .collect();
 
-        let log_bg = lerp_color(p.surface_dim, Color32::from_rgb(15, 17, 21), p.dark_t);
+        // 日志输出面板始终采用深色调终端风格（日/夜模式间平滑微调深灰层次）
+        let log_bg = lerp_color(
+            Color32::from_rgb(22, 25, 32),
+            Color32::from_rgb(13, 15, 20),
+            p.dark_t,
+        );
+        let log_border = lerp_color(
+            Color32::from_rgb(46, 51, 64),
+            p.outline_variant,
+            p.dark_t,
+        );
+        let log_rect = ui.available_rect_before_wrap();
+        ui.painter().rect(
+            log_rect,
+            Rounding::same(16.0),
+            log_bg,
+            Stroke::new(1.0_f32, log_border),
+        );
+        let log_inner = log_rect.shrink(14.0);
+        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(log_inner), |ui| {
+            ui.set_clip_rect(log_inner);
+            let scroll = if self.gui_setting.log_wrap {
+                ScrollArea::vertical()
+            } else {
+                ScrollArea::both()
+            };
 
-        Frame::none()
-            .fill(log_bg)
-            .stroke(Stroke::new(1.0_f32, p.outline_variant))
-            .rounding(Rounding::same(16.0))
-            .inner_margin(Margin::same(14.0))
-            .show(ui, |ui| {
-                let avail = ui.available_size();
-                ui.set_min_size(avail);
-
-                let scroll = if self.gui_setting.log_wrap {
-                    ScrollArea::vertical()
-                } else {
-                    ScrollArea::both()
-                };
-
-                scroll
-                    .id_salt("sanctuary_logs_scroll")
-                    .auto_shrink([false, false])
-                    .stick_to_bottom(self.log_auto_scroll)
-                    .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.y = 4.0;
-                        let font_size = self.gui_setting.log_font_size;
-                        if filtered.is_empty() {
-                            ui.label(
-                                RichText::new("暂无匹配的运行日志")
-                                    .font(font_regular(font_size + 1.0))
-                                    .color(p.on_surface_variant),
-                            );
-                            return;
+            scroll
+                .id_salt("sanctuary_logs_scroll")
+                .auto_shrink([false, false])
+                .stick_to_bottom(self.log_auto_scroll)
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    let font_size = self.gui_setting.log_font_size;
+                    if filtered.is_empty() {
+                        ui.label(
+                            RichText::new("暂无匹配的运行日志")
+                                .font(font_regular(font_size + 1.0))
+                                .color(Color32::from_rgb(142, 150, 166)),
+                        );
+                        return;
+                    }
+                    for entry in &filtered {
+                        let color = terminal_log_color_for(&entry.level);
+                        let line = entry.formatted_line();
+                        let mut label = egui::Label::new(
+                            RichText::new(line)
+                                .font(font_mono(font_size))
+                                .color(color),
+                        )
+                        .selectable(true);
+                        if self.gui_setting.log_wrap {
+                            label = label.wrap();
+                        } else {
+                            label = label.extend();
                         }
-                        for entry in &filtered {
-                            let color = log_color_for(&entry.level, p);
-                            let line = entry.formatted_line();
-                            let mut label = egui::Label::new(
-                                RichText::new(line)
-                                    .font(font_mono(font_size))
-                                    .color(color),
-                            )
-                            .selectable(true);
-                            if self.gui_setting.log_wrap {
-                                label = label.wrap();
-                            } else {
-                                label = label.extend();
-                            }
-                            ui.add(label);
-                        }
-                    });
-            });
+                        ui.add(label);
+                    }
+                });
+        });
     }
 
     fn draw_settings_page(&mut self, ui: &mut Ui, p: &M3Palette) {
@@ -1573,9 +1580,6 @@ impl SanctuaryGuiApp {
                             .and_then(|_| save_zone_setting_fields(&self.zone_fields))
                         {
                             Ok(_) => {
-                                let (tex, initial) = load_owner_avatar(ui.ctx());
-                                self.avatar_texture = tex;
-                                self.avatar_initial = initial;
                                 logger::tagged_info(
                                     "Config",
                                     "已通过原生 GUI 保存 setting.json 与 owner_source/zone_setting.toml",
@@ -1596,9 +1600,6 @@ impl SanctuaryGuiApp {
                     {
                         self.app_fields = load_app_setting_fields();
                         self.zone_fields = load_zone_setting_fields();
-                        let (tex, initial) = load_owner_avatar(ui.ctx());
-                        self.avatar_texture = tex;
-                        self.avatar_initial = initial;
                         self.config_notice =
                             Some(StatusNotice::Ok("已从磁盘重新加载最新配置文件".to_string()));
                     }
@@ -1625,13 +1626,14 @@ impl SanctuaryGuiApp {
         ui.add_space(12.0);
 
         let filter = self.config_search.trim().to_ascii_lowercase();
-        let avail_w = ui.available_width();
-        let narrow = avail_w < 640.0;
+        let card_outer_w = (ui.available_width() - 6.0).max(240.0);
+        let narrow = card_outer_w < 580.0;
 
         ScrollArea::vertical()
             .id_salt("config_settings_scroll")
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                ui.set_max_width(card_outer_w);
                 draw_config_section(
                     ui,
                     p,
@@ -1640,6 +1642,7 @@ impl SanctuaryGuiApp {
                     &mut self.app_fields,
                     &filter,
                     narrow,
+                    card_outer_w,
                 );
 
                 ui.add_space(16.0);
@@ -1652,6 +1655,7 @@ impl SanctuaryGuiApp {
                     &mut self.zone_fields,
                     &filter,
                     narrow,
+                    card_outer_w,
                 );
 
                 ui.add_space(16.0);
@@ -1738,25 +1742,25 @@ impl eframe::App for SanctuaryGuiApp {
             .resizable(false)
             .show_separator_line(false)
             .exact_width(drawer_w)
-            .frame(
-                Frame::none().fill(p.surface).inner_margin(Margin {
-                    left: 10.0,
-                    right: 4.0,
-                    top: 8.0,
-                    bottom: 10.0,
-                }),
-            )
+            .frame(Frame::none().fill(p.surface))
             .show(ctx, |ui| {
-                // 悬浮圆角侧栏卡片（红黄绿按钮自然落于卡片左上角）
-                Frame::none()
-                    .fill(p.surface_container)
-                    .stroke(Stroke::new(1.0_f32, p.outline_variant))
-                    .rounding(Rounding::same(18.0))
-                    .inner_margin(Margin::symmetric(12.0, 12.0))
-                    .show(ui, |ui| {
-                        ui.set_min_size(ui.available_size());
-                        self.draw_nav_drawer(ui, &p);
-                    });
+                // 严格按窗口可视边界计算悬浮圆角侧栏卡片区域，避免底部与边缘裁剪溢出
+                let outer = ui.max_rect();
+                let card_rect = Rect::from_min_max(
+                    Pos2::new(outer.left() + 10.0, outer.top() + 10.0),
+                    Pos2::new(outer.right() - 4.0, outer.bottom() - 10.0),
+                );
+                ui.painter().rect(
+                    card_rect,
+                    Rounding::same(18.0),
+                    p.surface_container,
+                    Stroke::new(1.0_f32, p.outline_variant),
+                );
+                let inner_rect = card_rect.shrink2(Vec2::new(12.0, 12.0));
+                ui.allocate_new_ui(egui::UiBuilder::new().max_rect(inner_rect), |ui| {
+                    ui.set_clip_rect(inner_rect);
+                    self.draw_nav_drawer(ui, &p);
+                });
             });
 
         egui::CentralPanel::default()
@@ -2088,9 +2092,12 @@ fn draw_config_section(
     fields: &mut [ConfigField],
     filter: &str,
     narrow: bool,
+    card_outer_w: f32,
 ) {
+    let content_w = (card_outer_w - 38.0).max(200.0);
     m3_card(p).show(ui, |ui| {
-        ui.set_width(ui.available_width());
+        ui.set_width(content_w);
+        ui.set_max_width(content_w);
         ui.horizontal_wrapped(|ui| {
             ui.label(
                 RichText::new(title)
@@ -2119,7 +2126,7 @@ fn draw_config_section(
             }
             if shown > 0 {
                 ui.add_space(10.0);
-                let line_w = ui.available_width().max(10.0);
+                let line_w = content_w.max(10.0);
                 let (r, _) = ui.allocate_exact_size(Vec2::new(line_w, 1.0), Sense::hover());
                 ui.painter().line_segment(
                     [r.left_center(), r.right_center()],
@@ -2129,14 +2136,18 @@ fn draw_config_section(
             }
             shown += 1;
 
-            let inner_w = ui.available_width();
+            let inner_w = content_w;
             if narrow {
                 // 窄屏自动切换为：说明 + 配置项在上，多行自动拉长输入框在下
                 ui.vertical(|ui| {
-                    ui.label(
-                        RichText::new(&field.desc)
-                            .font(font_regular(12.0))
-                            .color(p.on_surface_variant),
+                    ui.set_width(inner_w);
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(&field.desc)
+                                .font(font_regular(12.0))
+                                .color(p.on_surface_variant),
+                        )
+                        .wrap(),
                     );
                     ui.add_space(2.0);
                     ui.label(
@@ -2148,10 +2159,12 @@ fn draw_config_section(
                     draw_autogrow_input(ui, p, &mut field.value, inner_w);
                 });
             } else {
-                // 宽屏：左侧说明+配置项，右侧圆角多行自动向下拉长输入框
-                let left_w = (inner_w * 0.38).clamp(180.0, 320.0);
-                let right_w = (inner_w - left_w - 16.0).max(180.0);
+                // 宽屏：左侧说明+配置项，右侧圆角多行自动向下拉长输入框（精确对齐卡片宽度）
+                let gap = 14.0;
+                let left_w = (inner_w * 0.38).clamp(170.0, 300.0);
+                let right_w = (inner_w - left_w - gap).max(160.0);
                 ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = gap;
                     ui.allocate_ui_with_layout(
                         Vec2::new(left_w, 0.0),
                         Layout::top_down(Align::LEFT),
@@ -2173,7 +2186,6 @@ fn draw_config_section(
                             );
                         },
                     );
-                    ui.add_space(12.0);
                     draw_autogrow_input(ui, p, &mut field.value, right_w);
                 });
             }
@@ -2218,11 +2230,12 @@ fn draw_autogrow_input(ui: &mut Ui, p: &M3Palette, value: &mut String, width: f3
     }
 }
 
-fn log_color_for(level: &str, p: &M3Palette) -> Color32 {
+/// 深色日志终端面板内的高对比度三色映射：正常（绿）、运行错误（黄）、运行异常（红）。
+fn terminal_log_color_for(level: &str) -> Color32 {
     match level.to_ascii_uppercase().as_str() {
-        "EXCEPTION" | "FATAL" | "PANIC" => p.log_exception,
-        "WARN" | "ERROR" => p.log_warn_err,
-        _ => p.log_info,
+        "EXCEPTION" | "FATAL" | "PANIC" => Color32::from_rgb(255, 114, 114),
+        "WARN" | "ERROR" => Color32::from_rgb(255, 212, 102),
+        _ => Color32::from_rgb(122, 224, 145),
     }
 }
 
@@ -2631,70 +2644,243 @@ fn draw_theme_orb_button(ui: &mut Ui, p: &M3Palette, is_dark: bool) -> Response 
     resp
 }
 
-/// 从 `owner_source` 加载博主头像并裁剪为抗锯齿圆形纹理；若不存在则回退首字母徽章。
-fn load_owner_avatar(ctx: &Context) -> (Option<TextureHandle>, String) {
-    let zone = config::load_zone_setting_sync();
-    let initial = zone
-        .nickname
-        .trim()
-        .chars()
-        .next()
-        .or_else(|| zone.blog_name.trim().chars().next())
-        .unwrap_or('S')
-        .to_uppercase()
-        .to_string();
+/// 在悬浮侧栏左上角绘制舒适内缩的 macOS 风格窗口控制按钮（红关闭 / 黄最小化 / 绿最大化），
+/// 右侧空白区域支持直接拖拽移动窗口与双击切换最大化。
+fn draw_window_controls(ui: &mut Ui) {
+    let row_h = 22.0;
+    let total_w = ui.available_width();
+    let (row_rect, _) = ui.allocate_exact_size(Vec2::new(total_w, row_h), Sense::hover());
 
-    let avatar_name = zone.avatar.trim();
-    if avatar_name.is_empty() {
-        return (None, initial);
+    let btn_r = 6.0;
+    let gap = 20.0;
+    let start_x = row_rect.left() + 10.0;
+    let cy = row_rect.center().y;
+
+    let close_c = Pos2::new(start_x, cy);
+    let min_c = Pos2::new(start_x + gap, cy);
+    let max_c = Pos2::new(start_x + gap * 2.0, cy);
+
+    let group_rect = Rect::from_min_max(
+        Pos2::new(start_x - btn_r - 2.0, cy - btn_r - 2.0),
+        Pos2::new(max_c.x + btn_r + 2.0, cy + btn_r + 2.0),
+    );
+    let group_hovered = ui.rect_contains_pointer(group_rect);
+
+    let close_rect = Rect::from_center_size(close_c, Vec2::splat(btn_r * 2.0 + 4.0));
+    let min_rect = Rect::from_center_size(min_c, Vec2::splat(btn_r * 2.0 + 4.0));
+    let max_rect = Rect::from_center_size(max_c, Vec2::splat(btn_r * 2.0 + 4.0));
+
+    let close_resp = ui
+        .interact(close_rect, ui.make_persistent_id("win_btn_close"), Sense::click())
+        .on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text("关闭窗口");
+    let min_resp = ui
+        .interact(min_rect, ui.make_persistent_id("win_btn_min"), Sense::click())
+        .on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text("最小化");
+    let max_resp = ui
+        .interact(max_rect, ui.make_persistent_id("win_btn_max"), Sense::click())
+        .on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text("最大化 / 还原");
+
+    let drag_rect = Rect::from_min_max(
+        Pos2::new(group_rect.right() + 4.0, row_rect.top()),
+        row_rect.right_bottom(),
+    );
+    if drag_rect.width() > 6.0 {
+        let drag_resp = ui.interact(
+            drag_rect,
+            ui.make_persistent_id("sidebar_top_drag"),
+            Sense::click_and_drag(),
+        );
+        if drag_resp.drag_started() {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+        }
+        if drag_resp.double_clicked() {
+            let is_max = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
+            ui.ctx()
+                .send_viewport_cmd(egui::ViewportCommand::Maximized(!is_max));
+        }
     }
 
-    let base = config::app_base_dir();
-    let candidates = [
-        base.join("owner_source").join(avatar_name),
-        base.join("zone_source").join("image").join(avatar_name),
-        PathBuf::from(avatar_name),
+    if close_resp.clicked() {
+        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+    }
+    if min_resp.clicked() {
+        ui.ctx()
+            .send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+    }
+    if max_resp.clicked() {
+        let is_max = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
+        ui.ctx()
+            .send_viewport_cmd(egui::ViewportCommand::Maximized(!is_max));
+    }
+
+    let painter = ui.painter();
+    let specs = [
+        (
+            close_c,
+            Color32::from_rgb(255, 95, 87),
+            Color32::from_rgb(224, 68, 62),
+            Color32::from_rgb(77, 0, 0),
+            close_resp.is_pointer_button_down_on(),
+            0u8,
+        ),
+        (
+            min_c,
+            Color32::from_rgb(254, 188, 46),
+            Color32::from_rgb(216, 158, 36),
+            Color32::from_rgb(122, 74, 0),
+            min_resp.is_pointer_button_down_on(),
+            1u8,
+        ),
+        (
+            max_c,
+            Color32::from_rgb(40, 200, 64),
+            Color32::from_rgb(26, 168, 45),
+            Color32::from_rgb(0, 77, 13),
+            max_resp.is_pointer_button_down_on(),
+            2u8,
+        ),
     ];
 
-    for path in candidates {
-        let Ok(bytes) = std::fs::read(&path) else {
-            continue;
+    for (center, fill, border, glyph_color, pressed, kind) in specs {
+        let actual_fill = if pressed {
+            blend_over(fill, Color32::from_black_alpha(36))
+        } else {
+            fill
         };
-        let Ok(img) = image::load_from_memory(&bytes) else {
-            continue;
-        };
-        let target = 192u32;
-        let rgba = img
-            .resize_to_fill(target, target, image::imageops::FilterType::Lanczos3)
-            .to_rgba8();
-        let mut pixels = rgba.into_raw();
-        let center = (target as f32 - 1.0) * 0.5;
-        let radius = target as f32 * 0.5;
-        for y in 0..target {
-            for x in 0..target {
-                let dx = x as f32 - center;
-                let dy = y as f32 - center;
-                let dist = (dx * dx + dy * dy).sqrt();
-                let alpha_scale = (radius - dist).clamp(0.0, 1.0);
-                let idx = ((y * target + x) * 4 + 3) as usize;
-                pixels[idx] = (pixels[idx] as f32 * alpha_scale).round() as u8;
+        painter.circle_filled(center, btn_r, actual_fill);
+        painter.circle_stroke(center, btn_r, Stroke::new(0.7_f32, border));
+
+        if group_hovered {
+            let s = Stroke::new(1.3_f32, glyph_color);
+            match kind {
+                0 => {
+                    painter.line_segment(
+                        [
+                            Pos2::new(center.x - 2.6, center.y - 2.6),
+                            Pos2::new(center.x + 2.6, center.y + 2.6),
+                        ],
+                        s,
+                    );
+                    painter.line_segment(
+                        [
+                            Pos2::new(center.x + 2.6, center.y - 2.6),
+                            Pos2::new(center.x - 2.6, center.y + 2.6),
+                        ],
+                        s,
+                    );
+                }
+                1 => {
+                    painter.line_segment(
+                        [
+                            Pos2::new(center.x - 3.0, center.y),
+                            Pos2::new(center.x + 3.0, center.y),
+                        ],
+                        s,
+                    );
+                }
+                _ => {
+                    painter.line_segment(
+                        [
+                            Pos2::new(center.x - 2.8, center.y),
+                            Pos2::new(center.x + 2.8, center.y),
+                        ],
+                        s,
+                    );
+                    painter.line_segment(
+                        [
+                            Pos2::new(center.x, center.y - 2.8),
+                            Pos2::new(center.x, center.y + 2.8),
+                        ],
+                        s,
+                    );
+                }
             }
         }
-        let color_img = ColorImage::from_rgba_unmultiplied([target as usize, target as usize], &pixels);
-        let handle = ctx.load_texture("sanctuary_owner_avatar", color_img, TextureOptions::LINEAR);
-        return (Some(handle), initial);
     }
-
-    (None, initial)
 }
 
-/// 绘制侧栏顶部居中圆形头像（带柔和阴影与描边环）。
-fn draw_sidebar_avatar(
-    ui: &mut Ui,
-    p: &M3Palette,
-    texture: Option<&TextureHandle>,
-    initial: &str,
-) {
+/// 对 `project_icon.jpg` 按主体区域居中裁切为正方形并高质量缩放。
+fn crop_project_icon_square(img: &image::DynamicImage, target: u32) -> image::RgbaImage {
+    let (w, h) = (img.width(), img.height());
+    let side = ((w.min(h) as f32) * 0.88).round().clamp(1.0, w.min(h) as f32) as u32;
+    let cx = (w as f32 * 0.48).round() as i32;
+    let cy = (h as f32 * 0.44).round() as i32;
+    let x0 = (cx - (side as i32) / 2).clamp(0, (w - side) as i32) as u32;
+    let y0 = (cy - (side as i32) / 2).clamp(0, (h - side) as i32) as u32;
+    img.crop_imm(x0, y0, side, side)
+        .resize_exact(target, target, image::imageops::FilterType::Lanczos3)
+        .to_rgba8()
+}
+
+/// 加载内置 `project_icon.jpg` 并裁切为抗锯齿圆形侧栏图标纹理（192×192 Retina）。
+fn load_project_sidebar_icon(ctx: &Context) -> Option<TextureHandle> {
+    let img = image::load_from_memory(EMBEDDED_PROJECT_ICON).ok()?;
+    let target = 192u32;
+    let mut pixels = crop_project_icon_square(&img, target).into_raw();
+    let center = (target as f32 - 1.0) * 0.5;
+    let radius = target as f32 * 0.5;
+    for y in 0..target {
+        for x in 0..target {
+            let dx = x as f32 - center;
+            let dy = y as f32 - center;
+            let dist = (dx * dx + dy * dy).sqrt();
+            let alpha_scale = (radius - dist).clamp(0.0, 1.0);
+            let idx = ((y * target + x) * 4 + 3) as usize;
+            pixels[idx] = (pixels[idx] as f32 * alpha_scale).round() as u8;
+        }
+    }
+    let color_img = ColorImage::from_rgba_unmultiplied([target as usize, target as usize], &pixels);
+    Some(ctx.load_texture("sanctuary_project_icon", color_img, TextureOptions::LINEAR))
+}
+
+/// 生成系统 / macOS Dock 图标（256×256，含 ~9% 外围安全留白与抗锯齿圆角矩形遮罩）。
+fn build_app_icon_data() -> Option<egui::IconData> {
+    let img = image::load_from_memory(EMBEDDED_PROJECT_ICON).ok()?;
+    let canvas_size = 256u32;
+    let inner_size = 210u32;
+    let pad = (canvas_size - inner_size) / 2;
+    let radius = 47.0_f32;
+    let src = crop_project_icon_square(&img, inner_size);
+    let mut rgba = vec![0u8; (canvas_size * canvas_size * 4) as usize];
+
+    let half = (inner_size as f32) * 0.5;
+    let bx = half - radius;
+    let by = half - radius;
+
+    for iy in 0..inner_size {
+        for ix in 0..inner_size {
+            let px = (ix as f32 + 0.5) - half;
+            let py = (iy as f32 + 0.5) - half;
+            let qx = px.abs() - bx;
+            let qy = py.abs() - by;
+            let out_dist = (qx.max(0.0).hypot(qy.max(0.0))) + qx.max(qy).min(0.0) - radius;
+            let alpha = (0.5 - out_dist).clamp(0.0, 1.0);
+            if alpha <= 0.0 {
+                continue;
+            }
+            let p = src.get_pixel(ix, iy);
+            let ox = ix + pad;
+            let oy = iy + pad;
+            let idx = ((oy * canvas_size + ox) * 4) as usize;
+            rgba[idx] = p[0];
+            rgba[idx + 1] = p[1];
+            rgba[idx + 2] = p[2];
+            rgba[idx + 3] = ((p[3] as f32) * alpha).round() as u8;
+        }
+    }
+
+    Some(egui::IconData {
+        rgba,
+        width: canvas_size,
+        height: canvas_size,
+    })
+}
+
+/// 绘制侧栏顶部居中圆形项目应用图标（带柔和阴影与描边环）。
+fn draw_sidebar_app_icon(ui: &mut Ui, p: &M3Palette, texture: Option<&TextureHandle>) {
     let size = 86.0;
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
     let center = rect.center();
@@ -2717,15 +2903,10 @@ fn draw_sidebar_avatar(
         );
     } else {
         painter.circle_filled(center, radius, p.primary_container);
-        painter.circle_filled(
-            center,
-            radius - 6.0,
-            blend_over(p.primary_container, Color32::from_white_alpha(if p.dark { 12 } else { 64 })),
-        );
         painter.text(
             center,
             Align2::CENTER_CENTER,
-            initial,
+            "S",
             font_medium(32.0),
             p.on_primary_container,
         );
@@ -2736,14 +2917,20 @@ fn draw_sidebar_avatar(
 
 /// 启动原生 Material 3 服务端桌面 GUI 窗口（必须在主线程调用）。
 pub fn run_gui() -> Result<(), String> {
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title("")
+        .with_title_shown(false)
+        .with_titlebar_shown(false)
+        .with_titlebar_buttons_shown(false)
+        .with_fullsize_content_view(true)
+        .with_inner_size([960.0, 660.0])
+        .with_min_inner_size([420.0, 420.0]);
+    if let Some(icon) = build_app_icon_data() {
+        viewport = viewport.with_icon(Arc::new(icon));
+    }
+
     let native_options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title("")
-            .with_title_shown(false)
-            .with_titlebar_shown(false)
-            .with_fullsize_content_view(true)
-            .with_inner_size([960.0, 660.0])
-            .with_min_inner_size([420.0, 420.0]),
+        viewport,
         ..Default::default()
     };
 
