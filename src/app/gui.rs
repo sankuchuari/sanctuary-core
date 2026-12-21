@@ -718,8 +718,27 @@ fn platform_label() -> &'static str {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum NavTab {
     Logs,
+    Browser,
     Settings,
     About,
+}
+
+enum BrowserCommand {
+    Start(Option<String>),
+    Stop,
+    Capture,
+    Navigate(String),
+    Reload,
+    Click(f64, f64),
+    Scroll(f64, f64, f64),
+    InsertText(String),
+    PressKey(String),
+}
+
+enum BrowserEvent {
+    Frame(egui::ColorImage, u32, u32),
+    CaptureDone,
+    Notice(StatusNotice),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1095,6 +1114,16 @@ struct SanctuaryGuiApp {
     config_notice: Option<StatusNotice>,
     about_notice: Option<StatusNotice>,
     feedback_dialog_open: bool,
+    browser_cmd_tx: std::sync::mpsc::Sender<BrowserCommand>,
+    browser_evt_rx: std::sync::mpsc::Receiver<BrowserEvent>,
+    browser_texture: Option<TextureHandle>,
+    browser_frame_size: (u32, u32),
+    browser_url_input: String,
+    browser_synced_url: String,
+    browser_text_input: String,
+    browser_notice: Option<StatusNotice>,
+    browser_capture_in_flight: bool,
+    browser_last_capture: Instant,
 }
 
 impl SanctuaryGuiApp {
@@ -1111,6 +1140,15 @@ impl SanctuaryGuiApp {
         let initial_logs: VecDeque<LogEntry> = logger::recent(MAX_LOG_HISTORY).into();
         let app_fields = load_app_setting_fields();
         let zone_fields = load_zone_setting_fields();
+        let (browser_cmd_tx, browser_evt_rx) = spawn_browser_worker();
+        let default_browser_url = {
+            let u = config::qzone_base_url();
+            if u.is_empty() {
+                "https://user.qzone.qq.com".to_string()
+            } else {
+                u
+            }
+        };
 
         Self {
             applied_theme_key: ((init_dark_t * 1000.0) as i32, gui_setting.hue.round() as i32),
@@ -1138,6 +1176,16 @@ impl SanctuaryGuiApp {
             config_notice: None,
             about_notice: None,
             feedback_dialog_open: false,
+            browser_cmd_tx,
+            browser_evt_rx,
+            browser_texture: None,
+            browser_frame_size: (1280, 860),
+            browser_url_input: default_browser_url,
+            browser_synced_url: String::new(),
+            browser_text_input: String::new(),
+            browser_notice: None,
+            browser_capture_in_flight: false,
+            browser_last_capture: Instant::now() - Duration::from_secs(5),
         }
     }
 
@@ -1238,6 +1286,8 @@ impl SanctuaryGuiApp {
             ui.set_width(ui.available_width());
             self.nav_item(ui, p, NavTab::Logs, "日志");
             ui.add_space(6.0);
+            self.nav_item(ui, p, NavTab::Browser, "浏览器");
+            ui.add_space(6.0);
             self.nav_item(ui, p, NavTab::Settings, "设置");
             ui.add_space(6.0);
             self.nav_item(ui, p, NavTab::About, "关于");
@@ -1303,6 +1353,7 @@ impl SanctuaryGuiApp {
         let icon_center = Pos2::new(rect.left() + 26.0, rect.center().y);
         match tab {
             NavTab::Logs => paint_doc_icon(painter, icon_center, 18.0, fg),
+            NavTab::Browser => paint_globe_icon(painter, icon_center, 18.0, fg),
             NavTab::Settings => paint_gear_icon(painter, icon_center, 18.0, fg),
             NavTab::About => paint_info_icon(painter, icon_center, 18.0, fg),
         }
@@ -1318,6 +1369,17 @@ impl SanctuaryGuiApp {
             },
             fg,
         );
+
+        // 当 QZone Sync 等待扫码/登录验证时，在「浏览器」导航项右侧显示醒目提示圆点
+        if tab == NavTab::Browser
+            && crate::sync::qzone_sync::chromium_status_snapshot().needs_login
+        {
+            painter.circle_filled(
+                Pos2::new(rect.right() - 16.0, rect.center().y),
+                4.5,
+                p.log_warn_err,
+            );
+        }
     }
 
     fn draw_logs_page(&mut self, ui: &mut Ui, p: &M3Palette) {
@@ -1974,6 +2036,434 @@ impl SanctuaryGuiApp {
                     });
             });
     }
+
+    fn drain_browser_events(&mut self, ctx: &Context) {
+        while let Ok(evt) = self.browser_evt_rx.try_recv() {
+            match evt {
+                BrowserEvent::Frame(img, w, h) => {
+                    self.browser_capture_in_flight = false;
+                    self.browser_frame_size = (w.max(1), h.max(1));
+                    if let Some(tex) = &mut self.browser_texture {
+                        tex.set(img, egui::TextureOptions::LINEAR);
+                    } else {
+                        self.browser_texture = Some(ctx.load_texture(
+                            "chromium_live_viewport",
+                            img,
+                            egui::TextureOptions::LINEAR,
+                        ));
+                    }
+                }
+                BrowserEvent::CaptureDone => {
+                    self.browser_capture_in_flight = false;
+                }
+                BrowserEvent::Notice(notice) => {
+                    self.browser_notice = Some(notice);
+                }
+            }
+        }
+    }
+
+    fn request_browser_capture(&mut self, force: bool) {
+        if self.browser_capture_in_flight && !force {
+            return;
+        }
+        if !force && self.browser_last_capture.elapsed() < Duration::from_millis(520) {
+            return;
+        }
+        self.browser_capture_in_flight = true;
+        self.browser_last_capture = Instant::now();
+        let _ = self.browser_cmd_tx.send(BrowserCommand::Capture);
+    }
+
+    fn draw_browser_page(&mut self, ui: &mut Ui, p: &M3Palette) {
+        let status = crate::sync::qzone_sync::chromium_status_snapshot();
+        if !status.url.is_empty() && status.url != self.browser_synced_url {
+            self.browser_synced_url = status.url.clone();
+            if self.browser_url_input.trim().is_empty() {
+                self.browser_url_input = status.url.clone();
+            }
+        }
+
+        if status.running {
+            self.request_browser_capture(false);
+        }
+
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("Chromium 浏览器")
+                    .font(font_medium(21.0))
+                    .color(p.on_surface),
+            );
+            ui.add_space(6.0);
+            let badge_text = if status.needs_login {
+                format!("等待登录验证 · CDP :{}", status.port)
+            } else if status.running {
+                format!("运行中 · CDP :{}", status.port)
+            } else {
+                "未运行".to_string()
+            };
+            draw_m3_badge(ui, p, &badge_text);
+        });
+
+        ui.add_space(10.0);
+
+        m3_card(p)
+            .inner_margin(Margin::symmetric(14.0, 10.0))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::new(7.0, 7.0);
+
+                    let url_w = (ui.available_width() - 290.0).clamp(160.0, 420.0);
+                    let resp = draw_m3_text_input(
+                        ui,
+                        p,
+                        &mut self.browser_url_input,
+                        "https://user.qzone.qq.com",
+                        url_w,
+                    );
+                    if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        let u = self.browser_url_input.trim().to_string();
+                        if !u.is_empty() {
+                            if status.running {
+                                let _ = self.browser_cmd_tx.send(BrowserCommand::Navigate(u));
+                            } else {
+                                let _ = self.browser_cmd_tx.send(BrowserCommand::Start(Some(u)));
+                            }
+                        }
+                    }
+
+                    if draw_m3_pill_button(ui, p, "前往", ButtonVariant::Tonal, 32.0).clicked() {
+                        let u = self.browser_url_input.trim().to_string();
+                        let target = if u.is_empty() {
+                            None
+                        } else {
+                            Some(u.clone())
+                        };
+                        if status.running {
+                            if let Some(go) = target {
+                                let _ = self.browser_cmd_tx.send(BrowserCommand::Navigate(go));
+                            }
+                        } else {
+                            let _ = self.browser_cmd_tx.send(BrowserCommand::Start(target));
+                        }
+                    }
+
+                    if status.running {
+                        if draw_m3_pill_button(ui, p, "刷新", ButtonVariant::Outlined, 32.0)
+                            .clicked()
+                        {
+                            let _ = self.browser_cmd_tx.send(BrowserCommand::Reload);
+                        }
+                        if status.manual {
+                            if draw_m3_pill_button(ui, p, "关闭", ButtonVariant::Outlined, 32.0)
+                                .clicked()
+                            {
+                                let _ = self.browser_cmd_tx.send(BrowserCommand::Stop);
+                                self.browser_texture = None;
+                            }
+                        }
+                    } else if draw_m3_pill_button(
+                        ui,
+                        p,
+                        "启动浏览器",
+                        ButtonVariant::Filled,
+                        32.0,
+                    )
+                    .clicked()
+                    {
+                        let target = if self.browser_url_input.trim().is_empty() {
+                            None
+                        } else {
+                            Some(self.browser_url_input.trim().to_string())
+                        };
+                        let _ = self.browser_cmd_tx.send(BrowserCommand::Start(target));
+                    }
+                });
+
+                if status.running {
+                    ui.add_space(7.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = Vec2::new(7.0, 6.0);
+                        let input_w = (ui.available_width() - 240.0).clamp(140.0, 320.0);
+                        let text_resp = draw_m3_text_input(
+                            ui,
+                            p,
+                            &mut self.browser_text_input,
+                            "向页面焦点输入框发送文字...",
+                            input_w,
+                        );
+                        let send_enter = text_resp.lost_focus()
+                            && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        if send_enter
+                            || draw_m3_pill_button(ui, p, "输入", ButtonVariant::Tonal, 30.0)
+                                .clicked()
+                        {
+                            let txt = std::mem::take(&mut self.browser_text_input);
+                            if !txt.is_empty() {
+                                let _ = self.browser_cmd_tx.send(BrowserCommand::InsertText(txt));
+                            }
+                        }
+                        if draw_m3_pill_button(ui, p, "回车", ButtonVariant::Outlined, 30.0)
+                            .clicked()
+                        {
+                            let _ = self
+                                .browser_cmd_tx
+                                .send(BrowserCommand::PressKey("Enter".to_string()));
+                        }
+                        if draw_m3_pill_button(ui, p, "退格", ButtonVariant::Outlined, 30.0)
+                            .clicked()
+                        {
+                            let _ = self
+                                .browser_cmd_tx
+                                .send(BrowserCommand::PressKey("Backspace".to_string()));
+                        }
+                    });
+                }
+
+                if let Some(notice) = &self.browser_notice {
+                    ui.add_space(6.0);
+                    let (txt, color) = match notice {
+                        StatusNotice::Ok(s) => (s.as_str(), p.log_info),
+                        StatusNotice::Err(s) => (s.as_str(), p.log_exception),
+                    };
+                    ui.label(RichText::new(txt).font(font_regular(12.5)).color(color));
+                }
+            });
+
+        ui.add_space(10.0);
+
+        let avail_h = ui.available_height().max(220.0);
+        Frame::none()
+            .fill(p.surface_container)
+            .stroke(Stroke::new(1.0_f32, p.outline_variant))
+            .rounding(Rounding::same(16.0))
+            .inner_margin(Margin::same(8.0))
+            .show(ui, |ui| {
+                ui.set_min_size(Vec2::new(ui.available_width(), (avail_h - 18.0).max(200.0)));
+                if status.running {
+                    if let Some(tex) = &self.browser_texture {
+                        let (fw, fh) = self.browser_frame_size;
+                        let aspect = fw as f32 / fh.max(1) as f32;
+                        let max_w = ui.available_width().max(120.0);
+                        let max_h = ui.available_height().max(120.0);
+                        let (disp_w, disp_h) = if max_w / max_h > aspect {
+                            (max_h * aspect, max_h)
+                        } else {
+                            (max_w, max_w / aspect)
+                        };
+                        ui.centered_and_justified(|ui| {
+                            let (img_rect, resp) = ui.allocate_exact_size(
+                                Vec2::new(disp_w, disp_h),
+                                Sense::click(),
+                            );
+                            let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+                            ui.painter().image(
+                                tex.id(),
+                                img_rect,
+                                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                                Color32::WHITE,
+                            );
+
+                            if resp.clicked() {
+                                if let Some(pos) = resp.interact_pointer_pos() {
+                                    let nx = ((pos.x - img_rect.left()) / img_rect.width())
+                                        .clamp(0.0, 1.0);
+                                    let ny = ((pos.y - img_rect.top()) / img_rect.height())
+                                        .clamp(0.0, 1.0);
+                                    let cx = nx as f64 * fw as f64;
+                                    let cy = ny as f64 * fh as f64;
+                                    let _ = self
+                                        .browser_cmd_tx
+                                        .send(BrowserCommand::Click(cx, cy));
+                                }
+                            }
+
+                            if resp.hovered() {
+                                let scroll_y = ui.input(|i| i.smooth_scroll_delta.y);
+                                if scroll_y.abs() > 1.0 {
+                                    if let Some(pos) = ui.input(|i| i.pointer.hover_pos()) {
+                                        let nx = ((pos.x - img_rect.left()) / img_rect.width())
+                                            .clamp(0.0, 1.0);
+                                        let ny = ((pos.y - img_rect.top()) / img_rect.height())
+                                            .clamp(0.0, 1.0);
+                                        let cx = nx as f64 * fw as f64;
+                                        let cy = ny as f64 * fh as f64;
+                                        let _ = self.browser_cmd_tx.send(BrowserCommand::Scroll(
+                                            cx,
+                                            cy,
+                                            (-scroll_y * 2.5) as f64,
+                                        ));
+                                    }
+                                }
+                            }
+                        });
+                    } else {
+                        ui.centered_and_justified(|ui| {
+                            ui.label(
+                                RichText::new("正在连接后台 Chromium 画面...")
+                                    .font(font_regular(14.0))
+                                    .color(p.on_surface_variant),
+                            );
+                        });
+                    }
+                } else {
+                    ui.centered_and_justified(|ui| {
+                        ui.vertical_centered(|ui| {
+                            ui.label(
+                                RichText::new("后台 Chromium 当前未运行")
+                                    .font(font_medium(15.0))
+                                    .color(p.on_surface),
+                            );
+                            ui.add_space(6.0);
+                            ui.label(
+                                RichText::new(
+                                    "点击上方「启动浏览器」可手动登录 QQ 空间；当 QZone Sync 需要扫码验证时，也会自动在此处显示画面。",
+                                )
+                                .font(font_regular(13.0))
+                                .color(p.on_surface_variant),
+                            );
+                        });
+                    });
+                }
+            });
+    }
+}
+
+fn draw_m3_text_input(
+    ui: &mut Ui,
+    p: &M3Palette,
+    text: &mut String,
+    hint: &str,
+    width: f32,
+) -> Response {
+    Frame::none()
+        .fill(p.surface)
+        .stroke(Stroke::new(1.0_f32, p.outline_variant))
+        .rounding(Rounding::same(16.0))
+        .inner_margin(Margin::symmetric(12.0, 6.0))
+        .show(ui, |ui| {
+            ui.set_width(width);
+            ui.add(
+                egui::TextEdit::singleline(text)
+                    .frame(false)
+                    .font(font_regular(13.0))
+                    .hint_text(RichText::new(hint).color(p.on_surface_variant))
+                    .desired_width(width),
+            )
+        })
+        .inner
+}
+
+fn spawn_browser_worker() -> (
+    std::sync::mpsc::Sender<BrowserCommand>,
+    std::sync::mpsc::Receiver<BrowserEvent>,
+) {
+    let (cmd_tx, cmd_rx) = std::sync::mpsc::channel::<BrowserCommand>();
+    let (evt_tx, evt_rx) = std::sync::mpsc::channel::<BrowserEvent>();
+    let _ = std::thread::Builder::new()
+        .name("sanctuary-browser-cdp".to_string())
+        .spawn(move || {
+            let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            else {
+                return;
+            };
+            let capture_and_send = |rt: &tokio::runtime::Runtime,
+                                    evt_tx: &std::sync::mpsc::Sender<BrowserEvent>| {
+                match rt.block_on(crate::sync::qzone_sync::chromium_capture_jpeg()) {
+                    Ok(jpeg) => {
+                        if let Ok(dyn_img) = image::load_from_memory(&jpeg) {
+                            let rgba = dyn_img.to_rgba8();
+                            let (w, h) = rgba.dimensions();
+                            let color_img = egui::ColorImage::from_rgba_unmultiplied(
+                                [w as usize, h as usize],
+                                rgba.as_raw(),
+                            );
+                            let _ = evt_tx.send(BrowserEvent::Frame(color_img, w, h));
+                            return;
+                        }
+                        let _ = evt_tx.send(BrowserEvent::CaptureDone);
+                    }
+                    Err(_) => {
+                        let _ = evt_tx.send(BrowserEvent::CaptureDone);
+                    }
+                }
+            };
+
+            while let Ok(cmd) = cmd_rx.recv() {
+                match cmd {
+                    BrowserCommand::Start(url) => {
+                        let _ = evt_tx.send(BrowserEvent::Notice(StatusNotice::Ok(
+                            "正在启动后台 Chromium...".to_string(),
+                        )));
+                        match rt.block_on(crate::sync::qzone_sync::start_manual_chromium(url)) {
+                            Ok(port) => {
+                                let _ = evt_tx.send(BrowserEvent::Notice(StatusNotice::Ok(
+                                    format!("后台 Chromium 已启动 (CDP :{})", port),
+                                )));
+                                std::thread::sleep(Duration::from_millis(600));
+                                capture_and_send(&rt, &evt_tx);
+                            }
+                            Err(e) => {
+                                let _ = evt_tx.send(BrowserEvent::Notice(StatusNotice::Err(
+                                    format!("启动失败: {}", e),
+                                )));
+                            }
+                        }
+                    }
+                    BrowserCommand::Stop => {
+                        crate::sync::qzone_sync::stop_manual_chromium();
+                        let _ = evt_tx.send(BrowserEvent::Notice(StatusNotice::Ok(
+                            "已关闭手动启动的后台 Chromium".to_string(),
+                        )));
+                    }
+                    BrowserCommand::Capture => {
+                        capture_and_send(&rt, &evt_tx);
+                    }
+                    BrowserCommand::Navigate(u) => {
+                        match rt.block_on(crate::sync::qzone_sync::chromium_navigate(&u)) {
+                            Ok(()) => {
+                                std::thread::sleep(Duration::from_millis(450));
+                                capture_and_send(&rt, &evt_tx);
+                            }
+                            Err(e) => {
+                                let _ = evt_tx.send(BrowserEvent::Notice(StatusNotice::Err(
+                                    format!("跳转失败: {}", e),
+                                )));
+                            }
+                        }
+                    }
+                    BrowserCommand::Reload => {
+                        let _ = rt.block_on(crate::sync::qzone_sync::chromium_reload());
+                        std::thread::sleep(Duration::from_millis(450));
+                        capture_and_send(&rt, &evt_tx);
+                    }
+                    BrowserCommand::Click(x, y) => {
+                        let _ = rt.block_on(crate::sync::qzone_sync::chromium_click(x, y));
+                        std::thread::sleep(Duration::from_millis(220));
+                        capture_and_send(&rt, &evt_tx);
+                    }
+                    BrowserCommand::Scroll(x, y, dy) => {
+                        let _ = rt.block_on(crate::sync::qzone_sync::chromium_scroll(x, y, dy));
+                        std::thread::sleep(Duration::from_millis(160));
+                        capture_and_send(&rt, &evt_tx);
+                    }
+                    BrowserCommand::InsertText(txt) => {
+                        let _ = rt.block_on(crate::sync::qzone_sync::chromium_insert_text(&txt));
+                        std::thread::sleep(Duration::from_millis(180));
+                        capture_and_send(&rt, &evt_tx);
+                    }
+                    BrowserCommand::PressKey(key) => {
+                        let _ = rt.block_on(crate::sync::qzone_sync::chromium_press_key(&key));
+                        std::thread::sleep(Duration::from_millis(200));
+                        capture_and_send(&rt, &evt_tx);
+                    }
+                }
+            }
+        });
+    (cmd_tx, evt_rx)
 }
 
 impl eframe::App for SanctuaryGuiApp {
@@ -1988,6 +2478,7 @@ impl eframe::App for SanctuaryGuiApp {
 
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         self.drain_logs();
+        self.drain_browser_events(ctx);
         let (p, theme_animating) = self.sync_theme_if_needed(ctx);
         handle_frameless_window_resize(ctx);
 
@@ -2066,6 +2557,7 @@ impl eframe::App for SanctuaryGuiApp {
 
                 match self.active_tab {
                     NavTab::Logs => self.draw_logs_page(ui, &p),
+                    NavTab::Browser => self.draw_browser_page(ui, &p),
                     NavTab::Settings => self.draw_settings_page(ui, &p),
                     NavTab::About => self.draw_about_page(ui, &p),
                 }
@@ -2952,6 +3444,30 @@ fn paint_gear_icon(painter: &egui::Painter, center: Pos2, size: f32, color: Colo
         let dir = Vec2::new(angle.cos(), angle.sin());
         painter.line_segment([center + dir * r_mid, center + dir * r_outer], stroke);
     }
+}
+
+/// 绘制左侧导航栏“浏览器”地球图标。
+fn paint_globe_icon(painter: &egui::Painter, center: Pos2, size: f32, color: Color32) {
+    let r = size * 0.44;
+    let stroke = Stroke::new(1.5_f32, color);
+    painter.circle_stroke(center, r, stroke);
+    // 赤道横线
+    painter.line_segment(
+        [Pos2::new(center.x - r, center.y), Pos2::new(center.x + r, center.y)],
+        Stroke::new(1.25_f32, color),
+    );
+    // 经线椭圆（用左右弧线近似）
+    let mut left_arc = Vec::with_capacity(13);
+    let mut right_arc = Vec::with_capacity(13);
+    for i in 0..=12 {
+        let t = -std::f32::consts::FRAC_PI_2 + std::f32::consts::PI * (i as f32 / 12.0);
+        let y = center.y + r * t.sin();
+        let dx = r * 0.48 * t.cos();
+        left_arc.push(Pos2::new(center.x - dx, y));
+        right_arc.push(Pos2::new(center.x + dx, y));
+    }
+    painter.add(egui::Shape::line(left_arc, Stroke::new(1.2_f32, color)));
+    painter.add(egui::Shape::line(right_arc, Stroke::new(1.2_f32, color)));
 }
 
 /// 绘制左侧导航栏“关于”信息圆圈图标。

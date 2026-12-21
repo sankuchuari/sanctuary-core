@@ -278,6 +278,185 @@ pub fn stop_manual_chromium() -> bool {
     }
 }
 
+/// 后台无头 Chromium 当前状态快照（供原生 GUI「浏览器」面板直接读取）。
+#[derive(Debug, Clone, Default)]
+pub struct ChromiumStatusSnapshot {
+    pub running: bool,
+    pub port: u16,
+    pub needs_login: bool,
+    pub sync_running: bool,
+    pub manual: bool,
+    pub status: String,
+    pub url: String,
+}
+
+/// 读取当前后台 Chromium 运行状态快照。
+pub fn chromium_status_snapshot() -> ChromiumStatusSnapshot {
+    let st = chromium_state();
+    let port = st.active_port.load(Ordering::Relaxed);
+    let status = st.status.lock().map(|s| s.clone()).unwrap_or_default();
+    let url = st.last_url.lock().map(|s| s.clone()).unwrap_or_default();
+    let manual = st.manual_guard.lock().map(|g| g.is_some()).unwrap_or(false);
+    ChromiumStatusSnapshot {
+        running: port != 0,
+        port,
+        needs_login: st.needs_login.load(Ordering::Relaxed),
+        sync_running: is_sync_running(),
+        manual,
+        status,
+        url,
+    }
+}
+
+async fn connect_active_cdp() -> Result<CdpClient, String> {
+    let port = get_active_cdp_port();
+    if port == 0 {
+        return Err("后台 Chromium 未运行".to_string());
+    }
+    let ws = get_cdp_ws_url_once(port).await?;
+    CdpClient::connect(port, &ws).await
+}
+
+/// 抓取当前后台 Chromium 页面 JPEG 截图字节流。
+pub async fn chromium_capture_jpeg() -> Result<Vec<u8>, String> {
+    let mut cdp = connect_active_cdp().await?;
+    let res = cdp
+        .call(
+            "Page.captureScreenshot",
+            json!({
+                "format": "jpeg",
+                "quality": 75
+            }),
+        )
+        .await?;
+    let b64 = res
+        .get("data")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "CDP 截图响应缺少 data 字段".to_string())?;
+    BASE64
+        .decode(b64)
+        .map_err(|e| format!("解码截图数据失败: {}", e))
+}
+
+/// 控制后台 Chromium 跳转至指定 URL。
+pub async fn chromium_navigate(url: &str) -> Result<(), String> {
+    let trimmed = url.trim();
+    if trimmed.is_empty() {
+        return Err("URL 不能为空".to_string());
+    }
+    let target = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        trimmed.to_string()
+    } else {
+        format!("https://{}", trimmed)
+    };
+    let mut cdp = connect_active_cdp().await?;
+    cdp.call("Page.navigate", json!({ "url": target })).await?;
+    set_chromium_url(target);
+    Ok(())
+}
+
+/// 刷新后台 Chromium 当前页面。
+pub async fn chromium_reload() -> Result<(), String> {
+    let mut cdp = connect_active_cdp().await?;
+    cdp.call("Page.reload", json!({ "ignoreCache": false })).await?;
+    Ok(())
+}
+
+/// 向后台 Chromium 指定视口坐标发送鼠标左键点击。
+pub async fn chromium_click(x: f64, y: f64) -> Result<(), String> {
+    let mut cdp = connect_active_cdp().await?;
+    cdp.call(
+        "Input.dispatchMouseEvent",
+        json!({ "type": "mouseMoved", "x": x, "y": y }),
+    )
+    .await?;
+    cdp.call(
+        "Input.dispatchMouseEvent",
+        json!({
+            "type": "mousePressed",
+            "x": x,
+            "y": y,
+            "button": "left",
+            "clickCount": 1
+        }),
+    )
+    .await?;
+    cdp.call(
+        "Input.dispatchMouseEvent",
+        json!({
+            "type": "mouseReleased",
+            "x": x,
+            "y": y,
+            "button": "left",
+            "clickCount": 1
+        }),
+    )
+    .await?;
+    Ok(())
+}
+
+/// 向后台 Chromium 指定视口坐标发送滚轮滚动事件。
+pub async fn chromium_scroll(x: f64, y: f64, delta_y: f64) -> Result<(), String> {
+    let mut cdp = connect_active_cdp().await?;
+    cdp.call(
+        "Input.dispatchMouseEvent",
+        json!({
+            "type": "mouseWheel",
+            "x": x,
+            "y": y,
+            "deltaX": 0.0,
+            "deltaY": delta_y
+        }),
+    )
+    .await?;
+    Ok(())
+}
+
+/// 向后台 Chromium 当前焦点输入框插入文本。
+pub async fn chromium_insert_text(text: &str) -> Result<(), String> {
+    if text.is_empty() {
+        return Ok(());
+    }
+    let mut cdp = connect_active_cdp().await?;
+    cdp.call("Input.insertText", json!({ "text": text })).await?;
+    Ok(())
+}
+
+/// 向后台 Chromium 发送功能按键（Enter / Backspace / Tab / Escape）。
+pub async fn chromium_press_key(key: &str) -> Result<(), String> {
+    let (key_name, code, vk) = match key {
+        "Enter" => ("Enter", "Enter", 13),
+        "Backspace" => ("Backspace", "Backspace", 8),
+        "Tab" => ("Tab", "Tab", 9),
+        "Escape" => ("Escape", "Escape", 27),
+        _ => return Ok(()),
+    };
+    let mut cdp = connect_active_cdp().await?;
+    cdp.call(
+        "Input.dispatchKeyEvent",
+        json!({
+            "type": "rawKeyDown",
+            "key": key_name,
+            "code": code,
+            "windowsVirtualKeyCode": vk,
+            "nativeVirtualKeyCode": vk
+        }),
+    )
+    .await?;
+    cdp.call(
+        "Input.dispatchKeyEvent",
+        json!({
+            "type": "keyUp",
+            "key": key_name,
+            "code": code,
+            "windowsVirtualKeyCode": vk,
+            "nativeVirtualKeyCode": vk
+        }),
+    )
+    .await?;
+    Ok(())
+}
+
 struct BrowserGuard {
     child: Child,
     port: u16,
