@@ -1265,20 +1265,15 @@ impl SanctuaryGuiApp {
 
     fn draw_nav_drawer(&mut self, ui: &mut Ui, p: &M3Palette) {
         // macOS：悬浮卡片左上角自绘红黄绿窗口控制按钮；
-        // Windows：仅保留顶部拖拽条，控制按钮移至右上角；
-        // Linux：使用系统原生标题栏与窗口控制按钮，仅保留顶部留白
+        // Windows / Linux：无边框窗口，侧栏保留顶部拖拽条，窗口控制按钮位于右上角
         #[cfg(target_os = "macos")]
         {
             draw_window_controls(ui);
             ui.add_space(12.0);
         }
-        #[cfg(target_os = "windows")]
+        #[cfg(not(target_os = "macos"))]
         {
             draw_sidebar_drag_strip(ui);
-            ui.add_space(6.0);
-        }
-        #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
-        {
             ui.add_space(6.0);
         }
 
@@ -1968,7 +1963,8 @@ impl SanctuaryGuiApp {
             .show(ctx, |ui| {
                 let (rect, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
                 let scrim = Color32::from_black_alpha(if p.dark { 150 } else { 92 });
-                ui.painter().rect_filled(rect, Rounding::ZERO, scrim);
+                ui.painter()
+                    .rect_filled(rect, linux_window_rounding(ctx), scrim);
                 if resp.clicked() {
                     self.feedback_dialog_open = false;
                 }
@@ -2494,14 +2490,40 @@ fn spawn_browser_worker() -> (
     (cmd_tx, evt_rx)
 }
 
+fn linux_window_rounding(ctx: &Context) -> Rounding {
+    #[cfg(target_os = "linux")]
+    {
+        let is_max = ctx.input(|i| {
+            i.viewport().maximized.unwrap_or(false) || i.viewport().fullscreen.unwrap_or(false)
+        });
+        if is_max {
+            Rounding::ZERO
+        } else {
+            Rounding::same(14.0)
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = ctx;
+        Rounding::ZERO
+    }
+}
+
 impl eframe::App for SanctuaryGuiApp {
     fn clear_color(&self, _visuals: &Visuals) -> [f32; 4] {
-        [
-            self.last_surface.r() as f32 / 255.0,
-            self.last_surface.g() as f32 / 255.0,
-            self.last_surface.b() as f32 / 255.0,
-            1.0,
-        ]
+        #[cfg(target_os = "linux")]
+        {
+            [0.0, 0.0, 0.0, 0.0]
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            [
+                self.last_surface.r() as f32 / 255.0,
+                self.last_surface.g() as f32 / 255.0,
+                self.last_surface.b() as f32 / 255.0,
+                1.0,
+            ]
+        }
     }
 
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
@@ -2524,11 +2546,34 @@ impl eframe::App for SanctuaryGuiApp {
             192.0
         };
 
+        #[cfg(target_os = "linux")]
+        {
+            // Linux 无边框透明窗口：四角统一圆角与细描边，避免 sctk-adwaita 直角外框突出
+            let rounding = linux_window_rounding(ctx);
+            let border = if rounding == Rounding::ZERO {
+                Stroke::NONE
+            } else {
+                Stroke::new(1.0_f32, p.outline_variant)
+            };
+            ctx.layer_painter(egui::LayerId::background()).rect(
+                ctx.screen_rect().shrink(0.5),
+                rounding,
+                p.surface,
+                border,
+            );
+        }
+
+        let panel_fill = if cfg!(target_os = "linux") {
+            Color32::TRANSPARENT
+        } else {
+            p.surface
+        };
+
         egui::SidePanel::left("sanctuary_nav_drawer")
             .resizable(false)
             .show_separator_line(false)
             .exact_width(drawer_w)
-            .frame(Frame::none().fill(p.surface))
+            .frame(Frame::none().fill(panel_fill))
             .show(ctx, |ui| {
                 // 严格按窗口可视边界计算悬浮圆角侧栏卡片区域，避免底部与边缘裁剪溢出
                 let outer = ui.max_rect();
@@ -2551,7 +2596,7 @@ impl eframe::App for SanctuaryGuiApp {
 
         egui::CentralPanel::default()
             .frame(
-                Frame::none().fill(p.surface).inner_margin(Margin {
+                Frame::none().fill(panel_fill).inner_margin(Margin {
                     left: 14.0,
                     right: 20.0,
                     top: 18.0,
@@ -2559,13 +2604,13 @@ impl eframe::App for SanctuaryGuiApp {
                 }),
             )
             .show(ctx, |ui| {
-                // 右侧内容区顶部窄条同样支持拖拽移动窗口与双击最大化；Windows 下避开右上角控制按钮区域
-                let right_reserved = if cfg!(target_os = "windows") {
+                // 右侧内容区顶部窄条同样支持拖拽移动窗口与双击最大化；Windows / Linux 下避开右上角控制按钮区域
+                let right_reserved = if cfg!(not(target_os = "macos")) {
                     136.0
                 } else {
                     0.0
                 };
-                let drag_h = if cfg!(target_os = "windows") { 28.0 } else { 16.0 };
+                let drag_h = if cfg!(not(target_os = "macos")) { 28.0 } else { 16.0 };
                 let top_drag = Rect::from_min_size(
                     Pos2::new(ui.max_rect().left(), 0.0),
                     Vec2::new((ui.max_rect().width() - right_reserved).max(0.0), drag_h),
@@ -3751,8 +3796,8 @@ fn draw_window_controls(ui: &mut Ui) {
     }
 }
 
-/// Windows 侧栏顶部无按钮拖拽条（隐藏 macOS 三色圆点，仅保留窗口拖动与双击最大化）。
-#[cfg(target_os = "windows")]
+/// Windows / Linux 侧栏顶部无按钮拖拽条（仅保留窗口拖动与双击最大化）。
+#[cfg(not(target_os = "macos"))]
 fn draw_sidebar_drag_strip(ui: &mut Ui) {
     let total_w = ui.available_width();
     let (row_rect, _) = ui.allocate_exact_size(Vec2::new(total_w, 12.0), Sense::hover());
@@ -3771,8 +3816,8 @@ fn draw_sidebar_drag_strip(ui: &mut Ui) {
     }
 }
 
-/// Windows 无边框窗口右上角三枚矢量控制按钮（最小化 `—` / 最大化或还原 `□` / 关闭 `×`）。
-#[cfg(target_os = "windows")]
+/// Windows / Linux 无边框窗口右上角三枚矢量控制按钮（最小化 `—` / 最大化或还原 `□` / 关闭 `×`）。
+#[cfg(not(target_os = "macos"))]
 fn draw_windows_caption_buttons(ctx: &Context, p: &M3Palette) {
     let is_max = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
     egui::Area::new(egui::Id::new("windows_caption_buttons"))
@@ -3920,7 +3965,7 @@ fn draw_windows_caption_buttons(ctx: &Context, p: &M3Palette) {
         });
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "macos")]
 fn draw_windows_caption_buttons(_ctx: &Context, _p: &M3Palette) {}
 
 /// 对 `project_icon.jpg` 按主体区域居中裁切为正方形并高质量缩放。
@@ -4415,8 +4460,8 @@ mod windows_native {
     pub fn sync_window_surface(_surface: Color32, _dark: bool) {}
 }
 
-/// Windows 无边框模式下支持 8 方向边缘/四角拖拽缩放，还原与 macOS 一致的交互手感。
-#[cfg(target_os = "windows")]
+/// Windows / Linux 无边框模式下支持 8 方向边缘/四角拖拽缩放。
+#[cfg(not(target_os = "macos"))]
 fn handle_frameless_window_resize(ctx: &Context) {
     if ctx.input(|i| i.viewport().maximized.unwrap_or(false)) {
         return;
@@ -4466,7 +4511,7 @@ fn handle_frameless_window_resize(ctx: &Context) {
     }
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "macos")]
 fn handle_frameless_window_resize(_ctx: &Context) {}
 
 /// 启动原生 Material 3 服务端桌面 GUI 窗口（必须在主线程调用）。
@@ -4480,10 +4525,15 @@ pub fn run_gui() -> Result<(), String> {
         .with_fullsize_content_view(true)
         .with_inner_size([960.0, 660.0])
         .with_min_inner_size([420.0, 420.0]);
-    #[cfg(target_os = "windows")]
+    #[cfg(not(target_os = "macos"))]
     {
-        // Windows 下隐藏系统默认标题栏，配合 DWM 圆角阴影与自绘右上角控制按钮
+        // Windows / Linux 下隐藏系统默认标题栏，使用统一的无边框圆角外观与自绘右上角控制按钮
         viewport = viewport.with_decorations(false);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        // Linux 下启用透明帧缓冲，由自绘四角圆角背景彻底消除 Wayland CSD 直角外框
+        viewport = viewport.with_transparent(true);
     }
     if let Some(icon) = build_app_icon_data() {
         viewport = viewport.with_icon(Arc::new(icon));
