@@ -1264,8 +1264,10 @@ impl SanctuaryGuiApp {
     }
 
     fn draw_nav_drawer(&mut self, ui: &mut Ui, p: &M3Palette) {
-        // macOS / Linux：悬浮卡片左上角自绘红黄绿窗口控制按钮；Windows：仅保留顶部拖拽条，控制按钮移至右上角
-        #[cfg(not(target_os = "windows"))]
+        // macOS：悬浮卡片左上角自绘红黄绿窗口控制按钮；
+        // Windows：仅保留顶部拖拽条，控制按钮移至右上角；
+        // Linux：使用系统原生标题栏与窗口控制按钮，仅保留顶部留白
+        #[cfg(target_os = "macos")]
         {
             draw_window_controls(ui);
             ui.add_space(12.0);
@@ -1273,6 +1275,10 @@ impl SanctuaryGuiApp {
         #[cfg(target_os = "windows")]
         {
             draw_sidebar_drag_strip(ui);
+            ui.add_space(6.0);
+        }
+        #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+        {
             ui.add_space(6.0);
         }
 
@@ -3588,7 +3594,7 @@ fn draw_theme_orb_button(ui: &mut Ui, p: &M3Palette, is_dark: bool) -> Response 
 
 /// 在悬浮侧栏左上角绘制舒适内缩的 macOS 风格窗口控制按钮（红关闭 / 黄最小化 / 绿最大化），
 /// 右侧空白区域支持直接拖拽移动窗口与双击切换最大化。
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "macos")]
 fn draw_window_controls(ui: &mut Ui) {
     let row_h = 22.0;
     let total_w = ui.available_width();
@@ -4476,7 +4482,7 @@ pub fn run_gui() -> Result<(), String> {
         .with_min_inner_size([420.0, 420.0]);
     #[cfg(target_os = "windows")]
     {
-        // Windows 下隐藏系统默认标题栏，配合 DWM 圆角阴影与自绘左上角控制按钮，与 macOS 界面保持一致
+        // Windows 下隐藏系统默认标题栏，配合 DWM 圆角阴影与自绘右上角控制按钮
         viewport = viewport.with_decorations(false);
     }
     if let Some(icon) = build_app_icon_data() {
