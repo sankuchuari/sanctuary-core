@@ -1,33 +1,112 @@
+<div align="center">
+
+<a name="readme-top"></a>
+
+<img src="./docs/assets/logo.png" width="128" height="128" alt="Sanctuary Core Logo" />
+
 # Sanctuary Core
 
-[English](./README.en.md) | **简体中文**
+**高性能自托管个人空间、博客与低延迟直播引擎（Rust）**
 
-**Sanctuary Core** 是一个使用 Rust 编写的高性能个人站点与实时内容服务端，集成了原生桌面控制界面（GUI）与无头服务端模式（`--nogui`）。它开箱即用，支持博客与个人空间展示、可迁移的 `.style` 网页样式组件包、OBS 低延迟直播推流（RTMP / SRT）与多协议播放、音乐媒体服务、实时日志落盘以及可选的 HTTPS/TLS 加密访问。
+[English](./README.en.md) · **简体中文**
 
----
+<p>
+  <a href="./LICENSE"><strong>BSD-3-Clause</strong></a>
+  · <code>Rust 1.85+</code>
+  · <code>Edition 2024</code>
+  · <code>IPv4 / IPv6</code>
+</p>
+
+<p>
+  <a href="#核心特性">核心特性</a> ·
+  <a href="#架构与直播链路">架构与直播链路</a> ·
+  <a href="#文档导航">文档导航</a> ·
+  <a href="#快速开始">快速开始</a> ·
+  <a href="#项目结构">项目结构</a> ·
+  <a href="#star-history">Star History</a>
+</p>
+
+</div>
+
+**Sanctuary Core** 是一个使用 Rust（`axum` + `tokio` + `sqlx`）编写的高性能个人站点与实时内容服务端，集成了原生桌面控制界面（GUI）与无头服务端模式（`--nogui`）。它开箱即用，支持博客与个人空间展示、可迁移的 `.style` 网页样式组件包、OBS 低延迟直播推流（RTMP / SRT）与多协议播放、音乐媒体服务、实时日志落盘以及可选的 HTTPS/TLS 加密访问。
 
 ## 核心特性
 
-- **双模式运行**：默认启动原生桌面应用（日志监控、可视化配置编辑、主题色调与日夜切换、实时落盘日志与反馈入口）；同时支持 `--nogui` 无头模式，适合部署在 Linux / Windows 服务器。
-- **模块化 Rust 架构**：代码按功能域清晰划分为 `core`、`storage`、`net`、`media`、`sync`、`web`、`app` 七大模块，附带规范化 rustdoc 文档注释。
-- **可迁移 `.style` 网页样式组件包**：前端样式、脚本与网页背景图统一封装为独立的 `.style` 目录包（内置 `Material-Design-3.style`），支持自由替换静态背景图、关闭或叠加 Canvas 动效，方便二次开发与主题分享。
-- **内置 OBS 直播推流与低延迟播放**：原生实现 RTMP 1.0（TCP `1935`）与 SRT v5（UDP `9000`）推流接入，零重编码封装分发至 WebRTC (WHEP)、LL-HLS、WS-fMP4 与 HTTP-FLV。
-- **双栈网络与安全防护**：原生支持 IPv4 / IPv6 双栈监听、可选 `rustls` HTTPS/TLS、内置频率限流与 DDoS 防护、自动公网连通性探测。
-- **零侵入式敏感数据隔离**：完善 `.gitignore` 规则，默认忽略 `setting.json`、证书私钥、SQLite 数据库、运行日志与个人内容目录，Fork 后可安全开发。
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>🖥️ 双模式运行</h3>
+      默认启动原生桌面应用（日志监控、可视化配置编辑、主题色调与日夜切换、实时落盘日志与反馈入口）；同时支持 <code>--nogui</code> 无头模式，适合部署在 Linux / Windows 服务器。
+    </td>
+    <td width="50%" valign="top">
+      <h3>📡 OBS 直播推流与低延迟播放</h3>
+      原生实现 RTMP 1.0（TCP <code>1935</code>）与 SRT v5（UDP <code>9000</code>）双栈推流接入，零重编码封装分发至 WebRTC (WHEP)、LL-HLS、WS-fMP4 与 HTTP-FLV。
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>🎨 可迁移 <code>.style</code> 样式组件包</h3>
+      前端样式、脚本与网页背景图统一封装为独立的 <code>.style</code> 目录包（内置 <code>Material-Design-3.style</code>），支持自由替换静态背景图、关闭或叠加 Canvas 动效。
+    </td>
+    <td width="50%" valign="top">
+      <h3>🧱 模块化 Rust 架构</h3>
+      代码按功能域清晰划分为 <code>core</code>、<code>storage</code>、<code>net</code>、<code>media</code>、<code>sync</code>、<code>web</code>、<code>app</code> 七大模块，支持通过 Cargo Features 按需裁剪可选依赖。
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>🌐 双栈网络与安全防护</h3>
+      原生支持 IPv4 / IPv6 双栈监听、可选 <code>rustls</code> HTTPS/TLS、内置频率限流与 DDoS 防护，以及自动公网连通性探测。
+    </td>
+    <td width="50%" valign="top">
+      <h3>🔒 零侵入式敏感数据隔离</h3>
+      完善 <code>.gitignore</code> 规则，默认忽略 <code>setting.json</code>、证书私钥、SQLite 数据库、运行日志与个人内容目录，Fork 后可安全开发。
+    </td>
+  </tr>
+</table>
 
----
+## 架构与直播链路
+
+```mermaid
+flowchart LR
+    subgraph Client["访问与推流端"]
+        Browser["浏览器访客"]
+        OBS["OBS Studio<br/>RTMP 1935 / SRT 9000"]
+    end
+
+    subgraph Core["Sanctuary Core (Rust / Tokio)"]
+        Net["网络与安全层<br/>IPv4/IPv6 · rustls · DDoS 限流"]
+        Web["Axum Web & SSR<br/>.style 主题组件包"]
+        DB["双 SQLite 存储<br/>sanctuary.db / zone_content.db"]
+        Ingest["原生直播接入<br/>RTMP 1.0 / SRT v5"]
+        Hub["LiveHub<br/>GOP 缓存与零重编码分发"]
+        Opt["可选 Features<br/>music (.ncm) · sync (X/QZone)"]
+    end
+
+    subgraph Play["低延迟播放输出"]
+        WHEP["WebRTC (WHEP)"]
+        LLHLS["LL-HLS"]
+        WS["WS-fMP4 / HTTP-FLV"]
+    end
+
+    Browser --> Net --> Web
+    Web --> DB
+    Web -.-> Opt
+    OBS --> Ingest --> Hub
+    Hub --> WHEP
+    Hub --> LLHLS
+    Hub --> WS
+```
 
 ## 文档导航
 
 | 文档 | 中文版 | English |
-| :--- | :--- | :--- |
+| :--- | :---: | :---: |
 | **使用说明与操作逻辑**（GUI / 无头模式、配置项、目录结构、日志与 HTTPS） | [docs/zh/usage.md](./docs/zh/usage.md) | [docs/en/usage.md](./docs/en/usage.md) |
 | **OBS 直播推流与播放配置**（RTMP / SRT 接入、OBS 推荐参数、排障） | [docs/zh/obs-streaming.md](./docs/zh/obs-streaming.md) | [docs/en/obs-streaming.md](./docs/en/obs-streaming.md) |
 | **`.style` 样式组件包编写规范**（`Material-Design-3.style` 结构、背景图与动效叠加） | [docs/zh/style-pack.md](./docs/zh/style-pack.md) | [docs/en/style-pack.md](./docs/en/style-pack.md) |
 | **依赖版本锁定、补丁与 Cargo Features 说明** | [docs/DEPENDENCIES.md](./docs/DEPENDENCIES.md) | [docs/DEPENDENCIES.md](./docs/DEPENDENCIES.md) |
-| **贡献指南与版本变更记录** | [CONTRIBUTING.md](./CONTRIBUTING.md) / [CHANGELOG.md](./CHANGELOG.md) | [CONTRIBUTING.md](./CONTRIBUTING.md) / [CHANGELOG.md](./CHANGELOG.md) |
-
----
+| **贡献指南与版本变更记录** | [CONTRIBUTING.md](./CONTRIBUTING.md) · [CHANGELOG.md](./CHANGELOG.md) | [CONTRIBUTING.md](./CONTRIBUTING.md) · [CHANGELOG.md](./CHANGELOG.md) |
 
 ## 快速开始
 
@@ -71,8 +150,8 @@ cargo build --release --no-default-features
 
 | Feature | 默认启用 | 说明 |
 | :--- | :---: | :--- |
-| `music` | 是 | 本地音乐库扫描、播放列表与 `.ncm` 音频解密支持（引入 `ncmdump`） |
-| `sync` | 是 | 外部动态自动同步（X / QQ 空间后台轮询与全局重扫接口） |
+| `music` | ✅ | 本地音乐库扫描、播放列表与 `.ncm` 音频解密支持（引入 `ncmdump`） |
+| `sync` | ✅ | 外部动态自动同步（X / QQ 空间后台轮询与全局重扫接口） |
 | `--no-default-features` | — | 仅编译核心博客、直播推流/分发与管理后台，缩小编译体积与攻击面 |
 
 详细依赖锁定策略与本地 `patches/webrtc-ice` 补丁说明请参阅 [docs/DEPENDENCIES.md](./docs/DEPENDENCIES.md)。
@@ -86,8 +165,6 @@ cargo install cargo-bundle
 cargo bundle --release
 # 生成路径：target/release/bundle/osx/Sanctuary Core.app
 ```
-
----
 
 ## 项目结构
 
@@ -113,13 +190,26 @@ sanctuary-core/
 │   ├── web/                    # Web 渲染层（HTML 壳层、压缩、.style 组件包加载器）
 │   └── app/                    # 原生桌面控制界面（egui / eframe）
 ├── docs/
+│   ├── assets/                 # README 图标等文档静态资源
 │   ├── zh/                     # 中文详细文档
 │   └── en/                     # English documentation
-└── tests/                      # 集成测试
+└── tests/                      # 单元与直播链路集成测试
 ```
 
----
+## Star History
 
-## 问题反馈
+<a name="star-history"></a>
+
+<!-- star-history:start -->
+> 提示：由于 GitHub 自 2026 年 6 月 30 日起限制了第三方对 stargazers 时间线接口的匿名访问，可将仓库内自托管生成的 `docs/assets/star-history-light.svg` / `star-history-dark.svg` 或下方对话提供的 Star History 图表标签粘贴到此处。
+<!-- star-history:end -->
+
+## 问题反馈与开源协议
 
 如遇到崩溃或功能异常，可在桌面端 **关于 → 提交反馈** 中直接打开日志目录并跳转至 [GitHub Issues](https://github.com/sankuchuari/sanctuary-core/issues/new)，提交时请附带 `log/` 目录下最近的 `.log` 文件以便定位问题。
+
+本项目基于 [BSD-3-Clause](./LICENSE) 协议开源。
+
+<div align="center">
+  <sub>如果 Sanctuary Core 对你有帮助，欢迎点一个 ⭐ Star！ · <a href="#readme-top">返回顶部 ↑</a></sub>
+</div>

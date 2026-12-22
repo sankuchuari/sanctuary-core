@@ -1,33 +1,112 @@
+<div align="center">
+
+<a name="readme-top"></a>
+
+<img src="./docs/assets/logo.png" width="128" height="128" alt="Sanctuary Core Logo" />
+
 # Sanctuary Core
 
-**English** | [简体中文](./README.md)
+**Self-hosted personal space, blog & low-latency live-media server written in Rust**
 
-**Sanctuary Core** is a high-performance personal site and live-media server written in Rust, combining a native desktop control interface (GUI) with a headless server mode (`--nogui`). It ships ready to run with personal blog and zone rendering, portable `.style` web theme component packs, built-in OBS low-latency live streaming (RTMP / SRT), music hosting, real-time log persistence, and optional HTTPS/TLS encryption.
+**English** · [简体中文](./README.md)
 
----
+<p>
+  <a href="./LICENSE"><strong>BSD-3-Clause</strong></a>
+  · <code>Rust 1.85+</code>
+  · <code>Edition 2024</code>
+  · <code>IPv4 / IPv6</code>
+</p>
+
+<p>
+  <a href="#key-features">Features</a> ·
+  <a href="#architecture--live-pipeline">Architecture</a> ·
+  <a href="#documentation">Docs</a> ·
+  <a href="#quick-start">Quick Start</a> ·
+  <a href="#project-structure">Structure</a> ·
+  <a href="#star-history">Star History</a>
+</p>
+
+</div>
+
+**Sanctuary Core** is a high-performance personal site and live-media server written in Rust (`axum` + `tokio` + `sqlx`), combining a native desktop control interface (GUI) with a headless server mode (`--nogui`). It ships ready to run with personal blog and zone rendering, portable `.style` web theme component packs, built-in OBS low-latency live streaming (RTMP / SRT), music hosting, real-time log persistence, and optional HTTPS/TLS encryption.
 
 ## Key Features
 
-- **Dual Execution Modes**: Launches a native desktop app by default (real-time log viewer, visual config editor, accent hue & light/dark transitions, and one-click feedback), or runs headless via `--nogui` for Linux / Windows server deployments.
-- **Modular Rust Architecture**: Cleanly organized into 7 functional domains (`core`, `storage`, `net`, `media`, `sync`, `web`, `app`) with standardized rustdoc documentation.
-- **Portable `.style` Theme Component Packs**: Frontend stylesheets, scripts, and static background images are packaged into self-contained `.style` directories (shipping with `Material-Design-3.style`). Developers can easily drop in static background images and either disable or overlay the Canvas effects.
-- **Built-in OBS Live Ingest & Low-Latency Playback**: Native RTMP 1.0 (TCP `1935`) and SRT v5 (UDP `9000`) ingest with zero-reencode remuxing to WebRTC (WHEP), LL-HLS, WS-fMP4, and HTTP-FLV.
-- **Dual-Stack Networking & Security**: Native IPv4 / IPv6 dual-stack listening, optional `rustls` HTTPS/TLS, built-in rate limiting & DDoS mitigation, and automatic public reachability probing.
-- **Safe Forking Out of the Box**: Comprehensive `.gitignore` excludes `setting.json`, TLS private keys/certs, SQLite databases, runtime logs, and personal content folders so forks never leak secrets.
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>🖥️ Dual Execution Modes</h3>
+      Launches a native desktop app by default (real-time log viewer, visual config editor, accent hue &amp; light/dark transitions, and one-click feedback), or runs headless via <code>--nogui</code> for Linux / Windows servers.
+    </td>
+    <td width="50%" valign="top">
+      <h3>📡 OBS Live Ingest &amp; Playback</h3>
+      Native RTMP 1.0 (TCP <code>1935</code>) and SRT v5 (UDP <code>9000</code>) dual-stack ingest with zero-reencode remuxing to WebRTC (WHEP), LL-HLS, WS-fMP4, and HTTP-FLV.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>🎨 Portable <code>.style</code> Theme Packs</h3>
+      Frontend stylesheets, scripts, and static background images are packaged into self-contained <code>.style</code> directories (shipping with <code>Material-Design-3.style</code>) with toggleable Canvas effects.
+    </td>
+    <td width="50%" valign="top">
+      <h3>🧱 Modular Rust Architecture</h3>
+      Cleanly organized into 7 domains (<code>core</code>, <code>storage</code>, <code>net</code>, <code>media</code>, <code>sync</code>, <code>web</code>, <code>app</code>) with optional Cargo Features to trim dependencies.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>🌐 Dual-Stack &amp; Security</h3>
+      Native IPv4 / IPv6 dual-stack listening, optional <code>rustls</code> HTTPS/TLS, built-in rate limiting &amp; DDoS mitigation, and automatic public reachability probing.
+    </td>
+    <td width="50%" valign="top">
+      <h3>🔒 Safe Forking Out of the Box</h3>
+      Comprehensive <code>.gitignore</code> excludes <code>setting.json</code>, TLS keys/certs, SQLite databases, runtime logs, and personal content folders so forks never leak secrets.
+    </td>
+  </tr>
+</table>
 
----
+## Architecture & Live Pipeline
+
+```mermaid
+flowchart LR
+    subgraph Client["Clients & Ingest"]
+        Browser["Web Visitors"]
+        OBS["OBS Studio<br/>RTMP 1935 / SRT 9000"]
+    end
+
+    subgraph Core["Sanctuary Core (Rust / Tokio)"]
+        Net["Network & Security<br/>IPv4/IPv6 · rustls · DDoS Guard"]
+        Web["Axum Web & SSR<br/>.style Theme Packs"]
+        DB["Dual SQLite Storage<br/>sanctuary.db / zone_content.db"]
+        Ingest["Native Live Ingest<br/>RTMP 1.0 / SRT v5"]
+        Hub["LiveHub<br/>GOP Cache & Zero-Reencode Mux"]
+        Opt["Optional Features<br/>music (.ncm) · sync (X/QZone)"]
+    end
+
+    subgraph Play["Low-Latency Delivery"]
+        WHEP["WebRTC (WHEP)"]
+        LLHLS["LL-HLS"]
+        WS["WS-fMP4 / HTTP-FLV"]
+    end
+
+    Browser --> Net --> Web
+    Web --> DB
+    Web -.-> Opt
+    OBS --> Ingest --> Hub
+    Hub --> WHEP
+    Hub --> LLHLS
+    Hub --> WS
+```
 
 ## Documentation
 
 | Guide | English | 简体中文 |
-| :--- | :--- | :--- |
+| :--- | :---: | :---: |
 | **Usage & Operation Logic** (GUI / headless mode, configuration, directory layout, logs & HTTPS) | [docs/en/usage.md](./docs/en/usage.md) | [docs/zh/usage.md](./docs/zh/usage.md) |
 | **OBS Live Streaming Guide** (RTMP / SRT ingest, recommended OBS settings, troubleshooting) | [docs/en/obs-streaming.md](./docs/en/obs-streaming.md) | [docs/zh/obs-streaming.md](./docs/zh/obs-streaming.md) |
 | **`.style` Component Pack Specification** (`Material-Design-3.style`, backgrounds & canvas overlay) | [docs/en/style-pack.md](./docs/en/style-pack.md) | [docs/zh/style-pack.md](./docs/zh/style-pack.md) |
 | **Dependency Pinning, Patches & Cargo Features** | [docs/DEPENDENCIES.md](./docs/DEPENDENCIES.md) | [docs/DEPENDENCIES.md](./docs/DEPENDENCIES.md) |
-| **Contributing & Changelog** | [CONTRIBUTING.md](./CONTRIBUTING.md) / [CHANGELOG.md](./CHANGELOG.md) | [CONTRIBUTING.md](./CONTRIBUTING.md) / [CHANGELOG.md](./CHANGELOG.md) |
-
----
+| **Contributing & Changelog** | [CONTRIBUTING.md](./CONTRIBUTING.md) · [CHANGELOG.md](./CHANGELOG.md) | [CONTRIBUTING.md](./CONTRIBUTING.md) · [CHANGELOG.md](./CHANGELOG.md) |
 
 ## Quick Start
 
@@ -71,8 +150,8 @@ If `setting.json` is not present on first launch, Sanctuary Core automatically i
 
 | Feature | Default | Description |
 | :--- | :---: | :--- |
-| `music` | Yes | Local music library scanning, playlists, and `.ncm` decoding (`ncmdump`) |
-| `sync` | Yes | External feed background sync (X / Qzone polling and rescan endpoints) |
+| `music` | ✅ | Local music library scanning, playlists, and `.ncm` decoding (`ncmdump`) |
+| `sync` | ✅ | External feed background sync (X / Qzone polling and rescan endpoints) |
 | `--no-default-features` | — | Core blog, live streaming ingest/delivery, and admin UI only |
 
 See [docs/DEPENDENCIES.md](./docs/DEPENDENCIES.md) for pinned dependency rationale and the `patches/webrtc-ice` maintenance checklist.
@@ -86,8 +165,6 @@ cargo install cargo-bundle
 cargo bundle --release
 # Output: target/release/bundle/osx/Sanctuary Core.app
 ```
-
----
 
 ## Project Structure
 
@@ -113,13 +190,26 @@ sanctuary-core/
 │   ├── web/                    # Web rendering (HTML shell, minifier, .style pack loader)
 │   └── app/                    # Native desktop GUI (egui / eframe)
 ├── docs/
+│   ├── assets/                 # README logo & static documentation assets
 │   ├── en/                     # English documentation
 │   └── zh/                     # Chinese documentation
-└── tests/                      # Integration tests
+└── tests/                      # Unit & live-pipeline integration tests
 ```
 
----
+## Star History
 
-## Feedback & Bug Reports
+<a name="star-history"></a>
+
+<!-- star-history:start -->
+> Note: Since June 30, 2026, GitHub restricted anonymous access to the stargazers timeline API. Commit self-hosted `docs/assets/star-history-light.svg` / `star-history-dark.svg` via a GitHub Action, or paste the Star History embed snippet provided in chat here.
+<!-- star-history:end -->
+
+## Feedback & License
 
 If you encounter a crash or unexpected behavior, open **About → Submit Feedback** in the desktop GUI to locate the latest log file and jump directly to [GitHub Issues](https://github.com/sankuchuari/sanctuary-core/issues/new). Please attach the most recent `.log` file from `log/`.
+
+Released under the [BSD-3-Clause](./LICENSE) license.
+
+<div align="center">
+  <sub>If you find Sanctuary Core helpful, consider giving it a ⭐ Star! · <a href="#readme-top">Back to top ↑</a></sub>
+</div>
