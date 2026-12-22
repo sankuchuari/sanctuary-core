@@ -8,8 +8,8 @@
 //! - [`core`]（[`config`]、[`auth`]、[`logger`]、[`protocol`]）：配置加载、鉴权、日志落盘与控制协议；
 //! - [`storage`]（[`db`]、[`content_db`]）：双 SQLite 数据库（用户/留言板 + 说说/日志/相册/评论/提问箱）；
 //! - [`net`]（[`ddos`]、[`net_probe`]）：分片限流防护与 IPv4/IPv6 公网连通性探测；
-//! - [`media`]（[`live`]、[`live_ingest`]、[`music`]、[`link_preview`]）：OBS RTMP/SRT 直播推流、WebRTC/LL-HLS/FLV 播放、音乐曲库与外链预览；
-//! - [`sync`]（[`x_sync`]、[`qzone_sync`]）：可选的 X 与 QQ 空间内容同步；
+//! - [`media`]（[`live`]、[`live_ingest`]、`music`、[`link_preview`]）：OBS RTMP/SRT 直播推流、WebRTC/LL-HLS/FLV 播放、可选音乐曲库与外链预览；
+//! - [`sync`]（`x_sync`、`qzone_sync`）：可选的 X 与 QQ 空间内容同步；
 //! - [`web`]（[`page`]、[`style_pack`]、[`minify`]）：服务端渲染页面、可迁移 `.style` 样式组件包与轻量压缩；
 //! - [`app`]（[`gui`]）：原生 Material 3 服务端管理界面。
 
@@ -23,10 +23,14 @@ pub mod web;
 
 pub use app::gui;
 pub use core::{auth, config, logger, protocol};
-pub use media::{link_preview, live, live_ingest, music};
+pub use media::{link_preview, live, live_ingest};
+#[cfg(feature = "music")]
+pub use media::music;
 pub use net::{ddos, net_probe};
 pub use storage::{content_db, db};
-pub use sync::{qzone_sync, x_sync};
+pub use sync::qzone_sync;
+#[cfg(feature = "sync")]
+pub use sync::x_sync;
 pub use web::{minify, page, style_pack};
 
 use auth::require_owner;
@@ -439,7 +443,10 @@ pub async fn run() {
 
     let (_, _, pool, content_pool) = tokio::join!(
         generate_circular_favicon(),
-        music::sync_music_list(),
+        async {
+            #[cfg(feature = "music")]
+            music::sync_music_list().await;
+        },
         db::init_db(),
         content_db::init_content_db(),
     );
@@ -448,8 +455,11 @@ pub async fn run() {
     content_db::backfill_user_bindings(&content_pool, &all_users).await;
 
     sync::register_global_sync_pool(tokio::runtime::Handle::current(), content_pool.clone());
-    x_sync::spawn_x_sync_loop(content_pool.clone());
-    qzone_sync::spawn_qzone_sync_loop(content_pool.clone());
+    #[cfg(feature = "sync")]
+    {
+        x_sync::spawn_x_sync_loop(content_pool.clone());
+        qzone_sync::spawn_qzone_sync_loop(content_pool.clone());
+    }
 
     let state = AppState {
         pool,
@@ -477,16 +487,26 @@ pub async fn run() {
         .route("/ws/deck", get(deck_ws_handler))
         .route_layer(middleware::from_fn(require_owner));
 
-    let app = Router::new()
+    #[allow(unused_mut)]
+    let mut app = Router::new()
         .route("/api/time", get(api_standard_time))
-        .route("/api/owner/x/sync", post(x_sync::api_owner_x_sync))
-        .route("/api/owner/qzone/sync", post(qzone_sync::api_owner_qzone_sync))
-        .route("/api/owner/sync/rescan", post(sync::api_owner_global_rescan))
-        .route("/api/music/list", get(music::api_music_list))
-        .route("/api/music/stream/:filename", get(music::api_music_stream))
-        .route("/api/music/cover/:filename", get(music::api_music_cover))
-        .route("/api/owner/music/upload", post(music::api_owner_music_upload).layer(DefaultBodyLimit::max(config::max_upload_bytes())))
-        .route("/api/owner/music/reorder", axum::routing::put(music::api_owner_music_reorder))
+        .route("/api/owner/sync/rescan", post(sync::api_owner_global_rescan));
+    #[cfg(feature = "sync")]
+    {
+        app = app
+            .route("/api/owner/x/sync", post(x_sync::api_owner_x_sync))
+            .route("/api/owner/qzone/sync", post(qzone_sync::api_owner_qzone_sync));
+    }
+    #[cfg(feature = "music")]
+    {
+        app = app
+            .route("/api/music/list", get(music::api_music_list))
+            .route("/api/music/stream/:filename", get(music::api_music_stream))
+            .route("/api/music/cover/:filename", get(music::api_music_cover))
+            .route("/api/owner/music/upload", post(music::api_owner_music_upload).layer(DefaultBodyLimit::max(config::max_upload_bytes())))
+            .route("/api/owner/music/reorder", axum::routing::put(music::api_owner_music_reorder));
+    }
+    let app = app
         .route("/api/like", post(api_toggle_like))
         .route("/api/comment", post(api_add_comment))
         .route("/api/comment/:comment_uid", delete(api_delete_comment))
@@ -1492,7 +1512,7 @@ async fn ensure_video_poster(video_path: PathBuf, wants_webp: bool) -> Option<Pa
         }
     }
 
-    let ffmpeg = qzone_sync::find_ffmpeg()?;
+    let ffmpeg = crate::core::find_ffmpeg()?;
     if let Some(parent) = poster_path.parent() {
         let _ = fs::create_dir_all(parent).await;
     }
@@ -1653,7 +1673,7 @@ async fn ensure_image_thumb(img_path: PathBuf, req_w: Option<u32>, wants_webp: b
         return Some(img_path);
     }
     let i_mtime = i_meta.modified().unwrap_or(UNIX_EPOCH);
-    let ffmpeg_opt = qzone_sync::find_ffmpeg();
+    let ffmpeg_opt = crate::core::find_ffmpeg();
     let use_webp = wants_webp && ffmpeg_opt.is_some();
     let thumb_path = thumb_cache_path_for(&img_path, max_w, use_webp);
 

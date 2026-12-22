@@ -24,6 +24,8 @@
 | **Usage & Operation Logic** (GUI / headless mode, configuration, directory layout, logs & HTTPS) | [docs/en/usage.md](./docs/en/usage.md) | [docs/zh/usage.md](./docs/zh/usage.md) |
 | **OBS Live Streaming Guide** (RTMP / SRT ingest, recommended OBS settings, troubleshooting) | [docs/en/obs-streaming.md](./docs/en/obs-streaming.md) | [docs/zh/obs-streaming.md](./docs/zh/obs-streaming.md) |
 | **`.style` Component Pack Specification** (`Material-Design-3.style`, backgrounds & canvas overlay) | [docs/en/style-pack.md](./docs/en/style-pack.md) | [docs/zh/style-pack.md](./docs/zh/style-pack.md) |
+| **Dependency Pinning, Patches & Cargo Features** | [docs/DEPENDENCIES.md](./docs/DEPENDENCIES.md) | [docs/DEPENDENCIES.md](./docs/DEPENDENCIES.md) |
+| **Contributing & Changelog** | [CONTRIBUTING.md](./CONTRIBUTING.md) / [CHANGELOG.md](./CHANGELOG.md) | [CONTRIBUTING.md](./CONTRIBUTING.md) / [CHANGELOG.md](./CHANGELOG.md) |
 
 ---
 
@@ -31,8 +33,21 @@
 
 ### Prerequisites
 
-- **Rust toolchain**: 1.78+ (recommended via `rustup`)
+- **Rust toolchain**: 1.85+ (uses Rust Edition 2024; `rust-toolchain.toml` is bundled, recommended via `rustup`)
 - **FFmpeg** *(optional)*: Only required if using OBS live streaming with LL-HLS / WS-fMP4 packaging (ensure `ffmpeg` is on your system `PATH`).
+
+### Security Defaults & Minimal Configuration
+
+Before exposing Sanctuary Core to any network, copy [`setting.json.example`](./setting.json.example) to `setting.json` and **replace all placeholder secrets**:
+
+```bash
+cp setting.json.example setting.json
+```
+
+> **Mandatory Secret Replacement**:
+> - `owner_secret`: Primary owner authentication secret — replace with a high-entropy 32+ character random string.
+> - `live_stream_key`: Dedicated OBS RTMP/SRT ingest key. When left empty, it falls back to `owner_secret`; setting an independent random key is strongly recommended for safe rotation.
+> - `setting.json`, TLS private keys (`*.pem` / `*.key`), SQLite databases, and `log/` are excluded by `.gitignore` and must never be committed.
 
 ### Build & Run
 
@@ -45,11 +60,22 @@ cargo run
 
 # 3. Run in headless server mode
 cargo run -- --nogui
+
+# 4. Minimal core build (disable optional music & external sync modules)
+cargo build --release --no-default-features
 ```
 
-On first launch, Sanctuary Core automatically initializes `setting.json`, SQLite databases, and a timestamped log file under `log/YYYY-MM-DD-HH-MM-SS.log`.
+If `setting.json` is not present on first launch, Sanctuary Core automatically initializes default configuration, SQLite databases, and a timestamped log file under `log/YYYY-MM-DD-HH-MM-SS.log`.
 
-> **Security Notice**: After first launch, replace the default `owner_secret` in **Settings → Configuration** (GUI) or `setting.json` with a high-entropy random string.
+### Optional Cargo Features
+
+| Feature | Default | Description |
+| :--- | :---: | :--- |
+| `music` | Yes | Local music library scanning, playlists, and `.ncm` decoding (`ncmdump`) |
+| `sync` | Yes | External feed background sync (X / Qzone polling and rescan endpoints) |
+| `--no-default-features` | — | Core blog, live streaming ingest/delivery, and admin UI only |
+
+See [docs/DEPENDENCIES.md](./docs/DEPENDENCIES.md) for pinned dependency rationale and the `patches/webrtc-ice` maintenance checklist.
 
 ### macOS App Bundle
 

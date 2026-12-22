@@ -1,0 +1,5 @@
+# Sanctuary Core 使用 Rust Edition 2024（最低要求 Rust 1.85.0）。
+# 使用 stable 通道以确保 IDE 与 CI 环境一致。
+[toolchain]
+channel = "stable"
+components = ["rustfmt", "clippy"]

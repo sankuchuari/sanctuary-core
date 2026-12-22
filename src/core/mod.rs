@@ -41,3 +41,46 @@ pub fn new_background_tokio_command<S: AsRef<std::ffi::OsStr>>(
     }
     cmd
 }
+
+/// 在常见系统路径及 `PATH` 中定位可用的 `ffmpeg` 可执行文件。
+pub fn find_ffmpeg() -> Option<std::path::PathBuf> {
+    let candidates = [
+        "/opt/homebrew/bin/ffmpeg",
+        "/usr/local/bin/ffmpeg",
+        "/usr/bin/ffmpeg",
+    ];
+    for c in candidates {
+        let p = std::path::PathBuf::from(c);
+        if p.exists() {
+            return Some(p);
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(out) = new_background_command("where").arg("ffmpeg").output() {
+            if out.status.success() {
+                if let Some(line) = String::from_utf8_lossy(&out.stdout).lines().next() {
+                    let p = std::path::PathBuf::from(line.trim());
+                    if p.exists() {
+                        return Some(p);
+                    }
+                }
+            }
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        if let Ok(out) = new_background_command("which").arg("ffmpeg").output() {
+            if out.status.success() {
+                let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                if !s.is_empty() {
+                    let p = std::path::PathBuf::from(s);
+                    if p.exists() {
+                        return Some(p);
+                    }
+                }
+            }
+        }
+    }
+    None
+}

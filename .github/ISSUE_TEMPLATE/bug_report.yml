@@ -1,0 +1,36 @@
+name: Bug 报告
+description: 反馈程序崩溃、页面异常、推流失败或同步问题
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述
+      description: 清晰描述你遇到了什么问题，以及预期行为是什么。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 启动方式（GUI 或 --nogui）
+        2. 执行的操作
+        3. 看到的报错或现象
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: 运行环境
+      description: 操作系统、Rust 版本、浏览器或 OBS 版本
+      placeholder: "例如：Windows 11 / Rust 1.85 / OBS 31.0 / Chrome 132"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 相关日志（请脱敏）
+      description: 请粘贴 `log/` 目录下最近的报错片段，提交前务必移除密钥、Cookie 或密码。
+      render: text

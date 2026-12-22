@@ -24,6 +24,8 @@
 | **使用说明与操作逻辑**（GUI / 无头模式、配置项、目录结构、日志与 HTTPS） | [docs/zh/usage.md](./docs/zh/usage.md) | [docs/en/usage.md](./docs/en/usage.md) |
 | **OBS 直播推流与播放配置**（RTMP / SRT 接入、OBS 推荐参数、排障） | [docs/zh/obs-streaming.md](./docs/zh/obs-streaming.md) | [docs/en/obs-streaming.md](./docs/en/obs-streaming.md) |
 | **`.style` 样式组件包编写规范**（`Material-Design-3.style` 结构、背景图与动效叠加） | [docs/zh/style-pack.md](./docs/zh/style-pack.md) | [docs/en/style-pack.md](./docs/en/style-pack.md) |
+| **依赖版本锁定、补丁与 Cargo Features 说明** | [docs/DEPENDENCIES.md](./docs/DEPENDENCIES.md) | [docs/DEPENDENCIES.md](./docs/DEPENDENCIES.md) |
+| **贡献指南与版本变更记录** | [CONTRIBUTING.md](./CONTRIBUTING.md) / [CHANGELOG.md](./CHANGELOG.md) | [CONTRIBUTING.md](./CONTRIBUTING.md) / [CHANGELOG.md](./CHANGELOG.md) |
 
 ---
 
@@ -31,8 +33,21 @@
 
 ### 环境要求
 
-- **Rust 工具链**：1.78+（推荐使用 `rustup` 安装）
+- **Rust 工具链**：1.85+（项目采用 Rust Edition 2024，仓库已内置 `rust-toolchain.toml`，推荐使用 `rustup` 安装）
 - **FFmpeg**（可选，仅在使用 OBS 直播的 LL-HLS / WS-fMP4 封装时需要，确保 `ffmpeg` 在系统 `PATH` 中）
+
+### 安全默认项与最小配置样例
+
+生产或公网部署前，请复制仓库根目录的最小安全配置模板 [`setting.json.example`](./setting.json.example) 为 `setting.json`，并**务必替换**其中的占位密钥：
+
+```bash
+cp setting.json.example setting.json
+```
+
+> **安全必改项**：
+> - `owner_secret`：博主鉴权主密钥，请务必替换为 32 位以上高熵随机字符串，切勿在公网环境使用默认值。
+> - `live_stream_key`：OBS RTMP/SRT 独立推流密钥；若留空则回退复用 `owner_secret`，强烈建议单独设置高熵随机密钥以便随时轮换。
+> - `setting.json`、TLS 私钥（`*.pem` / `*.key`）、SQLite 数据库与 `log/` 均已加入 `.gitignore`，请勿提交到版本库。
 
 ### 编译与运行
 
@@ -45,11 +60,22 @@ cargo run
 
 # 3. 仅运行无头服务端（适合服务器部署）
 cargo run -- --nogui
+
+# 4. 精简核心编译（关闭 music 与外部 sync 模块，仅保留博客与直播核心）
+cargo build --release --no-default-features
 ```
 
-首次启动时，程序会在运行目录自动生成默认配置文件 `setting.json`、SQLite 数据库以及 `log/YYYY-MM-DD-HH-MM-SS.log` 运行日志文件。
+首次启动时，若未提前准备 `setting.json`，程序会在运行目录自动生成默认配置文件、SQLite 数据库以及 `log/YYYY-MM-DD-HH-MM-SS.log` 运行日志文件。
 
-> **安全提示**：首次启动后，请尽快在 GUI 的 **设置 → 配置设置** 或 `setting.json` 中修改 `owner_secret` 为高熵随机密钥，避免使用默认占位值。
+### Cargo Features 可选模块
+
+| Feature | 默认启用 | 说明 |
+| :--- | :---: | :--- |
+| `music` | 是 | 本地音乐库扫描、播放列表与 `.ncm` 音频解密支持（引入 `ncmdump`） |
+| `sync` | 是 | 外部动态自动同步（X / QQ 空间后台轮询与全局重扫接口） |
+| `--no-default-features` | — | 仅编译核心博客、直播推流/分发与管理后台，缩小编译体积与攻击面 |
+
+详细依赖锁定策略与本地 `patches/webrtc-ice` 补丁说明请参阅 [docs/DEPENDENCIES.md](./docs/DEPENDENCIES.md)。
 
 ### macOS 桌面应用打包
 

@@ -1699,7 +1699,7 @@ impl LiveHub {
                 return;
             }
         }
-        let Some(ffmpeg_bin) = crate::qzone_sync::find_ffmpeg() else {
+        let Some(ffmpeg_bin) = crate::core::find_ffmpeg() else {
             self.set_origin_relay_status("服务端未找到 ffmpeg");
             crate::logger::warn("[OriginRelay] 未找到 ffmpeg，无法启用 30087 源站穿透兜底流");
             return;
@@ -2586,7 +2586,7 @@ impl LiveHub {
         if self.flv_relay_active.swap(true, Ordering::AcqRel) {
             return;
         }
-        let Some(ffmpeg_bin) = crate::qzone_sync::find_ffmpeg() else {
+        let Some(ffmpeg_bin) = crate::core::find_ffmpeg() else {
             self.flv_relay_active.store(false, Ordering::Release);
             return;
         };

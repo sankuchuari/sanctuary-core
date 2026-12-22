@@ -1,0 +1,14 @@
+{
+  "owner_username": "admin",
+  "owner_password": "REPLACE_WITH_STRONG_PASSWORD",
+  "owner_secret": "REPLACE_WITH_64_HEX_RANDOM_SECRET",
+  "live_stream_key": "REPLACE_WITH_RANDOM_STREAM_KEY",
+  "server_port": 30087,
+  "enable_ipv6": true,
+  "live_rtmp_port": 1935,
+  "live_srt_port": 9000,
+  "site_origin": "https://example.com",
+  "tls_cert_path": "",
+  "tls_key_path": "",
+  "style_pack": "Material-Design-3.style"
+}

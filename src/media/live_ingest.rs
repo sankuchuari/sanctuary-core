@@ -676,7 +676,8 @@ impl AvccRtpPacketizer {
     }
 }
 
-async fn accept_rtmp_loop(listener: TcpListener, live: LiveHub) {
+/// 在已绑定的 TCP 监听器上持续接受 OBS RTMP 1.0 推流连接（可用于生产双栈服务与本地回环集成测试）。
+pub async fn serve_rtmp_listener(listener: TcpListener, live: LiveHub) {
     loop {
         match listener.accept().await {
             Ok((stream, peer)) => {
@@ -702,7 +703,7 @@ async fn run_rtmp_server(live: LiveHub, port: u16) {
         match TcpListener::bind(&v4_addr).await {
             Ok(l) => {
                 crate::logger::info(format!("[RTMP] OBS 推流接入服务已启动，监听 {} (IPv4 only)", v4_addr));
-                accept_rtmp_loop(l, live).await;
+                serve_rtmp_listener(l, live).await;
             }
             Err(e) => {
                 crate::logger::warn(format!("[RTMP] 监听 {} 失败（跳过 RTMP 接入）: {}", v4_addr, e));
@@ -715,17 +716,17 @@ async fn run_rtmp_server(live: LiveHub, port: u16) {
             Ok(v4_listener) => {
                 crate::logger::info(format!("[RTMP] OBS 推流接入服务已启动，监听 {} (IPv6) 与 {} (IPv4)", v6_addr, v4_addr));
                 tokio::join!(
-                    accept_rtmp_loop(v6_listener, live.clone()),
-                    accept_rtmp_loop(v4_listener, live),
+                    serve_rtmp_listener(v6_listener, live.clone()),
+                    serve_rtmp_listener(v4_listener, live),
                 );
             }
             Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
                 crate::logger::info(format!("[RTMP] OBS 推流接入服务已启动，双栈监听 {} (IPv4 + IPv6)", v6_addr));
-                accept_rtmp_loop(v6_listener, live).await;
+                serve_rtmp_listener(v6_listener, live).await;
             }
             Err(e) => {
                 crate::logger::warn(format!("[RTMP] IPv4 绑定 {} 失败 ({})，仅监听 IPv6 {}", v4_addr, e, v6_addr));
-                accept_rtmp_loop(v6_listener, live).await;
+                serve_rtmp_listener(v6_listener, live).await;
             }
         },
         Err(e) => {
@@ -733,7 +734,7 @@ async fn run_rtmp_server(live: LiveHub, port: u16) {
             match TcpListener::bind(&v4_addr).await {
                 Ok(v4_listener) => {
                     crate::logger::info(format!("[RTMP] OBS 推流接入服务已启动，监听 {}", v4_addr));
-                    accept_rtmp_loop(v4_listener, live).await;
+                    serve_rtmp_listener(v4_listener, live).await;
                 }
                 Err(bind_err) => {
                     crate::logger::warn(format!("[RTMP] 监听 {} 失败（跳过 RTMP 接入）: {}", v4_addr, bind_err));
@@ -1165,7 +1166,8 @@ async fn run_srt_server(live: LiveHub, port: u16) {
     }
 }
 
-async fn serve_srt_socket(sock: UdpSocket, live: LiveHub) {
+/// 在已绑定的 UDP 套接字上持续处理 OBS SRT v5 推流会话（可用于生产双栈服务与本地回环集成测试）。
+pub async fn serve_srt_socket(sock: UdpSocket, live: LiveHub) {
 
     let mut active: Option<SrtClientSession> = None;
     let mut next_local_id: u32 = 0x1000_0001;
@@ -1332,7 +1334,7 @@ async fn serve_srt_socket(sock: UdpSocket, live: LiveHub) {
 // ============================================================================
 
 fn spawn_ffmpeg_remux_to_fmp4(live: LiveHub, input_fmt: &'static str) -> Option<mpsc::Sender<Vec<u8>>> {
-    let ffmpeg_bin = crate::qzone_sync::find_ffmpeg()?;
+    let ffmpeg_bin = crate::core::find_ffmpeg()?;
     let (tx, mut rx) = mpsc::channel::<Vec<u8>>(256);
 
     tokio::spawn(async move {
