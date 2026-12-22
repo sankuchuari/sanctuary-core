@@ -201,7 +201,9 @@ sanctuary-core/
 <a name="star-history"></a>
 
 <!-- star-history:start -->
-> 提示：由于 GitHub 自 2026 年 6 月 30 日起限制了第三方对 stargazers 时间线接口的匿名访问，可将仓库内自托管生成的 `docs/assets/star-history-light.svg` / `star-history-dark.svg` 或下方对话提供的 Star History 图表标签粘贴到此处。
+<div align="center">
+  <img src="./docs/assets/star-history-light.svg" alt="Star History Chart" width="90%" />
+</div>
 <!-- star-history:end -->
 
 ## 问题反馈与开源协议

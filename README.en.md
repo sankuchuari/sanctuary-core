@@ -201,7 +201,9 @@ sanctuary-core/
 <a name="star-history"></a>
 
 <!-- star-history:start -->
-> Note: Since June 30, 2026, GitHub restricted anonymous access to the stargazers timeline API. Commit self-hosted `docs/assets/star-history-light.svg` / `star-history-dark.svg` via a GitHub Action, or paste the Star History embed snippet provided in chat here.
+<div align="center">
+  <img src="./docs/assets/star-history-light.svg" alt="Star History Chart" width="90%" />
+</div>
 <!-- star-history:end -->
 
 ## Feedback & License
