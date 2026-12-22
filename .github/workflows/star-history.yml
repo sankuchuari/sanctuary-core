@@ -27,14 +27,14 @@ jobs:
           STAR_HISTORY_OUT: docs/assets/star-history-light.svg
         run: python3 .github/scripts/generate_star_history.py
 
-      - name: Commit updated SVG if changed
+      - name: Commit updated SVG and READMEs if changed
         run: |
-          if git diff --quiet docs/assets/star-history-light.svg; then
-            echo "No changes to star-history-light.svg"
+          if git diff --quiet docs/assets/star-history-light.svg README.md README.en.md; then
+            echo "No changes to star-history-light.svg or READMEs"
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add docs/assets/star-history-light.svg
+          git add docs/assets/star-history-light.svg README.md README.en.md
           git commit -m "chore(docs): update star-history-light.svg [skip ci]"
           git push

@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Generate a static light-theme Star History SVG using the repository's GITHUB_TOKEN."""
+"""Generate a static light-theme Star History SVG and bust README image cache."""
 
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
 import math
 import os
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -208,6 +210,31 @@ def render_svg(repo: str, points: list[tuple[dt.date, int]], total_stars: int, u
 """
 
 
+def update_readme_cache_buster(out_path: Path, svg_text: str) -> None:
+    digest = hashlib.sha256(svg_text.encode("utf-8")).hexdigest()[:8]
+    rel_src = f"./{out_path.as_posix().lstrip('./')}?v={digest}"
+    replacement = (
+        "<!-- star-history:start -->\n"
+        '<div align="center">\n'
+        f'  <img src="{rel_src}" alt="Star History Chart" width="90%" />\n'
+        "</div>\n"
+        "<!-- star-history:end -->"
+    )
+    pattern = re.compile(
+        r"<!-- star-history:start -->.*?<!-- star-history:end -->",
+        flags=re.DOTALL,
+    )
+    for readme_name in ("README.md", "README.en.md"):
+        readme_path = Path(readme_name)
+        if not readme_path.is_file():
+            continue
+        old = readme_path.read_text(encoding="utf-8")
+        new, count = pattern.subn(replacement, old, count=1)
+        if count > 0 and new != old:
+            readme_path.write_text(new, encoding="utf-8")
+            print(f"Updated {readme_name} with cache-buster ?v={digest}")
+
+
 def main() -> int:
     repo = os.environ.get("GITHUB_REPOSITORY", "sankuchuari/sanctuary-core")
     out_path = Path(os.environ.get("STAR_HISTORY_OUT", "docs/assets/star-history-light.svg"))
@@ -232,6 +259,7 @@ def main() -> int:
     svg = render_svg(repo, points, total_stars, today)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(svg, encoding="utf-8")
+    update_readme_cache_buster(out_path, svg)
     print(f"Generated {out_path} ({total_stars} stars, {len(points)} points)")
     return 0
 
