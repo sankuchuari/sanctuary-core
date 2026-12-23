@@ -71,7 +71,7 @@ cargo make deploy
    - 合并前至少需要 **1 个 Approve**，且所有 Review 讨论均需标记为 Resolved；
    - PR 推送新提交后旧的 Approve 会自动失效，需重新确认；
    - 涉及 `.github/`、`Cargo.toml` / `Cargo.lock` / `Makefile.toml`、`packaging/`、`src/core/`、`src/storage/`、`src/net/`、`src/main.rs`、`src/lib.rs` 等核心路径的改动需经过对应 Code Owner 审核。
-4. **分支自动清理与标签保护**：PR 合并后会自动删除源分支；已发布的 `v*` 版本标签受保护，禁止删除或覆盖。版本号变更请遵循 [docs/VERSIONING.md](./docs/VERSIONING.md)。
+4. **分支自动清理与标签保护**：PR 合并后会自动删除源分支；已发布的 `v*` 版本标签受保护，禁止删除或覆盖。版本号变更请遵循 [docs/VERSIONING.md](./docs/VERSIONING.md)，近期与大版本演进规划详见 [docs/ROADMAP.md](./docs/ROADMAP.md)。
 
 ## 5. 依赖与补丁修改
 

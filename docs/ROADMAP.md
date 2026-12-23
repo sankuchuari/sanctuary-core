@@ -1,0 +1,45 @@
+# Sanctuary Core 版本演进路线图（Roadmap）
+
+本路线图严格遵循 [版本号变更规则](./VERSIONING.md)：
+- **`1.x` 小版本与修订号**：专注稳定期打磨、安全加固、内部结构整理与向后兼容的开发者体验优化，不做大增量；
+- **`2.0.0` 大版本**：承接重大架构升级、插件与主题运行时彻底解耦及破坏性契约演进，发布前须经过预发布候选（`-rc.N`）与全平台实测验证。
+
+## 版本总览
+
+| 版本阶段 | 定位 | 核心目标 | 兼容性策略 |
+| :--- | :--- | :--- | :--- |
+| **`v1.1.0`** | 稳定期模块化发布 | `sanctuary-live` 独立 Crate + 可选特性、`SyncProvider` 标准接口、`.style` 资源扩展与契约文档 | 100% 兼容 `1.0.x` |
+| **`v1.1.1` ~ `v1.1.2`** | 稳定期质量与主题工具链 | `src/lib.rs` 内部路由拆分、补齐 HTTP 集成测试、`.style` 校验工具与模板 | 100% 兼容 `1.x` |
+| **`v1.2.0`（可选）** | 依赖治理与扩展过渡 | 依赖与安全更新、收敛 `webrtc-ice` 补丁、为 `music` 提炼统一内部接口 | 100% 兼容 `1.x` |
+| **`v2.0.0`** | 重大架构里程碑 | `.style` v2 运行时剥离、主题生命周期隔离、直播与可选组件彻底解耦 | 允许破坏性变更（附迁移指南） |
+
+## 1. `v1.1.0`（当前版本收尾与发布）
+
+- [x] 抽取 `crates/sanctuary-live` 与可选 Cargo feature `live`，无 `live` 构建彻底移除 `webrtc` 依赖。
+- [x] 定义 `SyncProvider` / `SyncRegistry` 标准同步插件接口，新增 `/api/owner/sync/providers` 与 `/api/owner/sync/trigger/:id`。
+- [x] 扩展 `.style` `/style-assets/*` 静态资源白名单支持 `assets/`（图片、图标与 Web 字体），新增 `--sc-*` 标准化 CSS 令牌与 `prefers-reduced-motion` 无障碍支持，落地 [docs/THEME_CONTRACT.md](./THEME_CONTRACT.md)。
+- [x] 落地 [docs/VERSIONING.md](./VERSIONING.md)，精简合并 `src/media/live_ingest.rs` 至 `live::ingest`。
+- [x] 优化 GitHub Actions CI：增加源码实质性变更检测门禁、`concurrency` 自动取消旧队列及 `macos-15` 降频策略。
+- [ ] 完成 `origin/main` 推送、四平台 CI 绿灯验证、`v1.1.0` 标签发布及双语 Release（按 `[RE]` / `[PRE]` 标注产物）。
+
+## 2. `v1.1.1` ~ `v1.1.2`（稳定期演进，不做大增量）
+
+- **核心路由内部拆分（无破坏性）**：将 `src/lib.rs` 按业务域拆分为内部路由子模块（认证、内容、相册/媒体、静态资源、同步管理），保持对外公开 API 与 HTTP 路由完全不变。
+- **HTTP 级集成测试补齐**：补充 `/style-assets/*` 安全白名单与 MIME 映射测试，以及 `SyncRegistry` 管理端点的鉴权、单源触发与错误聚合测试。
+- **`.style` 生态易用性打磨**：
+  - 提升默认主题 `Material-Design-3.style` 对 `--sc-*` 变量的消费覆盖率（阅读器宽度、弹窗/Toast、滚动条、动效时长），保持默认视觉零回归；
+  - 提供轻量 `.style` 主题包校验工具或子命令（校验 `manifest.json`、路径白名单与缺失资源提醒）及最小自定义主题包骨架。
+
+## 3. `v1.2.0`（可选过渡期）
+
+- **依赖与安全治理**：跟进 Rust 工具链及 `axum`、`sqlx`、`rustls`、`egui` 常规安全升级，评估 `patches/webrtc-ice` 是否可回归上游版本。
+- **扩展边界平滑统一**：参考 `SyncProvider` 为 `music` 模块提炼内部接口，提前验证扩展形态，同时保持现有配置与路由 100% 兼容。
+
+## 4. `v2.0.0`（重大版本里程碑）
+
+- **`.style` 运行时彻底剥离（`manifest_version: 2`）**：
+  - 将核心业务逻辑（PJAX 导航、登录态、评论、点赞、播放器控制、灯箱交互）从主题包 `scripts/core.js` 抽回主程序内置运行时；
+  - 主题 JS 仅保留视觉与动效增强，支持独立的 `mount` / `unmount` 生命周期与异常隔离。
+- **强约束 Theme DOM Contract v2**：为导航、阅读器、媒体播放器、评论区与弹窗固化稳定 `id` 与 `data-*` 契约，解除主题对内部类名的脆弱耦合。
+- **直播与可选组件彻底解耦**：将 `AppState.live` 与 `/api/live/*` 路由改为彻底可选装配，移除 `src/media/live.rs` 兼容桩与顶层强绑定重导出。
+- **发布与迁移保障**：提供 `1.x` → `2.0.0` 配置与 `.style` 主题包迁移指南，经 `2.0.0-rc.N` 全平台实测验证后再正式发布。

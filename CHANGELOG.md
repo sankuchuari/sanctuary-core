@@ -13,10 +13,18 @@
 - **外部平台同步标准化插件接口（`SyncProvider` + `SyncRegistry`）**：
   - 在 `src/sync/provider.rs` 定义 `SyncProvider` trait 与 `SyncRegistry` 注册中心，统一抽象后台循环启动、单源增量同步与全局补扫，并将内置 X (`x`) 与 QQ 空间 (`qzone`) 实现适配为标准提供者。
   - 新增 `GET /api/owner/sync/providers`（查询已注册同步源及启用状态）与 `POST /api/owner/sync/trigger/:id`（按 ID 触发单源增量同步），并保留原有 `/api/owner/x/sync`、`/api/owner/qzone/sync` 及 `/api/owner/sync/rescan` 响应字段向后兼容。
+- **`.style` 主题包静态资源分发扩展、标准化 CSS 令牌与 Theme DOM Contract**：
+  - 扩展 `crates/sanctuary-style`（`resolve_style_asset`）与主站 `/style-assets/*` 路由，支持安全分发 `.style` 包内 `backgrounds/`（图片）及 `assets/`（图片、`.ico` 与 `.woff2`/`.woff`/`.ttf`/`.otf` Web 字体），同时严格拦截路径遍历、`.` 开头隐藏路径段及 `.js`/`.json` 等非白名单文件。
+  - 在内置主题 `styles/Material-Design-3.style/styles/base.css` 中新增标准化 `--sc-*` CSS 自定义属性与 `@media (prefers-reduced-motion: reduce)` 无障碍降动效规则（保持默认视觉表现不变）。
+  - 新增 [docs/THEME_CONTRACT.md](./docs/THEME_CONTRACT.md) 主题契约文档、[docs/VERSIONING.md](./docs/VERSIONING.md) 版本号变更规则与 [docs/ROADMAP.md](./docs/ROADMAP.md) 版本演进路线图。
 
 ### Changed
 - 统一将 Workspace 各 Crate、跨平台安装包脚本及清单版本号升级至 `1.1.0`。
-- CI 工作流增加 `cargo test -p sanctuary-live` 独立测试步骤，并在 `.github/CODEOWNERS` 中登记 `/crates/sanctuary-live/`。
+- 将 `src/media/live_ingest.rs` 兼容层合并入 `src/media/live.rs` 的 `live::ingest` 子模块，并保留 `sanctuary_core::live_ingest` 顶层重导出以维持 `1.1.x` 完全向后兼容。
+- 优化 `.github/workflows/ci.yml`：新增 `sanctuary-live` 独立测试、源码实质性变更检测门禁（非源码与纯空白变动跳过重型编译）、`concurrency` 自动取消旧队列，并将 `macos` 固定为 `macos-15` 且降频至 PR / 发布标签 / 手动触发；在 `.github/CODEOWNERS` 中登记 `/crates/sanctuary-live/`。
+
+### Fixed
+- 为 `packaging/windows/sanctuary-installer/Cargo.toml` 补充独立空 `[workspace]` 表，修复根目录启用 Cargo Workspace 后 Windows CI 检查安装包 crate 报错的问题。
 
 ### Added
 - **OBS 推流 IPv6 双栈监听**：RTMP（TCP `1935`）与 SRT（UDP `9000`）接入服务支持 IPv4 / IPv6 双栈监听，遵循 `enable_ipv6` 配置并支持平滑回退。
