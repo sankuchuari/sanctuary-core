@@ -3890,6 +3890,7 @@ dependencies = [
  "ncmdump",
  "ring",
  "rustls",
+ "sanctuary-style",
  "serde",
  "serde_json",
  "sqlx",
@@ -3899,6 +3900,14 @@ dependencies = [
  "tower-http",
  "uuid",
  "webrtc",
+]
+
+[[package]]
+name = "sanctuary-style"
+version = "1.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

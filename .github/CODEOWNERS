@@ -20,3 +20,6 @@
 /src/core/ @sankuchuari
 /src/storage/ @sankuchuari
 /src/net/ @sankuchuari
+
+# Standalone workspace crates (ideal entry point for community contributors)
+/crates/sanctuary-style/ @sankuchuari

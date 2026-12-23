@@ -16,19 +16,22 @@
 
 ## 2. 构建与测试矩阵
 
-提交 PR 前，请确保以下命令全部通过且无告警（与 `.github/workflows/ci.yml` 中的 `check-test-doc` 保持一致）：
+提交 PR 前，请确保以下命令全部通过且无告警（与 `.github/workflows/ci.yml` 中的 `linux` / `macos` / `windows` / `openwrt-musl` 四路矩阵保持一致）：
 
 ```bash
-# 1. 默认全量构建与测试
-cargo check --all-targets
-cargo test
+# 1. 独立样式包 crate 快速校验（秒级反馈）
+cargo test -p sanctuary-style
 
-# 2. 极简无界面核心（关闭可选 gui / music / sync 特性）编译与测试
+# 2. 全 Workspace 默认构建与测试
+cargo check --workspace --all-targets
+cargo test --workspace
+
+# 3. 极简无界面核心（关闭可选 gui / music / sync 特性）编译与测试
 cargo check --no-default-features --all-targets
 cargo test --no-default-features
 
-# 3. 严格 rustdoc 文档检查（零告警）
-RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --document-private-items
+# 4. 严格 rustdoc 文档检查（零告警）
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --document-private-items
 
 # 4. 若改动了样式包 JS，请检查前端语法
 node --check styles/Material-Design-3.style/scripts/core.js
@@ -63,7 +66,7 @@ cargo make deploy
 为保障仓库稳定协作，仓库已启用分支/标签规则集与代码所有者审核机制（配置见 `.github/CODEOWNERS` 与 `.github/scripts/setup-repo-rules.sh`）：
 
 1. **从 `main` 拉取特性分支**：`main` 分支禁止直接删除与强制推送，请基于最新 `main` 创建 `feat/...`、`fix/...` 或 `docs/...` 分支后发起 Pull Request。
-2. **CI 门禁与分支同步**：PR 合并前必须通过 `check-test-doc` 全部检查，并保持分支与 `main` 最新提交同步。
+2. **CI 门禁与分支同步**：PR 合并前必须通过 `linux`、`macos`、`windows`、`openwrt-musl` 四路 CI 检查，并保持分支与 `main` 最新提交同步。
 3. **代码评审与 CODEOWNERS**：
    - 合并前至少需要 **1 个 Approve**，且所有 Review 讨论均需标记为 Resolved；
    - PR 推送新提交后旧的 Approve 会自动失效，需重新确认；

@@ -65,7 +65,10 @@ MAIN_RULESET_PAYLOAD="$(cat <<'EOF'
       "parameters": {
         "strict_required_status_checks_policy": true,
         "required_status_checks": [
-          { "context": "check-test-doc" }
+          { "context": "linux" },
+          { "context": "macos" },
+          { "context": "windows" },
+          { "context": "openwrt-musl" }
         ]
       }
     }
