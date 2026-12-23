@@ -1,6 +1,6 @@
 # Changelog
 
-本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 规范与 [语义化版本（Semantic Versioning）](https://semver.org/lang/zh-CN/)。
+本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 规范与仓库 [版本号变更规则](./docs/VERSIONING.md)（大版本对应重大更新与发布，小版本仅做稳定期更新不做大增量）。
 
 ## [Unreleased]
 
