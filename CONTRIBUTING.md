@@ -78,6 +78,8 @@ cargo make deploy
 - 如 PR 涉及 `Cargo.toml` 依赖升级或 `patches/webrtc-ice` 修改，请先阅读 [docs/DEPENDENCIES.md](./docs/DEPENDENCIES.md) 并在 PR 描述中说明兼容性验证结果。
 - 新增依赖请优先选择纯 Rust 实现，避免引入会破坏 `musl` 静态交叉编译或显著增大二进制体积的 C/C++ 原生依赖。
 
+- **样式组件包（`.style`）开发**：开发或修改主题包前，请参考 [docs/THEME_CONTRACT.md](./docs/THEME_CONTRACT.md) 中的目录约定、CSS 变量表与稳定 DOM 契约。
+
 ## 6. 安全问题反馈与联系维护者
 
 - **安全漏洞私密反馈**：如发现鉴权绕过、SSRF、路径穿越、凭据泄露等安全隐患，请**勿**在公开 Issue 中披露利用细节，请通过 GitHub Security Advisory 或直接发送邮件至 **[Sankuawa@proton.me](mailto:Sankuawa@proton.me)** 联系维护者处理。

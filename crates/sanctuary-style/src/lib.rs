@@ -411,23 +411,51 @@ pub fn load_style_pack(base_dir: &Path, pack_name: &str) -> LoadedStylePack {
     }
 }
 
-/// 安全解析样式包 `backgrounds/` 下的图片文件绝对路径。
-pub fn resolve_background_file(pack_dir: &Path, rel_path: &str) -> Option<PathBuf> {
+fn has_hidden_segment(rel: &str) -> bool {
+    Path::new(rel).components().any(|comp| {
+        matches!(comp, Component::Normal(seg) if seg.to_string_lossy().starts_with('.'))
+    })
+}
+
+/// 安全解析样式包内允许对外分发的静态资源文件绝对路径（支持 `backgrounds/` 与 `assets/`）。
+///
+/// - `backgrounds/`：仅允许常见图片格式（`jpg/jpeg/png/webp/avif/gif/svg`）；
+/// - `assets/`：允许图片、图标与 Web 字体（在图片基础上额外允许 `ico/woff2/woff/ttf/otf`）；
+/// - 严格拒绝路径遍历（`..`）、绝对路径、隐藏路径段（`.` 开头）及脚本/清单文件（`.js`/`.json` 等）。
+pub fn resolve_style_asset(pack_dir: &Path, rel_path: &str) -> Option<PathBuf> {
     let rel = rel_path.trim().trim_start_matches('/');
-    if !is_safe_relative_asset_path(rel) {
-        return None;
-    }
-    if !rel.starts_with("backgrounds/") {
+    if !is_safe_relative_asset_path(rel) || has_hidden_segment(rel) {
         return None;
     }
     let ext = Path::new(rel)
         .extension()
         .and_then(|e| e.to_str())
         .map(|e| e.to_ascii_lowercase())?;
-    if !matches!(
-        ext.as_str(),
-        "jpg" | "jpeg" | "png" | "webp" | "avif" | "gif" | "svg"
-    ) {
+    let allowed = if rel.starts_with("backgrounds/") {
+        matches!(
+            ext.as_str(),
+            "jpg" | "jpeg" | "png" | "webp" | "avif" | "gif" | "svg"
+        )
+    } else if rel.starts_with("assets/") {
+        matches!(
+            ext.as_str(),
+            "jpg"
+                | "jpeg"
+                | "png"
+                | "webp"
+                | "avif"
+                | "gif"
+                | "svg"
+                | "ico"
+                | "woff2"
+                | "woff"
+                | "ttf"
+                | "otf"
+        )
+    } else {
+        false
+    };
+    if !allowed {
         return None;
     }
     let candidate = pack_dir.join(rel);
@@ -436,6 +464,15 @@ pub fn resolve_background_file(pack_dir: &Path, rel_path: &str) -> Option<PathBu
     } else {
         None
     }
+}
+
+/// 安全解析样式包 `backgrounds/` 下的图片文件绝对路径（向后兼容入口）。
+pub fn resolve_background_file(pack_dir: &Path, rel_path: &str) -> Option<PathBuf> {
+    let rel = rel_path.trim().trim_start_matches('/');
+    if !rel.starts_with("backgrounds/") {
+        return None;
+    }
+    resolve_style_asset(pack_dir, rel)
 }
 
 #[cfg(test)]
@@ -493,5 +530,50 @@ mod tests {
         assert!(!css_body.is_empty());
         assert!(!js_body.is_empty());
         assert!(pack.pack_dir().is_none());
+    }
+
+    #[test]
+    fn resolve_style_asset_allows_backgrounds_and_assets_and_blocks_unsafe_files() {
+        let unique = format!(
+            "sanctuary-style-test-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        );
+        let dir = std::env::temp_dir().join(unique);
+        std::fs::create_dir_all(dir.join("backgrounds")).unwrap();
+        std::fs::create_dir_all(dir.join("assets/icons")).unwrap();
+        std::fs::create_dir_all(dir.join("assets/fonts")).unwrap();
+        std::fs::create_dir_all(dir.join("assets/.hidden")).unwrap();
+        std::fs::create_dir_all(dir.join("scripts")).unwrap();
+
+        std::fs::write(dir.join("backgrounds/day.webp"), b"img").unwrap();
+        std::fs::write(dir.join("assets/icons/logo.svg"), b"<svg/>").unwrap();
+        std::fs::write(dir.join("assets/icons/favicon.ico"), b"ico").unwrap();
+        std::fs::write(dir.join("assets/fonts/inter.woff2"), b"font").unwrap();
+        std::fs::write(dir.join("assets/.hidden/secret.png"), b"png").unwrap();
+        std::fs::write(dir.join("assets/evil.js"), b"alert(1)").unwrap();
+        std::fs::write(dir.join("manifest.json"), b"{}").unwrap();
+        std::fs::write(dir.join("scripts/core.js"), b"").unwrap();
+
+        assert!(resolve_style_asset(&dir, "backgrounds/day.webp").is_some());
+        assert!(resolve_background_file(&dir, "backgrounds/day.webp").is_some());
+        assert!(resolve_style_asset(&dir, "assets/icons/logo.svg").is_some());
+        assert!(resolve_style_asset(&dir, "assets/icons/favicon.ico").is_some());
+        assert!(resolve_style_asset(&dir, "assets/fonts/inter.woff2").is_some());
+
+        // `resolve_background_file` remains strictly scoped to `backgrounds/`
+        assert!(resolve_background_file(&dir, "assets/icons/logo.svg").is_none());
+
+        // Unsafe / disallowed paths must be rejected
+        assert!(resolve_style_asset(&dir, "assets/.hidden/secret.png").is_none());
+        assert!(resolve_style_asset(&dir, "assets/evil.js").is_none());
+        assert!(resolve_style_asset(&dir, "manifest.json").is_none());
+        assert!(resolve_style_asset(&dir, "scripts/core.js").is_none());
+        assert!(resolve_style_asset(&dir, "../manifest.json").is_none());
+        assert!(resolve_style_asset(&dir, "assets/../manifest.json").is_none());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

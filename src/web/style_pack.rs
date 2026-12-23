@@ -8,7 +8,7 @@ use std::{path::PathBuf, sync::OnceLock};
 pub use sanctuary_style::{
     DEFAULT_STYLE_PACK, LoadedStylePack, STYLES_DIR, StyleBackgroundConfig, StyleEffectsConfig,
     StylePackManifest, build_background_override_css, is_safe_relative_asset_path,
-    normalize_style_pack_dir_name,
+    normalize_style_pack_dir_name, resolve_style_asset,
 };
 
 /// 返回指定样式包在运行期磁盘上的目录路径（`<app_base_dir>/styles/<name>.style`）。
@@ -35,7 +35,16 @@ pub fn active_js_asset() -> (&'static str, &'static str) {
     active_pack().js_asset()
 }
 
-/// 安全解析 `/style-assets/*path` 对应的磁盘文件路径（仅允许访问当前样式包 `backgrounds/` 下的图片文件）。
+/// 安全解析 `/style-assets/*path` 对应的磁盘文件路径（支持当前样式包 `backgrounds/` 与 `assets/` 白名单资源）。
+pub fn resolve_style_asset_file(rel_path: &str) -> Option<PathBuf> {
+    let pack_dir = active_pack()
+        .pack_dir()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| style_pack_dir_for(&crate::core::config::style_pack()));
+    sanctuary_style::resolve_style_asset(&pack_dir, rel_path)
+}
+
+/// 安全解析 `/style-assets/backgrounds/*` 对应的磁盘文件路径（向后兼容接口）。
 pub fn resolve_style_background_file(rel_path: &str) -> Option<PathBuf> {
     let pack_dir = active_pack()
         .pack_dir()

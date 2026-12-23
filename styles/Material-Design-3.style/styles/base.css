@@ -21,6 +21,24 @@
     --md-sys-color-outline: hsl(var(--brand-hue), 8%, 38%);
     --md-sys-color-outline-variant: hsl(var(--brand-hue), 14%, 78%);
     --md-sys-color-error: #BA1A1A;
+
+    /* Sanctuary Core 标准化主题扩展令牌（--sc-*，见 docs/THEME_CONTRACT.md） */
+    --sc-container-width: min(68vw, 1080px);
+    --sc-reader-max-width: 760px;
+    --sc-nav-height: 54px;
+    --sc-nav-tile-height: 76px;
+    --sc-radius-sm: 12px;
+    --sc-radius-md: 16px;
+    --sc-radius-lg: 20px;
+    --sc-radius-pill: 999px;
+    --sc-motion-fast: 0.15s;
+    --sc-motion-normal: 0.24s;
+    --sc-motion-slow: 0.42s;
+    --sc-motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --sc-scrollbar-width: 8px;
+    --sc-scrollbar-thumb: var(--md-sys-color-outline-variant);
+    --sc-font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --sc-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   }
 
   /* Material 3 夜间模式自适应色阶 */
@@ -43,7 +61,7 @@
 
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body {
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-family: var(--sc-font-sans);
     background: var(--md-sys-color-background);
     color: var(--md-sys-color-on-surface);
     min-height: 100vh;
@@ -92,7 +110,7 @@
   .container {
     position: relative;
     z-index: 1;
-    width: min(68vw, 1080px);
+    width: var(--sc-container-width);
     max-width: none;
     padding: 20px 16px 56px;
   }
@@ -409,8 +427,8 @@
     align-items: center;
     justify-content: center;
     gap: 6px;
-    height: 76px;
-    border-radius: 20px;
+    height: var(--sc-nav-tile-height);
+    border-radius: var(--sc-radius-lg);
     background: var(--md-sys-color-surface);
     border: 1px solid var(--md-sys-color-outline-variant);
     color: var(--md-sys-color-on-surface);
@@ -2051,6 +2069,16 @@
     height: 21px;
     margin: 0;
     vertical-align: middle;
+  }
+
+  /* 无障碍：遵循系统「减少动态效果」偏好设置 */
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
   }
 
 

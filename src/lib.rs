@@ -1269,7 +1269,7 @@ async fn serve_shell_css(Path(req_hash): Path<String>, headers: HeaderMap) -> Re
 }
 
 async fn serve_style_asset(Path(rel): Path<String>) -> Response {
-    let Some(file_path) = style_pack::resolve_style_background_file(&rel) else {
+    let Some(file_path) = style_pack::resolve_style_asset_file(&rel) else {
         return StatusCode::NOT_FOUND.into_response();
     };
     let Ok(bytes) = fs::read(&file_path).await else {
@@ -1287,6 +1287,11 @@ async fn serve_style_asset(Path(rel): Path<String>) -> Response {
         Some("avif") => "image/avif",
         Some("gif") => "image/gif",
         Some("svg") => "image/svg+xml",
+        Some("ico") => "image/x-icon",
+        Some("woff2") => "font/woff2",
+        Some("woff") => "font/woff",
+        Some("ttf") => "font/ttf",
+        Some("otf") => "font/otf",
         _ => "application/octet-stream",
     };
     let mut resp = Response::new(Body::from(bytes));
