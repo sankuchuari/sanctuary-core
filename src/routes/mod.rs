@@ -1,0 +1,356 @@
+//! 内部 HTTP / WebSocket 路由子模块与共享鉴权/反刷屏辅助函数。
+
+pub(crate) mod auth;
+pub(crate) mod content;
+pub(crate) mod control_ws;
+pub(crate) mod live;
+pub(crate) mod media_assets;
+pub(crate) mod middleware;
+pub(crate) mod seo_static;
+
+use crate::{AppState, auth as core_auth, config, content_db, db, ddos, page, sync};
+use axum::{
+    Json, Router,
+    extract::DefaultBodyLimit,
+    http::{HeaderMap, header},
+    response::IntoResponse,
+    routing::{delete, get, post},
+};
+use std::{
+    sync::atomic::{AtomicBool, AtomicI64, Ordering},
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+use tokio::net::UdpSocket;
+use tower_http::compression::CompressionLayer;
+
+static TIME_OFFSET_MS: AtomicI64 = AtomicI64::new(0);
+static TIME_SYNCED: AtomicBool = AtomicBool::new(false);
+
+async fn query_ntp_offset_ms(host: &str) -> Option<i64> {
+    let addr = format!("{}:123", host);
+    let sock = UdpSocket::bind("0.0.0.0:0").await.ok()?;
+    sock.connect(&addr).await.ok()?;
+
+    let mut pkt = [0u8; 48];
+    pkt[0] = 0x1B;
+    let t1_ms = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_millis() as i64;
+    sock.send(&pkt).await.ok()?;
+
+    let mut buf = [0u8; 48];
+    let len = tokio::time::timeout(Duration::from_millis(1800), sock.recv(&mut buf))
+        .await
+        .ok()?
+        .ok()?;
+    let t4_ms = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_millis() as i64;
+    if len < 48 {
+        return None;
+    }
+    const NTP_EPOCH_DIFF_SECS: i64 = 2_208_988_800;
+    let to_unix_ms = |off: usize| -> i64 {
+        let secs = u32::from_be_bytes([buf[off], buf[off + 1], buf[off + 2], buf[off + 3]]) as i64;
+        let frac = u32::from_be_bytes([buf[off + 4], buf[off + 5], buf[off + 6], buf[off + 7]]) as u64;
+        let ms = ((frac * 1000) >> 32) as i64;
+        (secs - NTP_EPOCH_DIFF_SECS) * 1000 + ms
+    };
+    let t2_ms = to_unix_ms(32);
+    let t3_ms = to_unix_ms(40);
+    if t2_ms <= 0 || t3_ms <= 0 {
+        return None;
+    }
+    Some(((t2_ms - t1_ms) + (t3_ms - t4_ms)) / 2)
+}
+
+pub(crate) async fn sync_standard_time_once() {
+    for host in config::ntp_servers() {
+        if let Some(offset) = query_ntp_offset_ms(&host).await {
+            TIME_OFFSET_MS.store(offset, Ordering::Relaxed);
+            TIME_SYNCED.store(true, Ordering::Relaxed);
+            return;
+        }
+    }
+}
+
+pub(crate) async fn api_standard_time() -> impl IntoResponse {
+    let local_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64;
+    let offset = TIME_OFFSET_MS.load(Ordering::Relaxed);
+    let synced = TIME_SYNCED.load(Ordering::Relaxed);
+    Json(serde_json::json!({
+        "server_utc_ms": local_ms + offset,
+        "synced": synced
+    }))
+}
+
+
+/// 将非负秒数格式化为 `HH:MM:SS` 字符串（常用于禁言倒计时提示）。
+pub fn format_hhmmss(secs: i64) -> String {
+    let s = secs.max(0);
+    let h = s / 3600;
+    let m = (s % 3600) / 60;
+    let sec = s % 60;
+    format!("{:02}:{:02}:{:02}", h, m, sec)
+}
+
+pub(crate) async fn check_user_mute(state: &AppState, uid: &str) -> Option<i64> {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
+    let until = db::get_user_mute_until(&state.pool, uid).await;
+    if until > now { Some(until) } else { None }
+}
+
+/// 综合检查账号级数据库禁言与 IP 级全站禁言，返回最晚截止时间。
+pub(crate) async fn check_effective_mute(state: &AppState, uid: Option<&str>, ip: &str) -> Option<i64> {
+    let db_mute = match uid {
+        Some(id) => check_user_mute(state, id).await,
+        None => None,
+    };
+    let ip_mute = state.live.check_ip_mute(ip);
+    match (db_mute, ip_mute) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (a, b) => a.or(b),
+    }
+}
+
+/// 检测访客短时间内是否触发反刷屏阈值（阈值与禁言时长可在 `setting.json` 配置）。
+pub(crate) async fn enforce_anti_spam_after_post(state: &AppState, user: &db::User) -> Option<i64> {
+    if config::is_owner_username(&user.username) {
+        return None;
+    }
+    let max_1m = config::spam_max_per_min();
+    let max_5m = config::spam_max_per_5min();
+    if max_1m <= 0 && max_5m <= 0 {
+        return None;
+    }
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
+    let (gb1, uc1, gb5, uc5) = tokio::join!(
+        db::count_recent_guestbook(&state.pool, &user.id, now - 60),
+        content_db::count_recent_user_content(&state.content_pool, &user.id, now - 60),
+        db::count_recent_guestbook(&state.pool, &user.id, now - 300),
+        content_db::count_recent_user_content(&state.content_pool, &user.id, now - 300),
+    );
+    let c1 = gb1 + uc1;
+    let c5 = gb5 + uc5;
+    if (max_1m > 0 && c1 > max_1m) || (max_5m > 0 && c5 > max_5m) {
+        let until = now + config::spam_mute_secs();
+        tokio::join!(
+            db::delete_recent_guestbook(&state.pool, &user.id, now - 60),
+            content_db::delete_recent_user_content(&state.content_pool, &user.id, now - 60),
+            db::set_user_mute_until(&state.pool, &user.id, until),
+        );
+        return Some(until);
+    }
+    None
+}
+
+
+pub(crate) fn cookie_secure_attr() -> &'static str {
+    if config::tls_paths().is_some() {
+        "; Secure"
+    } else {
+        ""
+    }
+}
+
+
+pub(crate) async fn verify_web_owner(state: &AppState, headers: &HeaderMap) -> bool {
+    if core_auth::verify_owner_headers(headers) {
+        return true;
+    }
+    let cookie = headers.get(header::COOKIE).and_then(|v| v.to_str().ok());
+    matches!(
+        db::get_user_by_cookie(&state.pool, cookie).await,
+        Some(u) if config::is_owner_username(&u.username)
+    )
+}
+
+
+pub(crate) async fn current_user(state: &AppState, headers: &HeaderMap) -> Option<db::User> {
+    let cookie = headers.get(header::COOKIE).and_then(|v| v.to_str().ok());
+    db::get_user_by_cookie(&state.pool, cookie).await
+}
+
+/// 组装主站全部 HTTP / WebSocket 路由与全局中间件栈。
+pub(crate) fn build_router(state: AppState) -> Router {
+    let control_ws_routes = Router::new()
+        .route("/ws/deck", get(control_ws::deck_ws_handler))
+        .route_layer(axum::middleware::from_fn(core_auth::require_owner));
+
+    #[allow(unused_mut)]
+    let mut app = Router::new().route("/api/time", get(api_standard_time));
+    if config::enable_sync() {
+        app = app
+            .route(
+                "/api/owner/sync/providers",
+                get(sync::api_owner_sync_providers),
+            )
+            .route(
+                "/api/owner/sync/trigger/:id",
+                post(sync::api_owner_sync_trigger),
+            )
+            .route("/api/owner/sync/rescan", post(sync::api_owner_global_rescan));
+        #[cfg(feature = "sync")]
+        {
+            app = app
+                .route("/api/owner/x/sync", post(crate::x_sync::api_owner_x_sync))
+                .route(
+                    "/api/owner/qzone/sync",
+                    post(crate::qzone_sync::api_owner_qzone_sync),
+                );
+        }
+    }
+    #[cfg(feature = "music")]
+    if config::enable_music() {
+        app = app
+            .route("/api/music/list", get(crate::music::api_music_list))
+            .route(
+                "/api/music/stream/:filename",
+                get(crate::music::api_music_stream),
+            )
+            .route(
+                "/api/music/cover/:filename",
+                get(crate::music::api_music_cover),
+            )
+            .route(
+                "/api/owner/music/upload",
+                post(crate::music::api_owner_music_upload)
+                    .layer(DefaultBodyLimit::max(config::max_upload_bytes())),
+            )
+            .route(
+                "/api/owner/music/reorder",
+                axum::routing::put(crate::music::api_owner_music_reorder),
+            );
+    }
+
+    app.route("/api/like", post(content::api_toggle_like))
+        .route("/api/comment", post(content::api_add_comment))
+        .route("/api/comment/:comment_uid", delete(content::api_delete_comment))
+        .route("/log/:id", get(page::log_detail_page))
+        .route(
+            "/api/owner/album/:id/photo_desc",
+            axum::routing::put(content::web_update_album_photo_desc),
+        )
+        .route(
+            "/api/owner/album/:id",
+            axum::routing::put(content::web_update_album_meta).delete(content::web_delete_album),
+        )
+        .route("/api/owner/album/:id/restore", post(content::web_restore_album))
+        .route(
+            "/api/owner/album/:id/permanent",
+            delete(content::web_permanent_delete_album),
+        )
+        .route(
+            "/api/owner/diary/:id",
+            axum::routing::put(content::web_update_diary).delete(content::web_delete_diary),
+        )
+        .route(
+            "/api/owner/moment/:id",
+            axum::routing::put(content::web_update_moment).delete(content::web_delete_moment),
+        )
+        .route("/api/owner/activity/:id", delete(content::web_delete_activity))
+        .route(
+            "/api/owner/album/:id/photo/remove",
+            post(content::web_remove_album_photo_item),
+        )
+        .route(
+            "/api/owner/album/:id/activity/:aid/append",
+            post(content::web_append_album_activity_photos),
+        )
+        .route("/album/:id", get(page::album_detail_page))
+        .route("/activity/:id", get(page::activity_detail_page))
+        .route("/edit/moments", get(page::edit_moments_page))
+        .route("/edit/diaries", get(page::edit_diaries_page))
+        .route("/edit/albums", get(page::edit_albums_page))
+        .route("/api/owner/moment", post(content::web_create_moment))
+        .route("/api/owner/diary", post(content::web_create_diary))
+        .route("/api/owner/album", post(content::web_create_album))
+        .route("/api/owner/album/append", post(content::web_append_album))
+        .route(
+            "/api/owner/zone_setting",
+            post(content::web_update_zone_setting),
+        )
+        .route(
+            "/api/owner/upload_media",
+            post(media_assets::api_owner_upload_media)
+                .layer(DefaultBodyLimit::max(config::max_upload_bytes())),
+        )
+        .route("/", get(page::index_page))
+        .route("/moments", get(page::moments_page))
+        .route("/logs", get(page::logs_page))
+        .route("/albums", get(page::albums_page))
+        .route("/ama", get(page::ama_page))
+        .route("/api/ama", post(content::api_create_ama))
+        .route(
+            "/api/owner/ama/:id/answer",
+            post(content::api_answer_ama).put(content::api_answer_ama),
+        )
+        .route("/api/owner/ama/:id", delete(content::api_delete_ama))
+        .route("/api/social_icon", get(media_assets::api_social_icon))
+        .route(
+            "/guestbook",
+            get(page::guestbook_page).post(content::guestbook_submit),
+        )
+        .route("/live", get(page::live_page))
+        .route("/ws/live", get(crate::live::viewer_ws_handler))
+        .route("/api/live/whep", post(crate::live::whep_handler))
+        .route("/api/live/flv", get(crate::live::http_flv_handler))
+        .route(
+            "/api/live/hls/index.m3u8",
+            get(crate::live::llhls_playlist_handler),
+        )
+        .route("/api/live/hls/:name", get(crate::live::llhls_asset_handler))
+        .route("/api/live/status", get(live::api_live_status))
+        .route("/api/live/chat", post(live::api_live_chat))
+        .route("/api/live/description", post(live::api_live_description))
+        .route("/api/live/quality", post(live::api_live_quality))
+        .route("/login", get(page::login_page).post(self::auth::login_submit))
+        .route("/api/auth/x", post(self::auth::api_auth_x))
+        .route("/api/user/bind_x", post(self::auth::api_bind_x))
+        .route("/logout", get(self::auth::logout_action))
+        .route("/api/check_username", get(self::auth::check_username_api))
+        .route("/favicon.ico", get(seo_static::serve_favicon))
+        .route("/favicon-96.png", get(seo_static::serve_favicon_png))
+        .route("/static/shell-css/:file", get(seo_static::serve_shell_css))
+        .route("/static/shell-js/:file", get(seo_static::serve_shell_js))
+        .route("/style-assets/*path", get(seo_static::serve_style_asset))
+        .route("/sitemap.xml", get(seo_static::serve_sitemap_xml))
+        .route("/robots.txt", get(seo_static::serve_robots_txt))
+        .route("/api/video_poster", get(media_assets::api_video_poster))
+        .route("/api/thumb", get(media_assets::api_thumb))
+        .route("/api/ext_img", get(media_assets::api_ext_img))
+        .route(
+            "/api/link_preview",
+            get(crate::link_preview::api_link_preview),
+        )
+        .route(
+            "/api/link_preview/img/:name",
+            get(crate::link_preview::api_link_preview_img),
+        )
+        .route("/api/home_feed", get(page::api_home_feed))
+        .route("/api/moments", get(page::api_moments_page))
+        .route(
+            "/user_source/:uid/:filename",
+            get(seo_static::serve_user_source),
+        )
+        .route(
+            "/owner_source/:filename",
+            get(seo_static::serve_owner_source),
+        )
+        .route(
+            "/zone_source/:kind/:ts/:filename",
+            get(seo_static::serve_zone_source),
+        )
+        .merge(control_ws_routes)
+        .layer(axum::middleware::from_fn(
+            middleware::security_and_minify_middleware,
+        ))
+        .layer(
+            CompressionLayer::new()
+                .br(true)
+                .gzip(true)
+                .compress_when(middleware::TextOnlyCompressionPredicate),
+        )
+        .layer(axum::middleware::from_fn(ddos::anti_ddos_middleware))
+        .layer(DefaultBodyLimit::max(config::max_body_bytes()))
+        .with_state(state)
+}
