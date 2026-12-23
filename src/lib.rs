@@ -25,7 +25,8 @@ pub mod web;
 pub use app::gui;
 pub use app::{cli, setup_wizard};
 pub use core::{auth, config, logger, paths, protocol};
-pub use media::{link_preview, live, live_ingest};
+pub use media::{link_preview, live};
+pub use media::live::ingest as live_ingest;
 #[cfg(feature = "music")]
 pub use media::music;
 pub use net::{ddos, net_probe};

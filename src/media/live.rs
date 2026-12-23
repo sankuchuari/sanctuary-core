@@ -6,6 +6,16 @@
 
 pub use crate::net::OptionalClientIp;
 
+/// OBS RTMP / SRT 推流接入适配层（向后兼容重导出为 `sanctuary_core::live_ingest`）。
+pub mod ingest {
+    #[cfg(feature = "live")]
+    pub use sanctuary_live::ingest::*;
+
+    /// 未启用 `live` 特性时的空推流服务启动函数。
+    #[cfg(not(feature = "live"))]
+    pub fn spawn_ingest_servers(_live: crate::live::LiveHub) {}
+}
+
 #[cfg(feature = "live")]
 mod enabled {
     use crate::AppState;
