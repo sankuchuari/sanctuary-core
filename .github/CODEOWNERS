@@ -1,0 +1,22 @@
+# Code owners for Sanctuary Core
+# Future collaborators can be assigned to specific modules below while keeping
+# core runtime, packaging, and CI/governance changes under maintainer review.
+
+# Default owner for the repository
+* @sankuchuari
+
+# Repository governance, CI/CD, and build configuration
+/.github/ @sankuchuari
+/Cargo.toml @sankuchuari
+/Cargo.lock @sankuchuari
+/Makefile.toml @sankuchuari
+
+# Packaging and platform installers (macOS / Windows / Linux / OpenWrt)
+/packaging/ @sankuchuari
+
+# Core runtime, persistence, networking, and entrypoints
+/src/main.rs @sankuchuari
+/src/lib.rs @sankuchuari
+/src/core/ @sankuchuari
+/src/storage/ @sankuchuari
+/src/net/ @sankuchuari
