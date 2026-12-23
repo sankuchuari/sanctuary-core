@@ -354,3 +354,120 @@ pub(crate) fn build_router(state: AppState) -> Router {
         .layer(DefaultBodyLimit::max(config::max_body_bytes()))
         .with_state(state)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sqlx::sqlite::SqlitePoolOptions;
+
+    async fn build_test_state() -> AppState {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::query(
+            r#"
+            CREATE TABLE users (
+                id TEXT PRIMARY KEY,
+                username TEXT NOT NULL UNIQUE,
+                password TEXT NOT NULL,
+                avatar_url TEXT NOT NULL DEFAULT '',
+                muted_until INTEGER NOT NULL DEFAULT 0,
+                x_uid TEXT NOT NULL DEFAULT '',
+                x_handle TEXT NOT NULL DEFAULT ''
+            );
+            CREATE TABLE sessions (
+                token TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL
+            );
+            "#,
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let content_pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+
+        AppState {
+            pool,
+            content_pool,
+            live: crate::live::new_live_hub(),
+        }
+    }
+
+    #[test]
+    fn format_hhmmss_clamps_negative_and_handles_large_durations() {
+        assert_eq!(format_hhmmss(-42), "00:00:00");
+        assert_eq!(format_hhmmss(0), "00:00:00");
+        assert_eq!(format_hhmmss(59), "00:00:59");
+        assert_eq!(format_hhmmss(60), "00:01:00");
+        assert_eq!(format_hhmmss(3599), "00:59:59");
+        assert_eq!(format_hhmmss(360000), "100:00:00");
+    }
+
+    #[tokio::test]
+    async fn mute_checks_and_verify_web_owner_boundaries() {
+        let state = build_test_state().await;
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+
+        let owner_name = config::owner_username();
+        sqlx::query(
+            "INSERT INTO users (id, username, password, muted_until) VALUES ('u_owner', ?1, 'x', 0), ('u_guest', 'guest_1', 'x', ?2), ('u_expired', 'guest_2', 'x', ?3)",
+        )
+        .bind(&owner_name)
+        .bind(now + 600)
+        .bind(now - 60)
+        .execute(&state.pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO sessions (token, user_id) VALUES ('tok_owner', 'u_owner'), ('tok_guest', 'u_guest')",
+        )
+        .execute(&state.pool)
+        .await
+        .unwrap();
+
+        // 数据库禁言边界：生效中返回 Some，已过期或未禁言返回 None
+        assert!(check_user_mute(&state, "u_guest").await.is_some());
+        assert_eq!(check_user_mute(&state, "u_expired").await, None);
+        assert_eq!(check_user_mute(&state, "u_owner").await, None);
+        assert!(check_effective_mute(&state, Some("u_guest"), "203.0.113.1").await.is_some());
+        assert_eq!(check_effective_mute(&state, None, "203.0.113.1").await, None);
+
+        // current_user 会话 Cookie 解析边界
+        let empty_headers = HeaderMap::new();
+        assert!(current_user(&state, &empty_headers).await.is_none());
+
+        let mut bad_cookie = HeaderMap::new();
+        bad_cookie.insert(header::COOKIE, "sanctuary_session=nonexistent".parse().unwrap());
+        assert!(current_user(&state, &bad_cookie).await.is_none());
+
+        let mut guest_headers = HeaderMap::new();
+        guest_headers.insert(header::COOKIE, "sanctuary_session=tok_guest".parse().unwrap());
+        assert_eq!(current_user(&state, &guest_headers).await.unwrap().id, "u_guest");
+
+        let mut owner_headers = HeaderMap::new();
+        owner_headers.insert(header::COOKIE, "sanctuary_session=tok_owner".parse().unwrap());
+        assert_eq!(current_user(&state, &owner_headers).await.unwrap().id, "u_owner");
+
+        // Web 站长鉴权：无 Cookie、访客 Cookie 与错误密钥均拒绝；
+        // 站长 Cookie 在 setting.json 未配置 owner_username 时默认 fail-closed 拒绝
+        assert!(!verify_web_owner(&state, &empty_headers).await);
+        assert!(!verify_web_owner(&state, &guest_headers).await);
+
+        let mut bad_secret = HeaderMap::new();
+        bad_secret.insert(config::OWNER_HEADER, "definitely-wrong-secret".parse().unwrap());
+        assert!(!verify_web_owner(&state, &bad_secret).await);
+
+        let expected_owner_ok = config::is_owner_username(&owner_name);
+        assert_eq!(verify_web_owner(&state, &owner_headers).await, expected_owner_ok);
+    }
+}

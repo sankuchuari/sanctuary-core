@@ -17,9 +17,10 @@ use std::{
 };
 use tokio::fs;
 
-/// 校验单个路径段是否安全（非空且不含 `..`、斜杠、反斜杠或空字节）。
+/// 校验单个路径段是否安全（非空、不为 `.` 且不含 `..`、斜杠、反斜杠或空字节）。
 pub fn is_safe_path_segment(s: &str) -> bool {
     !s.is_empty()
+        && s != "."
         && !s.contains("..")
         && !s.contains('/')
         && !s.contains('\\')
@@ -640,3 +641,48 @@ pub(crate) async fn serve_static_file_with_cache(
         .unwrap()
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn path_segment_rejects_traversal_separators_and_nul() {
+        assert!(is_safe_path_segment("photo-01_final.webp"));
+        assert!(is_safe_path_segment("中文文件名.png"));
+        assert!(!is_safe_path_segment(""));
+        assert!(!is_safe_path_segment("."));
+        assert!(!is_safe_path_segment(".."));
+        assert!(!is_safe_path_segment("a..b"));
+        assert!(!is_safe_path_segment("sub/file.txt"));
+        assert!(!is_safe_path_segment("sub\\file.txt"));
+        assert!(!is_safe_path_segment("bad\0file.txt"));
+    }
+
+    #[test]
+    fn parse_byte_range_handles_all_rfc_boundaries_and_invalid_inputs() {
+        assert_eq!(parse_byte_range("bytes=0-0", 1), Some((0, 0)));
+        assert_eq!(parse_byte_range("bytes=0-", 100), Some((0, 99)));
+        assert_eq!(parse_byte_range("bytes=99-99", 100), Some((99, 99)));
+        assert_eq!(parse_byte_range("bytes=100-100", 100), None);
+        assert_eq!(parse_byte_range("bytes=-25", 100), Some((75, 99)));
+        assert_eq!(parse_byte_range("bytes=-500", 100), Some((0, 99)));
+        assert_eq!(parse_byte_range("bytes=-0", 100), None);
+        assert_eq!(parse_byte_range("bytes=50-10", 100), None);
+        assert_eq!(parse_byte_range("bytes=0-10", 0), None);
+        assert_eq!(parse_byte_range("bytes=abc-def", 100), None);
+        assert_eq!(parse_byte_range("chars=0-10", 100), None);
+    }
+
+    #[test]
+    fn xml_escape_and_lastmod_handle_utc_seconds_millis_and_non_positive() {
+        assert_eq!(xml_escape("plain"), "plain");
+        assert_eq!(xml_escape("&<>\"'"), "&amp;&lt;&gt;&quot;&apos;");
+        assert_eq!(format_lastmod(-10), None);
+        assert_eq!(format_lastmod(0), None);
+        // 2026-01-01 16:00:00 UTC（秒级与毫秒级均应按 UTC 格式化）
+        assert_eq!(format_lastmod(1_767_283_200), Some("2026-01-01".to_string()));
+        assert_eq!(format_lastmod(1_767_283_200_000), Some("2026-01-01".to_string()));
+        // 2026-01-02 00:00:00 UTC
+        assert_eq!(format_lastmod(1_767_312_000), Some("2026-01-02".to_string()));
+    }
+}

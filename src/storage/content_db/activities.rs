@@ -348,3 +348,57 @@ pub async fn get_activity_by_id(pool: &SqlitePool, id: i64) -> Option<ActivityFe
         tags: vec![],
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::content_db::schema::new_test_pool;
+
+    #[tokio::test]
+    async fn home_feed_pagination_interleaves_diaries_moments_and_album_activities() {
+        let pool = new_test_pool().await;
+        sqlx::query(
+            "INSERT INTO moments (id, ts_dir, txt_url, images_json, likes, comments_json_url, created_at)
+             VALUES (10, 'm1', '/m1.txt', '[]', 0, '/c1.json', 200),
+                    (11, 'm2', '/m2.txt', '[]', 0, '/c2.json', 400)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO diaries (id, markdown, ts_dir, md_url, likes, comments_json_url, created_at, updated_at)
+             VALUES (5, '# D1', 'd1', '/d1.md', 0, '/cd1.json', 350, 350)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO activities (id, kind, target_type, target_id, title, summary, images_json, created_at, views)
+             VALUES (20, 'album_create', 'album', 1, 'A1', 'S1', '[]', 300, 0),
+                    (21, 'moment', 'moment', 10, 'M1', 'dup', '[]', 200, 0)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        // 混合流应包含 4 条：400(Moment 11), 350(Diary 5), 300(AlbumActivity 20), 200(Moment 10)
+        assert_eq!(count_home_feed(&pool).await, 4);
+        let page1 = list_home_feed_keys(&pool, 2, 0).await;
+        assert_eq!(page1.len(), 2);
+        assert!(matches!(page1[0], HomeFeedKey::Moment(11)));
+        assert!(matches!(page1[1], HomeFeedKey::Diary(5)));
+
+        let page2 = list_home_feed_keys(&pool, 2, 2).await;
+        assert_eq!(page2.len(), 2);
+        assert!(matches!(page2[0], HomeFeedKey::AlbumActivity(20)));
+        assert!(matches!(page2[1], HomeFeedKey::Moment(10)));
+        assert!(list_home_feed_keys(&pool, 2, 10).await.is_empty());
+
+        // 浏览量自增边界
+        let a1 = get_activity_and_inc_view(&pool, 20).await.unwrap();
+        let a2 = get_activity_and_inc_view(&pool, 20).await.unwrap();
+        assert_eq!(a1.views, 1);
+        assert_eq!(a2.views, 2);
+        assert!(get_activity_and_inc_view(&pool, 9999).await.is_none());
+    }
+}

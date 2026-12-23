@@ -196,3 +196,35 @@ pub async fn delete_diary_by_id(pool: &SqlitePool, diary_id: i64) -> Result<(), 
 
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extract_diary_title_and_summary_handles_frontmatter_crlf_fallback_and_cjk_truncation() {
+        let fm = "---\r\ntitle: \"春日笔记\"\r\ndescription: '记录一次长途骑行'\r\n---\r\n正文内容";
+        assert_eq!(
+            extract_diary_title_and_summary(fm),
+            ("春日笔记".to_string(), "记录一次长途骑行".to_string())
+        );
+
+        let no_fm = "\n<div>skip html</div>\n![img](/a.png)\n```rust\n# 标题行\n> 第一段摘要\n第二段摘要";
+        assert_eq!(
+            extract_diary_title_and_summary(no_fm),
+            ("标题行".to_string(), "第一段摘要 第二段摘要".to_string())
+        );
+
+        assert_eq!(
+            extract_diary_title_and_summary("   \n<div>only html</div>\n![x](/a.jpg)"),
+            ("无题日志".to_string(), String::new())
+        );
+
+        let long_title = "字".repeat(80);
+        let long_summary = "文".repeat(150);
+        let long_md = format!("# {}\n{}", long_title, long_summary);
+        let (t, s) = extract_diary_title_and_summary(&long_md);
+        assert_eq!(t.chars().count(), 60);
+        assert_eq!(s.chars().count(), 120);
+    }
+}

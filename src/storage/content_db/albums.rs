@@ -519,3 +519,45 @@ pub async fn update_album_photo_desc(
 
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::content_db::schema::new_test_pool;
+
+    #[tokio::test]
+    async fn album_soft_delete_restore_meta_and_photo_desc_boundaries() {
+        let pool = new_test_pool().await;
+        sqlx::query(
+            "INSERT INTO albums (id, album_name, description, ts_dir, album_url, image_count, images_json, photo_meta_json, likes, comments_json_url, created_at, last_upload_at)
+             VALUES (1, '旅行', '初始描述', 'a1', '/a1', 1, '[\"/zone_source/image/a1/1.jpg\"]', '{}', 0, '/c.json', 1000, 1000)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        update_album_meta(&pool, 1, "秋日旅行", "更新后的描述")
+            .await
+            .unwrap();
+        update_album_photo_desc(&pool, 1, "/zone_source/image/a1/1.jpg", "银杏大道")
+            .await
+            .unwrap();
+
+        let album = get_album_by_id(&pool, 1).await.unwrap();
+        assert_eq!(album.album_name, "秋日旅行");
+        assert_eq!(album.description, "更新后的描述");
+        let meta: HashMap<String, PhotoMeta> = serde_json::from_str(&album.photo_meta_json).unwrap();
+        assert_eq!(meta["/zone_source/image/a1/1.jpg"].description, "银杏大道");
+
+        // 软删除后从正常列表消失并进入回收站
+        soft_delete_album(&pool, 1).await.unwrap();
+        assert!(get_album_by_id(&pool, 1).await.is_none());
+        assert!(list_albums(&pool).await.is_empty());
+        assert_eq!(list_deleted_albums(&pool).await.len(), 1);
+
+        // 恢复后回到正常列表
+        restore_album(&pool, 1).await.unwrap();
+        assert!(get_album_by_id(&pool, 1).await.is_some());
+        assert!(list_deleted_albums(&pool).await.is_empty());
+    }
+}

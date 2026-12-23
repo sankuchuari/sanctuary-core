@@ -830,3 +830,114 @@ pub async fn delete_recent_user_content(pool: &SqlitePool, uid: &str, since_ts: 
         .await
         .ok();
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::content_db::schema::new_test_pool;
+
+    #[tokio::test]
+    async fn toggle_like_roundtrip_and_multi_user_listing() {
+        let pool = new_test_pool().await;
+        sqlx::query(
+            "INSERT INTO moments (id, ts_dir, txt_url, images_json, likes, comments_json_url, created_at) VALUES (1, 't1', '/t1.txt', '[]', 0, '/c1.json', 1000)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let (count, liked, _) = toggle_like(&pool, "u1", "Alice", "moment", 1).await.unwrap();
+        assert!(liked);
+        assert_eq!(count, 1);
+        assert!(has_user_liked(&pool, "u1", "moment", 1).await);
+
+        let (count2, liked2, _) = toggle_like(&pool, "u2", "Bob", "moment", 1).await.unwrap();
+        assert!(liked2);
+        assert_eq!(count2, 2);
+        let users = list_like_users(&pool, "moment", 1).await;
+        assert_eq!(users.len(), 2);
+        assert!(users.contains(&"Alice".to_string()) && users.contains(&"Bob".to_string()));
+
+        // 取消点赞后计数回落且不低于 0
+        let (count3, unliked, _) = toggle_like(&pool, "u1", "Alice", "moment", 1).await.unwrap();
+        assert!(!unliked);
+        assert_eq!(count3, 1);
+        assert!(!has_user_liked(&pool, "u1", "moment", 1).await);
+    }
+
+    #[tokio::test]
+    async fn ama_lifecycle_validation_answer_views_and_delete() {
+        let pool = new_test_pool().await;
+        assert!(create_ama_question(&pool, "u1", "   ", "default", "#7C6FE6").await.is_err());
+
+        let id = create_ama_question(&pool, "u1", "最喜欢的编辑器？", "sakura", "#7C6FE6")
+            .await
+            .unwrap();
+        inc_all_ama_views(&pool).await;
+        answer_ama_question(&pool, id, "Neovim + Rust Analyzer")
+            .await
+            .unwrap();
+
+        let list = list_ama_questions(&pool).await;
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].question, "最喜欢的编辑器？");
+        assert_eq!(list[0].answer, "Neovim + Rust Analyzer");
+        assert_eq!(list[0].views, 1);
+        assert!(list[0].answered_at > 0);
+
+        delete_ama_question(&pool, id).await.unwrap();
+        assert!(list_ama_questions(&pool).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn recent_user_content_count_and_targeted_cleanup() {
+        let pool = new_test_pool().await;
+        sqlx::query(
+            "INSERT INTO comments (comment_uid, target_type, target_id, user_id, username, content, created_at)
+             VALUES ('c1', 'moment', 1, 'u1', 'A', 'old', 100),
+                    ('c2', 'moment', 1, 'u1', 'A', 'recent', 250),
+                    ('c3', 'moment', 1, 'u2', 'B', 'other', 260)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO ama_questions (user_id, question, created_at) VALUES ('u1', 'recent ama', 270)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        assert_eq!(count_recent_user_content(&pool, "u1", 200).await, 2);
+        delete_recent_user_content(&pool, "u1", 200).await;
+        assert_eq!(count_recent_user_content(&pool, "u1", 200).await, 0);
+        // 历史记录与其他用户记录不受影响
+        assert_eq!(count_recent_user_content(&pool, "u1", 50).await, 1);
+        assert_eq!(count_recent_user_content(&pool, "u2", 200).await, 1);
+    }
+
+    #[tokio::test]
+    async fn sync_user_profile_propagates_to_comments_and_likes() {
+        let pool = new_test_pool().await;
+        sqlx::query(
+            "INSERT INTO comments (comment_uid, target_type, target_id, user_id, username, avatar_url, content, created_at)
+             VALUES ('c1', 'moment', 1, 'u9', 'OldName', '/old.png', 'hello', 100)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO likes (user_id, username, target_type, target_id) VALUES ('u9', 'OldName', 'moment', 1)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        sync_user_profile(&pool, "u9", "OldName", "NewName", "/new.png").await;
+
+        let comments = list_comments_for(&pool, "moment", 1).await;
+        assert_eq!(comments[0].username, "NewName");
+        assert_eq!(comments[0].avatar_url, "/new.png");
+        assert_eq!(list_like_users(&pool, "moment", 1).await, vec!["NewName".to_string()]);
+    }
+}

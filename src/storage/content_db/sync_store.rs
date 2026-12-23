@@ -811,3 +811,39 @@ pub async fn replace_qzone_album_media(
 
     Ok((old_len, new_len))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::content_db::schema::new_test_pool;
+
+    #[tokio::test]
+    async fn sync_state_and_x_cursor_upsert_and_delete() {
+        let pool = new_test_pool().await;
+        assert_eq!(get_sync_state(&pool, "k1").await, None);
+        set_sync_state(&pool, "k1", "v1").await.unwrap();
+        assert_eq!(get_sync_state(&pool, "k1").await, Some("v1".to_string()));
+        set_sync_state(&pool, "k1", "v2").await.unwrap();
+        assert_eq!(get_sync_state(&pool, "k1").await, Some("v2".to_string()));
+        delete_sync_state(&pool, "k1").await;
+        assert_eq!(get_sync_state(&pool, "k1").await, None);
+
+        assert_eq!(get_x_last_tweet_id(&pool).await, None);
+        set_x_last_tweet_id(&pool, "1890000000000000001").await.unwrap();
+        assert_eq!(
+            get_x_last_tweet_id(&pool).await,
+            Some("1890000000000000001".to_string())
+        );
+    }
+
+    #[test]
+    fn cst_midnight_and_day_key_boundaries() {
+        // 2026-01-01 16:00:00 UTC == 2026-01-02 00:00:00 UTC+8
+        let midnight = 1_767_283_200;
+        assert!(is_cst_midnight(midnight));
+        assert!(!is_cst_midnight(midnight + 1));
+        assert!(!is_cst_midnight(midnight - 1));
+        assert_eq!(cst_day_key(midnight), cst_day_key(midnight + 86_399));
+        assert_eq!(cst_day_key(midnight) - 1, cst_day_key(midnight - 1));
+    }
+}

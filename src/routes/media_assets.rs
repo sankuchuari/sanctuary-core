@@ -734,6 +734,9 @@ pub fn is_disallowed_ip(ip: std::net::IpAddr) -> bool {
                 || (v4.octets()[0] == 100 && (64..=127).contains(&v4.octets()[1]))
         }
         std::net::IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_disallowed_ip(std::net::IpAddr::V4(v4));
+            }
             v6.is_loopback()
                 || v6.is_unspecified()
                 || v6.is_multicast()
@@ -954,3 +957,59 @@ pub(crate) async fn api_social_icon(Query(q): Query<SocialIconQuery>) -> Respons
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+    #[test]
+    fn ssrf_ip_filter_blocks_private_loopback_cgnat_and_v4_mapped_v6() {
+        assert!(is_disallowed_ip(IpAddr::V4(Ipv4Addr::UNSPECIFIED)));
+        assert!(is_disallowed_ip(IpAddr::V4(Ipv4Addr::LOCALHOST)));
+        assert!(is_disallowed_ip(IpAddr::V4(Ipv4Addr::new(10, 255, 0, 1))));
+        assert!(is_disallowed_ip(IpAddr::V4(Ipv4Addr::new(172, 31, 255, 254))));
+        assert!(is_disallowed_ip(IpAddr::V4(Ipv4Addr::new(192, 168, 0, 1))));
+        assert!(is_disallowed_ip(IpAddr::V4(Ipv4Addr::new(169, 254, 169, 254))));
+        assert!(is_disallowed_ip(IpAddr::V4(Ipv4Addr::new(100, 127, 255, 1))));
+        assert!(is_disallowed_ip(IpAddr::V4(Ipv4Addr::BROADCAST)));
+        assert!(is_disallowed_ip(IpAddr::V4(Ipv4Addr::new(224, 0, 0, 1))));
+        assert!(!is_disallowed_ip(IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1))));
+        assert!(!is_disallowed_ip(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8))));
+
+        assert!(is_disallowed_ip(IpAddr::V6(Ipv6Addr::UNSPECIFIED)));
+        assert!(is_disallowed_ip(IpAddr::V6(Ipv6Addr::LOCALHOST)));
+        assert!(is_disallowed_ip(IpAddr::V6("fc00::1".parse().unwrap())));
+        assert!(is_disallowed_ip(IpAddr::V6("fd12:3456::1".parse().unwrap())));
+        assert!(is_disallowed_ip(IpAddr::V6("fe80::1".parse().unwrap())));
+        assert!(is_disallowed_ip(IpAddr::V6("::ffff:127.0.0.1".parse().unwrap())));
+        assert!(is_disallowed_ip(IpAddr::V6("::ffff:10.0.0.5".parse().unwrap())));
+        assert!(!is_disallowed_ip(IpAddr::V6("::ffff:1.1.1.1".parse().unwrap())));
+        assert!(!is_disallowed_ip(IpAddr::V6("2606:4700:4700::1111".parse().unwrap())));
+    }
+
+    #[test]
+    fn ext_img_url_allowlist_rejects_ports_creds_control_chars_and_oversized_urls() {
+        let host = ["pbs", "twimg", "com"].join(".");
+        assert!(is_allowed_ext_img_url(&format!("https://{}/media/ok.jpg", host)));
+        assert!(is_allowed_ext_img_url(&format!("http://{}/media/ok.jpg", host)));
+
+        // 拒绝端口、凭证、控制字符、路径穿越与超长 URL
+        assert!(!is_allowed_ext_img_url(&format!("https://{}:8443/a.jpg", host)));
+        assert!(!is_allowed_ext_img_url(&format!("https://u:p@{}/a.jpg", host)));
+        assert!(!is_allowed_ext_img_url(&format!("https://{}/a\n.jpg", host)));
+        assert!(!is_allowed_ext_img_url(&format!("https://{}../a.jpg", host)));
+        assert!(!is_allowed_ext_img_url(""));
+        assert!(!is_allowed_ext_img_url("javascript:alert(1)"));
+        let oversized = format!("https://{}/{}", host, "a".repeat(2050));
+        assert!(!is_allowed_ext_img_url(&oversized));
+    }
+
+    #[test]
+    fn sniff_image_ext_handles_svg_avif_truncated_and_invalid_bytes() {
+        assert_eq!(sniff_image_ext(b"short"), None);
+        assert_eq!(sniff_image_ext(b"GIF87a123456"), Some("gif"));
+        assert_eq!(sniff_image_ext(b"\x00\x00\x00\x1cftypavif"), Some("avif"));
+        assert_eq!(sniff_image_ext(b"  <svg xmlns=\"http://www.w3.org/2000/svg\"></svg>"), Some("svg"));
+        assert_eq!(sniff_image_ext(b"<html>not an image</html>"), None);
+    }
+}
