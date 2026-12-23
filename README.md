@@ -20,6 +20,7 @@
 <p>
   <a href="#核心特性">核心特性</a> ·
   <a href="#架构与直播链路">架构与直播链路</a> ·
+  <a href="#运行环境与兼容性">运行环境与兼容性</a> ·
   <a href="#文档导航">文档导航</a> ·
   <a href="#快速开始">快速开始</a> ·
   <a href="#项目结构">项目结构</a> ·
@@ -97,6 +98,28 @@ flowchart LR
     Hub --> LLHLS
     Hub --> WS
 ```
+
+## 运行环境与兼容性
+
+### 已实机验证环境
+
+| 操作系统与版本 | 运行环境 | CPU 架构 | 已验证内容 |
+| :--- | :--- | :--- | :--- |
+| **macOS 26.7.3** (`Build 25G342`, `Darwin 25.6.0`) | 原生桌面环境（GUI / `-nogui` CLI / `--daemon`） | `arm64`（Apple Silicon） | 全量构建与单测、`.pkg` 安装包、OpenWrt `musl` 交叉编译宿主 |
+| **Windows 11 Pro 25H2** (`10.0.26200.8037`) | 原生桌面环境（MSVC，GUI / `-nogui` CLI / `--daemon`） | `x86_64`（AMD64） | 全量构建、`.exe` 安装程序（GUI 与 `-nogui`）、常驻博客服务运行 |
+| **Arch Linux** (`rolling`, `Linux 6.6.87.2-microsoft-standard-WSL2`, `glibc 2.44`) | WSL2 + WSLg（`gnome-shell` 图形环境 + 无头 `-nogui` CLI / `--daemon`） | `x86_64` | 全量构建、GUI 与无头模式运行、`PKGBUILD` / `.pkg.tar.zst` 打包 |
+
+### 暂未实机验证的系统、环境与架构
+
+以下平台暂未完成实机运行验证（部分已支持交叉编译出包），欢迎社区测试并通过 [GitHub Issues](https://github.com/sankuchuari/sanctuary-core/issues) 反馈：
+
+| 类别 | 暂未验证的系统 / 环境 | 暂未验证的架构 | 当前状态说明 |
+| :--- | :--- | :--- | :--- |
+| **OpenWrt / 软路由（musl）** | OpenWrt 实机路由器（`procd` + UCI） | `x86_64`、`aarch64`、`armv7`、`riscv64` | `x86_64` / `aarch64` 已通过 `cargo-zigbuild` + UPX LZMA 实测出 `.ipk` / `.tar.gz` 静态包，待实机运行验证；`armv7` / `riscv64` 尚未实测构建与运行 |
+| **macOS** | 旧版 macOS（14 / 15 等） | `x86_64`（Intel Mac） | 暂未实机验证 |
+| **Windows** | Windows 10、Windows Server | `aarch64`（Windows on ARM） | 暂未实机验证 |
+| **Linux 物理机与主流发行版** | 物理机原生 Wayland（GNOME / KDE Plasma / Hyprland / Sway）、纯 X11、无桌面云服务器（systemd）；Debian / Ubuntu（`.deb`）、Fedora / RHEL / openSUSE（`.rpm`）、Alpine Linux（`musl`） | `aarch64`（树莓派 / ARM 服务器等）、`armv7`、`riscv64` | 已提供 `.deb` / `.rpm` 打包脚本与无头模式，待对应实机验证 |
+| **其他类 Unix 系统** | FreeBSD / OpenBSD / NetBSD | 全部架构 | 暂未适配与验证 |
 
 ## 文档导航
 

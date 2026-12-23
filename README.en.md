@@ -20,6 +20,7 @@
 <p>
   <a href="#key-features">Features</a> ·
   <a href="#architecture--live-pipeline">Architecture</a> ·
+  <a href="#verified--unverified-environments">Compatibility</a> ·
   <a href="#documentation">Docs</a> ·
   <a href="#quick-start">Quick Start</a> ·
   <a href="#project-structure">Structure</a> ·
@@ -97,6 +98,28 @@ flowchart LR
     Hub --> LLHLS
     Hub --> WS
 ```
+
+## Verified & Unverified Environments
+
+### Verified Environments
+
+| OS & Version | Runtime Environment | Architecture | Verified Scope |
+| :--- | :--- | :--- | :--- |
+| **macOS 26.7.3** (`Build 25G342`, `Darwin 25.6.0`) | Native macOS desktop (GUI / `-nogui` CLI / `--daemon`) | `arm64` (Apple Silicon) | Full build & test suite, `.pkg` installer, OpenWrt `musl` cross-compilation host |
+| **Windows 11 Pro 25H2** (`10.0.26200.8037`) | Native Windows desktop (MSVC, GUI / `-nogui` CLI / `--daemon`) | `x86_64` (AMD64) | Full build, `.exe` installer (GUI & `-nogui`), production daemon hosting |
+| **Arch Linux** (`rolling`, `Linux 6.6.87.2-microsoft-standard-WSL2`, `glibc 2.44`) | WSL2 + WSLg (`gnome-shell` desktop + headless `-nogui` CLI / `--daemon`) | `x86_64` | Full build, GUI & headless operation, `PKGBUILD` / `.pkg.tar.zst` packaging |
+
+### Unverified Systems, Environments & Architectures
+
+The following platforms have not yet been verified on real hardware (some already have cross-compiled packages). Community test reports via [GitHub Issues](https://github.com/sankuchuari/sanctuary-core/issues) are welcome:
+
+| Category | Unverified OS / Environment | Unverified Architectures | Current Status |
+| :--- | :--- | :--- | :--- |
+| **OpenWrt / Soft Routers (`musl`)** | Physical OpenWrt devices (`procd` + UCI) | `x86_64`, `aarch64`, `armv7`, `riscv64` | `x86_64` & `aarch64` static `.ipk` / `.tar.gz` packages are built & verified via `cargo-zigbuild` + UPX LZMA, pending on-device runtime testing; `armv7` / `riscv64` not yet built or tested |
+| **macOS** | Older macOS releases (14 / 15, etc.) | `x86_64` (Intel Mac) | Not yet verified on hardware |
+| **Windows** | Windows 10, Windows Server | `aarch64` (Windows on ARM) | Not yet verified on hardware |
+| **Bare-Metal Linux & Distros** | Bare-metal Wayland (GNOME / KDE Plasma / Hyprland / Sway), pure X11, headless Linux servers (systemd); Debian / Ubuntu (`.deb`), Fedora / RHEL / openSUSE (`.rpm`), Alpine Linux (`musl`) | `aarch64` (Raspberry Pi / ARM servers), `armv7`, `riscv64` | `.deb` / `.rpm` packaging scripts and headless mode are provided, pending real-machine verification |
+| **Other Unix-like Systems** | FreeBSD / OpenBSD / NetBSD | All architectures | Not yet adapted or verified |
 
 ## Documentation
 
