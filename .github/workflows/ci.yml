@@ -4,16 +4,8 @@ on:
   push:
     branches: ["main"]
     tags: ["v*"]
-    paths-ignore:
-      - "docs/**"
-      - "**.md"
-      - "LICENSE"
   pull_request:
     branches: ["main"]
-    paths-ignore:
-      - "docs/**"
-      - "**.md"
-      - "LICENSE"
   workflow_dispatch:
 
 concurrency:
@@ -24,8 +16,72 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  changes:
+    name: detect-source-changes
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+      win_installer: ${{ steps.filter.outputs.win_installer }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Detect substantive source changes
+        id: filter
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # 手动触发或推送版本标签时始终运行完整检查
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" || "${GITHUB_REF}" == refs/tags/v* ]]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            echo "win_installer=true" >> "$GITHUB_OUTPUT"
+            echo "Forced full CI run for ${GITHUB_EVENT_NAME} (${GITHUB_REF})."
+            exit 0
+          fi
+
+          if [[ "${GITHUB_EVENT_NAME}" == "pull_request" ]]; then
+            BASE_SHA="${{ github.event.pull_request.base.sha }}"
+            HEAD_SHA="${{ github.event.pull_request.head.sha }}"
+          else
+            BASE_SHA="${{ github.event.before }}"
+            HEAD_SHA="${GITHUB_SHA}"
+          fi
+
+          # 首次推送或历史不可达时保守执行完整检查
+          if [[ -z "${BASE_SHA}" || "${BASE_SHA}" == "0000000000000000000000000000000000000000" ]] || ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            echo "win_installer=true" >> "$GITHUB_OUTPUT"
+            echo "Base commit unavailable; running full CI."
+            exit 0
+          fi
+
+          # 使用 -w --ignore-blank-lines 忽略纯空白/缩进调整，仅检查发生实质性改动的文件
+          CHANGED_FILES="$(git diff -w --ignore-blank-lines --name-only "${BASE_SHA}" "${HEAD_SHA}" || true)"
+          echo "Substantively changed files:"
+          echo "${CHANGED_FILES:-<none>}"
+
+          CODE_REGEX='^(src/|crates/|tests/|patches/|styles/Material-Design-3\.style/|packaging/windows/sanctuary-installer/|Cargo\.toml$|Cargo\.lock$|rust-toolchain\.toml$|\.github/workflows/ci\.yml$)'
+          WIN_INST_REGEX='^(packaging/windows/sanctuary-installer/|\.github/workflows/ci\.yml$)'
+
+          if printf '%s\n' "${CHANGED_FILES}" | grep -Eq "${CODE_REGEX}"; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          if printf '%s\n' "${CHANGED_FILES}" | grep -Eq "${WIN_INST_REGEX}"; then
+            echo "win_installer=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "win_installer=false" >> "$GITHUB_OUTPUT"
+          fi
+
   linux:
     name: linux
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -75,7 +131,8 @@ jobs:
 
   macos:
     name: macos
-    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: macos-15
     timeout-minutes: 30
     steps:
@@ -96,6 +153,8 @@ jobs:
 
   windows:
     name: windows
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -114,10 +173,13 @@ jobs:
         run: cargo test --workspace
 
       - name: Cargo check (Windows installer crate)
+        if: needs.changes.outputs.win_installer == 'true'
         run: cargo check --manifest-path packaging/windows/sanctuary-installer/Cargo.toml
 
   openwrt-musl:
     name: openwrt-musl
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
