@@ -3,6 +3,10 @@ description: 反馈程序崩溃、页面异常、推流失败或同步问题
 title: "[Bug]: "
 labels: ["bug"]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        > 若反馈的是安全漏洞（鉴权绕过、SSRF、路径穿越、凭据泄露等），**请勿提交公开 Issue**，请参阅根目录 `SECURITY.md` 通过私密渠道上报。
   - type: textarea
     id: description
     attributes:
@@ -24,8 +28,8 @@ body:
     id: env
     attributes:
       label: 运行环境
-      description: 操作系统、Rust 版本、浏览器或 OBS 版本
-      placeholder: "例如：Windows 11 / Rust 1.85 / OBS 31.0 / Chrome 132"
+      description: Sanctuary Core 版本、操作系统、Rust 版本、浏览器或 OBS 版本
+      placeholder: "例如：v1.1.0 / Windows 11 / Rust 1.85 / OBS 31.0 / Chrome 132"
     validations:
       required: true
   - type: textarea

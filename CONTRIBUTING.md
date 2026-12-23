@@ -33,10 +33,10 @@ cargo test --no-default-features
 # 4. 严格 rustdoc 文档检查（零告警）
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --document-private-items
 
-# 4. 若改动了样式包 JS，请检查前端语法
+# 5. 若改动了样式包 JS，请检查前端语法
 node --check styles/Material-Design-3.style/scripts/core.js
 
-# 5. 如改动了安装包或打包脚本，可使用 cargo-make 验证构建
+# 6. 如改动了安装包或打包脚本，可使用 cargo-make 验证构建
 cargo make deploy
 # 如改动了 OpenWrt / musl 软路由适配，可验证静态包构建：
 # cargo make openwrt
@@ -82,5 +82,5 @@ cargo make deploy
 
 ## 6. 安全问题反馈与联系维护者
 
-- **安全漏洞私密反馈**：如发现鉴权绕过、SSRF、路径穿越、凭据泄露等安全隐患，请**勿**在公开 Issue 中披露利用细节，请通过 GitHub Security Advisory 或直接发送邮件至 **[Sankuawa@proton.me](mailto:Sankuawa@proton.me)** 联系维护者处理。
+- **安全漏洞私密反馈**：如发现鉴权绕过、SSRF、路径穿越、凭据泄露等安全隐患，请**勿**在公开 Issue 中披露利用细节，请先查阅 [SECURITY.md](./SECURITY.md)，通过 GitHub Security Advisory 或直接发送邮件至 **[Sankuawa@proton.me](mailto:Sankuawa@proton.me)** 联系维护者处理。
 - **协作与维护联系**：大型功能设计讨论、长期协作者申请或维护相关事宜，欢迎在 GitHub Issue / Discussion 中发起，或发送邮件至 **[Sankuawa@proton.me](mailto:Sankuawa@proton.me)**。
