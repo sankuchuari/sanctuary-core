@@ -47,3 +47,12 @@
 ## 4. 工具链兼容性（Rust Edition 2024）
 
 本项目采用 `edition = "2024"`，**最低支持 Rust 版本（MSRV）为 1.85.0**。根目录已提供 `rust-toolchain.toml`（默认跟踪 `stable` 通道并包含 `rustfmt` / `clippy`）。若在旧版 IDE 或 CI 中遇到语法解析报错，请先执行 `rustup update stable` 升级工具链。
+
+## 5. 已知依赖扫描误报说明
+
+### `rsa < 0.10.0`（CVE-2023-49092 / RUSTSEC-2023-0071）
+
+- **现象**：GitHub Dependabot 对 `Cargo.lock` 中的 `rsa 0.9.10` 报告 Moderate 级时序侧信道告警（Marvin Attack），并提示无法自动升级至 `0.10.0`。
+- **原因与影响评估**：`Cargo.lock` 中唯一引用 `rsa` 的包为 `sqlx-mysql`（作为 `sqlx 0.8` 的可选依赖被 Cargo 写入锁文件）。本项目仅启用了 `sqlx` 的 `runtime-tokio` 与 `sqlite` 特性，未启用 `mysql`，`rsa` 不会进入任何目标平台的实际编译产物与运行时。
+- **验证方式**：执行 `cargo tree -i rsa --workspace --all-features`，输出应为空。
+- **处理策略**：在 Dependabot 安全告警页可按 *Vulnerable code is not actually used* 忽略该条目，待上游 `sqlx` 大版本升级移除或切换 `rsa 0.9` 后自然消除。
