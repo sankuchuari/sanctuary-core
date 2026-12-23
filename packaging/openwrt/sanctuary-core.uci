@@ -1,0 +1,8 @@
+config sanctuary 'main'
+	option enabled '1'
+	option config_dir '/etc/sanctuary-core'
+	option data_dir '/opt/sanctuary-core/data'
+	option db_dir '/opt/sanctuary-core/database'
+	option log_dir '/tmp/sanctuary-core/log'
+	option doc_dir '/usr/share/sanctuary-core/doc'
+	option low_mem '1'

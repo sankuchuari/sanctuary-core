@@ -11,6 +11,7 @@
 | **Linux (Arch)** | `.pkg.tar.zst` | `x86_64` + `aarch64` | `/opt/Sanctuary` | 配置 `~/.config/Sanctuary/`；数据 `~/.local/share/Sanctuary/`；日志 `~/.local/state/Sanctuary/`；文档 `/opt/Sanctuary/doc/` |
 | **Linux (Deb)** | `.deb` | `amd64` (`x86_64`) + `arm64` (`aarch64`) | `/opt/Sanctuary`（可自定义 `--prefix`） | 同上（遵循 XDG 标准目录） |
 | **Linux (RPM)** | `.rpm` | `x86_64` + `aarch64` | `/opt/Sanctuary` | 同上（遵循 XDG 标准目录） |
+| **OpenWrt (musl)** | `.ipk` + `.tar.gz` | `x86_64` / `aarch64` / `armv7` / `riscv64`（纯静态 musl） | `/usr/bin/sanctuary-core` | 配置 `/etc/sanctuary-core/`（UCI `/etc/config/sanctuary-core`）；数据 `/opt/sanctuary-core/data/`；数据库 `/opt/sanctuary-core/database/`；日志 `/tmp/sanctuary-core/log/`（内存盘防 Flash 损耗） |
 
 ## 0. 一键跨平台构建（`cargo make deploy`）
 
@@ -139,4 +140,61 @@ PREBUILT_BIN_AARCH64=./target/aarch64-unknown-linux-gnu/release/sanctuary-core \
 /opt/Sanctuary/uninstall.sh
 # 若同时清理当前用户配置、数据、数据库与日志（带隔离区失败回滚）：
 /opt/Sanctuary/uninstall.sh --purge-user-data
+```
+
+## 4. OpenWrt 轻量 musl 软路由（`.ipk` / `.tar.gz`）
+
+OpenWrt 版本专为内存与 Flash 受限的 musl 软路由设计：
+
+- **零桌面图形依赖**：关闭默认 `gui` 与 `sync` feature（`--no-default-features --features music`，或最精简 `--no-default-features`），彻底剥离 `eframe`/`egui`、X11/Wayland/OpenGL 与浏览器同步依赖。
+- **Rust 原生替代 C 依赖**：TLS 加密已将 `rustls` / `axum-server` 切换至 `ring`（移除 `aws-lc-sys`）；压缩（`miniz_oxide` / `brotli`）、图片编解码与 WebRTC 均为纯 Rust 实现。
+- **禁止 `-C target-cpu=native`**：打包脚本自动清洗环境变量 `RUSTFLAGS` / `CARGO_ENCODED_RUSTFLAGS` 中残留的 `-C target-cpu=native`，并强制 `+crt-static` 静态链接，避免在异构软路由 CPU 上触发 `SIGILL`。
+- **极致体积压缩**：`Cargo.toml` 的 `[profile.release]` 已启用 `opt-level = "z"`、`lto = true`、`codegen-units = 1`、`strip = true`，打包脚本会自动调用 `upx --best --lzma` 进一步加壳压缩（不支持的架构或未安装 `upx` 时自动安全回退）。
+- **低内存与防 Flash 损耗**：检测到 `/etc/openwrt_release` 或 `SANCTUARY_LOW_MEM=1` 时自动收紧 Tokio 工作线程与阻塞线程池上限；日志默认写入 `/tmp/sanctuary-core/log`（tmpfs 内存盘），避免持续写入损耗路由器 Flash。
+
+### 交叉编译与打包（`cargo-zigbuild` 或 `cross`）
+
+```bash
+# 推荐方案 A（无需 Docker）：安装 cargo-zigbuild 与 zig
+cargo install cargo-zigbuild
+brew install zig   # Linux 请通过发行版包管理器安装 zig
+
+# 可选：安装 upx 以进一步减小二进制体积
+brew install upx   # Linux: apt/pacman/dnf install upx
+
+# 方案 B（Docker 容器）：安装 cross
+# cargo install cross --git https://github.com/cross-rs/cross
+
+# 一键编译全部 4 个软路由架构（x86_64 / aarch64 / armv7 / riscv64）
+cargo make deploy-openwrt
+
+# 或单独编译指定架构 / 最精简模式
+./packaging/openwrt/build-openwrt.sh --arch aarch64
+./packaging/openwrt/build-openwrt.sh --arch x86_64 --features minimal
+./packaging/openwrt/build-openwrt.sh --arch armv7 --builder cross
+```
+
+产物输出至 `dist/openwrt/`，每个架构同时生成标准 `opkg` 安装包（`.ipk`）与免 `opkg` 独立压缩包（`.tar.gz`）。
+
+### 在 OpenWrt 上安装与管理
+
+```sh
+# 方式 A：通过 opkg 安装 .ipk
+opkg install sanctuary-core_<version>-1_<arch>.ipk
+
+# 方式 B：无 opkg 环境直接解压 .tar.gz
+tar -xzf sanctuary-core-<version>-openwrt-<arch>-musl.tar.gz
+cd sanctuary-core-<version>-openwrt-<arch> && ./install.sh
+
+# 修改 UCI 配置（建议将 data_dir / db_dir 指向外接 U 盘或大容量挂载分区）
+uci set sanctuary-core.main.data_dir='/mnt/sda1/sanctuary-core/data'
+uci set sanctuary-core.main.db_dir='/mnt/sda1/sanctuary-core/database'
+uci commit sanctuary-core
+
+# 启停服务与查看状态（基于 procd 守护进程）
+/etc/init.d/sanctuary-core restart
+/etc/init.d/sanctuary-core status
+
+# 首次初始化向导（纯命令行）
+sanctuary-core --setup-wizard -nogui
 ```

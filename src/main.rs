@@ -113,10 +113,20 @@ fn build_runtime() -> Result<tokio::runtime::Runtime, std::io::Error> {
     let cpus = std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(4);
+    let low_mem = sanctuary_core::paths::is_openwrt()
+        || matches!(
+            std::env::var("SANCTUARY_LOW_MEM").ok().as_deref(),
+            Some("1") | Some("true") | Some("TRUE")
+        );
+    let (workers, max_blocking) = if low_mem {
+        (cpus.clamp(1, 4), (cpus * 4).clamp(8, 32))
+    } else {
+        (cpus.max(2), (cpus * 8).clamp(32, 128))
+    };
 
     tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(cpus.max(2))
-        .max_blocking_threads((cpus * 8).clamp(32, 128))
+        .worker_threads(workers)
+        .max_blocking_threads(max_blocking)
         .thread_name("sanctuary-worker")
         .enable_all()
         .build()
@@ -234,8 +244,14 @@ fn main() -> ExitCode {
         };
     }
 
-    // 无图形环境时自动切换到纯命令行模式
+    // 无图形环境或关闭 gui feature 时自动切换到纯命令行模式
+    #[cfg(feature = "gui")]
     let headless_cli = !daemon_mode && (no_gui || !sanctuary_core::cli::has_gui_environment());
+    #[cfg(not(feature = "gui"))]
+    let headless_cli = {
+        let _ = no_gui;
+        !daemon_mode
+    };
 
     if let Err(e) = sanctuary_core::paths::ensure_runtime_dirs() {
         logger::tagged_error("Paths", e);
@@ -312,51 +328,58 @@ fn main() -> ExitCode {
             }
         }
     } else {
-        detach_console_for_gui();
-        if force_setup_wizard || sanctuary_core::setup_wizard::should_auto_run_wizard() {
-            match sanctuary_core::setup_wizard::run_setup_wizard() {
-                Ok(sanctuary_core::setup_wizard::WizardOutcome::LaunchApp) => {}
-                Ok(sanctuary_core::setup_wizard::WizardOutcome::Exit) => {
-                    return ExitCode::SUCCESS;
-                }
-                Err(e) => {
-                    logger::tagged_exception("Wizard", e);
-                    return ExitCode::FAILURE;
+        #[cfg(feature = "gui")]
+        {
+            detach_console_for_gui();
+            if force_setup_wizard || sanctuary_core::setup_wizard::should_auto_run_wizard() {
+                match sanctuary_core::setup_wizard::run_setup_wizard() {
+                    Ok(sanctuary_core::setup_wizard::WizardOutcome::LaunchApp) => {}
+                    Ok(sanctuary_core::setup_wizard::WizardOutcome::Exit) => {
+                        return ExitCode::SUCCESS;
+                    }
+                    Err(e) => {
+                        logger::tagged_exception("Wizard", e);
+                        return ExitCode::FAILURE;
+                    }
                 }
             }
-        }
-        logger::tagged_info("main", "正在启动 Sanctuary Core 服务端与原生 GUI 界面...");
-        let _server_thread = std::thread::Builder::new()
-            .name("sanctuary-server".to_string())
-            .spawn(|| match build_runtime() {
-                Ok(rt) => rt.block_on(async {
-                    tokio::spawn(async {
-                        wait_for_shutdown_signal().await;
-                        logger::tagged_info("main", "收到退出信号，正在安全关闭后台 Chromium...");
-                        sanctuary_core::qzone_sync::shutdown_all_chromium();
-                        std::process::exit(0);
-                    });
-                    sanctuary_core::run().await;
-                }),
-                Err(e) => {
-                    logger::tagged_exception(
-                        "main",
-                        format!("初始化 Tokio 多线程运行时失败: {}", e),
-                    );
-                }
-            });
+            logger::tagged_info("main", "正在启动 Sanctuary Core 服务端与原生 GUI 界面...");
+            let _server_thread = std::thread::Builder::new()
+                .name("sanctuary-server".to_string())
+                .spawn(|| match build_runtime() {
+                    Ok(rt) => rt.block_on(async {
+                        tokio::spawn(async {
+                            wait_for_shutdown_signal().await;
+                            logger::tagged_info("main", "收到退出信号，正在安全关闭后台 Chromium...");
+                            sanctuary_core::qzone_sync::shutdown_all_chromium();
+                            std::process::exit(0);
+                        });
+                        sanctuary_core::run().await;
+                    }),
+                    Err(e) => {
+                        logger::tagged_exception(
+                            "main",
+                            format!("初始化 Tokio 多线程运行时失败: {}", e),
+                        );
+                    }
+                });
 
-        if let Err(e) = _server_thread {
-            logger::tagged_exception("main", format!("创建服务端后台线程失败: {}", e));
-            return ExitCode::FAILURE;
-        }
+            if let Err(e) = _server_thread {
+                logger::tagged_exception("main", format!("创建服务端后台线程失败: {}", e));
+                return ExitCode::FAILURE;
+            }
 
-        let res = sanctuary_core::gui::run_gui();
-        sanctuary_core::qzone_sync::shutdown_all_chromium();
-        if let Err(e) = res {
-            logger::tagged_exception("GUI", format!("服务端 GUI 启动失败: {}", e));
-            return ExitCode::FAILURE;
+            let res = sanctuary_core::gui::run_gui();
+            sanctuary_core::qzone_sync::shutdown_all_chromium();
+            if let Err(e) = res {
+                logger::tagged_exception("GUI", format!("服务端 GUI 启动失败: {}", e));
+                return ExitCode::FAILURE;
+            }
+            ExitCode::SUCCESS
         }
-        ExitCode::SUCCESS
+        #[cfg(not(feature = "gui"))]
+        {
+            ExitCode::SUCCESS
+        }
     }
 }

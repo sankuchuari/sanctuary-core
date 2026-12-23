@@ -86,6 +86,7 @@ daemon_state.json
 *.deb
 *.rpm
 *.pkg.tar.zst
+*.ipk
 
 # --- 操作系统与编辑器杂项 ---
 .DS_Store

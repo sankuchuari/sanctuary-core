@@ -145,6 +145,18 @@ fn should_use_portable_mode(exe_path: Option<&Path>) -> bool {
     false
 }
 
+/// 检测当前是否运行在 OpenWrt 软路由环境中（依据 `/etc/openwrt_release`）。
+pub fn is_openwrt() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        Path::new("/etc/openwrt_release").is_file()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
 /// 计算平台默认标准安装目录（不考虑环境变量覆写与便携模式）。
 fn platform_standard_paths(exe_path: Option<&Path>) -> AppPaths {
     #[cfg(target_os = "macos")]
@@ -202,6 +214,17 @@ fn platform_standard_paths(exe_path: Option<&Path>) -> AppPaths {
 
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
+        if is_openwrt() {
+            // OpenWrt 软路由：日志默认落盘到 /tmp (tmpfs 内存盘) 防止频繁写入损耗 Flash/overlayfs
+            return AppPaths {
+                portable: false,
+                config_dir: PathBuf::from("/etc/sanctuary-core"),
+                data_dir: PathBuf::from("/opt/sanctuary-core/data"),
+                db_dir: PathBuf::from("/opt/sanctuary-core/database"),
+                log_dir: PathBuf::from("/tmp/sanctuary-core/log"),
+                doc_dir: PathBuf::from("/usr/share/sanctuary-core/doc"),
+            };
+        }
         let home = user_home_dir().unwrap_or_else(|| PathBuf::from("."));
         let config_dir = env_path("XDG_CONFIG_HOME")
             .unwrap_or_else(|| home.join(".config"))

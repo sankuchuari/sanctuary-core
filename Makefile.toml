@@ -135,3 +135,20 @@ run_task = "deploy-linux"
 description = "显式构建 Fedora/RHEL .rpm 安装包"
 env = { DEPLOY_LINUX_FORMAT = "rpm" }
 run_task = "deploy-linux"
+
+[tasks.deploy-openwrt]
+description = "构建 OpenWrt 轻量 musl 软路由多架构静态安装包（.ipk + .tar.gz，可设 DEPLOY_ARCH=all|x86_64|aarch64|armv7|riscv64）"
+script_runner = "bash"
+script = [
+'''
+set -euo pipefail
+
+ARCH="${DEPLOY_ARCH:-all}"
+if [[ "${ARCH}" == "auto" || -z "${ARCH}" ]]; then
+  ARCH="all"
+fi
+
+echo "[cargo-make] 构建 OpenWrt musl 软路由安装包 (arch=${ARCH})..."
+bash packaging/openwrt/build-openwrt.sh --arch "${ARCH}" "$@"
+'''
+]

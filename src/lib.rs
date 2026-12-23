@@ -21,7 +21,9 @@ pub mod storage;
 pub mod sync;
 pub mod web;
 
-pub use app::{cli, gui, setup_wizard};
+#[cfg(feature = "gui")]
+pub use app::gui;
+pub use app::{cli, setup_wizard};
 pub use core::{auth, config, logger, paths, protocol};
 pub use media::{link_preview, live, live_ingest};
 #[cfg(feature = "music")]
@@ -428,7 +430,8 @@ async fn web_delete_activity(
 /// 初始化运行期目录、默认配置模板、SQLite 数据库、音乐目录及可选的 X / QQ 空间同步循环，
 /// 并在配置了有效 TLS 证书时自动以 `rustls` 启用 HTTPS。
 pub async fn run() {
-    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let _ = tokio::join!(
         fs::create_dir_all(USER_SOURCE_DIR),
         fs::create_dir_all(OWNER_SOURCE_DIR),

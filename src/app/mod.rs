@@ -5,5 +5,6 @@
 //! - [`setup_wizard`]：8 步首次安装与配置引导向导（协议必读滑底、目录与快捷方式、核心参数与样式包、可选功能、同步凭据、社区防刷屏、使用说明与启动）。
 
 pub mod cli;
+#[cfg(feature = "gui")]
 pub mod gui;
 pub mod setup_wizard;

@@ -12,6 +12,7 @@
 //!
 //! 所有磁盘写入采用原子替换（`.tmp` + 重命名）与失败自动回滚，避免中途异常留下半成品配置。
 
+#[cfg(feature = "gui")]
 use crate::app::gui::{
     ButtonVariant, DEFAULT_HUE, M3Palette, apply_m3_theme, build_app_icon_data, draw_m3_badge,
     draw_m3_pill_button, draw_m3_switch, font_medium, font_mono, font_regular, install_cjk_fonts,
@@ -20,11 +21,13 @@ use crate::app::gui::{
 use crate::config::{self, AppSetting};
 use crate::db;
 use crate::paths;
+#[cfg(feature = "gui")]
 use egui::{
     Align, Context, Frame, Layout, Margin, RichText, Rounding, ScrollArea, Stroke, TextEdit, Ui,
     Vec2,
 };
 use std::path::{Path, PathBuf};
+#[cfg(feature = "gui")]
 use std::sync::{Arc, Mutex};
 
 const EMBEDDED_AGREEMENT_MD: &str = include_str!("../../docs/zh/LICENSE_AGREEMENT.md");
@@ -39,6 +42,7 @@ pub enum WizardLang {
 }
 
 impl WizardLang {
+    #[cfg(feature = "gui")]
     pub fn toggle(self) -> Self {
         match self {
             WizardLang::Zh => WizardLang::En,
@@ -46,6 +50,7 @@ impl WizardLang {
         }
     }
 
+    #[cfg(feature = "gui")]
     pub fn toggle_label(self) -> &'static str {
         match self {
             WizardLang::Zh => "English",
@@ -119,6 +124,7 @@ pub fn detect_system_lang() -> WizardLang {
     }
 }
 
+#[cfg(feature = "gui")]
 const STEP_TITLES_ZH: [&str; 8] = [
     "1. 基础协议",
     "2. 目录与快捷方式",
@@ -130,6 +136,7 @@ const STEP_TITLES_ZH: [&str; 8] = [
     "8. 完成",
 ];
 
+#[cfg(feature = "gui")]
 const STEP_TITLES_EN: [&str; 8] = [
     "1. License",
     "2. Paths & Shortcut",
@@ -141,6 +148,7 @@ const STEP_TITLES_EN: [&str; 8] = [
     "8. Finish",
 ];
 
+#[cfg(feature = "gui")]
 fn step_titles(lang: WizardLang) -> &'static [&'static str; 8] {
     match lang {
         WizardLang::Zh => &STEP_TITLES_ZH,
@@ -740,6 +748,7 @@ pub fn purge_user_data_with_rollback() -> Result<Vec<PathBuf>, String> {
     Ok(moved.into_iter().map(|(orig, _)| orig).collect())
 }
 
+#[cfg(feature = "gui")]
 struct SetupWizardApp {
     lang: WizardLang,
     step: usize,
@@ -755,6 +764,7 @@ struct SetupWizardApp {
     outcome: Arc<Mutex<WizardOutcome>>,
 }
 
+#[cfg(feature = "gui")]
 impl SetupWizardApp {
     fn new(
         cc: &eframe::CreationContext<'_>,
@@ -1821,6 +1831,7 @@ impl SetupWizardApp {
     }
 }
 
+#[cfg(feature = "gui")]
 impl eframe::App for SetupWizardApp {
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         let p = self.palette;
@@ -2063,6 +2074,7 @@ impl eframe::App for SetupWizardApp {
 }
 
 /// 在主线程启动 8 步初始化配置向导，返回用户最终选择（启动应用或退出）。
+#[cfg(feature = "gui")]
 pub fn run_setup_wizard() -> Result<WizardOutcome, String> {
     let outcome = Arc::new(Mutex::new(WizardOutcome::Exit));
     let outcome_clone = outcome.clone();

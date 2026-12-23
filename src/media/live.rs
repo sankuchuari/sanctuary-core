@@ -1149,7 +1149,8 @@ impl LiveHub {
         let (chunk_tx, _) = broadcast::channel(64);
         let (chat_tx, _) = broadcast::channel(128);
         let (flv_tx, _) = broadcast::channel(256);
-        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        #[allow(deprecated)]
+        let _ = rustls::crypto::ring::default_provider().install_default();
         let (session_gen, _) = watch::channel(0u64);
         let (webrtc_video, webrtc_audio) = new_webrtc_tracks();
         Self {
@@ -4387,7 +4388,8 @@ mod tests {
 
     #[tokio::test]
     async fn live_hub_stop_closes_webrtc_peer_without_reentrant_deadlock() {
-        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        #[allow(deprecated)]
+        let _ = rustls::crypto::ring::default_provider().install_default();
         let hub = LiveHub::new();
         hub.start("webrtc-stop-test".into(), None).await;
 
