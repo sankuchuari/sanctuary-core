@@ -8,13 +8,21 @@ This guide covers Sanctuary Core's execution modes, desktop GUI operation logic,
 
 ## 1. Execution Modes & CLI Arguments
 
-Sanctuary Core runs in two primary modes:
+Sanctuary Core supports desktop GUI, interactive CLI, and detached daemon execution:
 
 | Mode | Command | Best For |
 | :--- | :--- | :--- |
 | **Desktop GUI + Server (Default)** | `./sanctuary-core` or open `Sanctuary Core.app` | Local desktop usage, live log monitoring, visual config editing |
-| **Headless Server Mode** | `./sanctuary-core --nogui` (also `-nogui`) | Linux / Windows servers, systemd services, background daemons |
+| **Interactive CLI + Detached Daemon** | `./sanctuary-core -nogui` (or `--nogui`) | Headless servers, SSH sessions, terminal-only control (auto-enabled when no display server is present) |
+| **Standalone Background Daemon** | `./sanctuary-core --daemon` | `systemd`, `launchd`, or scheduled background hosting |
+| **Setup Wizard** | `./sanctuary-core --setup-wizard` (append `-nogui` for CLI) | Initial 8-step installation and owner account setup |
 | **Help** | `./sanctuary-core --help` (also `-h`) | Display CLI usage information |
+
+### Daemon & CLI Separation (`-nogui`)
+
+- In `-nogui` mode (or automatically in headless/SSH environments without `DISPLAY`/`WAYLAND_DISPLAY`), Sanctuary Core separates the background **Daemon** from the interactive **CLI** controller via a loopback TCP control channel with a per-run random token stored in `daemon_state.json`.
+- Exiting the CLI menu leaves the background web and live-streaming daemon running; re-running `sanctuary-core -nogui` re-attaches cleanly to inspect status/logs, edit settings, switch language (`[7] -> [1]`), or start/stop/restart the daemon.
+- **QZone QR Code Login in CLI (`[5]`)**: Captures the exact QZone login QR code via headless browser, renders it directly in the terminal using high-contrast black/white blocks, and saves the original PNG to `/temp/sanctuary-qzone-qr.png` (printing both directory and full file path).
 
 ### Working Directory Resolution
 
@@ -40,9 +48,10 @@ The native desktop interface features a left sidebar with macOS-friendly window 
 Two sub-tabs are provided at the top:
 
 1. **Interface Settings**:
+   - **Language**: Switch immediately between Auto (follows OS language: Chinese for any Simplified/Traditional Chinese locale, English otherwise), Chinese (`zh`), and English (`en`); persisted in `setting.json`.
    - **Accent Hue**: Preset color swatches and a continuous hue slider with one-click reset.
    - **Log Display**: Configurable log font size (pt) and line wrapping.
-   - Saved automatically to `gui_setting.json` (git-ignored).
+   - Visual preferences are saved automatically to `gui_setting.json` (git-ignored).
 2. **Configuration Settings**:
    - Visual editor for every key in `setting.json` with live search filtering.
    - **Save** writes changes to disk; **Reload** discards unsaved edits.
@@ -70,6 +79,7 @@ If `setting.json` is missing on first launch, Sanctuary Core generates a default
 | `owner_username` | `"owner_name"` | Owner login username |
 | `owner_secret` | `"owner-local-dev-secret"` | Owner/admin secret & fallback stream key (**replace with a high-entropy secret**) |
 | `style_pack` | `"Material-Design-3"` | Active web `.style` pack name (maps to `styles/<name>.style/`) |
+| `language` | `"auto"` | App GUI & CLI language: `"auto"` (OS language), `"zh"`, or `"en"` (hot-reload) |
 | `tls_cert_path` | `""` | Path to TLS certificate PEM file (enables HTTPS together with `tls_key_path`) |
 | `tls_key_path` | `""` | Path to TLS private key PEM file |
 | `live_rtmp_port` | `1935` | OBS RTMP ingest port (TCP) |

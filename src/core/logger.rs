@@ -101,9 +101,9 @@ fn logger_state() -> &'static Mutex<LoggerInner> {
     })
 }
 
-/// 返回日志文件存放目录（运行期根目录下的 `log` 目录）。
+/// 返回日志文件存放目录（由 [`crate::paths::log_dir`] 统一解析）。
 pub fn log_dir() -> PathBuf {
-    crate::config::app_base_dir().join("log")
+    crate::paths::log_dir()
 }
 
 /// 返回当前会话正在写入的日志文件路径（若已启用文件落盘）。

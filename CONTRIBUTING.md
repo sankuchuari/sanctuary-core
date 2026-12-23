@@ -30,6 +30,9 @@ RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --document-private-items
 
 # 4. 若改动了样式包 JS，请检查前端语法
 node --check styles/Material-Design-3.style/scripts/core.js
+
+# 5. 如改动了安装包或打包脚本，可使用 cargo-make 验证当前平台构建
+cargo make deploy
 ```
 
 ## 3. 代码规范与目录约定

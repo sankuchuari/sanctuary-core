@@ -12,7 +12,6 @@ use sqlx::{
 };
 use std::{
     path::{Path, PathBuf},
-    str::FromStr,
     sync::atomic::{AtomicU64, Ordering},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -271,21 +270,20 @@ fn generate_comment_uid() -> String {
 
 /// 初始化 zone_source 目录及 zone_content.db
 pub async fn init_content_db() -> SqlitePool {
-    for sub in ["image", "text", "diary", "comment", "database"] {
+    for sub in ["image", "text", "diary", "comment"] {
         fs::create_dir_all(PathBuf::from(ZONE_SOURCE_DIR).join(sub))
             .await
             .ok();
     }
+    let db_dir = crate::paths::db_dir();
+    fs::create_dir_all(&db_dir).await.ok();
 
-    let opts = SqliteConnectOptions::from_str(&format!(
-        "sqlite://{}/database/zone_content.db",
-        ZONE_SOURCE_DIR
-    ))
-    .expect("无效的内容数据库路径")
-    .create_if_missing(true)
-    .journal_mode(SqliteJournalMode::Wal)
-    .synchronous(SqliteSynchronous::Normal)
-    .busy_timeout(Duration::from_secs(5));
+    let opts = SqliteConnectOptions::new()
+        .filename(db_dir.join("zone_content.db"))
+        .create_if_missing(true)
+        .journal_mode(SqliteJournalMode::Wal)
+        .synchronous(SqliteSynchronous::Normal)
+        .busy_timeout(Duration::from_secs(5));
 
     let pool = SqlitePoolOptions::new()
         .max_connections(crate::db::sqlite_pool_max_connections())

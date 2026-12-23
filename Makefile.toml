@@ -1,0 +1,137 @@
+[config]
+default_to_workspace = false
+
+[env]
+# 目标架构：默认 auto 自动匹配当前主机架构；也可显式指定 x86_64 / aarch64 / universal (macOS) / all (Windows/deb/rpm)
+DEPLOY_ARCH = "auto"
+# Linux 打包格式：默认 auto 自动识别发行版（arch / deb / rpm），也可手动指定
+DEPLOY_LINUX_FORMAT = "auto"
+
+[tasks.deploy]
+description = "自动识别当前操作系统与架构，构建对应平台的安装包"
+mac_alias = "deploy-macos"
+windows_alias = "deploy-windows"
+linux_alias = "deploy-linux"
+
+[tasks.deploy-macos]
+description = "构建 macOS .pkg 安装包（默认按当前架构，可设 DEPLOY_ARCH=universal|aarch64|x86_64）"
+script_runner = "bash"
+script = [
+'''
+set -euo pipefail
+
+ARCH="${DEPLOY_ARCH:-auto}"
+if [[ "${ARCH}" == "auto" || -z "${ARCH}" ]]; then
+  case "$(uname -m)" in
+    arm64|aarch64) ARCH="aarch64" ;;
+    x86_64)        ARCH="x86_64" ;;
+    *)
+      echo "不支持的 macOS 主机架构: $(uname -m)" >&2
+      exit 1
+      ;;
+  esac
+fi
+
+echo "[cargo-make] 构建 macOS 安装包 (arch=${ARCH})..."
+bash packaging/macos/build-pkg.sh --arch "${ARCH}" "$@"
+'''
+]
+
+[tasks.deploy-windows]
+description = "构建 Windows .exe 安装程序（默认按当前架构，可设 DEPLOY_ARCH=all|x86_64|aarch64）"
+script_runner = "powershell"
+script_extension = "ps1"
+script = [
+'''
+$ErrorActionPreference = "Stop"
+
+$arch = $env:DEPLOY_ARCH
+if ([string]::IsNullOrWhiteSpace($arch) -or $arch -eq "auto") {
+    if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") {
+        $arch = "aarch64"
+    } else {
+        $arch = "x86_64"
+    }
+}
+
+Write-Host "[cargo-make] 构建 Windows 安装程序 (Arch=$arch)..." -ForegroundColor Cyan
+& ".\packaging\windows\build-windows.ps1" -Arch $arch
+if ($LASTEXITCODE -ne 0) {
+    exit $LASTEXITCODE
+}
+'''
+]
+
+[tasks.deploy-linux]
+description = "自动识别 Linux 发行版并构建对应安装包（Arch / Debian / RPM）"
+script_runner = "bash"
+script = [
+'''
+set -euo pipefail
+
+FMT="${DEPLOY_LINUX_FORMAT:-auto}"
+if [[ "${FMT}" == "auto" || -z "${FMT}" ]]; then
+  if command -v makepkg >/dev/null 2>&1; then
+    FMT="arch"
+  elif command -v dpkg-deb >/dev/null 2>&1; then
+    FMT="deb"
+  elif command -v rpmbuild >/dev/null 2>&1; then
+    FMT="rpm"
+  else
+    echo "未检测到支持的 Linux 打包工具（需要 makepkg / dpkg-deb / rpmbuild 之一）" >&2
+    exit 1
+  fi
+fi
+
+ARCH="${DEPLOY_ARCH:-auto}"
+if [[ "${ARCH}" == "auto" || -z "${ARCH}" ]]; then
+  case "$(uname -m)" in
+    x86_64)        ARCH="x86_64" ;;
+    aarch64|arm64) ARCH="aarch64" ;;
+    *)
+      echo "不支持的 Linux 主机架构: $(uname -m)" >&2
+      exit 1
+      ;;
+  esac
+fi
+
+REPO_ROOT="$(pwd)"
+case "${FMT}" in
+  arch)
+    echo "[cargo-make] 检测到 Arch Linux，构建 .pkg.tar.zst 安装包..."
+    mkdir -p "${REPO_ROOT}/dist/linux/arch"
+    cd "${REPO_ROOT}/packaging/linux/arch"
+    BUILDDIR="/tmp/sanctuary-arch-makepkg" \
+    PKGDEST="${REPO_ROOT}/dist/linux/arch" \
+    makepkg -df --noconfirm
+    ;;
+  deb)
+    echo "[cargo-make] 检测到 Debian/Ubuntu，构建 .deb 安装包 (arch=${ARCH})..."
+    bash "${REPO_ROOT}/packaging/linux/deb/build-deb.sh" --arch "${ARCH}" "$@"
+    ;;
+  rpm)
+    echo "[cargo-make] 检测到 RPM 发行版，构建 .rpm 安装包 (arch=${ARCH})..."
+    bash "${REPO_ROOT}/packaging/linux/rpm/build-rpm.sh" --arch "${ARCH}" "$@"
+    ;;
+  *)
+    echo "不支持的 DEPLOY_LINUX_FORMAT: ${FMT}（支持 auto / arch / deb / rpm）" >&2
+    exit 2
+    ;;
+esac
+'''
+]
+
+[tasks.deploy-linux-arch]
+description = "显式构建 Arch Linux .pkg.tar.zst 安装包"
+env = { DEPLOY_LINUX_FORMAT = "arch" }
+run_task = "deploy-linux"
+
+[tasks.deploy-linux-deb]
+description = "显式构建 Debian/Ubuntu .deb 安装包"
+env = { DEPLOY_LINUX_FORMAT = "deb" }
+run_task = "deploy-linux"
+
+[tasks.deploy-linux-rpm]
+description = "显式构建 Fedora/RHEL .rpm 安装包"
+env = { DEPLOY_LINUX_FORMAT = "rpm" }
+run_task = "deploy-linux"

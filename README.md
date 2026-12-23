@@ -28,15 +28,15 @@
 
 </div>
 
-**Sanctuary Core** 是一个使用 Rust（`axum` + `tokio` + `sqlx`）编写的高性能个人站点与实时内容服务端，集成了原生桌面控制界面（GUI）与无头服务端模式（`--nogui`）。它开箱即用，支持博客与个人空间展示、可迁移的 `.style` 网页样式组件包、OBS 低延迟直播推流（RTMP / SRT）与多协议播放、音乐媒体服务、实时日志落盘以及可选的 HTTPS/TLS 加密访问。
+**Sanctuary Core** 是一个使用 Rust（`axum` + `tokio` + `sqlx`）编写的高性能个人站点与实时内容服务端，集成了原生桌面控制界面（GUI）、交互式纯命令行控制模式（`-nogui` / `--nogui`，无图形环境自动进入）与独立后台守护进程（`--daemon`），并原生支持中英文自动识别与设置内实时切换。它开箱即用，支持博客与个人空间展示、可迁移的 `.style` 网页样式组件包、OBS 低延迟直播推流（RTMP / SRT）与多协议播放、音乐媒体服务、实时日志落盘以及可选的 HTTPS/TLS 加密访问。
 
 ## 核心特性
 
 <table>
   <tr>
     <td width="50%" valign="top">
-      <h3>🖥️ 双模式运行</h3>
-      默认启动原生桌面应用（日志监控、可视化配置编辑、主题色调与日夜切换、实时落盘日志与反馈入口）；同时支持 <code>--nogui</code> 无头模式，适合部署在 Linux / Windows 服务器。
+      <h3>🖥️ GUI 与 Daemon/CLI 分离双模式（中英双语）</h3>
+      默认启动原生桌面应用（日志监控、可视化配置编辑、中英文实时切换、主题色调与日夜切换）；支持 <code>-nogui</code> / <code>--nogui</code> 或无图形环境自动进入纯命令行控制面板，与后台 <code>--daemon</code> 进程分离，终端内可直接输出 QQ 空间扫码黑白块二维码并将原始 PNG 保存至 <code>/temp</code>。
     </td>
     <td width="50%" valign="top">
       <h3>📡 OBS 直播推流与低延迟播放</h3>
@@ -105,6 +105,7 @@ flowchart LR
 | **使用说明与操作逻辑**（GUI / 无头模式、配置项、目录结构、日志与 HTTPS） | [docs/zh/usage.md](./docs/zh/usage.md) | [docs/en/usage.md](./docs/en/usage.md) |
 | **OBS 直播推流与播放配置**（RTMP / SRT 接入、OBS 推荐参数、排障） | [docs/zh/obs-streaming.md](./docs/zh/obs-streaming.md) | [docs/en/obs-streaming.md](./docs/en/obs-streaming.md) |
 | **`.style` 样式组件包编写规范**（`Material-Design-3.style` 结构、背景图与动效叠加） | [docs/zh/style-pack.md](./docs/zh/style-pack.md) | [docs/en/style-pack.md](./docs/en/style-pack.md) |
+| **跨平台安装包构建与卸载指南**（`cargo make deploy`、macOS / Windows / Linux） | [packaging/README.md](./packaging/README.md) | [packaging/README.md](./packaging/README.md) |
 | **依赖版本锁定、补丁与 Cargo Features 说明** | [docs/DEPENDENCIES.md](./docs/DEPENDENCIES.md) | [docs/DEPENDENCIES.md](./docs/DEPENDENCIES.md) |
 | **贡献指南与版本变更记录** | [CONTRIBUTING.md](./CONTRIBUTING.md) · [CHANGELOG.md](./CHANGELOG.md) | [CONTRIBUTING.md](./CONTRIBUTING.md) · [CHANGELOG.md](./CHANGELOG.md) |
 
@@ -137,10 +138,13 @@ cd sanctuary-core
 # 2. 启动原生桌面 GUI + 后台服务（默认监听 0.0.0.0:30087）
 cargo run
 
-# 3. 仅运行无头服务端（适合服务器部署）
-cargo run -- --nogui
+# 3. 纯命令行控制模式（自动连接或拉起独立后台 --daemon；无图形环境时无需参数自动进入）
+cargo run -- -nogui
 
-# 4. 精简核心编译（关闭 music 与外部 sync 模块，仅保留博客与直播核心）
+# 4. 直接以独立后台守护进程模式运行（适合 systemd / 容器部署）
+cargo run -- --daemon
+
+# 5. 精简核心编译（关闭 music 与外部 sync 模块，仅保留博客与直播核心）
 cargo build --release --no-default-features
 ```
 
@@ -156,23 +160,25 @@ cargo build --release --no-default-features
 
 详细依赖锁定策略与本地 `patches/webrtc-ice` 补丁说明请参阅 [docs/DEPENDENCIES.md](./docs/DEPENDENCIES.md)。
 
-### macOS 桌面应用打包
+### 跨平台安装包构建（`cargo make deploy`）
 
-仓库已配置 `cargo-bundle` 元数据，可直接打包为带图标与正确 Dock 名称的 `Sanctuary Core.app`：
+仓库根目录已配置 [`Makefile.toml`](./Makefile.toml)，可自动识别当前操作系统、架构与 Linux 发行版并构建对应安装包（macOS `.pkg`、Windows `.exe` 安装程序、Arch `.pkg.tar.zst`、Debian `.deb`、RPM `.rpm`）：
 
 ```bash
-cargo install cargo-bundle
-cargo bundle --release
-# 生成路径：target/release/bundle/osx/Sanctuary Core.app
+cargo install cargo-make
+cargo make deploy
+# 产物输出至 dist/<platform>/ 目录；详细参数与定向子任务见 packaging/README.md
 ```
 
 ## 项目结构
 
 ```text
 sanctuary-core/
-├── Cargo.toml                  # 依赖与 cargo-bundle 打包配置
-├── build.rs                    # 编译期构建脚本（macOS Info.plist 嵌入）
-├── assets/                     # 应用字体与系统图标资源
+├── Cargo.toml                  # 依赖与项目元数据配置
+├── Makefile.toml               # cargo-make 跨平台一键打包脚本映射
+├── build.rs                    # 编译期构建脚本（macOS Info.plist / 图标嵌入）
+├── assets/                     # 应用字体与系统图标资源（.icns / .ico）
+├── packaging/                  # macOS / Windows / Linux 跨平台安装包与卸载脚本
 ├── styles/                     # 网页样式组件包目录（.style 规范）
 │   └── Material-Design-3.style/
 │       ├── manifest.json       # 组件包清单、背景图与动效开关
@@ -180,15 +186,15 @@ sanctuary-core/
 │       ├── styles/             # CSS 样式模块
 │       └── scripts/            # 前端交互与动效脚本
 ├── src/
-│   ├── main.rs                 # 程序入口（GUI / --nogui 路由与工作目录初始化）
+│   ├── main.rs                 # 程序入口（GUI / -nogui CLI / --daemon 路由与工作目录初始化）
 │   ├── lib.rs                  # 库入口、HTTP 路由注册与模块重导出
-│   ├── core/                   # 核心基础设施（配置、鉴权、日志、协议）
+│   ├── core/                   # 核心基础设施（配置、多语言、路径、鉴权、日志、协议）
 │   ├── storage/                # 数据持久化（SQLite 主库与内容索引库）
 │   ├── net/                    # 网络层（DDoS 防护与公网连通性探测）
 │   ├── media/                  # 媒体服务（OBS RTMP/SRT 推流、直播分发、音乐、链接预览）
-│   ├── sync/                   # 外部动态同步（X / QQ 空间）
+│   ├── sync/                   # 外部动态同步（X / QQ 空间，含 CDP 精确二维码抓取）
 │   ├── web/                    # Web 渲染层（HTML 壳层、压缩、.style 组件包加载器）
-│   └── app/                    # 原生桌面控制界面（egui / eframe）
+│   └── app/                    # 原生桌面 GUI、纯命令行 CLI 控制台（cli.rs）与 8 步安装向导（setup_wizard.rs）
 ├── docs/
 │   ├── assets/                 # README 图标等文档静态资源
 │   ├── zh/                     # 中文详细文档

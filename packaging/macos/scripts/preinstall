@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# macOS .pkg preinstall：停止旧进程并备份现有 .app 以便失败回滚
+set -euo pipefail
+
+INSTALL_ROOT="${2:-/}"
+INSTALL_ROOT="${INSTALL_ROOT%/}"
+APP_PATH="${INSTALL_ROOT}/Applications/Sanctuary Core.app"
+BACKUP_ROOT="/tmp/sanctuary-core-pkg-backup-$(id -u)"
+
+# 温和终止正在运行的 sanctuary-core
+if pgrep -x "sanctuary-core" >/dev/null 2>&1; then
+  pkill -TERM -x "sanctuary-core" || true
+  sleep 1
+fi
+
+rm -rf "${BACKUP_ROOT}"
+if [[ -d "${APP_PATH}" ]]; then
+  mkdir -p "${BACKUP_ROOT}"
+  cp -a "${APP_PATH}" "${BACKUP_ROOT}/Sanctuary Core.app"
+fi
+
+exit 0

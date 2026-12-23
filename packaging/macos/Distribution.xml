@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+    <title>Sanctuary Core __VERSION__</title>
+    <organization>org.sanctuary.core</organization>
+    <domains enable_localSystem="true" enable_anywhere="true" enable_currentUserHome="true"/>
+    <options customize="never" require-scripts="true" rootVolumeOnly="false" hostArchitectures="__HOST_ARCHS__"/>
+    <choices-outline>
+        <line choice="org.sanctuary.core.choice"/>
+    </choices-outline>
+    <choice id="org.sanctuary.core.choice" title="Sanctuary Core" description="安装 Sanctuary Core 至 /Applications/Sanctuary Core.app，并在首次启动时进入 8 步初始化配置向导。">
+        <pkg-ref id="org.sanctuary.core"/>
+    </choice>
+    <pkg-ref id="org.sanctuary.core" version="__VERSION__" onConclusion="none">sanctuary-core-component.pkg</pkg-ref>
+</installer-gui-script>

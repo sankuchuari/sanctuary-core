@@ -1,0 +1,115 @@
+_is_zh() {
+  local loc="${LC_ALL:-${LC_MESSAGES:-${LANGUAGE:-${LANG:-}}}}"
+  case "${loc}" in
+    zh*|ZH*|Zh*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+post_install() {
+  if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database -q /usr/share/applications || true
+  fi
+  if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+    gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true
+  fi
+  if _is_zh; then
+    echo "==> Sanctuary Core 已安装至 /opt/Sanctuary"
+    echo "    - 运行文件: /opt/Sanctuary/bin/sanctuary-core"
+    echo "    - 基础协议与使用说明: /opt/Sanctuary/doc/"
+    echo "    - 首次运行 sanctuary-core 将自动进入 8 步初始化配置向导"
+  else
+    echo "==> Sanctuary Core installed to /opt/Sanctuary"
+    echo "    - Binary: /opt/Sanctuary/bin/sanctuary-core"
+    echo "    - License & Usage Docs: /opt/Sanctuary/doc/"
+    echo "    - Launch sanctuary-core to start the 8-step first-run setup wizard"
+  fi
+}
+
+post_upgrade() {
+  post_install
+}
+
+pre_remove() {
+  if pgrep -x "sanctuary-core" >/dev/null 2>&1; then
+    pkill -TERM -x "sanctuary-core" || true
+    sleep 1
+  fi
+}
+
+_purge_user_home() {
+  local user_home="$1"
+  [ -n "${user_home}" ] && [ -d "${user_home}" ] || return 0
+  local target
+  for target in \
+    "${user_home}/.config/Sanctuary" \
+    "${user_home}/.local/share/Sanctuary" \
+    "${user_home}/.local/state/Sanctuary" \
+    "${user_home}/Desktop/sanctuary-core.desktop" \
+    "${user_home}/桌面/sanctuary-core.desktop"; do
+    if [ -e "${target}" ] || [ -L "${target}" ]; then
+      rm -rf "${target}"
+      if _is_zh; then
+        echo "    - 已清理: ${target}"
+      else
+        echo "    - Removed: ${target}"
+      fi
+    fi
+  done
+}
+
+post_remove() {
+  if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database -q /usr/share/applications || true
+  fi
+  if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+    gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true
+  fi
+
+  if [ "${SANCTUARY_KEEP_DATA:-0}" = "1" ]; then
+    if _is_zh; then
+      echo "==> Sanctuary Core 程序文件已移除（已按 SANCTUARY_KEEP_DATA=1 保留用户配置与数据）。"
+    else
+      echo "==> Sanctuary Core binaries removed (user config & data preserved via SANCTUARY_KEEP_DATA=1)."
+    fi
+    return 0
+  fi
+
+  if _is_zh; then
+    echo "==> 正在清理 Sanctuary Core 配置文件与数据目录..."
+  else
+    echo "==> Removing Sanctuary Core configuration and data directories..."
+  fi
+  local handled=0
+  if [ -n "${SUDO_USER:-}" ] && [ "${SUDO_USER}" != "root" ]; then
+    local sudo_home
+    sudo_home="$(getent passwd "${SUDO_USER}" 2>/dev/null | cut -d: -f6 || true)"
+    if [ -z "${sudo_home}" ]; then
+      sudo_home="/home/${SUDO_USER}"
+    fi
+    _purge_user_home "${sudo_home}"
+    handled=1
+  fi
+
+  if [ "${handled}" -eq 0 ]; then
+    local h
+    for h in /home/*; do
+      [ -d "${h}" ] && _purge_user_home "${h}"
+    done
+  fi
+  _purge_user_home "/root"
+
+  if [ -d "/opt/Sanctuary" ]; then
+    rm -rf "/opt/Sanctuary"
+    if _is_zh; then
+      echo "    - 已清理残留目录: /opt/Sanctuary"
+    else
+      echo "    - Removed leftover directory: /opt/Sanctuary"
+    fi
+  fi
+  if _is_zh; then
+    echo "==> Sanctuary Core 程序及配置/数据文件已彻底移除。"
+  else
+    echo "==> Sanctuary Core application, configuration, and data have been completely removed."
+  fi
+}

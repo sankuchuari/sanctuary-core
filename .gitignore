@@ -6,6 +6,8 @@
 
 # --- Rust / Cargo 构建产物 ---
 /target/
+/packaging/windows/sanctuary-installer/target/
+/packaging/windows/sanctuary-installer/payload/
 **/*.rs.bk
 *.pdb
 /.cargo/config.toml
@@ -47,6 +49,7 @@
 *.sqlite-wal
 sanctuary.db*
 content.db*
+daemon_state.json
 
 # --- 运行日志与临时缓存 ---
 /log/
@@ -73,12 +76,16 @@ content.db*
 /.chromium/
 
 # --- 桌面打包临时产物 ---
+/dist/
 *.app/
 *.dmg
 *.pkg
 *.msi
 *.exe
 *.AppImage
+*.deb
+*.rpm
+*.pkg.tar.zst
 
 # --- 操作系统与编辑器杂项 ---
 .DS_Store

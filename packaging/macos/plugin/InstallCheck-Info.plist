@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>zh_CN</string>
+  <key>CFBundleExecutable</key>
+  <string>SanctuaryInstallCheckPlugin</string>
+  <key>CFBundleIdentifier</key>
+  <string>org.sanctuary.core.installer.check</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleName</key>
+  <string>SanctuaryInstallCheckPlugin</string>
+  <key>CFBundlePackageType</key>
+  <string>BNDL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>__VERSION__</string>
+  <key>CFBundleVersion</key>
+  <string>__VERSION__</string>
+  <key>SanctuaryPackageVersion</key>
+  <string>__VERSION__</string>
+  <key>InstallerSectionTitle</key>
+  <string>版本检测</string>
+  <key>NSPrincipalClass</key>
+  <string>SanctuaryInstallCheckSection</string>
+</dict>
+</plist>

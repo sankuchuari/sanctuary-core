@@ -340,6 +340,375 @@ pub async fn chromium_capture_jpeg() -> Result<Vec<u8>, String> {
         .map_err(|e| format!("解码截图数据失败: {}", e))
 }
 
+/// 检查当前后台 Chromium 是否已获得 QQ 空间登录态 Cookie（`p_skey` / `skey`）。
+pub async fn chromium_is_qzone_logged_in() -> bool {
+    let Ok(mut cdp) = connect_active_cdp().await else {
+        return false;
+    };
+    let base_url = {
+        let u = config::qzone_base_url();
+        if u.is_empty() {
+            "https://user.qzone.qq.com".to_string()
+        } else {
+            u
+        }
+    };
+    cdp.has_login_cookies(&base_url).await
+}
+
+fn find_qzone_login_frame_id(node: &Value) -> Option<String> {
+    if let Some(children) = node.get("childFrames").and_then(|v| v.as_array()) {
+        for child in children {
+            if let Some(frame) = child.get("frame") {
+                let url = frame.get("url").and_then(|v| v.as_str()).unwrap_or("");
+                let name = frame.get("name").and_then(|v| v.as_str()).unwrap_or("");
+                if url.contains("ptlogin2") || url.contains("xlogin") || name == "login_frame" {
+                    if let Some(id) = frame.get("id").and_then(|v| v.as_str()) {
+                        if !id.is_empty() {
+                            return Some(id.to_string());
+                        }
+                    }
+                }
+            }
+            if let Some(found) = find_qzone_login_frame_id(child) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+async fn eval_js_in_context(cdp: &mut CdpClient, context_id: i64, expression: &str) -> Result<Value, String> {
+    let res = cdp
+        .call(
+            "Runtime.evaluate",
+            json!({
+                "contextId": context_id,
+                "expression": expression,
+                "awaitPromise": true,
+                "returnByValue": true
+            }),
+        )
+        .await?;
+    if let Some(exc) = res.get("exceptionDetails") {
+        return Err(format!("脚本异常: {}", exc));
+    }
+    Ok(res.pointer("/result/value").cloned().unwrap_or(Value::Null))
+}
+
+/// 抓取当前后台 Chromium 中 QQ 空间登录二维码的原始 PNG 字节流。
+///
+/// 通过 CDP `Page.getFrameTree` + `Page.createIsolatedWorld` 穿透跨域 `#login_frame`
+/// (`xui.ptlogin2.qq.com`)，精确读取 `#qrlogin_img` / `ptqrshow` 在视口中的坐标与尺寸并裁剪截图；
+/// 若页面未包含登录框或元素尚未就绪，则回退到顶层文档定位或整页 PNG 截图。
+pub async fn chromium_capture_qzone_qr_png() -> Result<Vec<u8>, String> {
+    let mut cdp = connect_active_cdp().await?;
+    let _ = cdp.call("Page.enable", json!({})).await;
+
+    const SWITCH_QR_IN_DOC_JS: &str = r#"(() => {
+        const sw = document.querySelector('#switcher_qlogin');
+        if (sw && sw.offsetParent !== null) {
+            sw.click();
+            return true;
+        }
+        return false;
+    })()"#;
+
+    const FIND_QR_RECT_IN_DOC_JS: &str = r#"(() => {
+        const sels = ['#qrlogin_img', 'img[src*="ptqrshow"]', '.qr_img', '#qlogin_show img', 'canvas'];
+        for (const sel of sels) {
+            const el = document.querySelector(sel);
+            if (!el) continue;
+            if (el.tagName === 'IMG' && (!el.complete || el.naturalWidth < 60)) continue;
+            const r = el.getBoundingClientRect();
+            if (r.width >= 60 && r.height >= 60) {
+                return { x: r.left, y: r.top, w: r.width, h: r.height };
+            }
+        }
+        return null;
+    })()"#;
+
+    // 1. 优先查找跨域登录 iframe（#login_frame -> xui.ptlogin2.qq.com），最多等待 ~6s
+    let mut login_frame_id: Option<String> = None;
+    for _ in 0..12 {
+        if let Ok(tree) = cdp.call("Page.getFrameTree", json!({})).await {
+            if let Some(ft) = tree.get("frameTree") {
+                if let Some(fid) = find_qzone_login_frame_id(ft) {
+                    login_frame_id = Some(fid);
+                    break;
+                }
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+
+    let mut clip: Option<Value> = None;
+
+    if let Some(frame_id) = login_frame_id {
+        if let Ok(world) = cdp
+            .call(
+                "Page.createIsolatedWorld",
+                json!({
+                    "frameId": frame_id,
+                    "worldName": "sanctuary_qr_locator"
+                }),
+            )
+            .await
+        {
+            if let Some(ctx_id) = world.get("executionContextId").and_then(|v| v.as_i64()) {
+                // 若当前停留在账号密码登录标签，切回扫码登录
+                if let Ok(Value::Bool(true)) =
+                    eval_js_in_context(&mut cdp, ctx_id, SWITCH_QR_IN_DOC_JS).await
+                {
+                    tokio::time::sleep(Duration::from_millis(700)).await;
+                }
+
+                // 轮询等待二维码图片加载完成并读取其在 iframe 内的相对坐标
+                let mut inner_rect: Option<(f64, f64, f64, f64)> = None;
+                for _ in 0..10 {
+                    if let Ok(v) =
+                        eval_js_in_context(&mut cdp, ctx_id, FIND_QR_RECT_IN_DOC_JS).await
+                    {
+                        if let (Some(x), Some(y), Some(w), Some(h)) = (
+                            v.get("x").and_then(|n| n.as_f64()),
+                            v.get("y").and_then(|n| n.as_f64()),
+                            v.get("w").and_then(|n| n.as_f64()),
+                            v.get("h").and_then(|n| n.as_f64()),
+                        ) {
+                            if w >= 60.0 && h >= 60.0 {
+                                inner_rect = Some((x, y, w, h));
+                                break;
+                            }
+                        }
+                    }
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                }
+
+                if let Some((ix, iy, iw, ih)) = inner_rect {
+                    // 获取顶层文档中登录 iframe 的绝对页面偏移量
+                    let frame_offset_js = r#"(() => {
+                        const f = document.querySelector('#login_frame, iframe[name="login_frame"], iframe[src*="ptlogin2"]');
+                        if (!f) return { fx: 0, fy: 0 };
+                        const r = f.getBoundingClientRect();
+                        return { fx: r.left + window.scrollX, fy: r.top + window.scrollY };
+                    })()"#;
+                    let (fx, fy) = cdp
+                        .eval_js(frame_offset_js)
+                        .await
+                        .ok()
+                        .and_then(|v| {
+                            Some((
+                                v.get("fx")?.as_f64()?,
+                                v.get("fy")?.as_f64()?,
+                            ))
+                        })
+                        .unwrap_or((0.0, 0.0));
+                    clip = Some(json!({
+                        "x": (fx + ix - 6.0).max(0.0),
+                        "y": (fy + iy - 6.0).max(0.0),
+                        "width": iw + 12.0,
+                        "height": ih + 12.0,
+                        "scale": 1.0
+                    }));
+                }
+            }
+        }
+    }
+
+    // 2. 回退：若未命中跨域 iframe，尝试在顶层文档中直接定位二维码
+    if clip.is_none() {
+        if let Ok(Value::Bool(true)) = cdp.eval_js(SWITCH_QR_IN_DOC_JS).await {
+            tokio::time::sleep(Duration::from_millis(700)).await;
+        }
+        let top_rect_js = r#"(() => {
+            const sels = ['#qrlogin_img', 'img[src*="ptqrshow"]', '.qr_img', '#qlogin_show img', 'canvas'];
+            for (const sel of sels) {
+                const el = document.querySelector(sel);
+                if (!el) continue;
+                if (el.tagName === 'IMG' && (!el.complete || el.naturalWidth < 60)) continue;
+                const r = el.getBoundingClientRect();
+                if (r.width >= 60 && r.height >= 60) {
+                    return { x: r.left + window.scrollX, y: r.top + window.scrollY, w: r.width, h: r.height };
+                }
+            }
+            return null;
+        })()"#;
+        clip = cdp.eval_js(top_rect_js).await.ok().and_then(|v| {
+            let x = v.get("x")?.as_f64()?;
+            let y = v.get("y")?.as_f64()?;
+            let w = v.get("w")?.as_f64()?;
+            let h = v.get("h")?.as_f64()?;
+            if w >= 60.0 && h >= 60.0 {
+                Some(json!({
+                    "x": (x - 6.0).max(0.0),
+                    "y": (y - 6.0).max(0.0),
+                    "width": w + 12.0,
+                    "height": h + 12.0,
+                    "scale": 1.0
+                }))
+            } else {
+                None
+            }
+        });
+    }
+
+    let params = match clip {
+        Some(c) => json!({ "format": "png", "clip": c }),
+        None => json!({ "format": "png" }),
+    };
+
+    let res = cdp.call("Page.captureScreenshot", params).await?;
+    let b64 = res
+        .get("data")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "CDP 二维码截图响应缺少 data 字段".to_string())?;
+    BASE64
+        .decode(b64)
+        .map_err(|e| format!("解码二维码 PNG 失败: {}", e))
+}
+
+/// 将原始 QQ 空间二维码 PNG 优先保存至 `/temp` 目录；若无权限则自动回退到应用 `temp` 目录或系统临时目录。
+///
+/// 返回 `(保存目录, 完整 PNG 文件路径)`。
+pub fn save_qzone_qr_png(png_bytes: &[u8]) -> Result<(PathBuf, PathBuf), String> {
+    let filename = "sanctuary-qzone-qr.png";
+    let candidates: Vec<PathBuf> = vec![
+        PathBuf::from("/temp"),
+        config::app_base_dir().join("temp"),
+        std::env::temp_dir(),
+    ];
+
+    let mut last_err = String::new();
+    for dir in candidates {
+        if let Err(e) = std::fs::create_dir_all(&dir) {
+            last_err = format!("{}: {}", dir.display(), e);
+            continue;
+        }
+        let full = dir.join(filename);
+        match std::fs::write(&full, png_bytes) {
+            Ok(()) => return Ok((dir, full)),
+            Err(e) => {
+                last_err = format!("{}: {}", full.display(), e);
+            }
+        }
+    }
+    Err(format!("保存二维码 PNG 失败 ({})", last_err))
+}
+
+/// 将二维码 PNG 图像转换为高对比度终端黑白块字符串（带白色静区，兼容深色/浅色终端）。
+pub fn render_qr_png_to_terminal(png_bytes: &[u8]) -> Result<String, String> {
+    let img = image::load_from_memory(png_bytes)
+        .map_err(|e| format!("解析二维码 PNG 失败: {}", e))?
+        .to_luma8();
+    let (w, h) = img.dimensions();
+    if w < 16 || h < 16 {
+        return Err("二维码图像尺寸过小".to_string());
+    }
+
+    // 1. 计算自适应二值化阈值
+    let mut min_l = 255u8;
+    let mut max_l = 0u8;
+    for p in img.pixels() {
+        let v = p[0];
+        if v < min_l {
+            min_l = v;
+        }
+        if v > max_l {
+            max_l = v;
+        }
+    }
+    let threshold = if max_l > min_l + 20 {
+        ((min_l as u16 + max_l as u16) / 2) as u8
+    } else {
+        160u8
+    };
+
+    // 2. 自动裁切暗色像素外接框（去除周边白边）
+    let mut x0 = w;
+    let mut y0 = h;
+    let mut x1 = 0u32;
+    let mut y1 = 0u32;
+    for y in 0..h {
+        for x in 0..w {
+            if img.get_pixel(x, y)[0] < threshold {
+                if x < x0 {
+                    x0 = x;
+                }
+                if y < y0 {
+                    y0 = y;
+                }
+                if x > x1 {
+                    x1 = x;
+                }
+                if y > y1 {
+                    y1 = y;
+                }
+            }
+        }
+    }
+    if x0 >= x1 || y0 >= y1 {
+        return Err("未在截图中检测到二维码暗色模块".to_string());
+    }
+    let bw = x1 - x0 + 1;
+    let bh = y1 - y0 + 1;
+
+    // 3. 缩放到适合终端展示的模块网格（最大 41x41，保持比例）
+    let target_w: usize = (bw as usize).clamp(25, 41);
+    let target_h: usize = ((target_w as f64 * (bh as f64 / bw as f64)).round() as usize).clamp(25, 41);
+    let quiet: usize = 2;
+    let grid_w = target_w + quiet * 2;
+    let grid_h = target_h + quiet * 2;
+
+    let mut grid = vec![vec![false; grid_w]; grid_h]; // true = 黑色模块，false = 白色模块
+    for gy in 0..target_h {
+        let sy0 = y0 + ((gy as u64 * bh as u64) / target_h as u64) as u32;
+        let sy1 = (y0 + (((gy + 1) as u64 * bh as u64) / target_h as u64) as u32)
+            .max(sy0 + 1)
+            .min(y1 + 1);
+        for gx in 0..target_w {
+            let sx0 = x0 + ((gx as u64 * bw as u64) / target_w as u64) as u32;
+            let sx1 = (x0 + (((gx + 1) as u64 * bw as u64) / target_w as u64) as u32)
+                .max(sx0 + 1)
+                .min(x1 + 1);
+            let mut sum: u64 = 0;
+            let mut cnt: u64 = 0;
+            for py in sy0..sy1 {
+                for px in sx0..sx1 {
+                    sum += img.get_pixel(px, py)[0] as u64;
+                    cnt += 1;
+                }
+            }
+            let avg = if cnt > 0 { (sum / cnt) as u8 } else { 255 };
+            grid[gy + quiet][gx + quiet] = avg < threshold;
+        }
+    }
+
+    // 4. 使用 Unicode 半块字符 + ANSI 白底黑字拼接，使每个像素在终端中呈正方形
+    let mut out = String::with_capacity(grid_h * grid_w * 4);
+    let mut row = 0usize;
+    while row < grid_h {
+        out.push_str("\x1b[47;30m");
+        for col in 0..grid_w {
+            let top = grid[row][col];
+            let bot = if row + 1 < grid_h {
+                grid[row + 1][col]
+            } else {
+                false
+            };
+            let ch = match (top, bot) {
+                (true, true) => '█',
+                (true, false) => '▀',
+                (false, true) => '▄',
+                (false, false) => ' ',
+            };
+            out.push(ch);
+        }
+        out.push_str("\x1b[0m\n");
+        row += 2;
+    }
+    Ok(out)
+}
+
 /// 控制后台 Chromium 跳转至指定 URL。
 pub async fn chromium_navigate(url: &str) -> Result<(), String> {
     let trimmed = url.trim();

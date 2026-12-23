@@ -1,10 +1,11 @@
 //! Sanctuary Core 二进制入口。
 //!
-//! 默认在主线程启动原生 Material 3 服务端 GUI（[`sanctuary_core::gui::run_gui`]），
-//! 同时在后台线程运行 Tokio 多线程 Web 与直播推流服务（[`sanctuary_core::run`]）。
-//! 传入 `-nogui` 或 `--nogui` 参数时将以纯命令行无头模式运行。
+//! - 在图形桌面环境中默认启动原生 Material 3 服务端 GUI（[`sanctuary_core::gui::run_gui`]）并在后台线程运行服务；
+//! - 传入 `-nogui` / `--nogui` / `--cli` 或检测到无图形环境时，自动进入纯命令行操作模式（Daemon 与 CLI 分离）；
+//! - 传入 `--daemon` 时以无头后台常驻服务模式运行，供 CLI 客户端通过本机回环控制端通信。
 
-#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+// 不设置 windows_subsystem = "windows"，保证在 PowerShell/CMD/SSH 中运行 -nogui 时
+// 终端会正常等待程序退出并正确传递 stdin/stdout；进入 GUI 或 Daemon 模式时会调用 FreeConsole() 关闭控制台。
 
 use sanctuary_core::logger;
 use std::process::ExitCode;
@@ -18,19 +19,18 @@ impl Drop for ChromiumShutdownGuard {
 }
 
 #[cfg(target_os = "windows")]
-fn attach_parent_console_for_cli() {
+fn detach_console_for_gui() {
     #[link(name = "kernel32")]
     unsafe extern "system" {
-        fn AttachConsole(dw_process_id: u32) -> i32;
+        fn FreeConsole() -> i32;
     }
-    const ATTACH_PARENT_PROCESS: u32 = 0xFFFF_FFFF;
     unsafe {
-        let _ = AttachConsole(ATTACH_PARENT_PROCESS);
+        let _ = FreeConsole();
     }
 }
 
 #[cfg(not(target_os = "windows"))]
-fn attach_parent_console_for_cli() {}
+fn detach_console_for_gui() {}
 
 fn install_chromium_panic_cleanup() {
     let prev = std::panic::take_hook();
@@ -71,17 +71,42 @@ async fn wait_for_shutdown_signal() {
 }
 
 fn print_usage() {
-    println!(
-        "Sanctuary Core v{}\n\
-         \n\
-         用法:\n\
-         \x20 sanctuary-core [选项]\n\
-         \n\
-         选项:\n\
-         \x20 -nogui, --nogui   以纯命令行无头模式运行，不弹出服务端 GUI 窗口\n\
-         \x20 -h, --help        显示此帮助信息并退出\n",
-        env!("CARGO_PKG_VERSION")
-    );
+    let lang = sanctuary_core::config::effective_ui_lang();
+    if lang.is_zh() {
+        println!(
+            "Sanctuary Core v{}\n\
+             \n\
+             用法:\n\
+             \x20 sanctuary-core [选项]\n\
+             \n\
+             选项:\n\
+             \x20 -nogui, --nogui, --cli           以纯命令行模式运行（Daemon 与 CLI 分离，无图形环境自动启用）\n\
+             \x20 --daemon                         以后台常驻 Daemon 模式运行服务与本机控制通道\n\
+             \x20 --setup-wizard                   启动 8 步初始化配置向导（配合 -nogui 或无图形环境自动使用纯命令行向导）\n\
+             \x20 --print-paths                    输出当前平台解析后的配置、数据、数据库、日志与文档目录并退出\n\
+             \x20 --init-owner-password <PASSWORD> 创建或更新当前配置博主账号的登录密码并退出\n\
+             \x20 --purge-user-data                清理当前用户全部配置、数据、数据库、日志与文档（支持失败回滚）\n\
+             \x20 -h, --help                       显示此帮助信息并退出\n",
+            env!("CARGO_PKG_VERSION")
+        );
+    } else {
+        println!(
+            "Sanctuary Core v{}\n\
+             \n\
+             Usage:\n\
+             \x20 sanctuary-core [OPTIONS]\n\
+             \n\
+             Options:\n\
+             \x20 -nogui, --nogui, --cli           Run in pure CLI mode (separated Daemon & CLI; auto-enabled on headless OS)\n\
+             \x20 --daemon                         Run detached background Daemon service & local control server\n\
+             \x20 --setup-wizard                   Run 8-step setup wizard (uses CLI wizard with -nogui or on headless OS)\n\
+             \x20 --print-paths                    Print resolved platform directories and exit\n\
+             \x20 --init-owner-password <PASSWORD> Create/update owner login password and exit\n\
+             \x20 --purge-user-data                Purge all user config, data, database, logs & docs (with rollback)\n\
+             \x20 -h, --help                       Show this help message and exit\n",
+            env!("CARGO_PKG_VERSION")
+        );
+    }
 }
 
 fn build_runtime() -> Result<tokio::runtime::Runtime, std::io::Error> {
@@ -103,23 +128,38 @@ fn main() -> ExitCode {
     let _chromium_guard = ChromiumShutdownGuard;
 
     let mut no_gui = false;
-    for arg in std::env::args().skip(1) {
+    let mut daemon_mode = false;
+    let mut force_setup_wizard = false;
+    let mut print_paths = false;
+    let mut purge_user_data = false;
+    let mut init_owner_pwd: Option<String> = None;
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
         match arg.as_str() {
-            "-nogui" | "--nogui" => no_gui = true,
+            "-nogui" | "--nogui" | "--cli" => no_gui = true,
+            "--daemon" => daemon_mode = true,
+            "--setup-wizard" => force_setup_wizard = true,
+            "--print-paths" => print_paths = true,
+            "--purge-user-data" => purge_user_data = true,
+            "--init-owner-password" => match args.next() {
+                Some(pwd) if !pwd.is_empty() => init_owner_pwd = Some(pwd),
+                _ => {
+                                eprintln!("--init-owner-password requires a password argument");
+                    return ExitCode::from(2);
+                }
+            },
             "-h" | "--help" => {
-                attach_parent_console_for_cli();
-                print_usage();
+                        print_usage();
                 return ExitCode::SUCCESS;
             }
             other if other.starts_with("-psn_") => {
                 // macOS Finder / LaunchServices 历史启动参数，安全忽略
             }
             other => {
-                attach_parent_console_for_cli();
-                logger::tagged_error(
+                        logger::tagged_error(
                     "main",
                     format!(
-                        "未知启动参数: `{}`（支持 -nogui / --nogui / --help）",
+                        "未知启动参数: `{}`（支持 -nogui / --nogui / --cli / --daemon / --setup-wizard / --print-paths / --init-owner-password / --purge-user-data / --help）",
                         other
                     ),
                 );
@@ -128,8 +168,77 @@ fn main() -> ExitCode {
         }
     }
 
-    if no_gui {
-        attach_parent_console_for_cli();
+    if print_paths {
+        let p = sanctuary_core::paths::app_paths();
+        println!("mode={}", if p.portable { "portable" } else { "standard" });
+        println!("config_dir={}", p.config_dir.display());
+        println!("data_dir={}", p.data_dir.display());
+        println!("db_dir={}", p.db_dir.display());
+        println!("log_dir={}", p.log_dir.display());
+        println!("doc_dir={}", p.doc_dir.display());
+        return ExitCode::SUCCESS;
+    }
+
+    if purge_user_data {
+        return match sanctuary_core::setup_wizard::purge_user_data_with_rollback() {
+            Ok(removed) => {
+                if removed.is_empty() {
+                    println!("未检测到需要清理的用户数据目录");
+                } else {
+                    println!("已清理以下用户目录:");
+                    for dir in removed {
+                        println!("  - {}", dir.display());
+                    }
+                }
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("{}", e);
+                ExitCode::FAILURE
+            }
+        };
+    }
+
+    if let Some(pwd) = init_owner_pwd {
+        if let Err(e) = sanctuary_core::paths::ensure_runtime_dirs() {
+            eprintln!("初始化运行目录失败: {}", e);
+            return ExitCode::FAILURE;
+        }
+        let base_dir = sanctuary_core::config::app_base_dir();
+        if let Err(e) = std::env::set_current_dir(&base_dir) {
+            eprintln!("切换运行目录至 {} 失败: {}", base_dir.display(), e);
+            return ExitCode::FAILURE;
+        }
+        sanctuary_core::config::ensure_default_config_files();
+        let rt = match build_runtime() {
+            Ok(rt) => rt,
+            Err(e) => {
+                eprintln!("初始化 Tokio 运行时失败: {}", e);
+                return ExitCode::FAILURE;
+            }
+        };
+        let owner_user = sanctuary_core::config::owner_username();
+        let res = rt.block_on(async {
+            let pool = sanctuary_core::db::init_db().await;
+            sanctuary_core::db::upsert_owner_password(&pool, owner_user, &pwd).await
+        });
+        return match res {
+            Ok(()) => {
+                println!("已初始化博主账号 `{}` 的登录密码", owner_user);
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("初始化博主密码失败: {}", e);
+                ExitCode::FAILURE
+            }
+        };
+    }
+
+    // 无图形环境时自动切换到纯命令行模式
+    let headless_cli = !daemon_mode && (no_gui || !sanctuary_core::cli::has_gui_environment());
+
+    if let Err(e) = sanctuary_core::paths::ensure_runtime_dirs() {
+        logger::tagged_error("Paths", e);
     }
 
     // 通过 macOS `.app` 包或双击启动时默认工作目录可能为 `/`（只读根目录），
@@ -146,30 +255,76 @@ fn main() -> ExitCode {
         logger::tagged_error("Log", e);
     }
 
-    // 启动时自动清理上次异常强退可能残留的专属 profile Chromium 孤儿进程与锁文件
-    sanctuary_core::qzone_sync::cleanup_orphan_chromium_for_profile();
+    // 仅在 Daemon 或 GUI 主服务进程启动时清理孤儿 Chromium，避免 CLI 附着时误杀正在运行的 Daemon 浏览器
+    if !headless_cli {
+        sanctuary_core::qzone_sync::cleanup_orphan_chromium_for_profile();
+    }
 
-    if no_gui {
-        logger::tagged_info("main", "以无头命令行模式 (-nogui) 启动 Sanctuary Core...");
+    if daemon_mode {
+        detach_console_for_gui();
+        logger::tagged_info("Daemon", "以独立后台 Daemon 模式启动 Sanctuary Core...");
         match build_runtime() {
             Ok(rt) => {
                 rt.block_on(async {
+                    let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
+                    if let Err(e) =
+                        sanctuary_core::cli::start_daemon_control_server(shutdown_tx).await
+                    {
+                        logger::tagged_error("Daemon", e);
+                    }
                     tokio::select! {
                         _ = sanctuary_core::run() => {}
                         _ = wait_for_shutdown_signal() => {
-                            logger::tagged_info("main", "收到退出信号，正在安全关闭后台 Chromium 与服务...");
-                            sanctuary_core::qzone_sync::shutdown_all_chromium();
+                            logger::tagged_info("Daemon", "收到退出信号，正在安全关闭后台 Chromium 与服务...");
+                        }
+                        _ = shutdown_rx => {
+                            logger::tagged_info("Daemon", "收到 CLI 停止指令，正在安全关闭后台 Chromium 与服务...");
                         }
                     }
+                    sanctuary_core::qzone_sync::shutdown_all_chromium();
+                    sanctuary_core::cli::remove_daemon_state_file();
                 });
                 ExitCode::SUCCESS
             }
             Err(e) => {
-                logger::tagged_exception("main", format!("初始化 Tokio 多线程运行时失败: {}", e));
+                logger::tagged_exception("Daemon", format!("初始化 Tokio 多线程运行时失败: {}", e));
+                ExitCode::FAILURE
+            }
+        }
+    } else if headless_cli {
+        if force_setup_wizard || sanctuary_core::setup_wizard::should_auto_run_wizard() {
+            match sanctuary_core::setup_wizard::run_setup_wizard_cli() {
+                Ok(sanctuary_core::setup_wizard::WizardOutcome::LaunchApp) => {}
+                Ok(sanctuary_core::setup_wizard::WizardOutcome::Exit) => {
+                    return ExitCode::SUCCESS;
+                }
+                Err(e) => {
+                    eprintln!("[Wizard] {}", e);
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
+        match sanctuary_core::cli::run_cli_shell() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("[CLI] {}", e);
                 ExitCode::FAILURE
             }
         }
     } else {
+        detach_console_for_gui();
+        if force_setup_wizard || sanctuary_core::setup_wizard::should_auto_run_wizard() {
+            match sanctuary_core::setup_wizard::run_setup_wizard() {
+                Ok(sanctuary_core::setup_wizard::WizardOutcome::LaunchApp) => {}
+                Ok(sanctuary_core::setup_wizard::WizardOutcome::Exit) => {
+                    return ExitCode::SUCCESS;
+                }
+                Err(e) => {
+                    logger::tagged_exception("Wizard", e);
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
         logger::tagged_info("main", "正在启动 Sanctuary Core 服务端与原生 GUI 界面...");
         let _server_thread = std::thread::Builder::new()
             .name("sanctuary-server".to_string())

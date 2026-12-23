@@ -28,15 +28,15 @@
 
 </div>
 
-**Sanctuary Core** is a high-performance personal site and live-media server written in Rust (`axum` + `tokio` + `sqlx`), combining a native desktop control interface (GUI) with a headless server mode (`--nogui`). It ships ready to run with personal blog and zone rendering, portable `.style` web theme component packs, built-in OBS low-latency live streaming (RTMP / SRT), music hosting, real-time log persistence, and optional HTTPS/TLS encryption.
+**Sanctuary Core** is a high-performance personal site and live-media server written in Rust (`axum` + `tokio` + `sqlx`), combining a native desktop control interface (GUI), an interactive CLI control mode (`-nogui` / `--nogui`, auto-enabled in headless environments), and a detached background daemon (`--daemon`), with built-in Chinese/English auto-detection and in-app language switching. It ships ready to run with personal blog and zone rendering, portable `.style` web theme component packs, built-in OBS low-latency live streaming (RTMP / SRT), music hosting, real-time log persistence, and optional HTTPS/TLS encryption.
 
 ## Key Features
 
 <table>
   <tr>
     <td width="50%" valign="top">
-      <h3>🖥️ Dual Execution Modes</h3>
-      Launches a native desktop app by default (real-time log viewer, visual config editor, accent hue &amp; light/dark transitions, and one-click feedback), or runs headless via <code>--nogui</code> for Linux / Windows servers.
+      <h3>🖥️ GUI &amp; Detached Daemon/CLI Modes (Bilingual)</h3>
+      Launches a native desktop app by default (real-time log viewer, visual config editor, EN/ZH language toggle, accent hue &amp; light/dark transitions), or runs in interactive CLI mode via <code>-nogui</code> (or automatically on headless hosts) connected to a detached <code>--daemon</code> process—complete with terminal QR block rendering for QZone login and raw PNG export to <code>/temp</code>.
     </td>
     <td width="50%" valign="top">
       <h3>📡 OBS Live Ingest &amp; Playback</h3>
@@ -105,6 +105,7 @@ flowchart LR
 | **Usage & Operation Logic** (GUI / headless mode, configuration, directory layout, logs & HTTPS) | [docs/en/usage.md](./docs/en/usage.md) | [docs/zh/usage.md](./docs/zh/usage.md) |
 | **OBS Live Streaming Guide** (RTMP / SRT ingest, recommended OBS settings, troubleshooting) | [docs/en/obs-streaming.md](./docs/en/obs-streaming.md) | [docs/zh/obs-streaming.md](./docs/zh/obs-streaming.md) |
 | **`.style` Component Pack Specification** (`Material-Design-3.style`, backgrounds & canvas overlay) | [docs/en/style-pack.md](./docs/en/style-pack.md) | [docs/zh/style-pack.md](./docs/zh/style-pack.md) |
+| **Cross-Platform Packaging & Uninstall Guide** (`cargo make deploy`, macOS / Windows / Linux) | [packaging/README.md](./packaging/README.md) | [packaging/README.md](./packaging/README.md) |
 | **Dependency Pinning, Patches & Cargo Features** | [docs/DEPENDENCIES.md](./docs/DEPENDENCIES.md) | [docs/DEPENDENCIES.md](./docs/DEPENDENCIES.md) |
 | **Contributing & Changelog** | [CONTRIBUTING.md](./CONTRIBUTING.md) · [CHANGELOG.md](./CHANGELOG.md) | [CONTRIBUTING.md](./CONTRIBUTING.md) · [CHANGELOG.md](./CHANGELOG.md) |
 
@@ -137,10 +138,13 @@ cd sanctuary-core
 # 2. Launch native desktop GUI + background server (default: 0.0.0.0:30087)
 cargo run
 
-# 3. Run in headless server mode
-cargo run -- --nogui
+# 3. Interactive CLI mode (auto-connects or spawns detached --daemon; auto-enabled without GUI)
+cargo run -- -nogui
 
-# 4. Minimal core build (disable optional music & external sync modules)
+# 4. Run directly as a standalone background daemon (for systemd / containers)
+cargo run -- --daemon
+
+# 5. Minimal core build (disable optional music & external sync modules)
 cargo build --release --no-default-features
 ```
 
@@ -156,23 +160,25 @@ If `setting.json` is not present on first launch, Sanctuary Core automatically i
 
 See [docs/DEPENDENCIES.md](./docs/DEPENDENCIES.md) for pinned dependency rationale and the `patches/webrtc-ice` maintenance checklist.
 
-### macOS App Bundle
+### Cross-Platform Packaging (`cargo make deploy`)
 
-`Cargo.toml` includes `cargo-bundle` metadata to package `Sanctuary Core.app` with its custom icon and proper Dock display name:
+A root [`Makefile.toml`](./Makefile.toml) automatically detects your OS, CPU architecture, and Linux distribution to build the matching installer (macOS `.pkg`, Windows `.exe` installer, Arch `.pkg.tar.zst`, Debian `.deb`, or RPM `.rpm`):
 
 ```bash
-cargo install cargo-bundle
-cargo bundle --release
-# Output: target/release/bundle/osx/Sanctuary Core.app
+cargo install cargo-make
+cargo make deploy
+# Outputs are placed under dist/<platform>/; see packaging/README.md for arch/format overrides
 ```
 
 ## Project Structure
 
 ```text
 sanctuary-core/
-├── Cargo.toml                  # Dependencies & cargo-bundle metadata
-├── build.rs                    # Build script (macOS Info.plist embedding)
-├── assets/                     # Bundled fonts & app icons
+├── Cargo.toml                  # Dependencies & crate metadata
+├── Makefile.toml               # cargo-make cross-platform packaging tasks
+├── build.rs                    # Build script (macOS Info.plist & icon embedding)
+├── assets/                     # Bundled fonts & app icons (.icns / .ico)
+├── packaging/                  # macOS / Windows / Linux installer & uninstaller scripts
 ├── styles/                     # Portable web theme component packs (.style)
 │   └── Material-Design-3.style/
 │       ├── manifest.json       # Pack manifest, background & effect toggles
@@ -180,15 +186,15 @@ sanctuary-core/
 │       ├── styles/             # Modular CSS stylesheets
 │       └── scripts/            # Frontend interaction & effect scripts
 ├── src/
-│   ├── main.rs                 # Entry point (GUI / --nogui routing & working dir setup)
+│   ├── main.rs                 # Entry point (GUI / -nogui CLI / --daemon routing & working dir setup)
 │   ├── lib.rs                  # Library root, HTTP routes & module re-exports
-│   ├── core/                   # Core infrastructure (config, auth, logger, protocol)
+│   ├── core/                   # Core infrastructure (config, i18n, paths, auth, logger, protocol)
 │   ├── storage/                # Persistence layer (SQLite main & content databases)
 │   ├── net/                    # Network layer (DDoS protection & public net probe)
 │   ├── media/                  # Media services (OBS RTMP/SRT ingest, live, music, link preview)
-│   ├── sync/                   # External feed sync (X / Qzone)
+│   ├── sync/                   # External feed sync (X / Qzone, with CDP QR capture)
 │   ├── web/                    # Web rendering (HTML shell, minifier, .style pack loader)
-│   └── app/                    # Native desktop GUI (egui / eframe)
+│   └── app/                    # Native desktop GUI, detached CLI console (cli.rs) & 8-step setup wizard
 ├── docs/
 │   ├── assets/                 # README logo & static documentation assets
 │   ├── en/                     # English documentation

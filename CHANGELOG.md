@@ -11,9 +11,23 @@
 - **桌面端内嵌 Chromium 面板与安全退出**：支持在桌面 GUI 中直接查看并交互操作后台登录页面，并在进程退出、信号中断或异常崩溃时安全回收挂起的 Chromium 进程。
 - **Cargo Features 可选模块化**：新增 `music` 与 `sync` 特性（默认启用），支持 `--no-default-features` 精简编译核心博客与直播能力。
 - **直播链路端到端集成测试**：新增 `tests/live_pipeline_tests.rs`，覆盖 RTMP 鉴权与推流、HTTP-FLV 分发、WebRTC H.264 RTP 零重编码打包、SRT v5 握手与会话生命周期以及 LL-HLS 播放列表与分片输出。
+- **全平台中英文双语自适应与实时切换**：
+  - 所有平台安装程序（macOS 原生插件、Windows 安装/卸载程序、Linux 命令行安装与卸载脚本）均支持根据系统首选语言自动切换（系统为简/繁体中文时显示中文，其余显示英文），GUI 安装界面提供实时语言切换按钮，命令行安装模式提供交互式语言切换。
+  - 软件内部 GUI 与纯命令行控制面板的「设置」中均支持切换显示语言（`setting.json` 新增 `language` 字段，支持 `auto` / `zh` / `en`）并实时生效。
+- **纯命令行模式（`-nogui`）与 Daemon/CLI 分离架构**：
+  - 有图形环境时使用 `-nogui` / `--nogui`、或在无图形环境（无 `DISPLAY`/`WAYLAND_DISPLAY`、纯 SSH 或 Windows 服务会话）中直接运行时，安装程序与主程序均自动进入纯命令行交互模式。
+  - 主程序实现后台 `--daemon` 守护进程与交互式 CLI 分离（本地回环 TCP + 随机 Token 控制通道，`daemon_state.json` 持久化状态），支持查看状态、启停/重启 Daemon、查看日志、触发全局重扫、修改设置及运行 8 步命令行初始化向导。
+  - **QQ 空间终端扫码登录**：CLI 菜单 `[5]` 启动无头 Chromium 并通过 CDP `Page.getFrameTree` + `Page.createIsolatedWorld` 穿透跨域 `#login_frame` 精确裁剪二维码，在终端直接渲染黑白块二维码，并将原始正方形 PNG 保存至 `/temp/sanctuary-qzone-qr.png` 同时打印保存目录与文件路径。
+- **跨平台标准化安装包与一键构建（`cargo make deploy`）**：
+  - 新增根目录 `Makefile.toml`，支持 `cargo make deploy` 自动识别操作系统、架构及 Linux 发行版并构建对应安装包。
+  - **macOS (`.pkg`)**：新增原生安装器插件（已安装版本覆盖/更新/卸载检测与协议富文本滑底解锁）、自定义 `.pkg` 图标、Ad-hoc 签名以支持聚焦搜索/启动台索引，以及彻底卸载清理（移除安装器左下角背景插图）。
+  - **Windows (`.exe`)**：新增独立图形/命令行双模安装器，支持启动前 UAC 提权清单（`requireAdministrator`）、内嵌应用与窗口图标、协议与使用说明完整 Markdown 渲染（含定宽对齐表格）、已安装版本检测、自动写入启动目录与开始菜单快捷入口，以及事务回滚与标准化卸载。
+  - **Linux (`.pkg.tar.zst` / `.deb` / `.rpm`)**：全系安装包集成系统图标（`hicolor` / `pixmaps`）与桌面入口；Arch Linux `sudo pacman -R sanctuary-core` 支持自动清理用户配置、数据、日志与桌面快捷方式（可通过 `SANCTUARY_KEEP_DATA=1` 保留数据）。
 - **协作与工程基建**：新增 `setting.json.example`、`rust-toolchain.toml`、`CONTRIBUTING.md`、`docs/DEPENDENCIES.md` 以及 GitHub Issue / PR 模板。
 
 ### Fixed
+- **Windows `-nogui` 控制台立即退出修复**：移除 Windows 二进制的 `windows_subsystem = "windows"` 静态属性，改为仅在进入 GUI 或 `--daemon` 模式时调用 `FreeConsole()`，确保 PowerShell/CMD/SSH 中运行 `-nogui` 时正常等待交互输入。
+- **命令行输入 EOF 死循环防护**：为 `setup_wizard` 与 Windows 安装器 CLI 输入处理增加 `read_line() == 0`（EOF）检测，避免管道或终端提前关闭时陷入校验死循环。
 - **视频灯箱真全屏修复**：解除全屏态下灯箱容器对 `<video>` 的最大高度与圆角限制，并补充 WebKit 全屏兼容。
 - **引用媒体宫格与灯箱交互**：恢复引用说说与推文的四宫格/九宫格排版，点击图片或视频时仅打开灯箱而不跳转外链。
 - **全站图标与相册封面**：将操作与互动图标统一为内联 SVG，移除相册封面多余播放图标并修复 Twemoji 尺寸约束。

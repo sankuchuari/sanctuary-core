@@ -1,0 +1,88 @@
+# Maintainer: Sanctuary Project <https://github.com/sankuchuari/sanctuary-core>
+pkgname=sanctuary-core
+pkgver=1.0.0
+pkgrel=1
+pkgdesc="自托管个人空间与博客引擎（Rust + 原生 Material 3 GUI）"
+arch=('x86_64' 'aarch64')
+url="https://github.com/sankuchuari/sanctuary-core"
+license=('BSD-3-Clause')
+depends=('gcc-libs' 'glibc' 'openssl' 'sqlite' 'libxkbcommon' 'wayland' 'libxcb')
+optdepends=(
+  'ffmpeg: 视频首帧封面、缩略图转码与直播转封装支持'
+  'chromium: QQ 空间自动同步与内置浏览器页面支持'
+)
+makedepends=('cargo' 'rust' 'pkgconf')
+install=sanctuary-core.install
+options=('!lto')
+
+# 支持从仓库根目录通过 `SANCTUARY_REPO_ROOT` 本地构建，或配合标准源码包构建
+_repo_root="${SANCTUARY_REPO_ROOT:-$(cd "${startdir}/../../.." && pwd)}"
+
+_rust_target() {
+  case "${CARCH}" in
+    x86_64)  echo "x86_64-unknown-linux-gnu" ;;
+    aarch64) echo "aarch64-unknown-linux-gnu" ;;
+    *)
+      echo "不支持的目标架构: ${CARCH}" >&2
+      return 1
+      ;;
+  esac
+}
+
+build() {
+  cd "${_repo_root}"
+  local target
+  target="$(_rust_target)"
+  export CARGO_TARGET_DIR="${srcdir}/target"
+  cargo build --release --locked --target "${target}"
+}
+
+package() {
+  local target
+  target="$(_rust_target)"
+
+  install -dm755 \
+    "${pkgdir}/opt/Sanctuary/bin" \
+    "${pkgdir}/opt/Sanctuary/doc" \
+    "${pkgdir}/opt/Sanctuary/styles" \
+    "${pkgdir}/usr/bin" \
+    "${pkgdir}/usr/share/applications" \
+    "${pkgdir}/usr/share/licenses/${pkgname}"
+
+  install -Dm755 \
+    "${srcdir}/target/${target}/release/sanctuary-core" \
+    "${pkgdir}/opt/Sanctuary/bin/sanctuary-core"
+
+  install -Dm644 \
+    "${_repo_root}/docs/zh/LICENSE_AGREEMENT.md" \
+    "${pkgdir}/opt/Sanctuary/doc/LICENSE_AGREEMENT.md"
+  install -Dm644 \
+    "${_repo_root}/docs/zh/usage.md" \
+    "${pkgdir}/opt/Sanctuary/doc/USAGE.md"
+  install -Dm644 \
+    "${_repo_root}/LICENSE" \
+    "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+
+  if [[ -d "${_repo_root}/styles" ]]; then
+    cp -a "${_repo_root}/styles/." "${pkgdir}/opt/Sanctuary/styles/"
+  fi
+
+  install -Dm755 \
+    "${_repo_root}/packaging/linux/uninstall.sh" \
+    "${pkgdir}/opt/Sanctuary/uninstall.sh"
+
+  install -Dm644 \
+    "${_repo_root}/packaging/linux/sanctuary-core.desktop" \
+    "${pkgdir}/usr/share/applications/sanctuary-core.desktop"
+
+  if [[ -f "${_repo_root}/docs/assets/logo.png" ]]; then
+    install -Dm644 \
+      "${_repo_root}/docs/assets/logo.png" \
+      "${pkgdir}/usr/share/icons/hicolor/256x256/apps/sanctuary-core.png"
+    install -Dm644 \
+      "${_repo_root}/docs/assets/logo.png" \
+      "${pkgdir}/usr/share/pixmaps/sanctuary-core.png"
+  fi
+
+  ln -s "/opt/Sanctuary/bin/sanctuary-core" "${pkgdir}/usr/bin/sanctuary-core"
+}

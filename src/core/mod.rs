@@ -4,11 +4,13 @@
 //! - [`config`]：`setting.json` 与 `owner_source/zone_setting.toml` 配置加载、保存与默认模板生成；
 //! - [`auth`]：博主密钥鉴权与 Session 校验中间件；
 //! - [`logger`]：分级日志收集、实时广播通道与 `log/YYYY-MM-DD-HH-MM-SS.log` 实时落盘；
+//! - [`paths`]：跨平台标准配置、数据、数据库、日志与文档目录解析；
 //! - [`protocol`]：实时状态同步与指令封包编解码定义。
 
 pub mod auth;
 pub mod config;
 pub mod logger;
+pub mod paths;
 pub mod protocol;
 
 /// Windows 下隐藏子进程控制台窗口的创建标志（`CREATE_NO_WINDOW`）。

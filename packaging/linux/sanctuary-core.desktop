@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Sanctuary Core
+GenericName=Personal Space & Blog Engine
+Comment=自托管个人空间与博客引擎
+Exec=/opt/Sanctuary/bin/sanctuary-core
+Icon=sanctuary-core
+Terminal=false
+Categories=Network;Utility;
+StartupWMClass=Sanctuary Core

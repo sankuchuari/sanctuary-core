@@ -61,15 +61,15 @@ const FONT_MEDIUM: &str = "medium";
 /// 粗体等宽字体族名称（用于配置项键名与强调代码片段）。
 const FONT_MONO_BOLD: &str = "mono_bold";
 
-fn font_regular(size: f32) -> FontId {
+pub(crate) fn font_regular(size: f32) -> FontId {
     FontId::new(size, FontFamily::Proportional)
 }
 
-fn font_medium(size: f32) -> FontId {
+pub(crate) fn font_medium(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name(Arc::from(FONT_MEDIUM)))
 }
 
-fn font_mono(size: f32) -> FontId {
+pub(crate) fn font_mono(size: f32) -> FontId {
     FontId::new(size, FontFamily::Monospace)
 }
 
@@ -119,7 +119,7 @@ impl Default for GuiSetting {
 
 impl GuiSetting {
     fn file_path() -> PathBuf {
-        config::app_base_dir().join(GUI_SETTING_FILE)
+        crate::paths::config_dir().join(GUI_SETTING_FILE)
     }
 
     fn load() -> Self {
@@ -135,6 +135,9 @@ impl GuiSetting {
 
     fn save(&self) {
         let path = Self::file_path();
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
         if let Ok(json) = serde_json::to_string_pretty(self) {
             let _ = std::fs::write(path, json);
         }
@@ -359,7 +362,7 @@ fn apply_animated_state(base: Color32, p: &M3Palette, hover_t: f32, press_t: f32
     }
 }
 
-fn apply_m3_theme(ctx: &Context, p: &M3Palette) {
+pub(crate) fn apply_m3_theme(ctx: &Context, p: &M3Palette) {
     let mut visuals = if p.dark {
         Visuals::dark()
     } else {
@@ -403,7 +406,7 @@ fn apply_m3_theme(ctx: &Context, p: &M3Palette) {
     ctx.set_visuals(visuals);
 }
 
-fn install_m3_spacing(ctx: &Context) {
+pub(crate) fn install_m3_spacing(ctx: &Context) {
     ctx.style_mut(|style| {
         style.spacing.item_spacing = Vec2::new(8.0, 8.0);
         style.spacing.button_padding = Vec2::new(14.0, 7.0);
@@ -412,7 +415,7 @@ fn install_m3_spacing(ctx: &Context) {
     });
 }
 
-fn m3_card(p: &M3Palette) -> Frame {
+pub(crate) fn m3_card(p: &M3Palette) -> Frame {
     Frame::none()
         .fill(p.surface_container)
         .stroke(Stroke::new(1.0_f32, p.outline_variant))
@@ -533,7 +536,7 @@ fn find_macos_pingfang_path() -> Option<PathBuf> {
 }
 
 /// 挂载内置开源等宽字体（Google Roboto Mono Regular / Bold）及系统高清晰度中文字体。
-fn install_cjk_fonts(ctx: &Context) {
+pub(crate) fn install_cjk_fonts(ctx: &Context) {
     let mut fonts = FontDefinitions::default();
     fonts.font_data.insert(
         "roboto_mono_regular".to_owned(),
@@ -768,12 +771,65 @@ enum FieldValueKind {
     JsonRaw,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LanguageChoice {
+    Auto,
+    Zh,
+    En,
+}
+
+impl LanguageChoice {
+    fn from_setting(raw: &str) -> Self {
+        match config::normalize_language_setting(raw) {
+            "zh" => Self::Zh,
+            "en" => Self::En,
+            _ => Self::Auto,
+        }
+    }
+
+    fn as_setting(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Zh => "zh",
+            Self::En => "en",
+        }
+    }
+}
+
+fn hue_preset_display(name: &str, is_zh: bool) -> &str {
+    if is_zh {
+        return name;
+    }
+    match name {
+        "默认琥珀" => "Default Amber",
+        "矢车菊蓝" => "Cornflower Blue",
+        "樱花粉" => "Sakura Pink",
+        "翡翠绿" => "Emerald Green",
+        "薰衣草紫" => "Lavender",
+        "珊瑚红" => "Coral Red",
+        "青瓷青" => "Celadon",
+        "深海靛" => "Deep Indigo",
+        other => other,
+    }
+}
+
 #[derive(Debug, Clone)]
 struct ConfigField {
     key: String,
     desc: String,
+    desc_en: String,
     kind: FieldValueKind,
     value: String,
+}
+
+impl ConfigField {
+    fn desc_for(&self, is_zh: bool) -> &str {
+        if is_zh || self.desc_en.is_empty() {
+            &self.desc
+        } else {
+            &self.desc_en
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -782,57 +838,61 @@ enum StatusNotice {
     Err(String),
 }
 
-const APP_SETTING_SCHEMA: &[(&str, &str, FieldValueKind)] = &[
-    ("site_url", "站点规范公开地址（留空则按请求 Host 动态推导）", FieldValueKind::String),
-    ("style_pack", "网页 .style 样式组件包名称（位于 styles/ 目录，修改后需重启生效）", FieldValueKind::String),
-    ("server_host", "IPv4 服务监听地址（修改后需重启生效）", FieldValueKind::String),
-    ("server_port", "HTTP / HTTPS 监听端口（修改后需重启生效）", FieldValueKind::U16),
-    ("enable_ipv6", "启用 IPv6 双栈监听（true / false，重启生效）", FieldValueKind::Bool),
-    ("owner_username", "博主登录用户名（修改后需重启生效）", FieldValueKind::String),
-    ("owner_secret", "控制端与管理鉴权密钥（修改后需重启生效）", FieldValueKind::String),
-    ("tls_cert_path", "TLS 证书 PEM 文件路径（与私钥同时填写启用 HTTPS）", FieldValueKind::String),
-    ("tls_key_path", "TLS 私钥 PEM 文件路径（修改后需重启生效）", FieldValueKind::String),
-    ("max_body_mb", "普通请求体大小上限（MB，重启生效）", FieldValueKind::Usize),
-    ("max_upload_mb", "媒体与音乐上传大小上限（MB，重启生效）", FieldValueKind::Usize),
-    ("enable_html_minify", "启用 HTML 响应压缩（true / false，重启生效）", FieldValueKind::Bool),
-    ("enable_compression", "启用 Brotli / Gzip 文本压缩（true / false，重启生效）", FieldValueKind::Bool),
-    ("ddos_enabled", "启用应用层反 DDoS 限流保护（true / false，重启生效）", FieldValueKind::Bool),
-    ("ddos_max_concurrent", "全局非 WebSocket 最大并发请求数（重启生效）", FieldValueKind::Usize),
-    ("ddos_global_max_req", "单 IP 全局限流窗口内最大请求数（重启生效）", FieldValueKind::U64),
-    ("ddos_global_window_secs", "单 IP 全局限流窗口时长（秒，重启生效）", FieldValueKind::U64),
-    ("ddos_auth_max_req", "单 IP 认证接口窗口内最大请求数（重启生效）", FieldValueKind::U64),
-    ("ddos_auth_window_secs", "单 IP 认证接口限流窗口时长（秒，重启生效）", FieldValueKind::U64),
-    ("ddos_write_max_req", "单 IP 写入/上传接口窗口内最大请求数（重启生效）", FieldValueKind::U64),
-    ("ddos_write_window_secs", "单 IP 写入/上传限流窗口时长（秒，重启生效）", FieldValueKind::U64),
-    ("ddos_ban_strikes", "连续超限触发短期封禁的次数（重启生效）", FieldValueKind::U8),
-    ("ddos_ban_secs", "反 DDoS 短期封禁时长（秒，重启生效）", FieldValueKind::U64),
-    ("spam_max_per_min", "访客反刷屏：1 分钟最大发言条数（<=0 关闭）", FieldValueKind::I64),
-    ("spam_max_per_5min", "访客反刷屏：5 分钟最大发言条数（<=0 关闭）", FieldValueKind::I64),
-    ("spam_mute_secs", "访客触发反刷屏后的自动禁言时长（秒）", FieldValueKind::I64),
-    ("ntp_servers", "NTP 校时服务器列表（每行一个地址）", FieldValueKind::StringList),
-    ("ntp_sync_interval_secs", "NTP 校时轮询间隔（秒，最小 60）", FieldValueKind::U64),
-    ("ext_img_allowed_hosts", "外链图片代理白名单域名（每行一个，.开头为后缀匹配）", FieldValueKind::StringList),
-    ("live_rtmp_port", "OBS RTMP 推流监听端口（0 禁用，重启生效）", FieldValueKind::U16),
-    ("live_srt_port", "OBS SRT (UDP) 推流监听端口（0 禁用，重启生效）", FieldValueKind::U16),
-    ("live_stream_key", "OBS RTMP / SRT 推流密钥（留空回退 owner_secret）", FieldValueKind::String),
-    ("supabase_url", "Supabase 项目地址（用于 X OAuth，留空关闭）", FieldValueKind::String),
-    ("supabase_publishable_key", "Supabase Publishable Key（留空关闭）", FieldValueKind::String),
-    ("x_username", "博主 X (Twitter) 用户名", FieldValueKind::String),
-    ("x_bearer_token", "X API Bearer Token", FieldValueKind::String),
-    ("x_rss_url", "X RSS 同步地址", FieldValueKind::String),
-    ("x_max_results", "单次 X 同步最大条数（0 不限，负数关闭）", FieldValueKind::I64),
-    ("x_since_date", "X 同步起始日期（YYYYMMDD）", FieldValueKind::String),
-    ("x_sync_interval_secs", "X 自动同步间隔（秒，最小 10）", FieldValueKind::U64),
-    ("qq_number", "QQ 空间同步账号", FieldValueKind::String),
-    ("qq_password", "QQ 空间同步密码", FieldValueKind::String),
-    ("qzone_chromium_path", "QQ 空间同步 Chromium 路径（留空自动探测）", FieldValueKind::String),
-    ("qzone_base_url", "QQ 空间基础 URL", FieldValueKind::String),
-    ("qzone_moments_max", "QQ 空间说说同步上限（0 不限，负数关闭）", FieldValueKind::I64),
-    ("qzone_diaries_max", "QQ 空间日志同步上限（0 不限，负数关闭）", FieldValueKind::I64),
-    ("qzone_albums_max", "QQ 空间相册同步上限（0 不限，负数关闭）", FieldValueKind::I64),
-    ("qzone_since_date", "QQ 空间同步起始日期（YYYYMMDD）", FieldValueKind::String),
-    ("qzone_media_album_name", "QQ 空间私密媒体相册名称", FieldValueKind::String),
-    ("qzone_sync_interval_secs", "QQ 空间自动同步间隔（秒，最小 60）", FieldValueKind::U64),
+const APP_SETTING_SCHEMA: &[(&str, &str, &str, FieldValueKind)] = &[
+    ("language", "界面与命令行显示语言（auto 跟随系统 / zh 中文 / en English）", "UI & CLI display language (auto / zh / en)", FieldValueKind::String),
+    ("site_url", "站点规范公开地址（留空则按请求 Host 动态推导）", "Canonical public site URL (empty = infer from Host)", FieldValueKind::String),
+    ("style_pack", "网页 .style 样式组件包名称（位于 styles/ 目录，修改后需重启生效）", "Web .style pack name under styles/ (restart required)", FieldValueKind::String),
+    ("server_host", "IPv4 服务监听地址（修改后需重启生效）", "IPv4 listen address (restart required)", FieldValueKind::String),
+    ("server_port", "HTTP / HTTPS 监听端口（修改后需重启生效）", "HTTP / HTTPS listen port (restart required)", FieldValueKind::U16),
+    ("enable_ipv6", "启用 IPv6 双栈监听（true / false，重启生效）", "Enable IPv6 dual-stack listening (restart required)", FieldValueKind::Bool),
+    ("enable_music", "启用音乐曲库与播放功能（true / false，重启生效）", "Enable music library and streaming (restart required)", FieldValueKind::Bool),
+    ("enable_sync", "启用 X / QQ 空间同步功能（true / false，重启生效）", "Enable X / QZone sync loops (restart required)", FieldValueKind::Bool),
+    ("enable_x_login", "启用通过 X (Supabase OAuth) 登录与绑定（true / false）", "Enable X (Supabase OAuth) login and binding", FieldValueKind::Bool),
+    ("owner_username", "博主登录用户名（修改后需重启生效）", "Owner login username (restart required)", FieldValueKind::String),
+    ("owner_secret", "管理与推流鉴权密钥（修改后需重启生效）", "Admin & stream authentication secret (restart required)", FieldValueKind::String),
+    ("tls_cert_path", "TLS 证书 PEM 文件路径（与私钥同时填写启用 HTTPS）", "TLS certificate PEM path (enables HTTPS with key)", FieldValueKind::String),
+    ("tls_key_path", "TLS 私钥 PEM 文件路径（修改后需重启生效）", "TLS private key PEM path (restart required)", FieldValueKind::String),
+    ("max_body_mb", "普通请求体大小上限（MB，重启生效）", "Max request body size in MB (restart required)", FieldValueKind::Usize),
+    ("max_upload_mb", "媒体与音乐上传大小上限（MB，重启生效）", "Max media/music upload size in MB (restart required)", FieldValueKind::Usize),
+    ("enable_html_minify", "启用 HTML 响应压缩（true / false，重启生效）", "Enable HTML minification (restart required)", FieldValueKind::Bool),
+    ("enable_compression", "启用 Brotli / Gzip 文本压缩（true / false，重启生效）", "Enable Brotli / Gzip compression (restart required)", FieldValueKind::Bool),
+    ("ddos_enabled", "启用应用层反 DDoS 限流保护（true / false，重启生效）", "Enable application-layer anti-DDoS rate limiting (restart required)", FieldValueKind::Bool),
+    ("ddos_max_concurrent", "全局非 WebSocket 最大并发请求数（重启生效）", "Max global concurrent non-WS requests (restart required)", FieldValueKind::Usize),
+    ("ddos_global_max_req", "单 IP 全局限流窗口内最大请求数（重启生效）", "Max global requests per IP per window (restart required)", FieldValueKind::U64),
+    ("ddos_global_window_secs", "单 IP 全局限流窗口时长（秒，重启生效）", "Global rate-limit window in seconds (restart required)", FieldValueKind::U64),
+    ("ddos_auth_max_req", "单 IP 认证接口窗口内最大请求数（重启生效）", "Max auth requests per IP per window (restart required)", FieldValueKind::U64),
+    ("ddos_auth_window_secs", "单 IP 认证接口限流窗口时长（秒，重启生效）", "Auth rate-limit window in seconds (restart required)", FieldValueKind::U64),
+    ("ddos_write_max_req", "单 IP 写入/上传接口窗口内最大请求数（重启生效）", "Max write/upload requests per IP per window (restart required)", FieldValueKind::U64),
+    ("ddos_write_window_secs", "单 IP 写入/上传限流窗口时长（秒，重启生效）", "Write/upload rate-limit window in seconds (restart required)", FieldValueKind::U64),
+    ("ddos_ban_strikes", "连续超限触发短期封禁的次数（重启生效）", "Consecutive strikes before temp ban (restart required)", FieldValueKind::U8),
+    ("ddos_ban_secs", "反 DDoS 短期封禁时长（秒，重启生效）", "Temporary ban duration in seconds (restart required)", FieldValueKind::U64),
+    ("spam_max_per_min", "访客反刷屏：1 分钟最大发言条数（<=0 关闭）", "Anti-spam: max posts per minute (<=0 disables)", FieldValueKind::I64),
+    ("spam_max_per_5min", "访客反刷屏：5 分钟最大发言条数（<=0 关闭）", "Anti-spam: max posts per 5 minutes (<=0 disables)", FieldValueKind::I64),
+    ("spam_mute_secs", "访客触发反刷屏后的自动禁言时长（秒）", "Anti-spam auto-mute duration in seconds", FieldValueKind::I64),
+    ("ntp_servers", "NTP 校时服务器列表（每行一个地址）", "NTP server list (one host per line)", FieldValueKind::StringList),
+    ("ntp_sync_interval_secs", "NTP 校时轮询间隔（秒，最小 60）", "NTP sync interval in seconds (min 60)", FieldValueKind::U64),
+    ("ext_img_allowed_hosts", "外链图片代理白名单域名（每行一个，.开头为后缀匹配）", "Allowed external image proxy hosts (one per line; leading . = suffix)", FieldValueKind::StringList),
+    ("live_rtmp_port", "OBS RTMP 推流监听端口（0 禁用，重启生效）", "OBS RTMP ingest port (0 disables, restart required)", FieldValueKind::U16),
+    ("live_srt_port", "OBS SRT (UDP) 推流监听端口（0 禁用，重启生效）", "OBS SRT (UDP) ingest port (0 disables, restart required)", FieldValueKind::U16),
+    ("live_stream_key", "OBS RTMP / SRT 推流密钥（留空回退 owner_secret）", "OBS RTMP/SRT stream key (empty = owner_secret)", FieldValueKind::String),
+    ("supabase_url", "Supabase 项目地址（用于 X OAuth，留空关闭）", "Supabase project URL for X OAuth (empty disables)", FieldValueKind::String),
+    ("supabase_publishable_key", "Supabase Publishable Key（留空关闭）", "Supabase Publishable Key (empty disables)", FieldValueKind::String),
+    ("x_username", "博主 X (Twitter) 用户名", "Owner X (Twitter) username", FieldValueKind::String),
+    ("x_bearer_token", "X API Bearer Token", "X API Bearer Token", FieldValueKind::String),
+    ("x_rss_url", "X RSS 同步地址", "X RSS feed URL", FieldValueKind::String),
+    ("x_max_results", "单次 X 同步最大条数（0 不限，负数关闭）", "Max X items per sync (0 = unlimited, <0 disables)", FieldValueKind::I64),
+    ("x_since_date", "X 同步起始日期（YYYYMMDD）", "X sync start date (YYYYMMDD)", FieldValueKind::String),
+    ("x_sync_interval_secs", "X 自动同步间隔（秒，最小 10）", "X auto-sync interval in seconds (min 10)", FieldValueKind::U64),
+    ("qq_number", "QQ 空间同步账号", "QZone sync QQ account", FieldValueKind::String),
+    ("qq_password", "QQ 空间同步密码", "QZone sync password", FieldValueKind::String),
+    ("qzone_chromium_path", "QQ 空间同步 Chromium 路径（留空自动探测）", "Chromium binary path for QZone sync (empty = auto)", FieldValueKind::String),
+    ("qzone_base_url", "QQ 空间基础 URL", "QZone base URL", FieldValueKind::String),
+    ("qzone_moments_max", "QQ 空间说说同步上限（0 不限，负数关闭）", "Max QZone moments per sync (0 = unlimited, <0 disables)", FieldValueKind::I64),
+    ("qzone_diaries_max", "QQ 空间日志同步上限（0 不限，负数关闭）", "Max QZone diaries per sync (0 = unlimited, <0 disables)", FieldValueKind::I64),
+    ("qzone_albums_max", "QQ 空间相册同步上限（0 不限，负数关闭）", "Max QZone albums per sync (0 = unlimited, <0 disables)", FieldValueKind::I64),
+    ("qzone_since_date", "QQ 空间同步起始日期（YYYYMMDD）", "QZone sync start date (YYYYMMDD)", FieldValueKind::String),
+    ("qzone_media_album_name", "QQ 空间私密媒体相册名称", "QZone private media album name", FieldValueKind::String),
+    ("qzone_sync_interval_secs", "QQ 空间自动同步间隔（秒，最小 60）", "QZone auto-sync interval in seconds (min 60)", FieldValueKind::U64),
 ];
 
 fn load_app_setting_fields() -> Vec<ConfigField> {
@@ -854,7 +914,7 @@ fn load_app_setting_fields() -> Vec<ConfigField> {
         .unwrap_or_default();
 
     let mut fields = Vec::with_capacity(APP_SETTING_SCHEMA.len());
-    for &(key, desc, kind) in APP_SETTING_SCHEMA {
+    for &(key, desc, desc_en, kind) in APP_SETTING_SCHEMA {
         let val = raw_map.get(key).or_else(|| defaults_map.get(key));
         let text = match (kind, val) {
             (FieldValueKind::String, Some(serde_json::Value::String(s))) => s.clone(),
@@ -878,16 +938,18 @@ fn load_app_setting_fields() -> Vec<ConfigField> {
         fields.push(ConfigField {
             key: key.to_string(),
             desc: desc.to_string(),
+            desc_en: desc_en.to_string(),
             kind,
             value: text,
         });
     }
 
     for (k, v) in &raw_map {
-        if !APP_SETTING_SCHEMA.iter().any(|(sk, _, _)| sk == k) {
+        if !APP_SETTING_SCHEMA.iter().any(|(sk, _, _, _)| sk == k) {
             fields.push(ConfigField {
                 key: k.clone(),
                 desc: "自定义扩展配置项（JSON 值）".to_string(),
+                desc_en: "Custom extension field (JSON value)".to_string(),
                 kind: FieldValueKind::JsonRaw,
                 value: serde_json::to_string_pretty(v).unwrap_or_default(),
             });
@@ -963,6 +1025,10 @@ fn save_app_setting_fields(fields: &[ConfigField]) -> Result<(), String> {
     let pretty = serde_json::to_string_pretty(&obj)
         .map_err(|e| format!("序列化 setting.json 失败: {}", e))?;
     let path = config::setting_json_path();
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("创建目录 {:?} 失败: {}", parent, e))?;
+    }
     std::fs::write(&path, format!("{}\n", pretty))
         .map_err(|e| format!("写入 {:?} 失败: {}", path, e))?;
     Ok(())
@@ -987,48 +1053,56 @@ fn load_zone_setting_fields() -> Vec<ConfigField> {
         ConfigField {
             key: "blog_name".to_string(),
             desc: "站点名称（浏览器标题与顶栏展示）".to_string(),
+            desc_en: "Site title (shown in browser title and top bar)".to_string(),
             kind: FieldValueKind::String,
             value: zone.blog_name,
         },
         ConfigField {
             key: "nickname".to_string(),
             desc: "博主对外展示昵称".to_string(),
+            desc_en: "Public owner nickname".to_string(),
             kind: FieldValueKind::String,
             value: zone.nickname,
         },
         ConfigField {
             key: "avatar".to_string(),
             desc: "博主头像文件名（位于 owner_source 目录内）".to_string(),
+            desc_en: "Owner avatar filename under owner_source/".to_string(),
             kind: FieldValueKind::String,
             value: zone.avatar,
         },
         ConfigField {
             key: "badge".to_string(),
             desc: "个人资料头衔徽章文字".to_string(),
+            desc_en: "Profile badge text".to_string(),
             kind: FieldValueKind::String,
             value: zone.badge,
         },
         ConfigField {
             key: "bio".to_string(),
             desc: "主页个人一句话签名简介".to_string(),
+            desc_en: "Short profile bio".to_string(),
             kind: FieldValueKind::String,
             value: zone.bio,
         },
         ConfigField {
             key: "moment_card_style".to_string(),
             desc: "说说卡片动态氛围主题（default / rain / snow / sakura / stars / ocean / sunshine / meadow）".to_string(),
+            desc_en: "Moment card theme (default / rain / snow / sakura / stars / ocean / sunshine / meadow)".to_string(),
             kind: FieldValueKind::String,
             value: zone.moment_card_style,
         },
         ConfigField {
             key: "intro_md".to_string(),
             desc: "主页自我介绍 Markdown 正文（支持多行）".to_string(),
+            desc_en: "Homepage intro Markdown content (multi-line)".to_string(),
             kind: FieldValueKind::String,
             value: zone.intro_md,
         },
         ConfigField {
             key: "socials".to_string(),
             desc: "社交链接列表（每行一条，格式：名称 | 链接 或直接填链接）".to_string(),
+            desc_en: "Social links (one per line: Name | URL or URL)".to_string(),
             kind: FieldValueKind::String,
             value: socials_text,
         },
@@ -1090,6 +1164,8 @@ fn save_zone_setting_fields(fields: &[ConfigField]) -> Result<(), String> {
 
 struct SanctuaryGuiApp {
     gui_setting: GuiSetting,
+    language_choice: LanguageChoice,
+    system_lang: config::UiLang,
     applied_theme_key: (i32, i32),
     applied_os_dark: Option<bool>,
     last_surface: Color32,
@@ -1127,9 +1203,19 @@ struct SanctuaryGuiApp {
 }
 
 impl SanctuaryGuiApp {
+    fn is_zh(&self) -> bool {
+        match self.language_choice {
+            LanguageChoice::Zh => true,
+            LanguageChoice::En => false,
+            LanguageChoice::Auto => self.system_lang.is_zh(),
+        }
+    }
+
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         install_cjk_fonts(&cc.egui_ctx);
         let gui_setting = GuiSetting::load();
+        let language_choice = LanguageChoice::from_setting(&config::setting_language_raw());
+        let system_lang = config::detect_system_ui_lang();
         let init_dark_t = if gui_setting.dark { 1.0 } else { 0.0 };
         let palette = M3Palette::from_hue_blend(gui_setting.hue, init_dark_t);
         install_m3_spacing(&cc.egui_ctx);
@@ -1161,6 +1247,8 @@ impl SanctuaryGuiApp {
             macos_menu_named: false,
             macos_dock_named: false,
             gui_setting,
+            language_choice,
+            system_lang,
             active_tab: NavTab::Logs,
             settings_sub: SettingsSubTab::Appearance,
             app_icon_texture,
@@ -1283,15 +1371,16 @@ impl SanctuaryGuiApp {
         });
         ui.add_space(18.0);
 
+        let is_zh = self.is_zh();
         ui.vertical(|ui| {
             ui.set_width(ui.available_width());
-            self.nav_item(ui, p, NavTab::Logs, "日志");
+            self.nav_item(ui, p, NavTab::Logs, if is_zh { "日志" } else { "Logs" });
             ui.add_space(6.0);
-            self.nav_item(ui, p, NavTab::Browser, "浏览器");
+            self.nav_item(ui, p, NavTab::Browser, if is_zh { "浏览器" } else { "Browser" });
             ui.add_space(6.0);
-            self.nav_item(ui, p, NavTab::Settings, "设置");
+            self.nav_item(ui, p, NavTab::Settings, if is_zh { "设置" } else { "Settings" });
             ui.add_space(6.0);
-            self.nav_item(ui, p, NavTab::About, "关于");
+            self.nav_item(ui, p, NavTab::About, if is_zh { "关于" } else { "About" });
         });
 
         // 侧栏左下角日 / 夜间圆点切换按钮（显式定位在卡片内边距左下角，避免 bottom_up + horizontal 行高裁剪）
@@ -1305,7 +1394,7 @@ impl SanctuaryGuiApp {
         );
         let orb_clicked = ui
             .allocate_new_ui(egui::UiBuilder::new().max_rect(orb_rect), |ui| {
-                draw_theme_orb_button(ui, p, self.gui_setting.dark).clicked()
+                draw_theme_orb_button(ui, p, self.gui_setting.dark, is_zh).clicked()
             })
             .inner;
         if orb_clicked {
@@ -1384,14 +1473,20 @@ impl SanctuaryGuiApp {
     }
 
     fn draw_logs_page(&mut self, ui: &mut Ui, p: &M3Palette) {
+        let is_zh = self.is_zh();
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new("运行日志")
+                RichText::new(if is_zh { "运行日志" } else { "Runtime Logs" })
                     .font(font_medium(21.0))
                     .color(p.on_surface),
             );
             ui.add_space(6.0);
-            draw_m3_badge(ui, p, &format!("{} 条", self.logs.len()));
+            let count_badge = if is_zh {
+                format!("{} 条", self.logs.len())
+            } else {
+                format!("{} entries", self.logs.len())
+            };
+            draw_m3_badge(ui, p, &count_badge);
         });
 
         ui.add_space(10.0);
@@ -1408,15 +1503,15 @@ impl SanctuaryGuiApp {
                         ui,
                         p,
                         &mut self.log_search,
-                        "按标签或关键字筛选...",
+                        if is_zh { "按标签或关键字筛选..." } else { "Filter by tag or keyword..." },
                         196.0,
                     );
 
                     for (filter, title, accent) in [
-                        (LogLevelFilter::All, "全部", p.primary),
-                        (LogLevelFilter::Info, "正常", p.log_info),
-                        (LogLevelFilter::Error, "错误", p.log_warn_err),
-                        (LogLevelFilter::Exception, "异常", p.log_exception),
+                        (LogLevelFilter::All, if is_zh { "全部" } else { "All" }, p.primary),
+                        (LogLevelFilter::Info, if is_zh { "正常" } else { "Info" }, p.log_info),
+                        (LogLevelFilter::Error, if is_zh { "错误" } else { "Error" }, p.log_warn_err),
+                        (LogLevelFilter::Exception, if is_zh { "异常" } else { "Exception" }, p.log_exception),
                     ] {
                         let selected = self.log_level_filter == filter;
                         if draw_m3_filter_chip(ui, p, title, selected, accent).clicked() {
@@ -1429,7 +1524,7 @@ impl SanctuaryGuiApp {
                     if draw_m3_toggle_pill(
                         ui,
                         p,
-                        "自动滚动",
+                        if is_zh { "自动滚动" } else { "Auto-scroll" },
                         self.log_auto_scroll,
                         p.primary,
                     )
@@ -1440,9 +1535,9 @@ impl SanctuaryGuiApp {
 
                     let rescan_busy = crate::sync::is_global_rescan_running();
                     let rescan_label = if rescan_busy {
-                        "正在全局扫描..."
+                        if is_zh { "正在全局扫描..." } else { "Rescanning..." }
                     } else {
-                        "全局重扫动态"
+                        if is_zh { "全局重扫动态" } else { "Global Rescan" }
                     };
                     if draw_m3_toggle_pill(
                         ui,
@@ -1451,7 +1546,11 @@ impl SanctuaryGuiApp {
                         rescan_busy,
                         p.primary,
                     )
-                    .on_hover_text("重新扫描起始时间后的所有 QQ 空间说说与 X 推文并补录遗漏动态")
+                    .on_hover_text(if is_zh {
+                        "重新扫描起始时间后的所有 QQ 空间说说与 X 推文并补录遗漏动态"
+                    } else {
+                        "Rescan QZone moments and X posts since start date to backfill missing items"
+                    })
                     .clicked()
                         && !rescan_busy
                     {
@@ -1461,9 +1560,9 @@ impl SanctuaryGuiApp {
                     }
 
                     let (copy_icon, copy_tip) = if self.log_copied_hint {
-                        (IconKind::Check, "已复制")
+                        (IconKind::Check, if is_zh { "已复制" } else { "Copied" })
                     } else {
-                        (IconKind::Copy, "复制全部")
+                        (IconKind::Copy, if is_zh { "复制全部" } else { "Copy All" })
                     };
                     if draw_m3_icon_button(ui, p, copy_icon, copy_tip, ButtonVariant::Tonal)
                         .clicked()
@@ -1478,7 +1577,13 @@ impl SanctuaryGuiApp {
                         self.log_copied_hint = true;
                     }
 
-                    if draw_m3_icon_button(ui, p, IconKind::Trash, "清空日志", ButtonVariant::Outlined)
+                    if draw_m3_icon_button(
+                        ui,
+                        p,
+                        IconKind::Trash,
+                        if is_zh { "清空日志" } else { "Clear Logs" },
+                        ButtonVariant::Outlined,
+                    )
                         .clicked()
                     {
                         logger::clear();
@@ -1552,7 +1657,7 @@ impl SanctuaryGuiApp {
                     let font_size = self.gui_setting.log_font_size;
                     if filtered.is_empty() {
                         ui.label(
-                            RichText::new("暂无匹配的运行日志")
+                            RichText::new(if is_zh { "暂无匹配的运行日志" } else { "No matching logs" })
                                 .font(font_regular(font_size + 1.0))
                                 .color(Color32::from_rgb(142, 150, 166)),
                         );
@@ -1579,9 +1684,10 @@ impl SanctuaryGuiApp {
     }
 
     fn draw_settings_page(&mut self, ui: &mut Ui, p: &M3Palette) {
+        let is_zh = self.is_zh();
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new("设置")
+                RichText::new(if is_zh { "设置" } else { "Settings" })
                     .font(font_medium(21.0))
                     .color(p.on_surface),
             );
@@ -1592,8 +1698,8 @@ impl SanctuaryGuiApp {
                 "settings_sub_tab",
                 &mut self.settings_sub,
                 &[
-                    (SettingsSubTab::Appearance, "界面设置"),
-                    (SettingsSubTab::Config, "配置设置"),
+                    (SettingsSubTab::Appearance, if is_zh { "界面设置" } else { "Appearance" }),
+                    (SettingsSubTab::Config, if is_zh { "配置设置" } else { "Configuration" }),
                 ],
             );
         });
@@ -1608,16 +1714,59 @@ impl SanctuaryGuiApp {
 
     fn draw_appearance_settings(&mut self, ui: &mut Ui, p: &M3Palette) {
         let mut changed = false;
+        let is_zh = self.is_zh();
 
         ScrollArea::vertical()
             .id_salt("appearance_settings_scroll")
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                // 0. 语言设置卡片（与 setting.json 的 language 字段同步）
+                m3_card(p).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(
+                        RichText::new(if is_zh { "语言" } else { "Language" })
+                            .font(font_medium(16.0))
+                            .color(p.on_surface),
+                    );
+                    ui.add_space(10.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(
+                            RichText::new(if is_zh { "界面与命令行语言" } else { "Interface & CLI Language" })
+                                .font(font_regular(14.0))
+                                .color(p.on_surface),
+                        );
+                        ui.add_space(10.0);
+                        let auto_label = if is_zh { "跟随系统" } else { "Auto" };
+                        if draw_m3_segmented(
+                            ui,
+                            p,
+                            "ui_language_choice",
+                            &mut self.language_choice,
+                            &[
+                                (LanguageChoice::Auto, auto_label),
+                                (LanguageChoice::Zh, "中文"),
+                                (LanguageChoice::En, "English"),
+                            ],
+                        ) {
+                            let val = self.language_choice.as_setting();
+                            if let Err(err) = config::set_setting_language(val) {
+                                logger::tagged_error("Config", format!("保存语言设置失败: {}", err));
+                            } else {
+                                if let Some(field) = self.app_fields.iter_mut().find(|f| f.key == "language") {
+                                    field.value = val.to_string();
+                                }
+                            }
+                        }
+                    });
+                });
+
+                ui.add_space(14.0);
+
                 // 1. 外观与色调卡片
                 m3_card(p).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.label(
-                        RichText::new("外观与色调")
+                        RichText::new(if is_zh { "外观与色调" } else { "Appearance & Accent" })
                             .font(font_medium(16.0))
                             .color(p.on_surface),
                     );
@@ -1625,7 +1774,7 @@ impl SanctuaryGuiApp {
 
                     ui.horizontal_wrapped(|ui| {
                         ui.label(
-                            RichText::new("界面色调")
+                            RichText::new(if is_zh { "界面色调" } else { "Accent Hue" })
                                 .font(font_regular(14.0))
                                 .color(p.on_surface),
                         );
@@ -1667,7 +1816,7 @@ impl SanctuaryGuiApp {
                                     );
                                 }
                             }
-                            if resp.on_hover_text(name).clicked() {
+                            if resp.on_hover_text(hue_preset_display(name, is_zh)).clicked() {
                                 self.gui_setting.hue = h;
                                 changed = true;
                             }
@@ -1682,7 +1831,13 @@ impl SanctuaryGuiApp {
                             changed = true;
                         }
                         ui.add_space(10.0);
-                        if draw_m3_pill_button(ui, p, "恢复默认", ButtonVariant::Tonal, 32.0)
+                        if draw_m3_pill_button(
+                            ui,
+                            p,
+                            if is_zh { "恢复默认" } else { "Reset" },
+                            ButtonVariant::Tonal,
+                            32.0,
+                        )
                             .clicked()
                         {
                             self.gui_setting.hue = DEFAULT_HUE;
@@ -1698,7 +1853,7 @@ impl SanctuaryGuiApp {
                     ui.set_width(ui.available_width());
                     ui.horizontal(|ui| {
                         ui.label(
-                            RichText::new("日志")
+                            RichText::new(if is_zh { "日志" } else { "Logs" })
                                 .font(font_medium(16.0))
                                 .color(p.on_surface),
                         );
@@ -1716,11 +1871,11 @@ impl SanctuaryGuiApp {
 
                     ui.horizontal(|ui| {
                         ui.allocate_ui_with_layout(
-                            Vec2::new(76.0, 34.0),
+                            Vec2::new(96.0, 34.0),
                             Layout::left_to_right(Align::Center),
                             |ui| {
                                 ui.label(
-                                    RichText::new("日志字号")
+                                    RichText::new(if is_zh { "日志字号" } else { "Log Font Size" })
                                         .font(font_regular(14.0))
                                         .color(p.on_surface),
                                 );
@@ -1762,11 +1917,11 @@ impl SanctuaryGuiApp {
 
                     ui.horizontal(|ui| {
                         ui.allocate_ui_with_layout(
-                            Vec2::new(76.0, 28.0),
+                            Vec2::new(96.0, 28.0),
                             Layout::left_to_right(Align::Center),
                             |ui| {
                                 ui.label(
-                                    RichText::new("自动换行")
+                                    RichText::new(if is_zh { "自动换行" } else { "Word Wrap" })
                                         .font(font_regular(14.0))
                                         .color(p.on_surface),
                                 );
@@ -1786,6 +1941,7 @@ impl SanctuaryGuiApp {
     }
 
     fn draw_config_settings(&mut self, ui: &mut Ui, p: &M3Palette) {
+        let is_zh = self.is_zh();
         // 顶部操作栏
         m3_card(p)
             .inner_margin(Margin::symmetric(14.0, 10.0))
@@ -1794,19 +1950,33 @@ impl SanctuaryGuiApp {
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
 
-                    if draw_m3_pill_button(ui, p, "保存配置", ButtonVariant::Filled, 34.0).clicked()
+                    if draw_m3_pill_button(
+                        ui,
+                        p,
+                        if is_zh { "保存配置" } else { "Save Config" },
+                        ButtonVariant::Filled,
+                        34.0,
+                    )
+                    .clicked()
                     {
                         match save_app_setting_fields(&self.app_fields)
                             .and_then(|_| save_zone_setting_fields(&self.zone_fields))
                         {
                             Ok(_) => {
+                                if let Some(lf) = self.app_fields.iter().find(|f| f.key == "language") {
+                                    self.language_choice = LanguageChoice::from_setting(&lf.value);
+                                }
                                 logger::tagged_info(
                                     "Config",
                                     "已通过原生 GUI 保存 setting.json 与 owner_source/zone_setting.toml",
                                 );
                                 self.config_notice = Some(StatusNotice::Ok(
-                                    "配置已保存至磁盘（端口、TLS 与反 DDoS 等启动参数需重启后生效）"
-                                        .to_string(),
+                                    if self.is_zh() {
+                                        "配置已保存至磁盘（端口、TLS 与反 DDoS 等启动参数需重启后生效）"
+                                    } else {
+                                        "Configuration saved (port, TLS, and anti-DDoS changes require restart)"
+                                    }
+                                    .to_string(),
                                 ));
                             }
                             Err(err) => {
@@ -1816,19 +1986,33 @@ impl SanctuaryGuiApp {
                         }
                     }
 
-                    if draw_m3_pill_button(ui, p, "重新加载", ButtonVariant::Tonal, 34.0).clicked()
+                    if draw_m3_pill_button(
+                        ui,
+                        p,
+                        if is_zh { "重新加载" } else { "Reload" },
+                        ButtonVariant::Tonal,
+                        34.0,
+                    )
+                    .clicked()
                     {
                         self.app_fields = load_app_setting_fields();
                         self.zone_fields = load_zone_setting_fields();
-                        self.config_notice =
-                            Some(StatusNotice::Ok("已从磁盘重新加载最新配置文件".to_string()));
+                        self.language_choice = LanguageChoice::from_setting(&config::setting_language_raw());
+                        self.config_notice = Some(StatusNotice::Ok(
+                            if self.is_zh() {
+                                "已从磁盘重新加载最新配置文件"
+                            } else {
+                                "Reloaded latest configuration files from disk"
+                            }
+                            .to_string(),
+                        ));
                     }
 
                     draw_m3_search_box(
                         ui,
                         p,
                         &mut self.config_search,
-                        "筛选配置项或说明...",
+                        if is_zh { "筛选配置项或说明..." } else { "Filter keys or descriptions..." },
                         220.0,
                     );
                 });
@@ -1863,6 +2047,7 @@ impl SanctuaryGuiApp {
                     &filter,
                     narrow,
                     card_outer_w,
+                    is_zh,
                 );
 
                 ui.add_space(16.0);
@@ -1876,6 +2061,7 @@ impl SanctuaryGuiApp {
                     &filter,
                     narrow,
                     card_outer_w,
+                    is_zh,
                 );
 
                 ui.add_space(16.0);
@@ -1883,6 +2069,7 @@ impl SanctuaryGuiApp {
     }
 
     fn draw_about_page(&mut self, ui: &mut Ui, p: &M3Palette) {
+        let is_zh = self.is_zh();
         ui.add_space(6.0);
         m3_card(p)
             .inner_margin(Margin::same(26.0))
@@ -1897,16 +2084,24 @@ impl SanctuaryGuiApp {
                 ui.add_space(12.0);
 
                 ui.label(
-                    RichText::new(format!("版本: {}", env!("CARGO_PKG_VERSION")))
-                        .font(font_regular(14.5))
-                        .color(p.on_surface),
+                    RichText::new(if is_zh {
+                        format!("版本: {}", env!("CARGO_PKG_VERSION"))
+                    } else {
+                        format!("Version: {}", env!("CARGO_PKG_VERSION"))
+                    })
+                    .font(font_regular(14.5))
+                    .color(p.on_surface),
                 );
                 ui.add_space(8.0);
 
                 ui.label(
-                    RichText::new("版权所有 © 2025-2026 Sanctuary Project (BSD-3-Clause)")
-                        .font(font_regular(13.5))
-                        .color(p.on_surface_variant),
+                    RichText::new(if is_zh {
+                        "版权所有 © 2025-2026 Sanctuary Project (BSD-3-Clause)"
+                    } else {
+                        "Copyright © 2025-2026 Sanctuary Project (BSD-3-Clause)"
+                    })
+                    .font(font_regular(13.5))
+                    .color(p.on_surface_variant),
                 );
 
                 ui.add_space(22.0);
@@ -1914,23 +2109,40 @@ impl SanctuaryGuiApp {
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = Vec2::new(10.0, 10.0);
 
-                    if draw_m3_external_link_button(ui, p, "前往 GitHub 仓库").clicked() {
+                    if draw_m3_external_link_button(
+                        ui,
+                        p,
+                        if is_zh { "前往 GitHub 仓库" } else { "Open GitHub Repository" },
+                    )
+                    .clicked()
+                    {
                         match open_url_in_browser(GITHUB_REPO_URL) {
                             Ok(_) => {
-                                self.about_notice = Some(StatusNotice::Ok(format!(
-                                    "已在浏览器打开 {}",
-                                    GITHUB_REPO_URL
-                                )));
+                                self.about_notice = Some(StatusNotice::Ok(if is_zh {
+                                    format!("已在浏览器打开 {}", GITHUB_REPO_URL)
+                                } else {
+                                    format!("Opened {} in browser", GITHUB_REPO_URL)
+                                }));
                             }
                             Err(e) => {
                                 logger::tagged_error("GUI", format!("打开浏览器失败: {}", e));
-                                self.about_notice =
-                                    Some(StatusNotice::Err(format!("无法打开浏览器: {}", e)));
+                                self.about_notice = Some(StatusNotice::Err(if is_zh {
+                                    format!("无法打开浏览器: {}", e)
+                                } else {
+                                    format!("Failed to open browser: {}", e)
+                                }));
                             }
                         }
                     }
 
-                    if draw_m3_pill_button(ui, p, "提交反馈", ButtonVariant::Tonal, 40.0).clicked()
+                    if draw_m3_pill_button(
+                        ui,
+                        p,
+                        if is_zh { "提交反馈" } else { "Send Feedback" },
+                        ButtonVariant::Tonal,
+                        40.0,
+                    )
+                    .clicked()
                     {
                         self.feedback_dialog_open = true;
                     }
@@ -1955,6 +2167,7 @@ impl SanctuaryGuiApp {
             self.feedback_dialog_open = false;
             return;
         }
+        let is_zh = self.is_zh();
 
         let screen = ctx.screen_rect();
         egui::Area::new(egui::Id::new("sanctuary_feedback_backdrop"))
@@ -1983,15 +2196,19 @@ impl SanctuaryGuiApp {
                         ui.set_width(340.0);
 
                         ui.label(
-                            RichText::new("提交反馈")
+                            RichText::new(if is_zh { "提交反馈" } else { "Send Feedback" })
                                 .font(font_medium(18.0))
                                 .color(p.on_surface),
                         );
                         ui.add_space(10.0);
                         ui.label(
-                            RichText::new("如遇崩溃或功能异常，请附带最近的log文件")
-                                .font(font_regular(14.0))
-                                .color(p.on_surface_variant),
+                            RichText::new(if is_zh {
+                                "如遇崩溃或功能异常，请附带最近的log文件"
+                            } else {
+                                "Please attach recent log files when reporting a crash or bug."
+                            })
+                            .font(font_regular(14.0))
+                            .color(p.on_surface_variant),
                         );
 
                         ui.add_space(22.0);
@@ -2000,7 +2217,7 @@ impl SanctuaryGuiApp {
                             if draw_m3_pill_button(
                                 ui,
                                 p,
-                                "查看日志",
+                                if is_zh { "查看日志" } else { "Open Logs" },
                                 ButtonVariant::Outlined,
                                 36.0,
                             )
@@ -2009,20 +2226,22 @@ impl SanctuaryGuiApp {
                                 let dir = logger::log_dir();
                                 match open_dir_in_file_manager(&dir) {
                                     Ok(_) => {
-                                        self.about_notice = Some(StatusNotice::Ok(format!(
-                                            "已打开日志目录 {}",
-                                            dir.display()
-                                        )));
+                                        self.about_notice = Some(StatusNotice::Ok(if is_zh {
+                                            format!("已打开日志目录 {}", dir.display())
+                                        } else {
+                                            format!("Opened logs folder {}", dir.display())
+                                        }));
                                     }
                                     Err(e) => {
                                         logger::tagged_error(
                                             "GUI",
                                             format!("打开日志目录失败: {}", e),
                                         );
-                                        self.about_notice = Some(StatusNotice::Err(format!(
-                                            "无法打开日志目录: {}",
-                                            e
-                                        )));
+                                        self.about_notice = Some(StatusNotice::Err(if is_zh {
+                                            format!("无法打开日志目录: {}", e)
+                                        } else {
+                                            format!("Failed to open logs folder: {}", e)
+                                        }));
                                     }
                                 }
                             }
@@ -2030,7 +2249,7 @@ impl SanctuaryGuiApp {
                             if draw_m3_pill_button(
                                 ui,
                                 p,
-                                "提交反馈",
+                                if is_zh { "提交反馈" } else { "Open Issues" },
                                 ButtonVariant::Filled,
                                 36.0,
                             )
@@ -2038,10 +2257,11 @@ impl SanctuaryGuiApp {
                             {
                                 match open_url_in_browser(GITHUB_ISSUES_NEW_URL) {
                                     Ok(_) => {
-                                        self.about_notice = Some(StatusNotice::Ok(format!(
-                                            "已在浏览器打开 {}",
-                                            GITHUB_ISSUES_NEW_URL
-                                        )));
+                                        self.about_notice = Some(StatusNotice::Ok(if is_zh {
+                                            format!("已在浏览器打开 {}", GITHUB_ISSUES_NEW_URL)
+                                        } else {
+                                            format!("Opened {} in browser", GITHUB_ISSUES_NEW_URL)
+                                        }));
                                         self.feedback_dialog_open = false;
                                     }
                                     Err(e) => {
@@ -2049,10 +2269,11 @@ impl SanctuaryGuiApp {
                                             "GUI",
                                             format!("打开反馈页面失败: {}", e),
                                         );
-                                        self.about_notice = Some(StatusNotice::Err(format!(
-                                            "无法打开浏览器: {}",
-                                            e
-                                        )));
+                                        self.about_notice = Some(StatusNotice::Err(if is_zh {
+                                            format!("无法打开浏览器: {}", e)
+                                        } else {
+                                            format!("Failed to open browser: {}", e)
+                                        }));
                                     }
                                 }
                             }
@@ -2100,6 +2321,7 @@ impl SanctuaryGuiApp {
     }
 
     fn draw_browser_page(&mut self, ui: &mut Ui, p: &M3Palette) {
+        let is_zh = self.is_zh();
         let status = crate::sync::qzone_sync::chromium_status_snapshot();
         if !status.url.is_empty() && status.url != self.browser_synced_url {
             self.browser_synced_url = status.url.clone();
@@ -2114,17 +2336,27 @@ impl SanctuaryGuiApp {
 
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new("Chromium 浏览器")
+                RichText::new(if is_zh { "Chromium 浏览器" } else { "Chromium Browser" })
                     .font(font_medium(21.0))
                     .color(p.on_surface),
             );
             ui.add_space(6.0);
             let badge_text = if status.needs_login {
-                format!("等待登录验证 · CDP :{}", status.port)
+                if is_zh {
+                    format!("等待登录验证 · CDP :{}", status.port)
+                } else {
+                    format!("Login Required · CDP :{}", status.port)
+                }
             } else if status.running {
-                format!("运行中 · CDP :{}", status.port)
-            } else {
+                if is_zh {
+                    format!("运行中 · CDP :{}", status.port)
+                } else {
+                    format!("Running · CDP :{}", status.port)
+                }
+            } else if is_zh {
                 "未运行".to_string()
+            } else {
+                "Stopped".to_string()
             };
             draw_m3_badge(ui, p, &badge_text);
         });
@@ -2157,7 +2389,15 @@ impl SanctuaryGuiApp {
                         }
                     }
 
-                    if draw_m3_pill_button(ui, p, "前往", ButtonVariant::Tonal, 32.0).clicked() {
+                    if draw_m3_pill_button(
+                        ui,
+                        p,
+                        if is_zh { "前往" } else { "Go" },
+                        ButtonVariant::Tonal,
+                        32.0,
+                    )
+                    .clicked()
+                    {
                         let u = self.browser_url_input.trim().to_string();
                         let target = if u.is_empty() {
                             None
@@ -2174,14 +2414,26 @@ impl SanctuaryGuiApp {
                     }
 
                     if status.running {
-                        if draw_m3_pill_button(ui, p, "刷新", ButtonVariant::Outlined, 32.0)
-                            .clicked()
+                        if draw_m3_pill_button(
+                            ui,
+                            p,
+                            if is_zh { "刷新" } else { "Reload" },
+                            ButtonVariant::Outlined,
+                            32.0,
+                        )
+                        .clicked()
                         {
                             let _ = self.browser_cmd_tx.send(BrowserCommand::Reload);
                         }
                         if status.manual {
-                            if draw_m3_pill_button(ui, p, "关闭", ButtonVariant::Outlined, 32.0)
-                                .clicked()
+                            if draw_m3_pill_button(
+                                ui,
+                                p,
+                                if is_zh { "关闭" } else { "Stop" },
+                                ButtonVariant::Outlined,
+                                32.0,
+                            )
+                            .clicked()
                             {
                                 let _ = self.browser_cmd_tx.send(BrowserCommand::Stop);
                                 self.browser_texture = None;
@@ -2190,7 +2442,7 @@ impl SanctuaryGuiApp {
                     } else if draw_m3_pill_button(
                         ui,
                         p,
-                        "启动浏览器",
+                        if is_zh { "启动浏览器" } else { "Launch Browser" },
                         ButtonVariant::Filled,
                         32.0,
                     )
@@ -2214,29 +2466,51 @@ impl SanctuaryGuiApp {
                             ui,
                             p,
                             &mut self.browser_text_input,
-                            "向页面焦点输入框发送文字...",
+                            if is_zh {
+                                "向页面焦点输入框发送文字..."
+                            } else {
+                                "Send text to focused input..."
+                            },
                             input_w,
                         );
                         let send_enter = text_resp.lost_focus()
                             && ui.input(|i| i.key_pressed(egui::Key::Enter));
                         if send_enter
-                            || draw_m3_pill_button(ui, p, "输入", ButtonVariant::Tonal, 30.0)
-                                .clicked()
+                            || draw_m3_pill_button(
+                                ui,
+                                p,
+                                if is_zh { "输入" } else { "Type" },
+                                ButtonVariant::Tonal,
+                                30.0,
+                            )
+                            .clicked()
                         {
                             let txt = std::mem::take(&mut self.browser_text_input);
                             if !txt.is_empty() {
                                 let _ = self.browser_cmd_tx.send(BrowserCommand::InsertText(txt));
                             }
                         }
-                        if draw_m3_pill_button(ui, p, "回车", ButtonVariant::Outlined, 30.0)
-                            .clicked()
+                        if draw_m3_pill_button(
+                            ui,
+                            p,
+                            if is_zh { "回车" } else { "Enter" },
+                            ButtonVariant::Outlined,
+                            30.0,
+                        )
+                        .clicked()
                         {
                             let _ = self
                                 .browser_cmd_tx
                                 .send(BrowserCommand::PressKey("Enter".to_string()));
                         }
-                        if draw_m3_pill_button(ui, p, "退格", ButtonVariant::Outlined, 30.0)
-                            .clicked()
+                        if draw_m3_pill_button(
+                            ui,
+                            p,
+                            if is_zh { "退格" } else { "Backspace" },
+                            ButtonVariant::Outlined,
+                            30.0,
+                        )
+                        .clicked()
                         {
                             let _ = self
                                 .browser_cmd_tx
@@ -2325,9 +2599,13 @@ impl SanctuaryGuiApp {
                     } else {
                         ui.centered_and_justified(|ui| {
                             ui.label(
-                                RichText::new("正在连接后台 Chromium 画面...")
-                                    .font(font_regular(14.0))
-                                    .color(p.on_surface_variant),
+                                RichText::new(if is_zh {
+                                    "正在连接后台 Chromium 画面..."
+                                } else {
+                                    "Connecting to headless Chromium viewport..."
+                                })
+                                .font(font_regular(14.0))
+                                .color(p.on_surface_variant),
                             );
                         });
                     }
@@ -2335,15 +2613,21 @@ impl SanctuaryGuiApp {
                     ui.centered_and_justified(|ui| {
                         ui.vertical_centered(|ui| {
                             ui.label(
-                                RichText::new("后台 Chromium 当前未运行")
-                                    .font(font_medium(15.0))
-                                    .color(p.on_surface),
+                                RichText::new(if is_zh {
+                                    "后台 Chromium 当前未运行"
+                                } else {
+                                    "Background Chromium is not running"
+                                })
+                                .font(font_medium(15.0))
+                                .color(p.on_surface),
                             );
                             ui.add_space(6.0);
                             ui.label(
-                                RichText::new(
-                                    "点击上方「启动浏览器」可手动登录 QQ 空间；当 QZone Sync 需要扫码验证时，也会自动在此处显示画面。",
-                                )
+                                RichText::new(if is_zh {
+                                    "点击上方「启动浏览器」可手动登录 QQ 空间；当 QZone Sync 需要扫码验证时，也会自动在此处显示画面。"
+                                } else {
+                                    "Click Launch Browser above to sign in to QZone manually, or wait for QZone Sync to open it automatically when login verification is needed."
+                                })
                                 .font(font_regular(13.0))
                                 .color(p.on_surface_variant),
                             );
@@ -2646,14 +2930,14 @@ impl eframe::App for SanctuaryGuiApp {
 }
 
 #[derive(Clone, Copy)]
-enum ButtonVariant {
+pub(crate) enum ButtonVariant {
     Filled,
     Tonal,
     Outlined,
 }
 
 /// 精致的自定义 Material 3 胶囊按钮（统一高度、精准文字居中、柔和平滑的状态层反馈）。
-fn draw_m3_pill_button(
+pub(crate) fn draw_m3_pill_button(
     ui: &mut Ui,
     p: &M3Palette,
     label: &str,
@@ -2967,7 +3251,7 @@ fn draw_m3_toggle_pill(
 }
 
 /// 轻量 M3 信息徽章（用于日志总数、色相角度等）。
-fn draw_m3_badge(ui: &mut Ui, p: &M3Palette, text: &str) {
+pub(crate) fn draw_m3_badge(ui: &mut Ui, p: &M3Palette, text: &str) {
     let font = font_medium(12.0);
     let galley = ui
         .painter()
@@ -3054,6 +3338,7 @@ fn draw_config_section(
     filter: &str,
     narrow: bool,
     card_outer_w: f32,
+    is_zh: bool,
 ) {
     let content_w = (card_outer_w - 38.0).max(200.0);
     m3_card(p).show(ui, |ui| {
@@ -3066,7 +3351,12 @@ fn draw_config_section(
                     .color(p.on_surface),
             );
             ui.add_space(6.0);
-            draw_m3_badge(ui, p, &format!("{} 项", fields.len()));
+            let count_txt = if is_zh {
+                format!("{} 项", fields.len())
+            } else {
+                format!("{} items", fields.len())
+            };
+            draw_m3_badge(ui, p, &count_txt);
             ui.add_space(6.0);
             ui.label(
                 RichText::new(path_hint)
@@ -3081,6 +3371,7 @@ fn draw_config_section(
             if !filter.is_empty()
                 && !field.key.to_ascii_lowercase().contains(filter)
                 && !field.desc.to_ascii_lowercase().contains(filter)
+                && !field.desc_en.to_ascii_lowercase().contains(filter)
                 && !field.value.to_ascii_lowercase().contains(filter)
             {
                 continue;
@@ -3097,6 +3388,7 @@ fn draw_config_section(
             }
             shown += 1;
 
+            let desc_text = field.desc_for(is_zh).to_string();
             let inner_w = content_w;
             if narrow {
                 // 窄屏自动切换为：说明 + 配置项在上，多行自动拉长输入框在下
@@ -3104,7 +3396,7 @@ fn draw_config_section(
                     ui.set_width(inner_w);
                     ui.add(
                         egui::Label::new(
-                            RichText::new(&field.desc)
+                            RichText::new(&desc_text)
                                 .font(font_regular(12.0))
                                 .color(p.on_surface_variant),
                         )
@@ -3133,7 +3425,7 @@ fn draw_config_section(
                             ui.set_width(left_w);
                             ui.add(
                                 egui::Label::new(
-                                    RichText::new(&field.desc)
+                                    RichText::new(&desc_text)
                                         .font(font_regular(12.0))
                                         .color(p.on_surface_variant),
                                 )
@@ -3154,9 +3446,13 @@ fn draw_config_section(
 
         if shown == 0 {
             ui.label(
-                RichText::new("该配置文件中无匹配项")
-                    .font(font_regular(13.0))
-                    .color(p.on_surface_variant),
+                RichText::new(if is_zh {
+                    "该配置文件中无匹配项"
+                } else {
+                    "No matching entries in this file"
+                })
+                .font(font_regular(13.0))
+                .color(p.on_surface_variant),
             );
         }
     });
@@ -3425,7 +3721,7 @@ fn draw_tick_slider(
 }
 
 /// M3 胶囊开关组件（用于自动换行等布尔切换）。
-fn draw_m3_switch(ui: &mut Ui, p: &M3Palette, on: &mut bool) -> Response {
+pub(crate) fn draw_m3_switch(ui: &mut Ui, p: &M3Palette, on: &mut bool) -> Response {
     let desired = Vec2::new(48.0, 26.0);
     let (rect, mut resp) = ui.allocate_exact_size(desired, Sense::click());
     resp = resp.on_hover_cursor(CursorIcon::PointingHand);
@@ -3562,12 +3858,18 @@ fn paint_info_icon(painter: &egui::Painter, center: Pos2, size: f32, color: Colo
 }
 
 /// 侧栏左下角日 / 夜间圆点切换按钮（太阳 ↔ 弯月平滑形变）。
-fn draw_theme_orb_button(ui: &mut Ui, p: &M3Palette, is_dark: bool) -> Response {
+fn draw_theme_orb_button(ui: &mut Ui, p: &M3Palette, is_dark: bool, is_zh: bool) -> Response {
     let size = 38.0;
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
+    let tip = match (is_dark, is_zh) {
+        (true, true) => "切换至日间模式",
+        (false, true) => "切换至夜间模式",
+        (true, false) => "Switch to Light Mode",
+        (false, false) => "Switch to Dark Mode",
+    };
     let resp = resp
         .on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_text(if is_dark { "切换至日间模式" } else { "切换至夜间模式" });
+        .on_hover_text(tip);
 
     let base_fill = p.surface_container_high;
     let (hover_t, press_t) = animate_button_state(
@@ -4003,7 +4305,7 @@ fn load_project_sidebar_icon(ctx: &Context) -> Option<TextureHandle> {
 }
 
 /// 生成系统 / macOS Dock 图标（256×256，含 ~9% 外围安全留白与抗锯齿圆角矩形遮罩）。
-fn build_app_icon_data() -> Option<egui::IconData> {
+pub(crate) fn build_app_icon_data() -> Option<egui::IconData> {
     let img = image::load_from_memory(EMBEDDED_PROJECT_ICON).ok()?;
     let canvas_size = 256u32;
     let inner_size = 210u32;

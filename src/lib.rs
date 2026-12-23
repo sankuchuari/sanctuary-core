@@ -5,7 +5,7 @@
 //! ## 模块目录结构
 //!
 //! 源码按业务职责划分为 7 个功能目录，并在根 crate 保留扁平重导出以兼容外部调用：
-//! - [`core`]（[`config`]、[`auth`]、[`logger`]、[`protocol`]）：配置加载、鉴权、日志落盘与控制协议；
+//! - [`core`]（[`config`]、[`auth`]、[`logger`]、[`paths`]、[`protocol`]）：配置加载、鉴权、日志落盘、跨平台目录解析与控制协议；
 //! - [`storage`]（[`db`]、[`content_db`]）：双 SQLite 数据库（用户/留言板 + 说说/日志/相册/评论/提问箱）；
 //! - [`net`]（[`ddos`]、[`net_probe`]）：分片限流防护与 IPv4/IPv6 公网连通性探测；
 //! - [`media`]（[`live`]、[`live_ingest`]、`music`、[`link_preview`]）：OBS RTMP/SRT 直播推流、WebRTC/LL-HLS/FLV 播放、可选音乐曲库与外链预览；
@@ -21,8 +21,8 @@ pub mod storage;
 pub mod sync;
 pub mod web;
 
-pub use app::gui;
-pub use core::{auth, config, logger, protocol};
+pub use app::{cli, gui, setup_wizard};
+pub use core::{auth, config, logger, paths, protocol};
 pub use media::{link_preview, live, live_ingest};
 #[cfg(feature = "music")]
 pub use media::music;
@@ -445,7 +445,9 @@ pub async fn run() {
         generate_circular_favicon(),
         async {
             #[cfg(feature = "music")]
-            music::sync_music_list().await;
+            if config::enable_music() {
+                music::sync_music_list().await;
+            }
         },
         db::init_db(),
         content_db::init_content_db(),
@@ -454,11 +456,13 @@ pub async fn run() {
     let all_users = db::list_all_users_basic(&pool).await;
     content_db::backfill_user_bindings(&content_pool, &all_users).await;
 
-    sync::register_global_sync_pool(tokio::runtime::Handle::current(), content_pool.clone());
-    #[cfg(feature = "sync")]
-    {
-        x_sync::spawn_x_sync_loop(content_pool.clone());
-        qzone_sync::spawn_qzone_sync_loop(content_pool.clone());
+    if config::enable_sync() {
+        sync::register_global_sync_pool(tokio::runtime::Handle::current(), content_pool.clone());
+        #[cfg(feature = "sync")]
+        {
+            x_sync::spawn_x_sync_loop(content_pool.clone());
+            qzone_sync::spawn_qzone_sync_loop(content_pool.clone());
+        }
     }
 
     let state = AppState {
@@ -489,16 +493,18 @@ pub async fn run() {
 
     #[allow(unused_mut)]
     let mut app = Router::new()
-        .route("/api/time", get(api_standard_time))
-        .route("/api/owner/sync/rescan", post(sync::api_owner_global_rescan));
-    #[cfg(feature = "sync")]
-    {
-        app = app
-            .route("/api/owner/x/sync", post(x_sync::api_owner_x_sync))
-            .route("/api/owner/qzone/sync", post(qzone_sync::api_owner_qzone_sync));
+        .route("/api/time", get(api_standard_time));
+    if config::enable_sync() {
+        app = app.route("/api/owner/sync/rescan", post(sync::api_owner_global_rescan));
+        #[cfg(feature = "sync")]
+        {
+            app = app
+                .route("/api/owner/x/sync", post(x_sync::api_owner_x_sync))
+                .route("/api/owner/qzone/sync", post(qzone_sync::api_owner_qzone_sync));
+        }
     }
     #[cfg(feature = "music")]
-    {
+    if config::enable_music() {
         app = app
             .route("/api/music/list", get(music::api_music_list))
             .route("/api/music/stream/:filename", get(music::api_music_stream))
@@ -3823,6 +3829,9 @@ async fn api_auth_x(
     State(state): State<AppState>,
     Json(req): Json<SupabaseXAuthReq>,
 ) -> Response {
+    if !config::enable_x_login() {
+        return (StatusCode::FORBIDDEN, "当前站点未开启通过 X 登录功能").into_response();
+    }
     let (x_uid, x_handle, display_name, avatar_url) =
         match verify_supabase_x_token(&req.access_token).await {
             Ok(v) => v,
@@ -3850,6 +3859,9 @@ async fn api_bind_x(
     headers: HeaderMap,
     Json(req): Json<SupabaseXAuthReq>,
 ) -> Response {
+    if !config::enable_x_login() {
+        return (StatusCode::FORBIDDEN, "当前站点未开启通过 X 登录与绑定功能").into_response();
+    }
     let Some(user) = current_user(&state, &headers).await else {
         return (StatusCode::UNAUTHORIZED, "请先登录").into_response();
     };

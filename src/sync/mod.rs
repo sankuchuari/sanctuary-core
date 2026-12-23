@@ -201,6 +201,24 @@ pub mod qzone_sync {
         Err("当前构建未启用 sync 特性".to_string())
     }
 
+    pub async fn chromium_is_qzone_logged_in() -> bool {
+        false
+    }
+
+    pub async fn chromium_capture_qzone_qr_png() -> Result<Vec<u8>, String> {
+        Err("当前构建未启用 sync 特性".to_string())
+    }
+
+    pub fn save_qzone_qr_png(
+        _png_bytes: &[u8],
+    ) -> Result<(std::path::PathBuf, std::path::PathBuf), String> {
+        Err("当前构建未启用 sync 特性".to_string())
+    }
+
+    pub fn render_qr_png_to_terminal(_png_bytes: &[u8]) -> Result<String, String> {
+        Err("当前构建未启用 sync 特性".to_string())
+    }
+
     pub async fn chromium_navigate(_url: &str) -> Result<(), String> {
         Err("当前构建未启用 sync 特性".to_string())
     }

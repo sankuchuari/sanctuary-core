@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# macOS .pkg postinstall：初始化标准目录、部署文档与卸载器，支持失败回滚
+set -euo pipefail
+
+INSTALL_ROOT="${2:-/}"
+INSTALL_ROOT="${INSTALL_ROOT%/}"
+APP_PATH="${INSTALL_ROOT}/Applications/Sanctuary Core.app"
+BACKUP_ROOT="/tmp/sanctuary-core-pkg-backup-$(id -u)"
+
+rollback() {
+  echo "[Sanctuary Core] 安装后置脚本异常，正在回滚..." >&2
+  rm -rf "${APP_PATH}" || true
+  if [[ -d "${BACKUP_ROOT}/Sanctuary Core.app" ]]; then
+    mv "${BACKUP_ROOT}/Sanctuary Core.app" "${APP_PATH}" || true
+  fi
+  rm -rf "${BACKUP_ROOT}" || true
+  exit 1
+}
+trap rollback ERR
+
+CONSOLE_USER="$(stat -f "%Su" /dev/console 2>/dev/null || true)"
+if [[ -z "${CONSOLE_USER}" || "${CONSOLE_USER}" == "root" || "${CONSOLE_USER}" == "loginwindow" ]]; then
+  CONSOLE_USER="${USER:-}"
+fi
+
+if [[ -n "${CONSOLE_USER}" && "${CONSOLE_USER}" != "root" ]]; then
+  USER_HOME="$(dscl . -read "/Users/${CONSOLE_USER}" NFSHomeDirectory 2>/dev/null | awk '{print $2}')"
+  if [[ -z "${USER_HOME}" && "${CONSOLE_USER}" == "${USER:-}" ]]; then
+    USER_HOME="${HOME:-}"
+  fi
+  if [[ -n "${USER_HOME}" && -d "${USER_HOME}" ]]; then
+    PREF_DIR="${USER_HOME}/Library/Preferences/Sanctuary"
+    DATA_DIR="${USER_HOME}/Library/Application Support/Sanctuary"
+    DB_DIR="${DATA_DIR}/database"
+    LOG_DIR="${USER_HOME}/Library/Logs/Sanctuary"
+    DOC_DIR="${USER_HOME}/Documents/Sanctuary"
+
+    mkdir -p "${PREF_DIR}" "${DATA_DIR}/styles" "${DB_DIR}" "${LOG_DIR}" "${DOC_DIR}"
+
+    if [[ -d "${APP_PATH}/Contents/Resources/docs/zh" ]]; then
+      cp -f "${APP_PATH}/Contents/Resources/docs/zh/LICENSE_AGREEMENT.md" "${DOC_DIR}/"
+      cp -f "${APP_PATH}/Contents/Resources/docs/zh/USAGE.md" "${DOC_DIR}/"
+    fi
+    if [[ -f "${APP_PATH}/Contents/Resources/uninstall.command" ]]; then
+      cp -f "${APP_PATH}/Contents/Resources/uninstall.command" "${DOC_DIR}/卸载 Sanctuary Core.command"
+      chmod 0755 "${DOC_DIR}/卸载 Sanctuary Core.command"
+    fi
+    if [[ -d "${APP_PATH}/Contents/Resources/styles" ]]; then
+      cp -Rn "${APP_PATH}/Contents/Resources/styles/"* "${DATA_DIR}/styles/" 2>/dev/null || true
+    fi
+
+    if [[ "$(id -u)" == "0" ]]; then
+      chown -R "${CONSOLE_USER}:staff" "${PREF_DIR}" "${DATA_DIR}" "${LOG_DIR}" "${DOC_DIR}"
+    fi
+  fi
+fi
+
+rm -rf "${BACKUP_ROOT}"
+trap - ERR
+
+# 立即向 macOS LaunchServices 与 Spotlight 注册应用，确保安装后可在聚焦搜索/启动台中搜到
+if [[ -d "${APP_PATH}" ]]; then
+  touch "${APP_PATH}" || true
+  LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+  if [[ -x "${LSREGISTER}" ]]; then
+    "${LSREGISTER}" -f "${APP_PATH}" >/dev/null 2>&1 || true
+    if [[ "$(id -u)" == "0" && -n "${CONSOLE_USER}" && "${CONSOLE_USER}" != "root" ]]; then
+      CONSOLE_UID="$(id -u "${CONSOLE_USER}")"
+      launchctl asuser "${CONSOLE_UID}" "${LSREGISTER}" -f "${APP_PATH}" >/dev/null 2>&1 || true
+    fi
+  fi
+  mdimport "${APP_PATH}" >/dev/null 2>&1 || true
+  if [[ "$(id -u)" == "0" && -n "${CONSOLE_USER}" && "${CONSOLE_USER}" != "root" ]]; then
+    CONSOLE_UID="$(id -u "${CONSOLE_USER}")"
+    launchctl asuser "${CONSOLE_UID}" mdimport "${APP_PATH}" >/dev/null 2>&1 || true
+    launchctl asuser "${CONSOLE_UID}" open "${APP_PATH}" >/dev/null 2>&1 || true
+  else
+    open "${APP_PATH}" >/dev/null 2>&1 || true
+  fi
+fi
+
+exit 0

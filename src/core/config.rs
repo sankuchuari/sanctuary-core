@@ -45,6 +45,9 @@ pub const OWNER_HEADER: &str = "X-Owner-Secret";
 /// 所有字段均提供 `#[serde(default)]`，新增配置项向后兼容旧版配置文件。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSetting {
+    /// 界面与命令行显示语言（`"auto"` 跟随系统首选语言，`"zh"` 中文，`"en"` English）。
+    #[serde(default = "default_language")]
+    pub language: String,
     /// 站点规范公开地址（留空则根据请求 `Host` 动态推导）。
     #[serde(default)]
     pub site_url: String,
@@ -60,6 +63,15 @@ pub struct AppSetting {
     /// 是否启用 IPv6 监听（默认 `true`，同时尝试 IPv6/IPv4 双栈；修改后需重启生效）。
     #[serde(default = "default_true")]
     pub enable_ipv6: bool,
+    /// 是否启用内置音乐曲库与播放接口（默认 `true`，修改后需重启生效）。
+    #[serde(default = "default_true")]
+    pub enable_music: bool,
+    /// 是否启用 X / QQ 空间自动同步与同步接口（默认 `true`，修改后需重启生效）。
+    #[serde(default = "default_true")]
+    pub enable_sync: bool,
+    /// 是否启用通过 X (Supabase OAuth) 登录与绑定（默认 `true`）。
+    #[serde(default = "default_true")]
+    pub enable_x_login: bool,
     /// 博主登录用户名（修改后需重启生效）。
     #[serde(default)]
     pub owner_username: String,
@@ -200,11 +212,15 @@ pub struct AppSetting {
 impl Default for AppSetting {
     fn default() -> Self {
         Self {
+            language: default_language(),
             site_url: String::new(),
             style_pack: default_style_pack(),
             server_host: default_server_host(),
             server_port: default_server_port(),
             enable_ipv6: default_true(),
+            enable_music: default_true(),
+            enable_sync: default_true(),
+            enable_x_login: default_true(),
             owner_username: String::new(),
             owner_secret: String::new(),
             supabase_url: String::new(),
@@ -256,6 +272,10 @@ impl Default for AppSetting {
 
 fn default_true() -> bool {
     true
+}
+
+fn default_language() -> String {
+    "auto".to_string()
 }
 
 fn default_style_pack() -> String {
@@ -361,81 +381,27 @@ fn default_live_srt_port() -> u16 {
 
 static APP_SETTING_CACHE: std::sync::OnceLock<AppSetting> = std::sync::OnceLock::new();
 
-/// 根据可执行文件路径解析运行期数据根目录（支持 Cargo `target/` 与 macOS `.app` 包）。
-fn resolve_base_dir_from_exe(exe: &std::path::Path) -> Option<PathBuf> {
-    let dir = exe.parent()?;
-
-    // macOS .app 包：`<dir>/<App>.app/Contents/MacOS/<bin>`
-    if dir.file_name().and_then(|n| n.to_str()) == Some("MacOS") {
-        if let Some(contents_dir) = dir.parent() {
-            if contents_dir.file_name().and_then(|n| n.to_str()) == Some("Contents") {
-                if let Some(app_bundle) = contents_dir.parent() {
-                    let is_app = app_bundle
-                        .extension()
-                        .and_then(|e| e.to_str())
-                        .map(|e| e.eq_ignore_ascii_case("app"))
-                        .unwrap_or(false);
-                    if is_app {
-                        // 若 `.app` 位于 `target/{debug,release}/bundle/...` 下，返回项目根目录（`target` 上级）
-                        if let Some(target_dir) = app_bundle
-                            .ancestors()
-                            .take(6)
-                            .find(|p| p.file_name().and_then(|n| n.to_str()) == Some("target"))
-                        {
-                            if let Some(project_root) = target_dir.parent() {
-                                return Some(project_root.to_path_buf());
-                            }
-                        }
-                        // 否则返回 `.app` 所在的外部目录（而非 `Contents/MacOS`）
-                        if let Some(bundle_parent) = app_bundle.parent() {
-                            return Some(bundle_parent.to_path_buf());
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    let in_cargo_target = dir
-        .file_name()
-        .and_then(|n| n.to_str())
-        .map(|n| n == "debug" || n == "release" || n == "deps")
-        .unwrap_or(false)
-        && dir
-            .ancestors()
-            .take(3)
-            .any(|p| p.file_name().and_then(|n| n.to_str()) == Some("target"));
-    if !in_cargo_target {
-        return Some(dir.to_path_buf());
-    }
-    None
-}
-
-/// 解析运行期数据根目录：
-/// - 在 macOS `.app` 包内运行时：若位于 `target/.../bundle/` 下则回到项目根目录，否则使用 `.app` 所在目录；
-/// - 独立运行（如移动后的 exe / 可执行文件）时使用可执行文件所在目录；
-/// - 通过 `cargo run` 在 `target/{debug,release}` 下运行时使用当前工作目录（项目根目录）。
+/// 解析运行期数据根目录（由 [`crate::paths::data_dir`] 统一解析）。
 pub fn app_base_dir() -> PathBuf {
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(base) = resolve_base_dir_from_exe(&exe) {
-            return base;
-        }
-    }
-    std::env::current_dir().unwrap_or_else(|_| PathBuf::from(env!("CARGO_MANIFEST_DIR")))
+    crate::paths::data_dir()
 }
 
-/// 返回根目录 `setting.json` 的完整文件路径。
+/// 返回 `setting.json` 的完整文件路径（由 [`crate::paths::config_dir`] 统一解析）。
 pub fn setting_json_path() -> PathBuf {
-    app_base_dir().join(SETTING_JSON_FILE)
+    crate::paths::config_dir().join(SETTING_JSON_FILE)
 }
 
 /// 首次启动自动生成的默认 `setting.json` 模板内容。
 pub const DEFAULT_SETTING_JSON: &str = r#"{
+  "language": "auto",
   "site_url": "",
   "style_pack": "Material-Design-3",
   "server_host": "0.0.0.0",
   "server_port": 30087,
   "enable_ipv6": true,
+  "enable_music": true,
+  "enable_sync": true,
+  "enable_x_login": true,
   "owner_username": "owner_name",
   "owner_secret": "owner-local-dev-secret",
   "tls_cert_path": "",
@@ -509,6 +475,9 @@ url = "https://www.google.com"
 pub fn ensure_default_config_files() {
     let setting_path = setting_json_path();
     if !setting_path.exists() {
+        if let Some(parent) = setting_path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
         match std::fs::write(&setting_path, DEFAULT_SETTING_JSON) {
             Ok(_) => println!("[Config] 未检测到 setting.json，已自动生成默认配置: {:?}", setting_path),
             Err(e) => eprintln!("[Config] 自动生成 setting.json 失败 ({:?}): {}", setting_path, e),
@@ -547,6 +516,130 @@ pub fn load_app_setting_fresh() -> AppSetting {
 /// 获取进程生命周期内缓存的 [`AppSetting`] 实例。
 pub fn app_setting() -> &'static AppSetting {
     APP_SETTING_CACHE.get_or_init(load_app_setting_fresh)
+}
+
+/// 界面与命令行有效显示语言。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UiLang {
+    Zh,
+    En,
+}
+
+impl UiLang {
+    pub fn is_zh(self) -> bool {
+        matches!(self, Self::Zh)
+    }
+
+    pub fn tr<'a>(self, zh: &'a str, en: &'a str) -> &'a str {
+        if self.is_zh() { zh } else { en }
+    }
+}
+
+/// 探测当前操作系统首选语言：中文（无论简繁）返回 `UiLang::Zh`，其余返回 `UiLang::En`。
+pub fn detect_system_ui_lang() -> UiLang {
+    #[cfg(target_os = "windows")]
+    {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetUserDefaultUILanguage() -> u16;
+        }
+        let lang_id = unsafe { GetUserDefaultUILanguage() };
+        if (lang_id & 0x03FF) == 0x0004 {
+            return UiLang::Zh;
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(out) = std::process::Command::new("defaults")
+            .args(["read", "-g", "AppleLanguages"])
+            .output()
+        {
+            if out.status.success() {
+                let text = String::from_utf8_lossy(&out.stdout);
+                for line in text.lines() {
+                    let trimmed = line.trim().trim_matches(|c| c == '"' || c == ',' || c == '(' || c == ')');
+                    if trimmed.is_empty() {
+                        continue;
+                    }
+                    if trimmed.to_ascii_lowercase().starts_with("zh") {
+                        return UiLang::Zh;
+                    } else {
+                        return UiLang::En;
+                    }
+                }
+            }
+        }
+    }
+    for key in ["SANCTUARY_LANG", "LC_ALL", "LC_MESSAGES", "LANG", "LANGUAGE"] {
+        if let Ok(val) = std::env::var(key) {
+            let low = val.trim().to_ascii_lowercase();
+            if low.is_empty() || low == "c" || low == "posix" {
+                continue;
+            }
+            let first = low.split(':').next().unwrap_or(&low);
+            if first.starts_with("zh") {
+                return UiLang::Zh;
+            }
+            return UiLang::En;
+        }
+    }
+    UiLang::En
+}
+
+/// 规范化 `setting.json` 中的 `language` 配置项（`"auto"` / `"zh"` / `"en"`）。
+pub fn normalize_language_setting(raw: &str) -> &'static str {
+    let low = raw.trim().to_ascii_lowercase();
+    if low.starts_with("zh") || low == "chinese" || low == "中文" {
+        "zh"
+    } else if low.starts_with("en") || low == "english" {
+        "en"
+    } else {
+        "auto"
+    }
+}
+
+/// 读取当前 `setting.json` 中的原始 `language` 设置（规范化为 `"auto"` / `"zh"` / `"en"`）。
+pub fn setting_language_raw() -> String {
+    let path = setting_json_path();
+    if let Ok(content) = std::fs::read_to_string(&path) {
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&content) {
+            if let Some(raw) = val.get("language").and_then(|v| v.as_str()) {
+                return normalize_language_setting(raw).to_string();
+            }
+        }
+    }
+    "auto".to_string()
+}
+
+/// 返回当前生效的界面与命令行语言（优先使用 `setting.json` 的 `language`，为 `auto` 时跟随系统首选语言）。
+pub fn effective_ui_lang() -> UiLang {
+    match setting_language_raw().as_str() {
+        "zh" => UiLang::Zh,
+        "en" => UiLang::En,
+        _ => detect_system_ui_lang(),
+    }
+}
+
+/// 将 `language`（`"auto"` / `"zh"` / `"en"`）持久化写入 `setting.json`，保留其他配置项不变。
+pub fn set_setting_language(raw: &str) -> Result<String, String> {
+    let normalized = normalize_language_setting(raw).to_string();
+    ensure_default_config_files();
+    let path = setting_json_path();
+    let text = std::fs::read_to_string(&path)
+        .unwrap_or_else(|_| DEFAULT_SETTING_JSON.to_string());
+    let mut root: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&text)
+        .unwrap_or_else(|_| {
+            serde_json::from_str(DEFAULT_SETTING_JSON).unwrap_or_default()
+        });
+    root.insert("language".to_string(), serde_json::Value::String(normalized.clone()));
+    let pretty = serde_json::to_string_pretty(&serde_json::Value::Object(root))
+        .map_err(|e| format!("序列化 setting.json 失败: {}", e))?;
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    std::fs::write(&path, format!("{}\n", pretty))
+        .map_err(|e| format!("写入 {:?} 失败: {}", path, e))?;
+    Ok(normalized)
 }
 
 /// 规范化站点公开地址字符串（去除首尾空白和尾部斜杠，缺省协议时补全 `https`）。
@@ -762,7 +855,12 @@ pub fn tls_paths() -> Option<(PathBuf, PathBuf)> {
         if p.is_absolute() {
             p
         } else {
-            app_base_dir().join(p)
+            let in_cfg = crate::paths::config_dir().join(&p);
+            if in_cfg.exists() {
+                in_cfg
+            } else {
+                app_base_dir().join(p)
+            }
         }
     };
     Some((resolve(cert_raw), resolve(key_raw)))
@@ -797,6 +895,21 @@ pub fn server_port() -> u16 {
 /// 返回是否启用 IPv6 监听。
 pub fn enable_ipv6() -> bool {
     app_setting().enable_ipv6
+}
+
+/// 返回是否启用音乐曲库与播放接口。
+pub fn enable_music() -> bool {
+    app_setting().enable_music
+}
+
+/// 返回是否启用 X / QQ 空间同步功能。
+pub fn enable_sync() -> bool {
+    app_setting().enable_sync
+}
+
+/// 返回是否启用通过 X 登录与绑定功能（支持热更新）。
+pub fn enable_x_login() -> bool {
+    load_app_setting_fresh().enable_x_login
 }
 
 /// 返回拼接后的 IPv4 监听地址（`host:port`）。

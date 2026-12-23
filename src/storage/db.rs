@@ -14,7 +14,6 @@ use sqlx::{
 use std::{
     collections::hash_map::DefaultHasher,
     hash::{Hash, Hasher},
-    str::FromStr,
     sync::atomic::{AtomicU64, Ordering},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -55,17 +54,15 @@ pub(crate) fn sqlite_pool_max_connections() -> u32 {
 
 /// 初始化 SQLite 连接池与数据表
 pub async fn init_db() -> SqlitePool {
-    let _ = tokio::fs::create_dir_all(crate::config::DATABASE_DIR).await;
-    let opts = SqliteConnectOptions::from_str(&format!(
-        "sqlite://{}/sanctuary.db",
-        crate::config::DATABASE_DIR
-    ))
-    .expect("无效的数据库路径")
-    .create_if_missing(true)
-    .journal_mode(SqliteJournalMode::Wal)
-    .synchronous(SqliteSynchronous::Normal)
-    .busy_timeout(Duration::from_secs(5))
-    .foreign_keys(true);
+    let db_dir = crate::paths::db_dir();
+    let _ = tokio::fs::create_dir_all(&db_dir).await;
+    let opts = SqliteConnectOptions::new()
+        .filename(db_dir.join("sanctuary.db"))
+        .create_if_missing(true)
+        .journal_mode(SqliteJournalMode::Wal)
+        .synchronous(SqliteSynchronous::Normal)
+        .busy_timeout(Duration::from_secs(5))
+        .foreign_keys(true);
 
     let pool = SqlitePoolOptions::new()
         .max_connections(sqlite_pool_max_connections())
@@ -294,6 +291,11 @@ fn validate_password_strength(pwd: &str) -> Result<(), &'static str> {
         }
     }
     Ok(())
+}
+
+/// 校验博主登录密码复杂度（供安装向导与初始化命令复用）。
+pub fn validate_owner_password(pwd: &str) -> Result<(), &'static str> {
+    validate_password_strength(pwd)
 }
 
 fn now_secs() -> i64 {
@@ -571,11 +573,78 @@ pub async fn list_guestbook_entries(pool: &SqlitePool) -> Vec<GuestbookEntry> {
         .unwrap_or_default()
 }
 
-/// 启动时确保博主账号存在；若不存在则自动创建并打印一次初始随机密码
+/// 创建或更新博主账号密码（供安装向导及 `--init-owner-password` 使用）。
+pub async fn upsert_owner_password(
+    pool: &SqlitePool,
+    username: &str,
+    raw_password: &str,
+) -> Result<(), &'static str> {
+    let name = username.trim();
+    if name.chars().count() < 2 || name.chars().count() > 24 {
+        return Err("博主用户名长度需在 2 到 24 个字符之间");
+    }
+    validate_password_strength(raw_password)?;
+    let pwd_hash = hash_password_async(raw_password).await;
+
+    let existing: Option<(String,)> =
+        sqlx::query_as("SELECT id FROM users WHERE username = ?1 LIMIT 1")
+            .bind(name)
+            .fetch_optional(pool)
+            .await
+            .map_err(|_| "查询博主账号失败")?;
+
+    if let Some((uid,)) = existing {
+        sqlx::query("UPDATE users SET password = ?1 WHERE id = ?2")
+            .bind(&pwd_hash)
+            .bind(&uid)
+            .execute(pool)
+            .await
+            .map_err(|_| "更新博主密码失败")?;
+    } else {
+        let uid = generate_uid();
+        let default_avatar = "/owner_source/avatar.jpg";
+        sqlx::query(
+            "INSERT INTO users (id, username, password, avatar_url) VALUES (?1, ?2, ?3, ?4)",
+        )
+        .bind(&uid)
+        .bind(name)
+        .bind(&pwd_hash)
+        .bind(default_avatar)
+        .execute(pool)
+        .await
+        .map_err(|_| "创建博主账号失败")?;
+    }
+    Ok(())
+}
+
+/// 启动时确保博主账号存在；若不存在则优先使用 `SANCTUARY_INIT_OWNER_PASSWORD`，否则自动生成并打印一次初始随机密码。
 pub async fn ensure_owner_account(pool: &SqlitePool) {
     let owner_user = crate::config::owner_username();
     if owner_user.is_empty() || username_exists(pool, owner_user).await {
         return;
+    }
+
+    if let Ok(init_pwd) = std::env::var("SANCTUARY_INIT_OWNER_PASSWORD") {
+        let trimmed = init_pwd.trim();
+        if !trimmed.is_empty() && validate_password_strength(trimmed).is_ok() {
+            let uid = generate_uid();
+            let pwd_hash = hash_password_async(trimmed).await;
+            let default_avatar = "/owner_source/avatar.jpg";
+            if sqlx::query(
+                "INSERT INTO users (id, username, password, avatar_url) VALUES (?1, ?2, ?3, ?4)",
+            )
+            .bind(&uid)
+            .bind(owner_user)
+            .bind(&pwd_hash)
+            .bind(default_avatar)
+            .execute(pool)
+            .await
+            .is_ok()
+            {
+                println!("[DB] 已使用初始化密码创建博主账号: {}", owner_user);
+                return;
+            }
+        }
     }
 
     const CHARSET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%";
@@ -819,6 +888,38 @@ mod tests {
         assert!(hashed.starts_with("pbkdf2$"));
         assert_eq!(verify_password_async("S@nk749!Qz", &hashed).await, (true, false));
         assert_eq!(verify_password_async("WrongPass9!", &hashed).await, (false, false));
+    }
+
+    #[tokio::test]
+    async fn upsert_owner_password_creates_and_updates_owner() {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .expect("in-memory sqlite");
+        sqlx::query(
+            "CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE, password TEXT NOT NULL, avatar_url TEXT NOT NULL DEFAULT '')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "CREATE TABLE sessions (token TEXT PRIMARY KEY, user_id TEXT NOT NULL)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        upsert_owner_password(&pool, "owner_test", "S@nk749!Qz")
+            .await
+            .expect("create owner");
+        assert!(login_user(&pool, "owner_test", "S@nk749!Qz").await.is_ok());
+
+        upsert_owner_password(&pool, "owner_test", "N@wPass82!K")
+            .await
+            .expect("update owner");
+        assert!(login_user(&pool, "owner_test", "S@nk749!Qz").await.is_err());
+        assert!(login_user(&pool, "owner_test", "N@wPass82!K").await.is_ok());
     }
 }
 
