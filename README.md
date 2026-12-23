@@ -202,7 +202,7 @@ sanctuary-core/
 
 <!-- star-history:start -->
 <div align="center">
-  <img src="./docs/assets/star-history-light.svg?v=997652d5" alt="Star History Chart" width="90%" />
+  <img src="./docs/assets/star-history-light.svg?v=93f95437" alt="Star History Chart" width="90%" />
 </div>
 <!-- star-history:end -->
 
