@@ -4,7 +4,7 @@
 
 use sanctuary_core::{
     config, db, format_hhmmss, format_lastmod, is_allowed_ext_img_host, is_allowed_ext_img_url,
-    is_disallowed_ip, is_safe_path_segment, live::LiveHub, logger, minify, parse_byte_range,
+    is_disallowed_ip, is_safe_path_segment, logger, minify, parse_byte_range,
     protocol::DeckPacket, sniff_image_ext, xml_escape,
 };
 use sqlx::sqlite::SqlitePoolOptions;
@@ -134,9 +134,10 @@ fn protocol_deck_packet_serde_roundtrip() {
     }
 }
 
+#[cfg(feature = "live")]
 #[tokio::test]
 async fn live_hub_lifecycle_and_chunk_broadcast() {
-    let hub = LiveHub::new();
+    let hub = sanctuary_core::live::new_live_hub();
     assert_eq!(hub.viewer_count(), 0);
     assert!(hub.current.read().await.is_none());
 

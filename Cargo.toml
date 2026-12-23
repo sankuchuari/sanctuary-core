@@ -1,11 +1,11 @@
 [workspace]
-members = [".", "crates/sanctuary-style"]
+members = [".", "crates/sanctuary-style", "crates/sanctuary-live"]
 exclude = ["packaging/windows/sanctuary-installer"]
 resolver = "2"
 
 [package]
 name = "sanctuary-core"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2024"
 license = "BSD-3-Clause"
 description = "Self-hosted Rust personal space and blog engine with SSR Material 3 UI, SQLite storage, WebSocket live streaming, music player, and optional X/QZone sync."
@@ -14,16 +14,19 @@ keywords = ["blog", "axum", "sqlite", "ssr", "self-hosted"]
 categories = ["web-programming::http-server"]
 
 [features]
-default = ["gui", "music", "sync"]
+default = ["gui", "live", "music", "sync"]
 # 原生 Material 3 桌面 GUI（OpenWrt / 无头服务器构建时关闭以移除 eframe/egui 及 X11/Wayland/OpenGL 依赖）
 gui = ["dep:eframe", "dep:egui"]
+# 低延迟实时直播引擎（WebRTC WHEP / RTMP 1.0 / SRT v5 / HTTP-FLV / LL-HLS / WS-fMP4；关闭后移除 sanctuary-live 与 webrtc 依赖）
+live = ["dep:sanctuary-live"]
 # 内置音乐曲库与网易云 .ncm 解密（关闭后移除 ncmdump 依赖及 /api/music/* 路由）
 music = ["dep:ncmdump"]
-# X（Twitter）与 QQ 空间内容自动同步、全局补漏重扫与内置无头 Chromium 管理
+# 外部平台内容同步插件（X / QQ 空间）、全局补漏重扫与内置无头 Chromium 管理
 sync = []
 
 [dependencies]
 sanctuary-style = { path = "crates/sanctuary-style" }
+sanctuary-live = { path = "crates/sanctuary-live", optional = true }
 axum = { version = "0.7", features = ["ws", "form", "multipart"] }
 tokio = { version = "1", features = ["full"] }
 serde = { version = "1", features = ["derive"] }
@@ -39,7 +42,6 @@ axum-server = { version = "0.7", features = ["tls-rustls-no-provider"] }
 ring = "0.17"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 tower-http = { version = "0.6", features = ["compression-br", "compression-gzip"] }
-webrtc = "=0.12.0"
 tokio-stream = "0.1"
 bytes = "1"
 eframe = { version = "0.29", optional = true }
@@ -52,7 +54,7 @@ webrtc-ice = { path = "patches/webrtc-ice" }
 name = "Sanctuary Core"
 identifier = "org.sanctuary.core"
 icon = ["assets/icon.icns"]
-version = "1.0.0"
+version = "1.1.0"
 copyright = "Copyright (c) 2025-2026 Sanctuary Project (BSD-3-Clause)"
 category = "public.app-category.utilities"
 short_description = "Sanctuary Core"

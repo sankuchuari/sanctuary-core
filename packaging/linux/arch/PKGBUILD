@@ -1,6 +1,6 @@
 # Maintainer: Sanctuary Project <https://github.com/sankuchuari/sanctuary-core>
 pkgname=sanctuary-core
-pkgver=1.0.0
+pkgver=1.1.0
 pkgrel=1
 pkgdesc="自托管个人空间与博客引擎（Rust + 原生 Material 3 GUI）"
 arch=('x86_64' 'aarch64')

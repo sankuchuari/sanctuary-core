@@ -4,6 +4,20 @@
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-23
+
+### Added
+- **直播子系统拆分为可选 Cargo Feature (`live`) 与独立 Workspace Crate (`crates/sanctuary-live`)**：
+  - 将 OBS RTMP 1.0 / SRT v5 推流接入、WebRTC WHEP、LL-HLS、HTTP-FLV 与直播状态中心抽取为独立子包 `sanctuary-live`，通过 `LiveRuntimeHooks` trait 解耦主程序配置、日志、公网探测与 FFmpeg 路径查找。
+  - `Cargo.toml` 默认启用 `live` 特性（`default = ["gui", "live", "music", "sync"]`）；在 `--no-default-features` 或禁用 `live` 特性构建时，彻底从依赖树中移除 `webrtc` 及关联音视频传输依赖，同时提供轻量无操作桩保证核心页面与路由零报错编译。
+- **外部平台同步标准化插件接口（`SyncProvider` + `SyncRegistry`）**：
+  - 在 `src/sync/provider.rs` 定义 `SyncProvider` trait 与 `SyncRegistry` 注册中心，统一抽象后台循环启动、单源增量同步与全局补扫，并将内置 X (`x`) 与 QQ 空间 (`qzone`) 实现适配为标准提供者。
+  - 新增 `GET /api/owner/sync/providers`（查询已注册同步源及启用状态）与 `POST /api/owner/sync/trigger/:id`（按 ID 触发单源增量同步），并保留原有 `/api/owner/x/sync`、`/api/owner/qzone/sync` 及 `/api/owner/sync/rescan` 响应字段向后兼容。
+
+### Changed
+- 统一将 Workspace 各 Crate、跨平台安装包脚本及清单版本号升级至 `1.1.0`。
+- CI 工作流增加 `cargo test -p sanctuary-live` 独立测试步骤，并在 `.github/CODEOWNERS` 中登记 `/crates/sanctuary-live/`。
+
 ### Added
 - **OBS 推流 IPv6 双栈监听**：RTMP（TCP `1935`）与 SRT（UDP `9000`）接入服务支持 IPv4 / IPv6 双栈监听，遵循 `enable_ipv6` 配置并支持平滑回退。
 - **QQ 空间外链与小程序源站解析**：自动解包 QQ 跳转中转页、QQ 小程序（哔哩哔哩、网易云音乐、知乎、微博、小红书等）与手机版 QQ 空间链接，统一转为桌面网页版源站链接。

@@ -39,6 +39,9 @@ jobs:
       - name: Test standalone sanctuary-style crate
         run: cargo test -p sanctuary-style
 
+      - name: Test standalone sanctuary-live crate
+        run: cargo test -p sanctuary-live
+
       - name: Cargo check (workspace, default features)
         run: cargo check --workspace --all-targets
 

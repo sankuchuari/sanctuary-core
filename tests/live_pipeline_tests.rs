@@ -1,11 +1,12 @@
+#![cfg(feature = "live")]
 //! 直播推流与分发链路集成测试（RTMP / SRT / HTTP-FLV / WebRTC RTP / LL-HLS）
 //!
 //! 全部测试通过本地回环（`127.0.0.1:0`）完成协议级端到端验证，不依赖公网、外部流媒体服务器或 FFmpeg 进程，
-//! 可在默认特性与 `--no-default-features` 下确定性运行。
+//! 在启用 `live` 特性时确定性运行。
 
 use sanctuary_core::{
     config,
-    live::{FLV_HEADER_BYTES, LiveHub},
+    live::{FLV_HEADER_BYTES, new_live_hub},
     live_ingest::{serve_rtmp_listener, serve_srt_socket},
 };
 use std::time::Duration;
@@ -197,7 +198,7 @@ async fn rtmp_ingest_rejects_invalid_stream_key() {
         return;
     };
     let addr = listener.local_addr().unwrap();
-    let hub = LiveHub::new();
+    let hub = new_live_hub();
     let server = tokio::spawn(serve_rtmp_listener(listener, hub.clone()));
 
     let mut client = TcpStream::connect(addr).await.expect("connect RTMP");
@@ -227,7 +228,7 @@ async fn rtmp_ingest_to_http_flv_and_webrtc_rtp_pipeline() {
         return;
     };
     let addr = listener.local_addr().unwrap();
-    let hub = LiveHub::new();
+    let hub = new_live_hub();
     let server = tokio::spawn(serve_rtmp_listener(listener, hub.clone()));
 
     let valid_key = config::live_stream_key();
@@ -318,7 +319,7 @@ async fn srt_v5_udp_handshake_auth_and_session_lifecycle() {
         return;
     };
     let server_addr = server_sock.local_addr().unwrap();
-    let hub = LiveHub::new();
+    let hub = new_live_hub();
     let server = tokio::spawn(serve_srt_socket(server_sock, hub.clone()));
 
     let client = UdpSocket::bind("127.0.0.1:0").await.expect("bind UDP client");
@@ -426,7 +427,7 @@ async fn srt_v5_udp_handshake_auth_and_session_lifecycle() {
 
 #[tokio::test]
 async fn llhls_playlist_and_init_segment_pipeline() {
-    let hub = LiveHub::new();
+    let hub = new_live_hub();
     hub.start_external_ingest("obs_rtmp", "LL-HLS 集成测试".into(), String::new(), true, true)
         .await;
 

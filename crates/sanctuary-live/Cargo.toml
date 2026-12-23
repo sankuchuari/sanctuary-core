@@ -1,0 +1,15 @@
+[package]
+name = "sanctuary-live"
+version = "1.1.0"
+edition = "2024"
+license = "BSD-3-Clause"
+description = "Standalone low-latency live streaming engine (WebRTC WHEP, RTMP 1.0, SRT v5, HTTP-FLV, LL-HLS, WS-fMP4) for Sanctuary Core."
+keywords = ["live-streaming", "webrtc", "rtmp", "srt", "ll-hls"]
+categories = ["multimedia::video", "network-programming"]
+
+[dependencies]
+base64 = "0.22"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["full"] }
+webrtc = "=0.12.0"

@@ -3877,7 +3877,7 @@ checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 
 [[package]]
 name = "sanctuary-core"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "axum",
  "axum-server",
@@ -3890,6 +3890,7 @@ dependencies = [
  "ncmdump",
  "ring",
  "rustls",
+ "sanctuary-live",
  "sanctuary-style",
  "serde",
  "serde_json",
@@ -3899,12 +3900,22 @@ dependencies = [
  "toml",
  "tower-http",
  "uuid",
+]
+
+[[package]]
+name = "sanctuary-live"
+version = "1.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "rustls",
+ "serde",
+ "tokio",
  "webrtc",
 ]
 
 [[package]]
 name = "sanctuary-style"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "serde",
  "serde_json",

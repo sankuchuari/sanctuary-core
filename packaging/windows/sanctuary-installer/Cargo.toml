@@ -1,6 +1,6 @@
 [package]
 name = "sanctuary-installer"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2024"
 license = "BSD-3-Clause"
 description = "Sanctuary Core Windows 统一图形安装与标准化卸载程序（支持 x86_64 与 aarch64）"

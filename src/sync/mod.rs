@@ -1,35 +1,57 @@
 //! 外部平台内容同步子系统（由 Cargo feature `sync` 控制，默认启用）：
+//! - [`provider`]：标准 `SyncProvider` 插件接口与 `SyncRegistry` 注册中心；
 //! - `x_sync`：X（Twitter）API / RSS 动态定时拉取；
 //! - `qzone_sync`：QQ 空间历史说说与媒体资源同步。
 
 use axum::{
     Json,
-    extract::State,
+    extract::{Path, State},
     http::{HeaderMap, StatusCode},
     response::IntoResponse,
 };
 use serde::Serialize;
 use sqlx::SqlitePool;
+use std::sync::OnceLock;
 
 use crate::AppState;
 
+pub mod provider;
 #[cfg(feature = "sync")]
 pub mod qzone_sync;
 #[cfg(feature = "sync")]
 pub mod x_sync;
 
-#[cfg(feature = "sync")]
-use std::sync::{
-    OnceLock,
-    atomic::{AtomicBool, Ordering},
+pub use provider::{
+    ProviderInfo, ProviderSyncCount, ProviderSyncResult, SyncFuture, SyncProvider, SyncRegistry,
 };
+
+#[cfg(feature = "sync")]
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[cfg(feature = "sync")]
 static GLOBAL_SYNC_CTX: OnceLock<(tokio::runtime::Handle, SqlitePool)> = OnceLock::new();
 #[cfg(feature = "sync")]
 static GLOBAL_RESCAN_RUNNING: AtomicBool = AtomicBool::new(false);
+static DEFAULT_REGISTRY: OnceLock<SyncRegistry> = OnceLock::new();
 
-/// 全局补扫结果摘要。
+/// 返回全局默认外部同步提供者注册中心。
+///
+/// 启用 `sync` 特性时自动注册内置的 `x`（X / Twitter）与 `qzone`（QQ 空间）提供者；
+/// 未启用 `sync` 特性时返回空注册表。
+pub fn default_registry() -> &'static SyncRegistry {
+    DEFAULT_REGISTRY.get_or_init(|| {
+        #[allow(unused_mut)]
+        let mut reg = SyncRegistry::new();
+        #[cfg(feature = "sync")]
+        {
+            reg.register(provider::XSyncProvider);
+            reg.register(provider::QzoneSyncProvider);
+        }
+        reg
+    })
+}
+
+/// 全局补扫结果摘要（保留旧版 `x_*` / `qzone_*` 字段兼容，同时附带通用 `providers` 明细）。
 #[derive(Debug, Clone, Serialize)]
 pub struct GlobalRescanReport {
     pub ok: bool,
@@ -37,6 +59,7 @@ pub struct GlobalRescanReport {
     pub qzone_inserted: usize,
     pub x_error: Option<String>,
     pub qzone_error: Option<String>,
+    pub providers: Vec<ProviderSyncResult>,
 }
 
 /// 注册全局同步上下文（供桌面端 GUI 按钮直接触发后台全量补扫）。
@@ -61,7 +84,7 @@ pub fn is_global_rescan_running() -> bool {
     false
 }
 
-/// 全局重新扫描起始时间之后的全部 X 推文与 QQ 空间说说，补录遗漏动态并回填规范化引用链接。
+/// 通过 [`SyncRegistry`] 全局重新扫描所有已启用外部同步源的遗漏动态。
 #[cfg(feature = "sync")]
 pub async fn rescan_all_missed_moments(pool: &SqlitePool) -> Result<GlobalRescanReport, String> {
     if GLOBAL_RESCAN_RUNNING.swap(true, Ordering::SeqCst) {
@@ -75,41 +98,31 @@ pub async fn rescan_all_missed_moments(pool: &SqlitePool) -> Result<GlobalRescan
     }
     let _guard = ResetGuard;
 
-    crate::logger::info(
-        "[Global Rescan] 开始全局重新扫描起始时间后的 X 推文与 QQ 空间说说...".to_string(),
-    );
+    crate::logger::info("[Global Rescan] 开始通过 SyncRegistry 执行全局重新扫描...".to_string());
 
-    let (x_inserted, x_error) = match x_sync::rescan_owner_x_tweets(pool).await {
-        Ok(n) => (n, None),
-        Err(e) => {
-            crate::logger::error(format!("[Global Rescan] X 推文重扫失败: {}", e));
-            (0, Some(e))
-        }
-    };
+    let providers = default_registry().rescan_all(pool).await;
+    let x_res = providers.iter().find(|p| p.id == "x");
+    let qzone_res = providers.iter().find(|p| p.id == "qzone");
 
-    let (qzone_inserted, qzone_error) = if crate::config::qzone_sync_enabled() {
-        match qzone_sync::rescan_qzone_moments_since_start(pool).await {
-            Ok(n) => (n, None),
-            Err(e) => {
-                crate::logger::error(format!("[Global Rescan] QQ 空间说说重扫失败: {}", e));
-                (0, Some(e))
-            }
-        }
-    } else {
-        (0, None)
-    };
+    let x_inserted = x_res.map(|p| p.inserted).unwrap_or(0);
+    let qzone_inserted = qzone_res.map(|p| p.inserted).unwrap_or(0);
+    let x_error = x_res.and_then(|p| p.error.clone());
+    let qzone_error = qzone_res.and_then(|p| p.error.clone());
+    let ok = providers.iter().all(|p| p.ok);
 
+    let total_inserted: usize = providers.iter().map(|p| p.inserted).sum();
     crate::logger::info(format!(
-        "[Global Rescan] 全局重扫完成：补录 X 推文 {} 条、QQ 空间说说 {} 条",
-        x_inserted, qzone_inserted
+        "[Global Rescan] 全局重扫完成：共补录 {} 条（X {} 条、QQ 空间 {} 条）",
+        total_inserted, x_inserted, qzone_inserted
     ));
 
     Ok(GlobalRescanReport {
-        ok: x_error.is_none() && qzone_error.is_none(),
+        ok,
         x_inserted,
         qzone_inserted,
         x_error,
         qzone_error,
+        providers,
     })
 }
 
@@ -140,6 +153,72 @@ pub fn trigger_global_rescan_background() -> Result<(), String> {
 #[cfg(not(feature = "sync"))]
 pub fn trigger_global_rescan_background() -> Result<(), String> {
     Err("当前构建未启用 `sync` 特性".to_string())
+}
+
+/// 博主 Web 端查询已注册外部同步提供者列表：`GET /api/owner/sync/providers`。
+pub async fn api_owner_sync_providers(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    if !crate::page::is_owner_logged_in(&state, &headers).await {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({ "ok": false, "error": "仅博主本人可查看同步提供者列表" })),
+        )
+            .into_response();
+    }
+    let providers = default_registry().list_info();
+    (
+        StatusCode::OK,
+        Json(serde_json::json!({ "ok": true, "providers": providers })),
+    )
+        .into_response()
+}
+
+/// 博主 Web 端按提供者 ID 触发单源增量同步：`POST /api/owner/sync/trigger/:id`。
+pub async fn api_owner_sync_trigger(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> impl IntoResponse {
+    if !crate::page::is_owner_logged_in(&state, &headers).await {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({ "ok": false, "error": "仅博主本人可触发外部平台同步" })),
+        )
+            .into_response();
+    }
+    match default_registry().sync_one(&id, &state.content_pool).await {
+        None => (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({
+                "ok": false,
+                "error": format!("未找到外部同步提供者: {}", id)
+            })),
+        )
+            .into_response(),
+        Some(Ok(count)) => (
+            StatusCode::OK,
+            Json(serde_json::json!({
+                "ok": true,
+                "provider": id,
+                "inserted": count.total(),
+                "moments": count.moments,
+                "diaries": count.diaries,
+                "albums": count.albums
+            })),
+        )
+            .into_response(),
+        Some(Err(err)) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({
+                "ok": false,
+                "provider": id,
+                "error": err
+            })),
+        )
+            .into_response(),
+    }
 }
 
 /// 博主 Web 端全局重新扫描未同步动态接口：`POST /api/owner/sync/rescan`。

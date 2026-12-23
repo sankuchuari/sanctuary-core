@@ -461,17 +461,13 @@ pub async fn run() {
 
     if config::enable_sync() {
         sync::register_global_sync_pool(tokio::runtime::Handle::current(), content_pool.clone());
-        #[cfg(feature = "sync")]
-        {
-            x_sync::spawn_x_sync_loop(content_pool.clone());
-            qzone_sync::spawn_qzone_sync_loop(content_pool.clone());
-        }
+        sync::default_registry().spawn_all(content_pool.clone());
     }
 
     let state = AppState {
         pool,
         content_pool,
-        live: LiveHub::new(),
+        live: live::new_live_hub(),
     };
     live_ingest::spawn_ingest_servers(state.live.clone());
     {
@@ -498,7 +494,10 @@ pub async fn run() {
     let mut app = Router::new()
         .route("/api/time", get(api_standard_time));
     if config::enable_sync() {
-        app = app.route("/api/owner/sync/rescan", post(sync::api_owner_global_rescan));
+        app = app
+            .route("/api/owner/sync/providers", get(sync::api_owner_sync_providers))
+            .route("/api/owner/sync/trigger/:id", post(sync::api_owner_sync_trigger))
+            .route("/api/owner/sync/rescan", post(sync::api_owner_global_rescan));
         #[cfg(feature = "sync")]
         {
             app = app
@@ -2869,7 +2868,10 @@ async fn api_live_quality(
             "fps": fps,
         }))
         .into_response(),
-        Err((status, msg)) => (status, Json(serde_json::json!({ "ok": false, "error": msg }))).into_response(),
+        Err((code, msg)) => {
+            let status = StatusCode::from_u16(code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+            (status, Json(serde_json::json!({ "ok": false, "error": msg }))).into_response()
+        }
     }
 }
 
