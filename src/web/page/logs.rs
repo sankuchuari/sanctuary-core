@@ -96,7 +96,7 @@ pub async fn logs_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
     } else {
         format!(
             r#"<div class="logs-layout">
-          <aside class="logs-timeline-aside">
+          <aside class="logs-timeline-aside" data-sc-sidebar="expanded" data-sc-sidebar-kind="timeline">
             <nav class="tl-nav-list" id="logsTimelineNav">
               <div class="tl-active-pill" id="tlActivePill"></div>
               {timeline_items_html}
@@ -765,10 +765,10 @@ pub async fn log_detail_page(
           </div>
         </div>
 
-        <div class="log-detail-layout">
+        <div class="log-detail-layout" data-sc-reader-layout>
           {toc_aside_html}
 
-          <article class="m3-card" style="padding:28px 32px;">
+          <article class="m3-card" data-sc-reader="article" style="padding:28px 32px;">
             <header style="margin-bottom:20px;padding-bottom:16px;border-bottom:1px solid var(--md-sys-color-outline-variant);">
               <h1 style="font-size:26px;font-weight:800;line-height:1.35;margin-bottom:12px;">{title}</h1>
               <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;font-size:13px;color:var(--md-sys-color-on-surface-variant);">
@@ -777,7 +777,7 @@ pub async fn log_detail_page(
               </div>
             </header>
 
-            <div id="logArticleBody" class="md-rich-body">{rendered_body_html}</div>
+            <div id="logArticleBody" class="md-rich-body" data-sc-reader-body>{rendered_body_html}</div>
           </article>
         </div>
 

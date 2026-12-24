@@ -2161,6 +2161,18 @@
   }
 
   /* 标准化 Toast 与侧边栏扩展钩子（供第三方主题或后续组件复用） */
+  .sc-toast-host {
+    position: fixed;
+    left: 50%;
+    bottom: var(--sc-toast-bottom);
+    transform: translateX(-50%);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    pointer-events: none;
+    z-index: 400;
+  }
   .sc-toast {
     position: fixed;
     left: 50%;
@@ -2170,15 +2182,37 @@
     border-radius: var(--sc-toast-radius);
     background: var(--sc-toast-bg);
     color: var(--sc-toast-fg);
+    font-size: 13px;
+    font-weight: 500;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
     transition: opacity var(--sc-toast-duration) var(--sc-motion-ease), transform var(--sc-toast-duration) var(--sc-motion-ease);
     z-index: 400;
   }
+  .sc-toast-host .sc-toast {
+    position: relative;
+    left: auto;
+    bottom: auto;
+    transform: translateY(8px);
+    opacity: 0;
+    pointer-events: auto;
+  }
+  .sc-toast-host .sc-toast.is-visible {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  .sc-toast-host .sc-toast.is-leaving {
+    opacity: 0;
+    transform: translateY(8px);
+  }
   [data-sc-sidebar] {
-    width: var(--sc-sidebar-width);
     transition: width var(--sc-sidebar-transition), transform var(--sc-sidebar-transition);
+  }
+  [data-sc-sidebar]:not(.logs-timeline-aside):not(.moments-timeline-aside):not(.outline-sidebar):not(.live-chat-sidebar) {
+    width: var(--sc-sidebar-width);
   }
   [data-sc-sidebar="collapsed"] {
     width: var(--sc-sidebar-collapsed-width);
+    overflow: hidden;
   }
 
   /* 无障碍：高对比度增强（系统偏好或显式 data-contrast="high"） */

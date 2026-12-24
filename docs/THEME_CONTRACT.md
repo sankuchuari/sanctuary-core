@@ -88,17 +88,30 @@ sanctuary-core --validate-style styles/My-Theme.style
 为确保主程序升级时不破坏第三方主题，Sanctuary Core 承诺以下核心 DOM 节点与属性保持稳定：
 
 1. **稳定核心节点 ID**：
-   - 壳层与过渡：`#sanctuarySplash`、`#sanctuarySplashCanvas`、`#pjaxProgressBar`、`#pjaxMain`
+   - 壳层与过渡：`#sanctuarySplash`、`#sanctuarySplashCanvas`、`#pjaxProgressBar`、`#pjaxMain`、`#sanctuaryToastHost`
    - 背景与光标层：`#sanctuaryBgImage`、`#bgTrianglesCanvas`、`#sanctuaryCursorDot`、`#sanctuaryCursorRing`
    - 顶栏与工具区：`#stdClock`、`#paletteToggleBtn`、`#themeModeBtn`、`#themePopover`、`#hueRangeInput`
    - 音乐播放器：`#musicPlayerWrap`、`#mpCoverBtn`、`#mpPlayPauseBtn`、`#mpPrevBtn`、`#mpNextBtn`、`#mpSeekBar`、`#mpPlaylistPop`
    - 内容卡片锚点：`#moment-{id}`、`#log-card-{id}`、`#comment-{uid}`
-2. **稳定状态与交互属性**：
-   - `html[data-theme="light" | "dark"]`：明暗模式状态；
+2. **稳定语义化 `data-sc-*` 契约钩子**（已全站预埋，推荐第三方主题优先以属性选择器挂载，避免耦合局部实现类名）：
+
+| 区域 | 属性钩子 | 所在节点 / 说明 |
+| :--- | :--- | :--- |
+| **全局容器** | `[data-sc-container]` | 主壳层 `.container` |
+| **导航栏** | `[data-sc-nav="topbar"]` / `[data-sc-nav="tabs"]` / `[data-sc-nav-item="moments\|logs\|albums\|ama"]` | 顶栏 `<header>`、分区导航 `<nav>` 及 4 个分区链接 |
+| **侧边栏** | `[data-sc-sidebar="expanded\|collapsed"]` + `[data-sc-sidebar-kind="timeline\|moments-timeline\|toc\|editor-outline\|live-chat"]` | 日志/说说时间轴、文章目录、编辑器大纲、直播聊天侧栏 |
+| **文章阅读器** | `[data-sc-reader-layout]` / `[data-sc-reader="article"]` / `[data-sc-reader-body]` / `[data-sc-reader-toc]` | 日志详情页双栏布局、正文卡片、Markdown 正文容器与目录侧栏 |
+| **弹窗与灯箱** | `[data-sc-dialog="confirm\|delete-activity\|album-trash\|lightbox"]` + `[data-sc-dialog-panel]` | 全站确认弹窗、删除动态弹窗、相册回收站弹窗、相册与通用灯箱（均带 `role="dialog" aria-modal="true"`） |
+| **通知提示** | `[data-sc-toast-host]` / `[data-sc-toast]` / `[data-sc-toast-type]` | `#sanctuaryToastHost` 宿主与运行时 `window.showSanctuaryToast(message, { type, duration })` |
+| **媒体播放器** | `[data-sc-player="music\|video\|live"]` / `[data-sc-player-controls]` / `[data-sc-player-play]` / `[data-sc-player-progress]` | 顶栏音乐胶囊、自定义视频播放器、直播间播放器控件 |
+| **浮层面板** | `[data-sc-popover="theme"]` | 顶栏色调自定义浮层 `#themePopover` |
+| **无障碍与主题状态** | `html[data-theme="dark"]` / `html[data-motion="reduced"]` / `html[data-contrast="high"]` | 首屏脚本与 `matchMedia` 实时同步（支持 `localStorage` 键 `sanctuary_theme` / `sanctuary_motion` / `sanctuary_contrast` 覆盖） |
+
+3. **稳定状态与交互属性**：
    - `html.sanctuary-splash-active`：开屏过渡状态；
    - `#pjaxMain.pjax-leaving` / `#pjaxMain.pjax-entering`：PJAX 页面切换钩子；
    - `data-ym`、`data-images`、`data-likes`、`data-comments`、`data-views`：动态卡片与统计数据属性。
-3. **职责边界原则**：
+4. **职责边界原则**：
    - **CSS 只负责展示**，不通过 CSS 隐藏或阻断关键业务表单与鉴权交互；
    - **主题 JS 不应覆写核心业务请求**（登录、点赞、评论、媒体上传、直播播放）；
    - **容错兜底**：主题磁盘目录缺失或 `manifest.json` 解析失败时，`sanctuary-style` 自动回退至编译期内嵌的 `Material-Design-3.style`。

@@ -401,7 +401,7 @@ pub async fn moments_page(State(state): State<AppState>, headers: HeaderMap) -> 
         format!(
             r#"
             <div class="moments-layout">
-              <aside class="moments-timeline-aside" aria-label="说说时间轴">
+              <aside class="moments-timeline-aside" data-sc-sidebar="expanded" data-sc-sidebar-kind="moments-timeline" aria-label="说说时间轴">
                 <nav class="moments-tl-nav" id="momentsTimelineNav">
                   {timeline_html}
                 </nav>

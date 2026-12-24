@@ -141,5 +141,5 @@ styles/
 ## 5. 开发与迁移注意事项
 
 - **禁止跨目录路径引用**：`manifest.json` 中的 `styles`、`scripts` 和 `background` 路径仅允许引用当前 `.style` 包内的相对路径，任何包含 `..` 或绝对路径的引用都会被安全校验拦截。
-- **保留核心 DOM 钩子 ID**：若重写 `styles/` 或 `scripts/`，请保留 `#sanctuaryBgImage`、`#bgTrianglesCanvas` 以及页面核心交互节点 ID，以确保服务端渲染的 HTML 壳层正常挂载。
+- **优先使用语义化 `data-sc-*` DOM 契约钩子**：服务端模板与默认运行时已全站预埋 `[data-sc-container]`、`[data-sc-nav]`、`[data-sc-sidebar]`、`[data-sc-reader]`、`[data-sc-dialog]`、`[data-sc-toast-host]`、`[data-sc-player]`、`[data-sc-popover]` 以及 `html[data-motion="reduced"]` / `html[data-contrast="high"]` 钩子（并暴露 `window.showSanctuaryToast`）。编写自定义主题时优先针对这些稳定属性选择器与 `--sc-*` 令牌覆写，同时保留 `#sanctuaryBgImage`、`#bgTrianglesCanvas`、`#sanctuaryToastHost` 等核心节点 ID（完整清单见 [`docs/THEME_CONTRACT.md`](../THEME_CONTRACT.md)）。
 - **图片体积建议**：网页背景图推荐使用 `.webp` 或 `.avif` 格式，单张大小控制在 `300 KB – 1.5 MB` 以内，以获得最佳首屏加载体验。

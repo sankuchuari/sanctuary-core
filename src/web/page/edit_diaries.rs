@@ -171,7 +171,7 @@ pub fn render_edit_diaries_page(
         </div>
 
         <div class="editor-workbench">
-          <aside class="outline-sidebar">
+          <aside class="outline-sidebar" data-sc-sidebar="expanded" data-sc-sidebar-kind="editor-outline">
             <div class="outline-header">
               <span>大纲</span>
               <span id="outlineCount" style="font-size:11px;color:var(--md-sys-color-outline);">0 节</span>

@@ -169,7 +169,7 @@ pub(super) fn build_log_toc_aside(markdown_body: &str) -> String {
 
     format!(
         r#"
-        <aside class="logs-timeline-aside">
+        <aside class="logs-timeline-aside" data-sc-sidebar="expanded" data-sc-sidebar-kind="toc" data-sc-reader-toc>
           <div style="font-size:11.5px;font-weight:700;letter-spacing:1.4px;color:var(--md-sys-color-outline);margin-bottom:10px;padding-left:14px;">CONTENTS</div>
           <nav class="tl-nav-list" id="logTocNav">
             <div class="tl-progress-track">
