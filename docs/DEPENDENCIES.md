@@ -64,6 +64,26 @@
 - **现象**：启用 `live` 特性时，锁定的 `webrtc 0.12.0` → `webrtc-dtls 0.11.0` → `p256 0.13.2` / `p384 0.13.1` 间接引入 `crypto-bigint 0.5.5`，触发常时间实现时序差异通告（`RUSTSEC-2026-0387`）。关闭 `live` 特性（`--no-default-features` 或 OpenWrt 构建）不受影响。
 - **上游状态与处理策略**：上游 `webrtc-rs/webrtc` 已在 `v0.17.3` 中通过将 `p256`/`p384` 升级至 `0.14` 修复该问题。由于从 `webrtc 0.12.0` 跨越至 `0.17.x` 涉及 API 变更且需重估 `patches/webrtc-ice` 的双栈与 `prflx`/nomination 补丁，当前已在 `deny.toml` 中显式登记并追踪，待专项升级并在真实 IPv4/IPv6 双栈环境完成 OBS → WHEP 实测验证后一并移除豁免。
 
+### `quick-xml 0.30.0`（RUSTSEC-2026-0194 / RUSTSEC-2026-0195，仅 Linux `gui` 特性）
+
+- **现象**：启用 `gui` 特性在 Linux 目标上构建时，`eframe 0.29.1` → `egui-winit 0.29.1` → `accesskit_winit` → `accesskit_unix` → `atspi-common` → `zbus_xml 4.0.0` 间接锁定 `quick-xml 0.30.0`，触发属性查重二次复杂度（`RUSTSEC-2026-0194`）与命名空间声明无界分配（`RUSTSEC-2026-0195`）两项 DoS 通告。
+- **影响评估与处理策略**：`zbus_xml` 仅用于 Linux 桌面端本地 AT-SPI 辅助功能的 D-Bus 自省 XML，不接触任何来自公网的不受信任 XML 输入；所有无头服务器与 OpenWrt 构建均不包含该依赖。已在 `deny.toml` 豁免，待后续随 `eframe` 大版本升级一并消解。
+
+### `libsqlite3-sys 0.30.1`（CVE-2026-119375 / RUSTSEC-2026-0459）
+
+- **现象**：`sqlx-sqlite 0.8.6` 锁定 `libsqlite3-sys 0.30.1`（内置 SQLite `< 3.54.0`），打开页大小不匹配的本地数据库与恶意构造的同名 `-wal` 文件时可能泄露未初始化页缓存内存。
+- **影响评估与处理策略**：攻击前提是进程打开攻击者提供的本地数据库文件及配套 `-wal` 文件；`sanctuary-core` 仅读写自有数据目录下的单个本地 SQLite 数据库，不加载外部上传的 SQLite 文件。已在 `deny.toml` 登记豁免，待上游 `sqlx` 发布升级至新版 `libsqlite3-sys` 后跟进升级。
+
+### `chrono 0.4.46`（RUSTSEC-2026-0543，Unmaintained）
+
+- **现象**：直接依赖 `chrono` 被 RustSec 标记为不再维护（unmaintained），上游推荐迁移至 `jiff` 或 `time`。
+- **处理策略**：当前版本无已知安全漏洞且属于非破坏性维护通告；已在 `deny.toml` 豁免，并在后续 `1.x` 迭代中择机平滑迁移至 `jiff` 或 `time`（保持对外时间字符串与 SQLite 存储格式完全兼容）。
+
+### `curve25519-dalek 4.1.3`（RUSTSEC-2026-0620，仅 `live` 特性）
+
+- **现象**：启用 `live` 特性时，`webrtc 0.12.0` → `webrtc-dtls 0.11.0` → `x25519-dalek 2.0.1` 引入 `curve25519-dalek 4.1.3`，其 AVX-512 后端存在标量乘法算术缺陷。
+- **影响评估与处理策略**：根据通告说明，在 `4.0.0–4.1.3` 中 AVX-512 后端仅在使用 **nightly** 编译器且处于 AVX-512 CPU 时才会启用，且 `x25519-dalek` 使用的 x-only 乘法明确不受该缺陷影响。本项目固定使用 `stable` 工具链（见 `rust-toolchain.toml`）且仅通过 `x25519-dalek` 间接调用，实际不受影响；已在 `deny.toml` 豁免，待 `webrtc` 升级后同步更新。
+
 ## 6. 自动化依赖治理与安全基线
 
 - **策略配置（`deny.toml`）**：统一约束 RustSec 安全通告（`advisories`）、SPDX 许可证白名单（`licenses`）、禁用通配符与禁止进入活跃图的 crate（`bans`）以及仅允许 `crates.io` 来源（`sources`）。
