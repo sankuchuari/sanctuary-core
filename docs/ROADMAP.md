@@ -35,7 +35,8 @@
 - [x] **依赖治理与安全基线收敛**：落地 `deny.toml`（`cargo-deny` 审计、许可证白名单与 `rsa` 活跃图禁用）、`.github/workflows/security.yml` 定期安全审计、`.github/dependabot.yml` 分组依赖更新与 `ci.yml` 无头全特性编译矩阵校验，并完成 `webrtc 0.12.0` / `RUSTSEC-2026-0387` 上游评估记录。
 - [ ] **上游 `webrtc` 0.17+ 专项回归验证**：评估 `patches/webrtc-ice` 是否可回归上游并完成真实 IPv4/IPv6 双栈 OBS → WHEP 实测验证；同步跟进 `sqlx`、`rustls`、`image`、`tokio` 等常规安全升级。
 - [x] **扩展边界平滑统一与大文件瘦身**：参考 `SyncProvider` 为 `src/media/music/` 提炼 `MusicProvider` / `MusicRegistry` 统一内部接口（保持配置与 `/api/music/*` 100% 兼容）；按职责拆分 `src/media/music/`、`src/media/link_preview/` 与 `src/sync/qzone_sync/`。
-- [ ] **`.style` 主题工具链与 HTTP 级集成测试**：补齐 `.style` 主题包校验工具与最小骨架，预埋只增不删的稳定 `data-*` / `id` 钩子，并补充 Axum 路由级集成测试与 `link_preview` SSRF 边界测试。
+- [x] **`.style` 主题工具链与扩展能力落地**：落地 `sanctuary-style` 静态校验器（`--validate-style`）与最小增量覆写骨架（`--init-style` + `styles/Minimal-Template.style/`），补齐 12 类 `--sc-*` 令牌与 `manifest.json` 的 `motion` / `accessibility` / `tokens` 声明式扩展。
+- [ ] **HTTP 级集成测试补齐**：补充 Axum 路由级集成测试（`/style-assets/*` 白名单、Sync/Music 端点鉴权）与 `link_preview` SSRF 边界测试。
 
 ## 4. `v2.0.0`（重大版本里程碑）
 

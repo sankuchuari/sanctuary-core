@@ -1,0 +1,71 @@
+/* ==========================================================================
+ * Sanctuary Core 最小自定义主题覆写模板（styles/overrides.css）
+ *
+ * 使用方法：
+ *   1. 复制整个 Minimal-Template.style/ 为 <你的主题名>.style/（或运行
+ *      `sanctuary-core --init-style <你的主题名>`）；
+ *   2. 在 manifest.json 中修改 name / tokens / motion / accessibility；
+ *   3. 按需取消注释下方 12 类 --sc-* 变量或添加组件样式覆写；
+ *   4. 运行 `sanctuary-core --validate-style styles/<你的主题名>.style` 校验。
+ * ========================================================================== */
+
+:root {
+  /* 1. 导航栏（高度、位置、背景、透明度、悬停） */
+  /* --sc-nav-height: 56px; */
+  /* --sc-nav-position: sticky; */
+  /* --sc-nav-bg: color-mix(in srgb, var(--md-sys-color-surface) 84%, transparent); */
+  /* --sc-nav-opacity: 0.98; */
+  /* --sc-nav-hover-transform: translateY(-2px); */
+
+  /* 2. 侧边栏（宽度、折叠宽度、展开过渡） */
+  /* --sc-sidebar-width: 280px; */
+  /* --sc-sidebar-collapsed-width: 64px; */
+
+  /* 3. 按钮（形状、颜色、悬停、点击反馈） */
+  /* --sc-btn-radius: 12px; */
+  /* --sc-btn-hover-opacity: 0.9; */
+  /* --sc-btn-active-scale: 0.97; */
+
+  /* 4. 输入框（边框、焦点状态、圆角、背景） */
+  /* --sc-input-radius: 12px; */
+  /* --sc-input-focus-ring: 0 0 0 3px color-mix(in srgb, var(--md-sys-color-primary) 22%, transparent); */
+
+  /* 5. 弹窗与灯箱（遮罩、模糊、尺寸、位置、时长） */
+  /* --sc-dialog-backdrop: rgba(10, 12, 18, 0.82); */
+  /* --sc-dialog-blur: 16px; */
+  /* --sc-dialog-max-width: min(90vw, 860px); */
+
+  /* 6. 通知提示 Toast（配色、圆角、底边距、时长） */
+  /* --sc-toast-radius: 14px; */
+  /* --sc-toast-bottom: 28px; */
+
+  /* 7. 滚动条（宽度、颜色、轨道、圆角） */
+  /* --sc-scrollbar-width: 8px; */
+  /* --sc-scrollbar-radius: 999px; */
+
+  /* 8. 文章阅读器（正文宽度、字体、字号、行距、目录宽） */
+  /* --sc-reader-max-width: 740px; */
+  /* --sc-reader-font-size: 15.5px; */
+  /* --sc-reader-line-height: 1.8; */
+
+  /* 9. 媒体播放器（控制栏背景、强调色、进度条高、按钮尺寸） */
+  /* --sc-player-controls-bg: rgba(14, 16, 22, 0.78); */
+  /* --sc-player-bar-height: 5px; */
+
+  /* 10. 响应式布局（桌面 / 平板 / 手机独立容器宽度） */
+  /* --sc-container-width-desktop: min(68vw, 1080px); */
+  /* --sc-container-width-tablet: 92vw; */
+  /* --sc-container-width-mobile: 96vw; */
+}
+
+@media (max-width: 900px) {
+  /* 平板端覆写 */
+}
+
+@media (max-width: 600px) {
+  /* 手机端覆写 */
+}
+
+html[data-theme="dark"] {
+  /* 夜间模式覆写 */
+}

@@ -6,9 +6,12 @@
 use std::{path::PathBuf, sync::OnceLock};
 
 pub use sanctuary_style::{
-    DEFAULT_STYLE_PACK, LoadedStylePack, STYLES_DIR, StyleBackgroundConfig, StyleEffectsConfig,
-    StylePackManifest, build_background_override_css, is_safe_relative_asset_path,
-    normalize_style_pack_dir_name, resolve_style_asset,
+    DEFAULT_STYLE_PACK, LoadedStylePack, STYLES_DIR, StyleAccessibilityConfig,
+    StyleBackgroundConfig, StyleEffectsConfig, StyleMotionConfig, StylePackManifest,
+    StylePackValidationReport, ValidationIssue, ValidationSeverity, build_background_override_css,
+    build_theme_override_css, is_safe_css_token_name, is_safe_css_value,
+    is_safe_relative_asset_path, normalize_style_pack_dir_name, resolve_style_asset,
+    scaffold_minimal_style_pack, validate_style_pack,
 };
 
 /// 返回指定样式包在运行期磁盘上的目录路径（`<app_base_dir>/styles/<name>.style`）。

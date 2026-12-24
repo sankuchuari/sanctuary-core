@@ -47,23 +47,40 @@ My-Custom-Theme.style/
   - `assets/`：上述图片格式 + `ico` + 网页字体（`woff2`、`woff`、`ttf`、`otf`）
 - **禁止访问**：`manifest.json`、`scripts/`、`styles/` 以及 `.js` / `.json` / `.html` 等非静态媒体文件。
 
-## 3. 标准化 CSS 变量（Design Tokens）
+## 3. 标准化 CSS 变量（Design Tokens）与声明式扩展
 
-通用外观优先通过 CSS 变量覆盖，而无需向 `manifest.json` 堆砌过多细粒度字段。`Material-Design-3.style/styles/base.css` 已提供以下语义化默认变量：
+通用外观优先通过 `--sc-*` CSS 变量或 `manifest.json` 的 `tokens` / `motion` / `accessibility` 声明式字段覆盖，而无需复制整套样式表。`Material-Design-3.style/styles/base.css` 已完整覆盖以下 12 类扩展能力并保持默认视觉零回归：
 
-| 类别 | CSS 变量 | 默认值 | 说明 |
+| 扩展方向 | 核心 CSS 变量 / 清单字段 | 默认值 | 说明 |
 | :--- | :--- | :--- | :--- |
-| **色相与主题色** | `--brand-hue` / `--md-sys-color-*` | `32` / M3 色阶 | 全站动态色相与明暗色阶（夜间由 `html[data-theme="dark"]` 切换） |
-| **容器与阅读宽度** | `--sc-container-width` / `--sc-reader-max-width` | `min(68vw, 1080px)` / `760px` | 主内容容器宽度与日志正文阅读宽度 |
-| **导航与顶栏** | `--sc-nav-height` / `--sc-nav-tile-height` | `54px` / `76px` | 顶栏高度与四宫格导航磁贴高度 |
-| **圆角层级** | `--sc-radius-sm` / `--sc-radius-md` / `--sc-radius-lg` / `--sc-radius-pill` | `12px` / `16px` / `20px` / `999px` | 输入框、媒体、卡片与胶囊按钮圆角 |
-| **动效与缓动** | `--sc-motion-fast` / `--sc-motion-normal` / `--sc-motion-slow` / `--sc-motion-ease` | `0.15s` / `0.24s` / `0.42s` / `cubic-bezier(0.22, 1, 0.36, 1)` | 全局过渡速度与缓动曲线 |
-| **滚动条** | `--sc-scrollbar-width` / `--sc-scrollbar-thumb` | `8px` / `var(--md-sys-color-outline-variant)` | 自定义滚动条尺寸与颜色 |
-| **字体栈** | `--sc-font-sans` / `--sc-font-mono` | 系统无衬线 / 等宽字体 | 可配合 `assets/fonts/*.woff2` 覆盖 |
+| **导航栏** | `--sc-nav-height` / `--sc-nav-tile-height` / `--sc-nav-position` / `--sc-nav-bg` / `--sc-nav-opacity` / `--sc-nav-blur` / `--sc-nav-hover-border` / `--sc-nav-hover-transform` | `54px` / `76px` / `relative` / `transparent` / `1` | 独立控制顶栏高度、定位（如 `sticky`）、透明度、毛玻璃与悬停反馈 |
+| **侧边栏** | `--sc-sidebar-width` / `--sc-sidebar-collapsed-width` / `--sc-sidebar-transition` | `280px` / `64px` / `var(--sc-motion-normal) var(--sc-motion-ease)` | 配合 `[data-sc-sidebar]` 与 `[data-sc-sidebar="collapsed"]` 控制宽度与折叠过渡 |
+| **按钮** | `--sc-btn-radius` / `--sc-btn-bg` / `--sc-btn-fg` / `--sc-btn-hover-opacity` / `--sc-btn-active-scale` | `999px` / M3 主色 / `0.92` / `0.98` | 统一控制形状、配色、悬停透明度与点击缩放反馈 |
+| **输入框** | `--sc-input-radius` / `--sc-input-bg` / `--sc-input-border` / `--sc-input-focus-border` / `--sc-input-focus-ring` | `12px` / M3 表面与描边 / `none` | 控制表单输入框圆角、背景、边框与聚焦光环 |
+| **弹窗与灯箱** | `--sc-dialog-backdrop` / `--sc-dialog-blur` / `--sc-dialog-max-width` / `--sc-dialog-radius` / `--sc-dialog-align` / `--sc-dialog-duration` | `rgba(8,9,12,0.84)` / `14px` / `min(88vw, 820px)` / `20px` | 控制灯箱与弹窗遮罩、模糊、尺寸、对齐与淡入时长 |
+| **通知提示** | `--sc-toast-bg` / `--sc-toast-fg` / `--sc-toast-radius` / `--sc-toast-bottom` / `--sc-toast-duration` | 反转表面色 / `999px` / `24px` | 配合 `.sc-toast` 统一控制 Toast 样式、底边距与过渡动画 |
+| **滚动条** | `--sc-scrollbar-width` / `--sc-scrollbar-thumb` / `--sc-scrollbar-track` / `--sc-scrollbar-radius` | `8px` / `outline-variant` / `transparent` / `999px` | 同时兼容标准 `scrollbar-color` 与 WebKit `::-webkit-scrollbar` |
+| **文章阅读器** | `--sc-reader-max-width` / `--sc-reader-font-family` / `--sc-reader-font-size` / `--sc-reader-line-height` / `--sc-reader-toc-width` | `760px` / `--sc-font-sans` / `15px` / `1.75` / `220px` | 控制日志正文排版、宽度、字体、行距与目录栏宽 |
+| **媒体播放器** | `--sc-player-controls-bg` / `--sc-player-accent` / `--sc-player-bar-height` / `--sc-player-btn-size` / `--sc-music-pill-bg` / `--sc-music-pill-radius` | `rgba(16,18,22,0.72)` / 主色 / `4px` / `28px` | 覆盖视频播放控制条、进度条、按钮与顶栏音乐胶囊 |
+| **响应式布局** | `--sc-container-width-desktop` / `--sc-container-width-tablet` / `--sc-container-width-mobile` | `min(68vw, 1080px)` / `94vw` / `94vw` | 桌面（`>900px`）、平板（`<=900px`）、手机（`<=600px`）独立容器宽度 |
+| **无障碍** | `accessibility.high_contrast` / `accessibility.respect_reduced_motion` / `html[data-contrast="high"]` / `html[data-motion="reduced"]` | `false` / `true` | 同时响应系统 `prefers-contrast: more` 与 `prefers-reduced-motion: reduce` |
+| **动效配置** | `motion.enabled` / `motion.duration_scale` / `motion.easing` / `--sc-motion-fast` / `--sc-motion-normal` / `--sc-motion-slow` / `--sc-motion-ease` | `true` / `1.0` / `cubic-bezier(0.22, 1, 0.36, 1)` | 全局动效总开关、速度倍率（`0.25..=3.0`）与缓动曲线 |
+
+### CLI 校验与最小骨架脚手架
+
+仓库内置最小增量覆写骨架 `styles/Minimal-Template.style/`，同时主程序提供开箱即用的 CLI 工具：
+
+```bash
+# 1. 生成最小自定义 .style 主题包骨架（自动复用内置 Material-Design-3 基础层）
+sanctuary-core --init-style My-Theme
+
+# 2. 静态校验 manifest.json、路径穿越、/style-assets/* 白名单与 CSS 令牌安全
+sanctuary-core --validate-style styles/My-Theme.style
+```
 
 ### 无障碍支持约定
 
-- 主题应尊重系统 `@media (prefers-reduced-motion: reduce)` 偏好，在减少动态效果模式下禁用非必要位移动画与循环动效；
+- 主题应尊重系统 `@media (prefers-reduced-motion: reduce)` 与 `@media (prefers-contrast: more)` 偏好；
 - 主题应同时在默认日间模式与 `html[data-theme="dark"]` 夜间模式下保持文字与背景对比度达标。
 
 ## 4. Theme DOM Contract（稳定 DOM 接口契约）

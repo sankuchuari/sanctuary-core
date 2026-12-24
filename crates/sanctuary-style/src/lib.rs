@@ -1,15 +1,25 @@
 //! # 可迁移网页样式组件包（`.style`）与轻量安全压缩器（`sanctuary-style`）
 //!
 //! 独立于主服务运行时，方便社区开发者快速构建、校验与测试自定义 `.style` 主题包：
-//! - **清单配置（`manifest.json`）**：声明样式包名称、版本、CSS/JS 加载顺序、背景图设置与动效开关；
-//! - **背景图目录（`backgrounds/`）**：提供统一的静态背景图摆放位置，支持日/夜间双图、透明遮罩、
-//!   高斯模糊，并可通过 `enable_canvas_effect` 选择「关闭动效仅用背景图」或「背景图叠加画布动效」；
+//! - **清单配置（`manifest.json`）**：声明样式包名称、版本、CSS/JS 加载顺序、背景图设置、
+//!   动效配置（`motion`）、无障碍配置（`accessibility`）与声明式 CSS 令牌（`tokens`）；
+//! - **背景图与资源目录（`backgrounds/`、`assets/`）**：提供统一的静态背景图与字体/图标摆放位置，
+//!   支持日/夜间双图、透明遮罩、高斯模糊，并可通过 `enable_canvas_effect` 控制画布动效；
+//! - **校验与最小骨架（[`validate`]、[`scaffold`]）**：提供静态校验报告与最小自定义主题脚手架；
 //! - **编译期内嵌兜底**：自动回退至仓库内置的 `Material-Design-3.style`，保证独立分发二进制开箱即用；
 //! - **轻量压缩器（[`minify`]）**：移除注释与多余空白，同时严格保护字符串、正则与模板字面量。
 
 pub mod minify;
+pub mod scaffold;
+pub mod validate;
+
+pub use scaffold::scaffold_minimal_style_pack;
+pub use validate::{
+    StylePackValidationReport, ValidationIssue, ValidationSeverity, validate_style_pack,
+};
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
 /// 样式组件包根目录名（位于站点运行根目录下）。
@@ -48,6 +58,15 @@ pub struct StylePackManifest {
     /// 交互动效开关配置。
     #[serde(default)]
     pub effects: StyleEffectsConfig,
+    /// 全局动效速度、缓动曲线与总开关配置（可选，向后兼容）。
+    #[serde(default)]
+    pub motion: StyleMotionConfig,
+    /// 无障碍增强配置（可选，向后兼容）。
+    #[serde(default)]
+    pub accessibility: StyleAccessibilityConfig,
+    /// 声明式 CSS 自定义属性覆写表（键需为 `--*`，例如 `--sc-nav-height`、`--brand-hue`）。
+    #[serde(default)]
+    pub tokens: BTreeMap<String, String>,
 }
 
 /// 网页背景图与动效叠加配置。
@@ -92,6 +111,31 @@ pub struct StyleEffectsConfig {
     pub enable_custom_cursor: bool,
 }
 
+/// 全局动效速度、缓动曲线与总开关配置。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StyleMotionConfig {
+    /// 全局动效开关（`false` 时强制将全站过渡与动画时长降为极短并禁用平滑滚动）。
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// 动效时长缩放倍率（默认 `1.0`，有效区间 `0.25..=3.0`；`< 1.0` 更快，`> 1.0` 更舒缓）。
+    #[serde(default = "default_motion_scale")]
+    pub duration_scale: f32,
+    /// 全局默认缓动曲线（映射至 `--sc-motion-ease`）。
+    #[serde(default = "default_motion_easing")]
+    pub easing: String,
+}
+
+/// 无障碍增强配置。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StyleAccessibilityConfig {
+    /// 是否默认开启高对比度轮廓与焦点环增强。
+    #[serde(default)]
+    pub high_contrast: bool,
+    /// 是否遵循系统 `prefers-reduced-motion: reduce` 偏好（默认 `true`）。
+    #[serde(default = "default_true")]
+    pub respect_reduced_motion: bool,
+}
+
 fn default_pack_name() -> String {
     DEFAULT_STYLE_PACK.to_string()
 }
@@ -118,6 +162,12 @@ fn default_scrim_dark() -> String {
 }
 fn default_true() -> bool {
     true
+}
+fn default_motion_scale() -> f32 {
+    1.0
+}
+fn default_motion_easing() -> String {
+    "cubic-bezier(0.22, 1, 0.36, 1)".to_string()
 }
 fn default_styles_list() -> Vec<String> {
     vec![
@@ -159,6 +209,25 @@ impl Default for StyleEffectsConfig {
     }
 }
 
+impl Default for StyleMotionConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            duration_scale: default_motion_scale(),
+            easing: default_motion_easing(),
+        }
+    }
+}
+
+impl Default for StyleAccessibilityConfig {
+    fn default() -> Self {
+        Self {
+            high_contrast: false,
+            respect_reduced_motion: true,
+        }
+    }
+}
+
 impl Default for StylePackManifest {
     fn default() -> Self {
         serde_json::from_str(EMBEDDED_MANIFEST_JSON).unwrap_or_else(|_| Self {
@@ -171,6 +240,9 @@ impl Default for StylePackManifest {
             scripts: default_scripts_list(),
             background: StyleBackgroundConfig::default(),
             effects: StyleEffectsConfig::default(),
+            motion: StyleMotionConfig::default(),
+            accessibility: StyleAccessibilityConfig::default(),
+            tokens: BTreeMap::new(),
         })
     }
 }
@@ -246,6 +318,50 @@ pub fn is_safe_relative_asset_path(rel: &str) -> bool {
     has_normal
 }
 
+/// 校验声明式 CSS 自定义属性名是否安全（必须以 `--` 开头，且仅包含 ASCII 字母、数字、`-` 与 `_`）。
+pub fn is_safe_css_token_name(name: &str) -> bool {
+    let trimmed = name.trim();
+    if trimmed.len() <= 2 || !trimmed.starts_with("--") {
+        return false;
+    }
+    trimmed[2..]
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// 校验声明式 CSS 属性值是否安全（禁止空值、分号、花括号、注释起止与 `</style` 注入）。
+pub fn is_safe_css_value(val: &str) -> bool {
+    let trimmed = val.trim();
+    if trimmed.is_empty() || trimmed.len() > 256 {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.contains("</style") || lower.contains("expression(") || lower.contains("javascript:") {
+        return false;
+    }
+    !trimmed.contains(';')
+        && !trimmed.contains('{')
+        && !trimmed.contains('}')
+        && !trimmed.contains("/*")
+        && !trimmed.contains("*/")
+        && !trimmed.contains('\n')
+        && !trimmed.contains('\r')
+}
+
+/// 判断给定相对路径是否为编译期内嵌兜底的默认 `Material-Design-3` 资源之一。
+pub(crate) fn is_embedded_fallback_asset(rel: &str) -> bool {
+    matches!(
+        rel.trim(),
+        "styles/base.css"
+            | "styles/background.css"
+            | "styles/cards.css"
+            | "styles/cursor.css"
+            | "scripts/core.js"
+            | "scripts/background.js"
+            | "scripts/cursor.js"
+    )
+}
+
 /// 将样式包名规范化为 `<name>.style` 目录名（兼容传入带或不带 `.style` 后缀的名称）。
 pub fn normalize_style_pack_dir_name(name: &str) -> String {
     let trimmed = name.trim();
@@ -296,15 +412,25 @@ pub fn build_background_override_css(bg: &StyleBackgroundConfig) -> String {
 
         out.push_str(":root{");
         if has_light {
+            let norm_light = if light_img.contains('/') {
+                light_img.trim_start_matches("./").to_string()
+            } else {
+                format!("backgrounds/{}", light_img)
+            };
             out.push_str(&format!(
                 "--sanctuary-bg-image-light:url('/style-assets/{}');",
-                light_img.trim_start_matches("./")
+                norm_light
             ));
         }
         if has_dark {
+            let norm_dark = if dark_img.contains('/') {
+                dark_img.trim_start_matches("./").to_string()
+            } else {
+                format!("backgrounds/{}", dark_img)
+            };
             out.push_str(&format!(
                 "--sanctuary-bg-image-dark:url('/style-assets/{}');",
-                dark_img.trim_start_matches("./")
+                norm_dark
             ));
         }
         out.push_str(&format!(
@@ -328,6 +454,49 @@ pub fn build_background_override_css(bg: &StyleBackgroundConfig) -> String {
 
     if !bg.enable_canvas_effect {
         out.push_str("#bgTrianglesCanvas{display:none !important;}\n");
+    }
+
+    out
+}
+
+/// 根据完整 `manifest.json`（含 `background`、`motion`、`accessibility` 与 `tokens`）生成声明式 CSS 覆盖规则。
+pub fn build_theme_override_css(manifest: &StylePackManifest) -> String {
+    let mut out = build_background_override_css(&manifest.background);
+
+    let mut root_vars = String::new();
+    let scale = manifest.motion.duration_scale.clamp(0.25, 3.0);
+    if (scale - 1.0).abs() > 0.001 {
+        root_vars.push_str(&format!(
+            "--sc-motion-fast:{:.3}s;--sc-motion-normal:{:.3}s;--sc-motion-slow:{:.3}s;",
+            0.15 * scale,
+            0.24 * scale,
+            0.42 * scale
+        ));
+    }
+    let easing = manifest.motion.easing.trim();
+    if !easing.is_empty() && easing != default_motion_easing() && is_safe_css_value(easing) {
+        root_vars.push_str(&format!("--sc-motion-ease:{};", easing));
+    }
+    for (k, v) in &manifest.tokens {
+        if is_safe_css_token_name(k) && is_safe_css_value(v) {
+            root_vars.push_str(&format!("{}:{};", k.trim(), v.trim()));
+        }
+    }
+    if !root_vars.is_empty() {
+        out.push_str(&format!(":root{{{}}}\n", root_vars));
+    }
+
+    if !manifest.motion.enabled {
+        out.push_str(
+            "*,*::before,*::after{animation-duration:0.01ms !important;animation-iteration-count:1 !important;transition-duration:0.01ms !important;scroll-behavior:auto !important;}\n",
+        );
+    }
+
+    if manifest.accessibility.high_contrast {
+        out.push_str(
+            ":root{--md-sys-color-outline:var(--md-sys-color-on-surface);--md-sys-color-outline-variant:var(--md-sys-color-on-surface-variant);}\
+             a:focus-visible,button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px solid var(--md-sys-color-primary) !important;outline-offset:2px !important;}\n",
+        );
     }
 
     out
@@ -381,7 +550,7 @@ pub fn load_style_pack(base_dir: &Path, pack_name: &str) -> LoadedStylePack {
             raw_css.push('\n');
         }
     }
-    raw_css.push_str(&build_background_override_css(&manifest.background));
+    raw_css.push_str(&build_theme_override_css(&manifest));
 
     let mut raw_js = String::new();
     for rel in &manifest.scripts {
@@ -411,7 +580,7 @@ pub fn load_style_pack(base_dir: &Path, pack_name: &str) -> LoadedStylePack {
     }
 }
 
-fn has_hidden_segment(rel: &str) -> bool {
+pub(crate) fn has_hidden_segment(rel: &str) -> bool {
     Path::new(rel).components().any(|comp| {
         matches!(comp, Component::Normal(seg) if seg.to_string_lossy().starts_with('.'))
     })
@@ -479,12 +648,25 @@ pub fn resolve_background_file(pack_dir: &Path, rel_path: &str) -> Option<PathBu
 mod tests {
     use super::*;
 
+    fn unique_temp_dir(prefix: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        std::env::temp_dir().join(format!("{}-{}-{}", prefix, std::process::id(), nanos))
+    }
+
     #[test]
     fn default_manifest_parses_material_design_3() {
         let m = StylePackManifest::default();
         assert_eq!(m.name, "Material-Design-3");
         assert!(m.background.enable_canvas_effect);
         assert!(m.effects.enable_custom_cursor);
+        assert!(m.motion.enabled);
+        assert!((m.motion.duration_scale - 1.0).abs() < f32::EPSILON);
+        assert!(!m.accessibility.high_contrast);
+        assert!(m.accessibility.respect_reduced_motion);
+        assert!(m.tokens.is_empty());
         assert_eq!(m.styles.len(), 4);
         assert_eq!(m.scripts.len(), 3);
     }
@@ -493,7 +675,7 @@ mod tests {
     fn background_override_css_handles_image_and_disabled_canvas() {
         let bg = StyleBackgroundConfig {
             image_light: "backgrounds/day.webp".to_string(),
-            image_dark: "backgrounds/night.webp".to_string(),
+            image_dark: "night.webp".to_string(),
             opacity: 0.9,
             blur_px: 4.0,
             enable_canvas_effect: false,
@@ -503,6 +685,32 @@ mod tests {
         assert!(css.contains("/style-assets/backgrounds/day.webp"));
         assert!(css.contains("/style-assets/backgrounds/night.webp"));
         assert!(css.contains("#bgTrianglesCanvas{display:none !important;}"));
+    }
+
+    #[test]
+    fn theme_override_css_applies_motion_accessibility_and_sanitized_tokens() {
+        let mut m = StylePackManifest::default();
+        m.motion.enabled = false;
+        m.motion.duration_scale = 2.0;
+        m.motion.easing = "ease-in-out".to_string();
+        m.accessibility.high_contrast = true;
+        m.tokens
+            .insert("--sc-nav-height".to_string(), "60px".to_string());
+        m.tokens
+            .insert("bad-name".to_string(), "10px".to_string());
+        m.tokens.insert(
+            "--sc-evil".to_string(),
+            "red; } body { display:none".to_string(),
+        );
+
+        let css = build_theme_override_css(&m);
+        assert!(css.contains("--sc-motion-fast:0.300s;"));
+        assert!(css.contains("--sc-motion-ease:ease-in-out;"));
+        assert!(css.contains("--sc-nav-height:60px;"));
+        assert!(!css.contains("bad-name"));
+        assert!(!css.contains("--sc-evil"));
+        assert!(css.contains("animation-duration:0.01ms !important"));
+        assert!(css.contains("outline:2px solid var(--md-sys-color-primary) !important"));
     }
 
     #[test]
@@ -534,14 +742,7 @@ mod tests {
 
     #[test]
     fn resolve_style_asset_allows_backgrounds_and_assets_and_blocks_unsafe_files() {
-        let unique = format!(
-            "sanctuary-style-test-{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos()
-        );
-        let dir = std::env::temp_dir().join(unique);
+        let dir = unique_temp_dir("sanctuary-style-resolve");
         std::fs::create_dir_all(dir.join("backgrounds")).unwrap();
         std::fs::create_dir_all(dir.join("assets/icons")).unwrap();
         std::fs::create_dir_all(dir.join("assets/fonts")).unwrap();
@@ -575,5 +776,75 @@ mod tests {
         assert!(resolve_style_asset(&dir, "assets/../manifest.json").is_none());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn scaffold_minimal_pack_validates_with_zero_errors() {
+        let root = unique_temp_dir("sanctuary-style-scaffold");
+        let pack_dir = root.join("Ocean-Breeze.style");
+        let created = scaffold_minimal_style_pack(&pack_dir, "Ocean-Breeze").unwrap();
+        assert_eq!(created.len(), 4);
+
+        let report = validate_style_pack(&pack_dir);
+        assert!(
+            report.is_valid(),
+            "scaffolded pack should have 0 errors:\n{}",
+            report.format_text()
+        );
+        // Built-in fallback assets trigger informational warnings only, never errors
+        assert!(report.warnings().any(|w| w.code == "EMBEDDED_FALLBACK_USED"));
+
+        // Refuses to overwrite existing manifest.json
+        assert!(scaffold_minimal_style_pack(&pack_dir, "Ocean-Breeze").is_err());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn validate_style_pack_catches_missing_files_unsafe_tokens_and_bad_assets() {
+        let dir = unique_temp_dir("sanctuary-style-invalid");
+        std::fs::create_dir_all(dir.join("assets")).unwrap();
+        std::fs::write(dir.join("assets/script.js"), b"console.log(1)").unwrap();
+        std::fs::write(
+            dir.join("manifest.json"),
+            r#"{
+  "name": "Broken-Theme",
+  "version": "1.0.0",
+  "styles": ["styles/missing.css", "../escape.css"],
+  "scripts": [],
+  "background": { "image_light": "backgrounds/nope.webp" },
+  "tokens": { "no_dashes": "10px", "--sc-ok": "12px; } body{}" }
+}"#,
+        )
+        .unwrap();
+
+        let report = validate_style_pack(&dir);
+        assert!(!report.is_valid());
+        let err_codes: Vec<&str> = report.errors().map(|e| e.code).collect();
+        assert!(err_codes.contains(&"MISSING_ASSET_FILE"));
+        assert!(err_codes.contains(&"UNSAFE_PATH"));
+        assert!(err_codes.contains(&"MISSING_OR_DISALLOWED_BACKGROUND"));
+        assert!(err_codes.contains(&"INVALID_TOKEN_NAME"));
+        assert!(err_codes.contains(&"UNSAFE_TOKEN_VALUE"));
+        assert!(
+            report
+                .warnings()
+                .any(|w| w.code == "DISALLOWED_STATIC_ASSET")
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn validate_builtin_material_design_3_pack_has_zero_errors() {
+        let builtin = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../styles/Material-Design-3.style");
+        let report = validate_style_pack(&builtin);
+        assert!(
+            report.is_valid(),
+            "Material-Design-3.style should validate cleanly:\n{}",
+            report.format_text()
+        );
+        assert_eq!(report.warnings().count(), 0);
     }
 }

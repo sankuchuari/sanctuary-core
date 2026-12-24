@@ -120,17 +120,18 @@ styles/
 
 ---
 
-## 4. 如何制作并切换自定义 `.style` 组件包
+## 4. 如何制作、校验并切换自定义 `.style` 组件包
 
-1. **复制模板**：
+1. **生成最小骨架**（推荐，仅覆写你关心的令牌与 CSS，自动复用内置基础层）：
    ```bash
-   cp -r styles/Material-Design-3.style styles/My-Custom-Theme.style
+   sanctuary-core --init-style My-Custom-Theme
    ```
-2. **修改清单**：编辑 `styles/My-Custom-Theme.style/manifest.json`，将 `name` 改为 `"My-Custom-Theme"`，按需修改 `display_name`、`author`、`background` 与 `effects`。
-3. **定制样式**：
-   - 仅换配色、排版与圆角：重点修改 `styles/base.css` 中的 CSS 变量与基础规则。
-   - 修改卡片与皮肤：调整 `styles/cards.css` 与 `styles/background.css`。
-   - 更换背景图：将图片放入 `backgrounds/` 并更新 `manifest.json`。
+   也可以直接复制仓库内置的最小骨架 `styles/Minimal-Template.style/`，或完整复制 `styles/Material-Design-3.style/` 做全量重制。
+2. **修改清单与覆写样式**：编辑 `styles/My-Custom-Theme.style/manifest.json`（支持 `tokens`、`motion`、`accessibility`、`background` 与 `effects` 声明式配置）和 `styles/overrides.css`（完整 12 类 `--sc-*` 令牌说明见 [`docs/THEME_CONTRACT.md`](../THEME_CONTRACT.md)）。
+3. **静态校验**：在切换前校验清单语法、路径穿越防护、`/style-assets/*` 白名单及令牌防注入规则：
+   ```bash
+   sanctuary-core --validate-style styles/My-Custom-Theme.style
+   ```
 4. **启用新组件包**：
    - 在 `setting.json`（或桌面端 **设置 → 配置设置**）中将 `style_pack` 修改为 `"My-Custom-Theme"`（无需写 `.style` 后缀）。
    - 保存后刷新网页即可看到新样式生效。

@@ -1,0 +1,48 @@
+{
+  "name": "Minimal-Template",
+  "display_name": "Minimal Template",
+  "version": "1.0.0",
+  "author": "Sanctuary Project",
+  "description": "最小自定义 .style 主题包骨架：直接复用内置 Material-Design-3 基础层，仅通过 tokens 与 overrides.css 定制外观。",
+  "styles": [
+    "styles/base.css",
+    "styles/background.css",
+    "styles/cards.css",
+    "styles/cursor.css",
+    "styles/overrides.css"
+  ],
+  "scripts": [
+    "scripts/core.js",
+    "scripts/background.js",
+    "scripts/cursor.js"
+  ],
+  "background": {
+    "image_light": "",
+    "image_dark": "",
+    "size": "cover",
+    "position": "center center",
+    "opacity": 1.0,
+    "blur_px": 0,
+    "overlay_scrim_light": "rgba(255, 255, 255, 0.25)",
+    "overlay_scrim_dark": "rgba(12, 13, 18, 0.45)",
+    "enable_canvas_effect": true
+  },
+  "effects": {
+    "enable_custom_cursor": true
+  },
+  "motion": {
+    "enabled": true,
+    "duration_scale": 1.0,
+    "easing": "cubic-bezier(0.22, 1, 0.36, 1)"
+  },
+  "accessibility": {
+    "high_contrast": false,
+    "respect_reduced_motion": true
+  },
+  "tokens": {
+    "--brand-hue": "210",
+    "--sc-nav-height": "56px",
+    "--sc-reader-max-width": "760px",
+    "--sc-btn-radius": "12px"
+  }
+}
