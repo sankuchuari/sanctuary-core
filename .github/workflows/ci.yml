@@ -118,6 +118,13 @@ jobs:
       - name: Cargo check (minimal / --no-default-features)
         run: cargo check --no-default-features --all-targets
 
+      - name: Cargo check (headless feature combinations)
+        run: |
+          cargo check --no-default-features --features music
+          cargo check --no-default-features --features sync
+          cargo check --no-default-features --features live
+          cargo check --no-default-features --features live,music,sync
+
       - name: Cargo test (workspace, default features)
         run: cargo test --workspace
 

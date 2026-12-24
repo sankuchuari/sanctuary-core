@@ -1,0 +1,62 @@
+# Sanctuary Core 依赖治理与安全审计配置（cargo-deny v2）
+# 本地执行（需先安装 cargo-deny）：
+#   cargo deny check advisories licenses bans sources
+
+[graph]
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "x86_64-unknown-linux-musl",
+    "aarch64-unknown-linux-musl",
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+    "x86_64-pc-windows-msvc",
+]
+all-features = false
+no-default-features = false
+
+[advisories]
+ignore = [
+    # sqlx-mysql 可选依赖在 Cargo.lock 中引入 rsa 0.9.10（CVE-2023-49092）；
+    # 本项目仅启用 sqlx/sqlite，rsa 不会进入任何实际编译产物（见 docs/DEPENDENCIES.md 第 5 节）。
+    { id = "RUSTSEC-2023-0071", reason = "Inactive transitive dep via sqlx-mysql; not compiled into any sanctuary-core feature set" },
+    # webrtc 0.12.0 -> webrtc-dtls 0.11.0 -> p256/p384 0.13 引入 crypto-bigint 0.5.5；
+    # 仅在启用 live 特性时引入，待 webrtc 0.17+ 上游升级与双栈实测验证后一并移除（见 docs/DEPENDENCIES.md）。
+    { id = "RUSTSEC-2026-0387", reason = "Transitive dep via pinned webrtc 0.12.0 (live feature); tracked for webrtc 0.17+ upgrade" },
+]
+
+[licenses]
+confidence-threshold = 0.8
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "CC0-1.0",
+    "0BSD",
+    "BSL-1.0",
+    "Unlicense",
+    "OFL-1.1",
+    "CDLA-Permissive-2.0",
+]
+exceptions = [
+    # egui 默认内置字体包使用 Ubuntu Font License 1.0（SPDX LicenseRef-UFL-1.0）
+    { allow = ["LicenseRef-UFL-1.0"], crate = "epaint_default_fonts" },
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+highlight = "all"
+deny = [
+    # 禁止 rsa 进入活跃构建图（防范误开启 sqlx-mysql 等特性引入 CVE-2023-49092）
+    { crate = "rsa", reason = "CVE-2023-49092: must never enter active build graph" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

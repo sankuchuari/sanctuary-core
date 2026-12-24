@@ -1,0 +1,67 @@
+name: Security & Dependency Audit
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/**/Cargo.toml"
+      - "patches/**/Cargo.toml"
+      - "deny.toml"
+      - ".github/workflows/security.yml"
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/**/Cargo.toml"
+      - "patches/**/Cargo.toml"
+      - "deny.toml"
+      - ".github/workflows/security.yml"
+  schedule:
+    # 每周一 UTC 02:00（北京时间 10:00）巡检新增 RustSec 安全通告
+    - cron: "0 2 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  cargo-deny:
+    name: cargo-deny (advisories / licenses / bans / sources)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run cargo-deny checks
+        uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check advisories licenses bans sources
+
+  inactive-rsa-guard:
+    name: verify inactive rsa not in active feature graph
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Ensure rsa is absent from active workspace features
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT="$(cargo tree -i rsa --workspace --all-features || true)"
+          if [[ -n "${OUT}" ]]; then
+            echo "ERROR: rsa unexpectedly entered active dependency graph:"
+            echo "${OUT}"
+            exit 1
+          fi
+          echo "OK: rsa is not present in active workspace features."

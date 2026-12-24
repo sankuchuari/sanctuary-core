@@ -35,24 +35,38 @@
 
 ## 3. Cargo Features 裁剪矩阵
 
-`sanctuary-core` 通过 Cargo features 将非核心扩展能力解耦，核心博客与 OBS 直播链路在所有组合下均保持可用：
+`sanctuary-core` 通过 Cargo features 将桌面 GUI、直播引擎、音乐曲库与外部同步解耦，核心博客/相册/说说/留言板与 SSR 页面引擎在所有组合下均保持可用：
 
 | Feature 组合 | 命令示例 | 包含能力 |
 | :--- | :--- | :--- |
-| 默认全量（`music` + `sync`） | `cargo build --release` | 博客/相册/说说/留言板 + OBS RTMP/SRT 直播 + 音乐曲库（含 `.ncm`）+ X/QQ 空间同步 |
-| 极简核心（仅博客 + 直播） | `cargo build --release --no-default-features` | 移除 `ncmdump` 依赖、音乐接口及外部社交同步逻辑 |
-| 仅启用音乐库 | `cargo build --release --no-default-features --features music` | 核心 + 本地音乐曲库与 `.ncm` 解密 |
-| 仅启用外部同步 | `cargo build --release --no-default-features --features sync` | 核心 + X / QQ 空间同步与全局补漏重扫 |
+| 默认全量（`gui` + `live` + `music` + `sync`） | `cargo build --release` | 桌面 GUI + 核心站点 + 低延迟直播 + 音乐曲库（含 `.ncm`）+ X/QQ 空间同步 |
+| 极简无头核心（仅站点核心） | `cargo build --release --no-default-features` | 移除 `eframe/egui`、`sanctuary-live`（`webrtc`）、`ncmdump` 与外部社交同步逻辑 |
+| 无头站点 + 音乐库（OpenWrt / 服务器常用） | `cargo build --release --no-default-features --features music` | 极简无头核心 + 本地音乐曲库与 `.ncm` 解密 |
+| 无头站点 + 外部同步 | `cargo build --release --no-default-features --features sync` | 极简无头核心 + X / QQ 空间同步与全局补漏重扫 |
+| 无头站点 + 直播引擎 | `cargo build --release --no-default-features --features live` | 极简无头核心 + WebRTC WHEP / RTMP / SRT 直播推拉流 |
+| 全功能无头服务器 | `cargo build --release --no-default-features --features live,music,sync` | 除原生桌面 GUI 外的全部服务端能力 |
 
 ## 4. 工具链兼容性（Rust Edition 2024）
 
 本项目采用 `edition = "2024"`，**最低支持 Rust 版本（MSRV）为 1.85.0**。根目录已提供 `rust-toolchain.toml`（默认跟踪 `stable` 通道并包含 `rustfmt` / `clippy`）。若在旧版 IDE 或 CI 中遇到语法解析报错，请先执行 `rustup update stable` 升级工具链。
 
-## 5. 已知依赖扫描误报说明
+## 5. 已知依赖安全通告与评估说明
 
 ### `rsa < 0.10.0`（CVE-2023-49092 / RUSTSEC-2023-0071）
 
 - **现象**：GitHub Dependabot 对 `Cargo.lock` 中的 `rsa 0.9.10` 报告 Moderate 级时序侧信道告警（Marvin Attack），并提示无法自动升级至 `0.10.0`。
 - **原因与影响评估**：`Cargo.lock` 中唯一引用 `rsa` 的包为 `sqlx-mysql`（作为 `sqlx 0.8` 的可选依赖被 Cargo 写入锁文件）。本项目仅启用了 `sqlx` 的 `runtime-tokio` 与 `sqlite` 特性，未启用 `mysql`，`rsa` 不会进入任何目标平台的实际编译产物与运行时。
-- **验证方式**：执行 `cargo tree -i rsa --workspace --all-features`，输出应为空。
-- **处理策略**：在 Dependabot 安全告警页可按 *Vulnerable code is not actually used* 忽略该条目，待上游 `sqlx` 大版本升级移除或切换 `rsa 0.9` 后自然消除。
+- **验证与防回归**：仓库已在 `deny.toml` 中将 `rsa` 加入 `[bans].deny`，并在 `.github/workflows/security.yml` 中自动断言 `cargo tree -i rsa --workspace --all-features` 输出为空。
+- **处理策略**：在 Dependabot 安全告警页按 *Vulnerable code is not actually used* 忽略该条目，待上游 `sqlx` 大版本升级移除或切换 `rsa 0.9` 后自然消除。
+
+### `crypto-bigint 0.5.5`（RUSTSEC-2026-0387，仅 `live` 特性）
+
+- **现象**：启用 `live` 特性时，锁定的 `webrtc 0.12.0` → `webrtc-dtls 0.11.0` → `p256 0.13.2` / `p384 0.13.1` 间接引入 `crypto-bigint 0.5.5`，触发常时间实现时序差异通告（`RUSTSEC-2026-0387`）。关闭 `live` 特性（`--no-default-features` 或 OpenWrt 构建）不受影响。
+- **上游状态与处理策略**：上游 `webrtc-rs/webrtc` 已在 `v0.17.3` 中通过将 `p256`/`p384` 升级至 `0.14` 修复该问题。由于从 `webrtc 0.12.0` 跨越至 `0.17.x` 涉及 API 变更且需重估 `patches/webrtc-ice` 的双栈与 `prflx`/nomination 补丁，当前已在 `deny.toml` 中显式登记并追踪，待专项升级并在真实 IPv4/IPv6 双栈环境完成 OBS → WHEP 实测验证后一并移除豁免。
+
+## 6. 自动化依赖治理与安全基线
+
+- **策略配置（`deny.toml`）**：统一约束 RustSec 安全通告（`advisories`）、SPDX 许可证白名单（`licenses`）、禁用通配符与禁止进入活跃图的 crate（`bans`）以及仅允许 `crates.io` 来源（`sources`）。
+- **持续安全审计（`.github/workflows/security.yml`）**：在依赖清单变更的 PR/Push 及每周一定时自动执行 `cargo-deny` 审计与 `rsa` 非活跃依赖守护检查。
+- **分组依赖更新（`.github/dependabot.yml`）**：按周分组推送 `cargo` 的 minor/patch 更新、按月分组推送 `github-actions` 更新，并对强绑定或大版本破坏性依赖（`webrtc`、`eframe`/`egui`、`axum` 等）屏蔽自动跨主版本升级。
+- **无头特性编译矩阵（`.github/workflows/ci.yml`）**：在 Linux CI 中强制校验 `--no-default-features` 及 `music`、`sync`、`live`、`live,music,sync` 组合编译，防止条件编译回归。
