@@ -141,5 +141,58 @@ styles/
 ## 5. 开发与迁移注意事项
 
 - **禁止跨目录路径引用**：`manifest.json` 中的 `styles`、`scripts` 和 `background` 路径仅允许引用当前 `.style` 包内的相对路径，任何包含 `..` 或绝对路径的引用都会被安全校验拦截。
-- **优先使用语义化 `data-sc-*` DOM 契约钩子**：服务端模板与默认运行时已全站预埋 `[data-sc-container]`、`[data-sc-nav]`、`[data-sc-sidebar]`、`[data-sc-reader]`、`[data-sc-dialog]`、`[data-sc-toast-host]`、`[data-sc-player]`、`[data-sc-popover]` 以及 `html[data-motion="reduced"]` / `html[data-contrast="high"]` 钩子（并暴露 `window.showSanctuaryToast`）。编写自定义主题时优先针对这些稳定属性选择器与 `--sc-*` 令牌覆写，同时保留 `#sanctuaryBgImage`、`#bgTrianglesCanvas`、`#sanctuaryToastHost` 等核心节点 ID（完整清单见 [`docs/THEME_CONTRACT.md`](../THEME_CONTRACT.md)）。
+- **优先使用语义化 `data-sc-*` DOM 契约钩子**：服务端模板与默认运行时已全站预埋 `[data-sc-container]`、`[data-sc-nav]`、`[data-sc-sidebar]`、`[data-sc-reader]`、`[data-sc-dialog]`、`[data-sc-toast-host]`、`[data-sc-player]`、`[data-sc-popover]` 以及 `html[data-motion="reduced"]` / `html[data-contrast="high"]` 钩子（并暴露 `window.showSanctuaryToast`）。编写自定义主题时优先针对这些稳定属性选择器与 `--sc-*` 令牌覆写，同时保留 `#sanctuaryBgImage`、`#bgTrianglesCanvas`、`#sanctuaryToastHost` 等核心节点 ID（完整契约见 [`docs/THEME_CONTRACT.md`](../THEME_CONTRACT.md)）。
 - **图片体积建议**：网页背景图推荐使用 `.webp` 或 `.avif` 格式，单张大小控制在 `300 KB – 1.5 MB` 以内，以获得最佳首屏加载体验。
+
+---
+
+## 6. Sanctuary Core 全站网页 DOM 组件清单
+
+本清单覆盖 Sanctuary Core 全部网页模板与运行时动态注入的 DOM 组件，方便 `.style` 主题作者快速定位目标节点。编写样式时推荐优先级：**`--sc-*` CSS 变量 > `[data-sc-*]` 语义契约属性 > 稳定 `#id` > 默认类名**。
+
+### 6.1 文档根状态与全局壳层（所有页面共有，`src/web/page/shell.rs`）
+
+| 组件模块 | 稳定契约属性 / 状态 | 核心节点 ID | 默认类名 / 说明 |
+| :--- | :--- | :--- | :--- |
+| **文档根状态** | `html[data-theme="dark"]`、`html[data-motion="reduced"]`、`html[data-contrast="high"]` | — | 另含状态类 `html.sanctuary-splash-active`（开屏中）、`html.is-color-dragging`（拖拽色相滑块中） |
+| **背景与光标层** | — | `#sanctuaryBgImage`、`#bgTrianglesCanvas`、`#sanctuaryCursorDot`、`#sanctuaryCursorRing` | 静态壁纸层、Canvas 几何动效层、自定义跟随光标圆点与外环 |
+| **开屏与 PJAX 容器** | — | `#sanctuarySplash`、`#sanctuarySplashCanvas`、`#pjaxProgressBar`、`#pjaxMain` | `.splash-center` / `.splash-ring`；`#pjaxMain` 在切换页面时挂载 `.pjax-leaving` / `.pjax-entering` |
+| **全局主容器** | `[data-sc-container]` | — | `.container`（受 `--sc-container-width-*` 响应式变量控制） |
+| **顶部导航栏** | `[data-sc-nav="topbar"]` | `#stdClock` | `.top-bar`、`.top-left-group`、`.top-clock`、`.blog-title`、`.top-actions` |
+| **顶栏音乐胶囊** | `[data-sc-player="music"]`、`[data-sc-player-controls]`、`[data-sc-player-play]`、`[data-sc-player-progress]` | `#musicPlayerWrap`、`#mpCoverBtn`、`#mpCoverSlot`、`#mpPrevBtn`、`#mpPlayPauseBtn`、`#mpNextBtn`、`#mpSeekBar`、`#mpTimeText`、`#mpListBtn`、`#mpPlaylistPop`、`#mpUploadInput` | `.mp-wrap`（展开态 `.expanded`、播放态 `.is-playing`、就绪态 `.ready`）、`.mp-pill`、`.mp-seek`、`.mp-playlist-pop` |
+| **主题与色相浮层** | `[data-sc-popover="theme"]` | `#paletteToggleBtn`、`#themeModeBtn`、`#iconSun`、`#iconMoon`、`#themePopover`、`#hueRangeInput`、`#hueValueLabel` | `.theme-popover`（展开态 `.open`）、`.swatch-row`、`.swatch-btn`、`.hue-slider` |
+| **空间分区导航** | `[data-sc-nav="tabs"]`、`[data-sc-nav-item="moments\|logs\|albums\|ama"]` | — | `.nav-grid`（包含说说、日志、相册、匿问箱 4 个分区磁贴） |
+| **博主快捷悬浮按钮** | — | `#ownerFabBtn`、`#ownerFabMenu` | `.fab-menu-item`（仅博主登录时渲染） |
+| **全局 Toast 通知** | `[data-sc-toast-host]`、`[data-sc-toast]`、`[data-sc-toast-type]` | `#sanctuaryToastHost` | `.sc-toast-host`、`.sc-toast`（由 `window.showSanctuaryToast` 挂载，状态类 `.is-visible` / `.is-leaving`） |
+| **全局确认与删除弹窗** | `[data-sc-dialog="confirm"]`、`[data-sc-dialog="delete-activity"]`、`[data-sc-dialog-panel]` | `#sanctuaryConfirmModal`、`#scModalTitle`、`#scModalDesc`、`#scModalConfirmBtn`、`#delActivityModal`、`#confirmDelActivityBtn`、`#m3GlobalConfirmModal` | 服务端预置确认/删动态弹窗及运行时通用确认框，均包含 `role="dialog" aria-modal="true"` |
+| **全站通用媒体灯箱** | `[data-sc-dialog="lightbox"]`、`[data-sc-dialog-panel]` | `#m3GalleryLightbox`、`#m3LbStage`、`#m3LbClose`、`#m3LbPrev`、`#m3LbNext`、`#m3LbDots` | 由 `core.js` 运行时按需创建，类 `.m3-lb-backdrop`（展开态 `.open`）、`.m3-lb-stage`、`.m3-lb-nav`、`.m3-lb-dots` |
+
+### 6.2 跨页面通用业务与富媒体组件（`cards.rs` & `core.js`）
+
+| 组件类别 | 稳定契约属性 / ID | 核心类名 | 用途说明 |
+| :--- | :--- | :--- | :--- |
+| **基础 M3 控件** | — | `.m3-card`、`.m3-btn`、`.m3-btn-tonal`、`.icon-pill-btn`、`.like-pill-btn`、`.back-link`、`.m3-field`、`.m3-input`、`.m3-segmented-track`、`.m3-seg-btn`、`.subpage-header`、`.empty-meteor` | 全站卡片、按钮、表单输入、分段切换、子页头与空状态占位 |
+| **评论与点赞区** | `#comment-{uid}`、`data-likes`、`data-comments`、`data-views` | `.card-comments-list`、`.card-comment-item`、`.comment-input-box`、`.qz-action-bar`、`.qz-likes-row`、`.qz-comments-list`、`.qz-comment-line`、`.qz-comment-box`、`.qz-input-pill`、`.reply-target-name` | 说说、日志、首页动态共用的点赞栏、评论列表、回复条与输入框 |
+| **Markdown 正文** | — | `.md-rich-body`、`.md-rich-target`、`.md-table-wrap`、`.md-table` | 日志与简介富文本渲染容器、横向滚动表格与 Highlight.js 代码块 |
+| **自定义视频播放器** | `[data-sc-player="video"]`、`[data-sc-player-controls]`、`[data-sc-player-play]`、`[data-sc-player-progress]` | `.m3-video-wrap`（`.is-paused` / `.is-buffering`）、`.m3-video-controls`、`.m3-vbtn`、`.m3-vtime`、`.m3-vseek-wrap`、`.m3-vseek`、`.m3-vbuffered`、`.m3-vrate-wrap`、`.m3-vvol-wrap`、`.m3-video-spinner`、`.m3-video-osd` | `initSanctuaryVideoPlayers()` 自动接管页面内 `<video controls>` 生成的统一控件 |
+| **外链富媒体卡片** | — | `.lp-cards-stack`、`.lp-card-link`、`.lp-card-skeleton`、`.lp-card-hero`、`.lp-card-compact`、`.lp-card-x`、`.lp-card-github`、`.lp-card-web` | `SanctuaryLinkPreview` 自动识别正文外链后懒加载生成的 5 类卡片（视频大图、紧凑卡片、X 推文、GitHub、网页快照） |
+| **M3 表情选择器** | `#emojiPickerPopover`、`#liveEmojiPopover` | `.m3-emoji-popover`、`.m3-emoji-header`、`.m3-emoji-tabs`、`.m3-emoji-tab-indicator`、`.m3-emoji-pager`、`.m3-emoji-grid`、`.m3-emoji-btn`、`.m3-emoji-dots` | 留言板与直播间共用的分组可滑动表情浮层 |
+| **底部悬浮输入栏** | `#gbBottomBar`、`#amaBottomBar` | `.bottom-composer-bar`、`.bottom-composer-inner` | 留言板与匿问箱底部固定输入栏（移动端自动随软键盘抬升） |
+
+### 6.3 各页面专属 DOM 组件清单（按路由分组）
+
+| 页面与路由 | 源码模块 | 侧栏 / 阅读器 / 弹窗契约属性 | 核心节点 ID 与主要结构类名 |
+| :--- | :--- | :--- | :--- |
+| **首页** `/` | `home.rs` | 继承壳层与卡片钩子 | 博主资料卡：`.owner-profile`、`.owner-avatar`、`.owner-name`、`.owner-badge`、`.owner-bio`、`.socials-row`、`.social-chip`；直播预览卡：`#homeLiveEntrySlot`、`.live-entry-card`、`#homeLivePreviewVideo`、`#homeLiveStatus`、`#homeLiveTitle`、`#homeLiveViewers`、`#homeLiveMuteBtn`、`#homeLivePreviewLink`；动态流：`#home-feed-container`、`.home-moment-body`、`.activity-tag`、`#home-load-more-wrap`、`#home-load-more-btn` |
+| **说说** `/moments` | `moments.rs` | `[data-sc-sidebar="expanded"]`、`[data-sc-sidebar-kind="moments-timeline"]` | 布局：`.moments-layout`、`.moments-cards-col`、`.moments-timeline-aside`、`#momentsTimelineNav`；快捷发布与扫描：`#moment-publisher-card`、`#new-moment-text`、`#new-moment-files`、`#globalRescanMomentsBtn`；卡片列表：`#moments-cards-list`、`#moment-{id}`、`.qz-header`、`.qz-body-text`、`.qz-media-tile`、`#moments-ym-jump-banner`、`#moments-load-more-wrap` |
+| **日志列表** `/logs` | `logs.rs` | `[data-sc-sidebar="expanded"]`、`[data-sc-sidebar-kind="timeline"]` | 布局：`.logs-layout`、`.logs-cards-col`、`.logs-timeline-aside`、`#logsTimelineNav`、`#tlActivePill`；卡片：`.log-timeline-card`、`#log-card-{id}`、`.log-card-title`、`.log-card-summary`、`.log-tags-wrap`、`.log-tag-pill` |
+| **日志详情** `/log/{id}` | `logs.rs`、`markdown.rs` | `[data-sc-reader-layout]`、`[data-sc-reader="article"]`、`[data-sc-reader-body]`、`[data-sc-reader-toc]`、`[data-sc-sidebar="expanded"]`、`[data-sc-sidebar-kind="toc"]` | 双栏布局：`.log-detail-layout`；正文：`#logArticleBody.md-rich-body`、`#sec-h-{n}`；目录侧栏：`.logs-timeline-aside`、`#logTocNav`、`#tocActivePill`、`#tocProgressBar`、`.tl-progress-track` |
+| **相册列表** `/albums` | `albums.rs` | `[data-sc-dialog="album-trash"]`、`[data-sc-dialog-panel]` | 页头与网格：`.albums-header`、`.albums-showcase-grid`、`.album-showcase-item`、`.album-stack-stage`、`.album-stack-front`、`.album-stack-back`；回收站弹窗：`#albumTrashModal`、`#albumTrashCountBadge` |
+| **相册详情** `/album/{id}` | `albums.rs` | `[data-sc-dialog="lightbox"]`、`[data-sc-dialog-panel]` | 顶部 Hero：`.album-detail-hero`、`.album-hero-bg-media`、`.album-hero-topbar`、`#toggleAlbumManageBtn`、`#deleteAlbumHeroBtn`；媒体网格：`.album-square-grid`、`.album-square-tile`、`.album-add-tile`、`#albumQuickAddBtn`、`.album-tile-del-btn`；相册灯箱：`#photoLightbox`、`#lbStageCard`、`#lbMediaSlot`、`#lbDescZone`、`#lbDescText`、`#lbDescInput`、`#lbPrevBtn`、`#lbNextBtn`、`#lbDotsRow` |
+| **匿名提问箱** `/ama` | `ama.rs` | — | 列表与瀑布流：`#amaCountBadge`、`#amaListContainer`、`.ama-masonry`、`.ama-card-wrap`、`#amaCard-{id}`、`.ama-q-row`、`.ama-a-row`、`.ama-footer-bar`、`#amaEmptyState`；底部提问栏：`#amaBottomBar`、`#amaForm`、`#amaQuestionInput`、`#amaStyleSelect`、`#amaSendBtn` |
+| **留言板** `/guestbook` | `guestbook.rs` | — | 留言墙：`.wall-header`、`.wall-title`、`#gbCountLabel`、`#guestbookList`、`.gb-wall-stage`；底部发言栏：`#gbBottomBar`、`#guestbookForm`、`#gbInput`、`#emojiToggleBtn`、`#emojiPickerPopover` |
+| **直播间** `/live` | `live.rs` | `[data-sc-player="live"]`、`[data-sc-player-controls]`、`[data-sc-player-play]`、`[data-sc-sidebar="expanded"]`、`[data-sc-sidebar-kind="live-chat"]` | 播放舞台：`#liveStage`、`#liveVideo`、`#liveDanmakuLayer`；控制栏：`#livePlayPauseBtn`、`#liveDuration`、`#liveQualityWrap`、`#liveQualityBtn`、`#liveQualityMenu`、`#livePipBtn`、`#liveFullscreenBtn`；弹幕配置：`#liveDmToggleBtn`、`#liveDmSettingsBtn`、`#liveDmSettingsPopover`、`#liveDmColorBtn`、`#liveDmColorPopover`；简介：`#liveRoomDescRow`、`#liveRoomDesc`、`#liveDescEditBtn`、`#liveDescEditForm`；聊天侧栏：`.live-chat-sidebar`、`#liveChatList`、`#liveChatMessages`、`#liveChatForm`、`#liveChatInput`、`#liveEmojiBtn`、`#liveEmojiPopover` |
+| **登录与个人中心** `/login`、`/profile` | `login.rs` | — | 认证表单：`#authForm`、`#tabLogin`、`#tabRegister`、`#usernameInput`、`#passwordInput`、`#pwdRuleBox`、`#xAuthBtn`、`#submitBtn`；头像裁剪：`#avatarFieldBlock`、`#uploadTriggerCard`、`#cropperPanel`、`#cropStage`、`#cropCanvas`、`#zoomSlider`；博主空间设置：`#zsBlogName`、`#zsNickname`、`#zsBio`、`#zsSocials`、`#zsMomentCardStyle`、`#zsIntroMd`、`#zsIntroPreview`、`#saveZoneSettingBtn` |
+| **编辑说说** `/edit/moments` | `edit_moments.rs` | — | `.compose-card`、`.compose-topbar`、`#composeText`、`#composeMediaGrid`、`#composeMediaInput`、`#composePublishBtn` |
+| **编辑日志** `/edit/diaries` | `edit_diaries.rs` | `[data-sc-sidebar="expanded"]`、`[data-sc-sidebar-kind="editor-outline"]` | `.editor-workbench`、大纲侧栏 `.outline-sidebar` / `#diaryTocList` / `#outlineCount`、主编辑区 `.editor-main-pane` / `.md-toolbar` / `.view-mode-pills` / `#editorSplitBody` / `#lineGutter` / `#diaryTextarea` / `#splitResizer` / `#diaryLivePreview` / `.editor-statusbar` / `#wordCountLabel` / `#cursorPosLabel` / `#ideaQuickFixPop` / `#publishDiaryBtn` |
+| **编辑相册** `/edit/albums` | `edit_albums.rs` | — | `#tabNewAlbum`、`#tabAppendAlbum`、`#paneNewAlbum`、`#paneAppendAlbum`、`#newAlbumName`、`#newAlbumDesc`、`#newAlbumFiles`、`#createAlbumBtn`、`#targetAlbumSelect`、`#appendAlbumFiles`、`#appendAlbumBtn` |

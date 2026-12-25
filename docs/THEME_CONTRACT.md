@@ -111,6 +111,7 @@ sanctuary-core --validate-style styles/My-Theme.style
    - `html.sanctuary-splash-active`：开屏过渡状态；
    - `#pjaxMain.pjax-leaving` / `#pjaxMain.pjax-entering`：PJAX 页面切换钩子；
    - `data-ym`、`data-images`、`data-likes`、`data-comments`、`data-views`：动态卡片与统计数据属性。
+   - 完整按页面与组件拆分的 DOM 节点清单（含全部路由、节点 ID、默认类名及运行时注入组件）请参见 [`docs/zh/style-pack.md` 第 6 节](./zh/style-pack.md#6-sanctuary-core-全站网页-dom-组件清单)（[English](./en/style-pack.md#6-complete-web-dom-component-inventory)）。
 4. **职责边界原则**：
    - **CSS 只负责展示**，不通过 CSS 隐藏或阻断关键业务表单与鉴权交互；
    - **主题 JS 不应覆写核心业务请求**（登录、点赞、评论、媒体上传、直播播放）；
