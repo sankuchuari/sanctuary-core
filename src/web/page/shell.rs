@@ -30,6 +30,59 @@ pub(super) struct ArticleSeoMeta<'a> {
     pub(super) modified_iso: &'a str,
 }
 
+/// 生成 `<head>` 主题/动效/无障碍初始化脚本，明确优先级：用户手动设置 > 主题默认配置 > 操作系统偏好。
+fn build_theme_policy_init_script(
+    motion: &crate::style_pack::StyleMotionConfig,
+    a11y: &crate::style_pack::StyleAccessibilityConfig,
+) -> String {
+    let motion_enabled = motion.enabled;
+    let respect_reduced_motion = a11y.respect_reduced_motion;
+    let high_contrast = a11y.high_contrast;
+    format!(
+        r#"  (() => {{
+    const policy = {{
+      motionEnabled: {motion_enabled},
+      respectReducedMotion: {respect_reduced_motion},
+      highContrast: {high_contrast}
+    }};
+    window.__SANCTUARY_THEME_POLICY__ = policy;
+    const savedTheme = localStorage.getItem('sanctuary_theme');
+    const savedHue = localStorage.getItem('sanctuary_hue');
+    const savedMotion = localStorage.getItem('sanctuary_motion');
+    const savedContrast = localStorage.getItem('sanctuary_contrast');
+    const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+    const prefersReducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const prefersMoreContrast = window.matchMedia && window.matchMedia('(prefers-contrast: more)').matches;
+    if (savedTheme === 'dark' || (!savedTheme && prefersDark)) {{
+      document.documentElement.setAttribute('data-theme', 'dark');
+    }}
+    if (savedHue) {{
+      document.documentElement.style.setProperty('--brand-hue', savedHue);
+    }}
+    const isReducedMotion = savedMotion === 'reduced'
+      ? true
+      : savedMotion === 'normal'
+        ? false
+        : (!policy.motionEnabled || (policy.respectReducedMotion && prefersReducedMotion));
+    if (isReducedMotion) {{
+      document.documentElement.setAttribute('data-motion', 'reduced');
+    }}
+    const isHighContrast = savedContrast === 'high'
+      ? true
+      : savedContrast === 'normal'
+        ? false
+        : (policy.highContrast || prefersMoreContrast);
+    if (isHighContrast) {{
+      document.documentElement.setAttribute('data-contrast', 'high');
+    }}
+    if (!isReducedMotion) {{
+      window.__SPLASH_T0__ = performance.now();
+      document.documentElement.classList.add('sanctuary-splash-active');
+    }}
+  }})();"#
+    )
+}
+
 pub(super) fn m3_shell(page_title: &str, blog_title: &str, right_action_html: &str, body_html: &str) -> String {
     m3_shell_with_seo(page_title, blog_title, right_action_html, body_html, None)
 }
@@ -141,6 +194,10 @@ pub(super) fn m3_shell_with_seo(
             }
         })
     }.to_string().replace("</", r"<\/");
+    let theme_policy_init_script = build_theme_policy_init_script(
+        crate::style_pack::active_motion_config(),
+        crate::style_pack::active_accessibility_config(),
+    );
     format!(
         r#"<!DOCTYPE html>
 <html lang="zh-CN">
@@ -169,32 +226,7 @@ pub(super) fn m3_shell_with_seo(
 <meta name="twitter:image" content="{seo_img}">
 <script type="application/ld+json">{schema_json}</script>
 <script>
-  (() => {{
-    const savedTheme = localStorage.getItem('sanctuary_theme');
-    const savedHue = localStorage.getItem('sanctuary_hue');
-    const savedMotion = localStorage.getItem('sanctuary_motion');
-    const savedContrast = localStorage.getItem('sanctuary_contrast');
-    const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-    const prefersReducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const prefersMoreContrast = window.matchMedia && window.matchMedia('(prefers-contrast: more)').matches;
-    if (savedTheme === 'dark' || (!savedTheme && prefersDark)) {{
-      document.documentElement.setAttribute('data-theme', 'dark');
-    }}
-    if (savedHue) {{
-      document.documentElement.style.setProperty('--brand-hue', savedHue);
-    }}
-    const isReducedMotion = savedMotion === 'reduced' || (!savedMotion && prefersReducedMotion);
-    if (isReducedMotion) {{
-      document.documentElement.setAttribute('data-motion', 'reduced');
-    }}
-    if (savedContrast === 'high' || (!savedContrast && prefersMoreContrast)) {{
-      document.documentElement.setAttribute('data-contrast', 'high');
-    }}
-    if (!isReducedMotion) {{
-      window.__SPLASH_T0__ = performance.now();
-      document.documentElement.classList.add('sanctuary-splash-active');
-    }}
-  }})();
+{theme_policy_init_script}
 </script>
 <noscript><style>#sanctuarySplash,#sanctuarySplashCanvas{{display:none!important;}}</style></noscript>
 </head>
@@ -812,8 +844,51 @@ mod tests {
             "data-sc-player-progress",
             "prefers-contrast: more",
             "prefers-reduced-motion: reduce",
+            "__isSanctuaryMotionReduced",
+            "__SANCTUARY_THEME_POLICY__",
         ] {
             assert!(core_js.contains(hook), "core.js 缺少 DOM 契约钩子: {hook}");
         }
+    }
+
+    #[test]
+    fn respects_reduced_motion_config() {
+        let motion = crate::style_pack::StyleMotionConfig::default();
+        let a11y_off = crate::style_pack::StyleAccessibilityConfig {
+            respect_reduced_motion: false,
+            ..Default::default()
+        };
+        let script_off = build_theme_policy_init_script(&motion, &a11y_off);
+        assert!(script_off.contains("respectReducedMotion: false"));
+        assert!(script_off.contains("policy.respectReducedMotion && prefersReducedMotion"));
+
+        let a11y_on = crate::style_pack::StyleAccessibilityConfig {
+            respect_reduced_motion: true,
+            ..Default::default()
+        };
+        let script_on = build_theme_policy_init_script(&motion, &a11y_on);
+        assert!(script_on.contains("respectReducedMotion: true"));
+
+        let core_js = include_str!("../../../styles/Material-Design-3.style/scripts/core.js");
+        assert!(core_js.contains("policy.respectReducedMotion === false"));
+    }
+
+    #[test]
+    fn motion_disabled_blocks_js_animation() {
+        let motion = crate::style_pack::StyleMotionConfig {
+            enabled: false,
+            ..Default::default()
+        };
+        let a11y = crate::style_pack::StyleAccessibilityConfig::default();
+        let script = build_theme_policy_init_script(&motion, &a11y);
+        assert!(script.contains("motionEnabled: false"));
+        assert!(script.contains("!policy.motionEnabled"));
+
+        let core_js = include_str!("../../../styles/Material-Design-3.style/scripts/core.js");
+        assert!(core_js.contains("window.__isSanctuaryMotionReduced"));
+        assert!(core_js.contains(
+            "(window.__isSanctuaryMotionReduced && window.__isSanctuaryMotionReduced())"
+        ));
+        assert!(core_js.contains("if (!document.startViewTransition || reduced)"));
     }
 }

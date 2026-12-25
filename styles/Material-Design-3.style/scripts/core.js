@@ -5,6 +5,17 @@
 // 背景画布见 scripts/background.js；自定义光标见 scripts/cursor.js。
 // ==========================================================================
 
+  window.__isSanctuaryMotionReduced = () => {
+    if (document.documentElement.getAttribute('data-motion') === 'reduced') return true;
+    const savedMotion = localStorage.getItem('sanctuary_motion');
+    if (savedMotion === 'reduced') return true;
+    if (savedMotion === 'normal') return false;
+    const policy = window.__SANCTUARY_THEME_POLICY__ || {};
+    if (policy.motionEnabled === false) return true;
+    if (policy.respectReducedMotion === false) return false;
+    return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  };
+
 
     async function deleteDiaryCard(id, btn) {
     const ok = await window.openM3ConfirmModal({
@@ -751,7 +762,11 @@
 
       function animateGalleryTransition(nextIdx, dir) {
         const stage = document.getElementById('m3LbStage');
-        if (!stage) { lbIdx = nextIdx; renderGalleryLightboxItem(); return; }
+        if (!stage || (window.__isSanctuaryMotionReduced && window.__isSanctuaryMotionReduced())) {
+          lbIdx = nextIdx;
+          renderGalleryLightboxItem();
+          return;
+        }
         lbAnimating = true;
         const outX = dir > 0 ? '-13%' : '13%';
         const inX = dir > 0 ? '13%' : '-13%';
@@ -2070,6 +2085,12 @@
         window.__SYS_MOTION_MQ_BOUND__ = true;
         sysMotionMq.addEventListener('change', (ev) => {
           if (localStorage.getItem('sanctuary_motion')) return;
+          const policy = window.__SANCTUARY_THEME_POLICY__ || {};
+          if (policy.motionEnabled === false) {
+            document.documentElement.setAttribute('data-motion', 'reduced');
+            return;
+          }
+          if (policy.respectReducedMotion === false) return;
           if (ev.matches) document.documentElement.setAttribute('data-motion', 'reduced');
           else document.documentElement.removeAttribute('data-motion');
         });
@@ -2079,7 +2100,8 @@
         window.__SYS_CONTRAST_MQ_BOUND__ = true;
         sysContrastMq.addEventListener('change', (ev) => {
           if (localStorage.getItem('sanctuary_contrast')) return;
-          if (ev.matches) document.documentElement.setAttribute('data-contrast', 'high');
+          const policy = window.__SANCTUARY_THEME_POLICY__ || {};
+          if (policy.highContrast || ev.matches) document.documentElement.setAttribute('data-contrast', 'high');
           else document.documentElement.removeAttribute('data-contrast');
         });
       }
@@ -2103,7 +2125,7 @@
           const x = rect.left + rect.width / 2;
           const y = rect.top + rect.height / 2;
           const endRadius = Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y));
-          const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+          const reduced = !!(window.__isSanctuaryMotionReduced && window.__isSanctuaryMotionReduced());
           if (!document.startViewTransition || reduced) {
             applyToggle();
             return;
@@ -3602,7 +3624,11 @@
       const splash = document.getElementById('sanctuarySplash');
       const splashCanvas = document.getElementById('sanctuarySplashCanvas');
       if (!splash || !splashCanvas) return;
-      if (!document.documentElement.classList.contains('sanctuary-splash-active')) {
+      if (
+        !document.documentElement.classList.contains('sanctuary-splash-active')
+        || (window.__isSanctuaryMotionReduced && window.__isSanctuaryMotionReduced())
+      ) {
+        document.documentElement.classList.remove('sanctuary-splash-active');
         splash.remove();
         splashCanvas.remove();
         return;

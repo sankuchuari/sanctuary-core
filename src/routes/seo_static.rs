@@ -327,12 +327,16 @@ pub(crate) async fn serve_shell_css(Path(req_hash): Path<String>, headers: Heade
 }
 
 pub(crate) async fn serve_style_asset(Path(rel): Path<String>) -> Response {
-    let Some(file_path) = style_pack::resolve_style_asset_file(&rel) else {
+    use tokio::io::AsyncReadExt;
+
+    let Some((std_file, file_path)) = style_pack::open_style_asset_file(&rel) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let Ok(bytes) = fs::read(&file_path).await else {
+    let mut file = fs::File::from_std(std_file);
+    let mut bytes = Vec::new();
+    if file.read_to_end(&mut bytes).await.is_err() {
         return StatusCode::NOT_FOUND.into_response();
-    };
+    }
     let mime = match file_path
         .extension()
         .and_then(|e| e.to_str())

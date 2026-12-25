@@ -74,7 +74,7 @@ mod tests {
     #[test]
     fn split_css_and_js_assets_assemble_all_modules() {
         let (css_hash, css) = shell_css_asset();
-        assert_eq!(css_hash.len(), 8);
+        assert_eq!(css_hash.len(), 32);
         assert!(css.contains("--brand-hue"));
         assert!(css.contains("#bgTrianglesCanvas"));
         assert!(css.contains(".qz-moment-card"));
@@ -82,7 +82,7 @@ mod tests {
         assert!(css.contains("#sanctuaryCursorDot"));
 
         let (js_hash, js) = shell_js_asset();
-        assert_eq!(js_hash.len(), 8);
+        assert_eq!(js_hash.len(), 32);
         assert!(js.contains("bgTrianglesCanvas"));
         assert!(js.contains("sanctuaryCursorDot"));
         assert!(js.contains("pjaxNavigate"));

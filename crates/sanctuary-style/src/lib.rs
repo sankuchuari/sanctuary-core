@@ -19,6 +19,7 @@ pub use validate::{
 };
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
@@ -272,6 +273,8 @@ pub struct LoadedStylePack {
     js_hash: String,
     js_body: String,
     pack_dir: Option<PathBuf>,
+    motion: StyleMotionConfig,
+    accessibility: StyleAccessibilityConfig,
 }
 
 impl LoadedStylePack {
@@ -289,15 +292,27 @@ impl LoadedStylePack {
     pub fn pack_dir(&self) -> Option<&Path> {
         self.pack_dir.as_deref()
     }
+
+    /// 返回当前生效样式包的动效配置。
+    pub fn motion_config(&self) -> &StyleMotionConfig {
+        &self.motion
+    }
+
+    /// 返回当前生效样式包的无障碍配置。
+    pub fn accessibility_config(&self) -> &StyleAccessibilityConfig {
+        &self.accessibility
+    }
 }
 
-fn fnv1a_hex8(bytes: &[u8]) -> String {
-    let mut h: u64 = 0xcbf29ce484222325;
-    for &b in bytes {
-        h ^= b as u64;
-        h = h.wrapping_mul(0x100000001b3);
+/// 计算 128 位 SHA-256 截断摘要（32 位十六进制字符），用于高可靠 CSS/JS 内容版本与 ETag 标识。
+fn sha256_hex32(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    let mut out = String::with_capacity(32);
+    for b in &digest[..16] {
+        use std::fmt::Write as _;
+        let _ = write!(&mut out, "{:02x}", b);
     }
-    format!("{:08x}", (h ^ (h >> 32)) as u32)
+    out
 }
 
 /// 校验样式包内部相对路径安全（拒绝 `..`、绝对路径及盘符前缀）。
@@ -346,6 +361,154 @@ pub fn is_safe_css_value(val: &str) -> bool {
         && !trimmed.contains("*/")
         && !trimmed.contains('\n')
         && !trimmed.contains('\r')
+}
+
+fn is_css_length_or_pct(tok: &str, allow_sign: bool) -> bool {
+    if tok.is_empty() {
+        return false;
+    }
+    let s = if allow_sign {
+        tok.strip_prefix('+').or_else(|| tok.strip_prefix('-')).unwrap_or(tok)
+    } else {
+        tok
+    };
+    if s == "0" {
+        return true;
+    }
+    let num_end = s
+        .find(|c: char| !c.is_ascii_digit() && c != '.')
+        .unwrap_or(s.len());
+    let (num, unit) = s.split_at(num_end);
+    if num.is_empty() || num == "." || num.matches('.').count() > 1 {
+        return false;
+    }
+    if unit.is_empty() {
+        return num.chars().all(|c| c == '0' || c == '.');
+    }
+    matches!(
+        unit,
+        "px" | "%" | "em" | "rem" | "vw" | "vh" | "vmin" | "vmax" | "svw" | "svh" | "lvw" | "lvh"
+            | "dvw" | "dvh" | "cm" | "mm" | "in" | "pt" | "pc" | "ch" | "ex"
+    )
+}
+
+/// 校验 CSS `background-size` 值是否合法（仅允许 `auto`、`cover`、`contain` 或 1~2 个长度/百分比值）。
+pub fn is_safe_css_background_size(val: &str) -> bool {
+    let trimmed = val.trim();
+    if !is_safe_css_value(trimmed) {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.contains("url(") {
+        return false;
+    }
+    if matches!(lower.as_str(), "auto" | "cover" | "contain") {
+        return true;
+    }
+    let parts: Vec<&str> = lower.split_whitespace().collect();
+    if parts.is_empty() || parts.len() > 2 {
+        return false;
+    }
+    parts
+        .iter()
+        .all(|p| *p == "auto" || is_css_length_or_pct(p, false))
+}
+
+/// 校验 CSS `background-position` 值是否合法（仅允许 1~4 个方位关键字或长度/百分比值）。
+pub fn is_safe_css_background_position(val: &str) -> bool {
+    let trimmed = val.trim();
+    if !is_safe_css_value(trimmed) {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.contains("url(") {
+        return false;
+    }
+    let parts: Vec<&str> = lower.split_whitespace().collect();
+    if parts.is_empty() || parts.len() > 4 {
+        return false;
+    }
+    parts.iter().all(|p| {
+        matches!(*p, "left" | "right" | "top" | "bottom" | "center")
+            || is_css_length_or_pct(p, true)
+    })
+}
+
+/// 校验 CSS 颜色值是否合法（支持 hex、`transparent`、`currentcolor`、颜色关键字与标准颜色函数）。
+pub fn is_safe_css_color(val: &str) -> bool {
+    let trimmed = val.trim();
+    if !is_safe_css_value(trimmed) {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.contains("url(") {
+        return false;
+    }
+    if matches!(lower.as_str(), "transparent" | "currentcolor") {
+        return true;
+    }
+    if let Some(hex) = lower.strip_prefix('#') {
+        return matches!(hex.len(), 3 | 4 | 6 | 8) && hex.bytes().all(|b| b.is_ascii_hexdigit());
+    }
+    if lower.len() <= 24 && lower.bytes().all(|b| b.is_ascii_alphabetic()) {
+        return true;
+    }
+    let allowed_fns = [
+        "rgb(", "rgba(", "hsl(", "hsla(", "hwb(", "lab(", "lch(", "oklab(", "oklch(", "color(",
+        "color-mix(",
+    ];
+    if allowed_fns.iter().any(|prefix| lower.starts_with(prefix)) && lower.ends_with(')') {
+        let mut depth: i32 = 0;
+        for b in lower.bytes() {
+            match b {
+                b'(' => depth += 1,
+                b')' => {
+                    depth -= 1;
+                    if depth < 0 {
+                        return false;
+                    }
+                }
+                b'a'..=b'z'
+                | b'0'..=b'9'
+                | b' '
+                | b','
+                | b'.'
+                | b'%'
+                | b'/'
+                | b'+'
+                | b'-'
+                | b'#' => {}
+                _ => return false,
+            }
+        }
+        return depth == 0;
+    }
+    false
+}
+
+/// 校验运行时 CSS/JS 入口路径是否满足目录边界、扩展名与隐藏路径段约束。
+///
+/// 例如 CSS 必须位于 `styles/` 且以 `.css` 结尾，JS 必须位于 `scripts/` 且以 `.js` 结尾。
+pub fn is_allowed_runtime_asset_path(rel: &str, expected_dir: &str, expected_ext: &str) -> bool {
+    let trimmed = rel.trim();
+    if !is_safe_relative_asset_path(trimmed) || has_hidden_segment(trimmed) {
+        return false;
+    }
+    let mut normals = Path::new(trimmed).components().filter_map(|c| match c {
+        Component::Normal(seg) => seg.to_str(),
+        _ => None,
+    });
+    let Some(first_dir) = normals.next() else {
+        return false;
+    };
+    if first_dir != expected_dir {
+        return false;
+    }
+    if normals.next().is_none() {
+        return false;
+    }
+    let expected_suffix = expected_ext.to_ascii_lowercase();
+    trimmed.to_ascii_lowercase().ends_with(&expected_suffix)
 }
 
 /// 判断给定相对路径是否为编译期内嵌兜底的默认 `Material-Design-3` 资源之一。
@@ -399,15 +562,15 @@ pub fn build_background_override_css(bg: &StyleBackgroundConfig) -> String {
         let opacity = bg.opacity.clamp(0.0, 1.0);
         let blur = bg.blur_px.clamp(0.0, 64.0);
         let scale = if blur > 0.1 { 1.04 } else { 1.0 };
-        let size = if bg.size.trim().is_empty() {
-            "cover"
-        } else {
+        let size = if is_safe_css_background_size(&bg.size) {
             bg.size.trim()
-        };
-        let pos = if bg.position.trim().is_empty() {
-            "center center"
         } else {
+            "cover"
+        };
+        let pos = if is_safe_css_background_position(&bg.position) {
             bg.position.trim()
+        } else {
+            "center center"
         };
 
         out.push_str(":root{");
@@ -437,17 +600,13 @@ pub fn build_background_override_css(bg: &StyleBackgroundConfig) -> String {
             "--sanctuary-bg-size:{};--sanctuary-bg-position:{};--sanctuary-bg-opacity:{:.3};--sanctuary-bg-blur:{:.1}px;--sanctuary-bg-scale:{:.3};",
             size, pos, opacity, blur, scale
         ));
-        if !bg.overlay_scrim_light.trim().is_empty() {
-            out.push_str(&format!(
-                "--sanctuary-bg-scrim-light:{};",
-                bg.overlay_scrim_light.trim()
-            ));
+        let scrim_light = bg.overlay_scrim_light.trim();
+        if !scrim_light.is_empty() && is_safe_css_color(scrim_light) {
+            out.push_str(&format!("--sanctuary-bg-scrim-light:{};", scrim_light));
         }
-        if !bg.overlay_scrim_dark.trim().is_empty() {
-            out.push_str(&format!(
-                "--sanctuary-bg-scrim-dark:{};",
-                bg.overlay_scrim_dark.trim()
-            ));
+        let scrim_dark = bg.overlay_scrim_dark.trim();
+        if !scrim_dark.is_empty() && is_safe_css_color(scrim_dark) {
+            out.push_str(&format!("--sanctuary-bg-scrim-dark:{};", scrim_dark));
         }
         out.push_str("}\n");
     }
@@ -502,17 +661,27 @@ pub fn build_theme_override_css(manifest: &StylePackManifest) -> String {
     out
 }
 
-fn read_pack_text(pack_dir: Option<&Path>, rel: &str) -> Option<String> {
-    if !is_safe_relative_asset_path(rel) {
+fn read_pack_text(
+    pack_dir: Option<&Path>,
+    rel: &str,
+    expected_dir: &str,
+    expected_ext: &str,
+) -> Option<String> {
+    if !is_allowed_runtime_asset_path(rel, expected_dir, expected_ext) {
         return None;
     }
     if let Some(dir) = pack_dir {
         let full = dir.join(rel);
-        if let Ok(text) = std::fs::read_to_string(&full) {
-            return Some(text);
+        if full.symlink_metadata().is_ok() {
+            let canon_dir = dir.canonicalize().ok()?;
+            let canon_full = full.canonicalize().ok()?;
+            if !canon_full.starts_with(&canon_dir) || !canon_full.is_file() {
+                return None;
+            }
+            return std::fs::read_to_string(&canon_full).ok();
         }
     }
-    match rel {
+    match rel.trim() {
         "styles/base.css" => Some(EMBEDDED_BASE_CSS.to_string()),
         "styles/background.css" => Some(EMBEDDED_BACKGROUND_CSS.to_string()),
         "styles/cards.css" => Some(EMBEDDED_CARDS_CSS.to_string()),
@@ -545,7 +714,7 @@ pub fn load_style_pack(base_dir: &Path, pack_name: &str) -> LoadedStylePack {
         if !manifest.effects.enable_custom_cursor && rel.ends_with("cursor.css") {
             continue;
         }
-        if let Some(chunk) = read_pack_text(pack_dir.as_deref(), rel) {
+        if let Some(chunk) = read_pack_text(pack_dir.as_deref(), rel, "styles", ".css") {
             raw_css.push_str(&chunk);
             raw_css.push('\n');
         }
@@ -560,16 +729,16 @@ pub fn load_style_pack(base_dir: &Path, pack_name: &str) -> LoadedStylePack {
         if !manifest.effects.enable_custom_cursor && rel.ends_with("cursor.js") {
             continue;
         }
-        if let Some(chunk) = read_pack_text(pack_dir.as_deref(), rel) {
+        if let Some(chunk) = read_pack_text(pack_dir.as_deref(), rel, "scripts", ".js") {
             raw_js.push_str(&chunk);
             raw_js.push('\n');
         }
     }
 
     let css_body = minify::minify_css(&raw_css);
-    let css_hash = fnv1a_hex8(css_body.as_bytes());
+    let css_hash = sha256_hex32(css_body.as_bytes());
     let js_body = minify::minify_js_safe(&raw_js);
-    let js_hash = fnv1a_hex8(js_body.as_bytes());
+    let js_hash = sha256_hex32(js_body.as_bytes());
 
     LoadedStylePack {
         css_hash,
@@ -577,6 +746,8 @@ pub fn load_style_pack(base_dir: &Path, pack_name: &str) -> LoadedStylePack {
         js_hash,
         js_body,
         pack_dir,
+        motion: manifest.motion,
+        accessibility: manifest.accessibility,
     }
 }
 
@@ -627,12 +798,33 @@ pub fn resolve_style_asset(pack_dir: &Path, rel_path: &str) -> Option<PathBuf> {
     if !allowed {
         return None;
     }
+    let canon_pack = pack_dir.canonicalize().ok()?;
     let candidate = pack_dir.join(rel);
-    if candidate.is_file() {
-        Some(candidate)
+    let canon_candidate = candidate.canonicalize().ok()?;
+    if canon_candidate.starts_with(&canon_pack) && canon_candidate.is_file() {
+        Some(canon_candidate)
     } else {
         None
     }
+}
+
+/// 校验并直接打开样式包内允许对外分发的静态资源文件句柄，尽量缩短路径校验与读取间的 TOCTOU 窗口。
+pub fn open_style_asset(pack_dir: &Path, rel_path: &str) -> Option<(std::fs::File, PathBuf)> {
+    let canon_path = resolve_style_asset(pack_dir, rel_path)?;
+    let file = std::fs::File::open(&canon_path).ok()?;
+    let file_meta = file.metadata().ok()?;
+    if !file_meta.is_file() {
+        return None;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let path_meta = std::fs::metadata(&canon_path).ok()?;
+        if file_meta.dev() != path_meta.dev() || file_meta.ino() != path_meta.ino() {
+            return None;
+        }
+    }
+    Some((file, canon_path))
 }
 
 /// 安全解析样式包 `backgrounds/` 下的图片文件绝对路径（向后兼容入口）。
@@ -733,8 +925,8 @@ mod tests {
         let pack = load_style_pack(Path::new("/nonexistent-sanctuary-dir"), DEFAULT_STYLE_PACK);
         let (css_hash, css_body) = pack.css_asset();
         let (js_hash, js_body) = pack.js_asset();
-        assert_eq!(css_hash.len(), 8);
-        assert_eq!(js_hash.len(), 8);
+        assert_eq!(css_hash.len(), 32);
+        assert_eq!(js_hash.len(), 32);
         assert!(!css_body.is_empty());
         assert!(!js_body.is_empty());
         assert!(pack.pack_dir().is_none());
@@ -846,5 +1038,198 @@ mod tests {
             report.format_text()
         );
         assert_eq!(report.warnings().count(), 0);
+    }
+
+    #[test]
+    fn rejects_symlink_escape() {
+        let root = unique_temp_dir("sanctuary-style-symlink");
+        let pack_dir = root.join("styles/My-Theme.style");
+        std::fs::create_dir_all(pack_dir.join("assets")).unwrap();
+        std::fs::create_dir_all(pack_dir.join("styles")).unwrap();
+        let outside_img = root.join("secret.png");
+        let outside_css = root.join("secret.css");
+        std::fs::write(&outside_img, b"TOP-SECRET-IMAGE").unwrap();
+        std::fs::write(&outside_css, b"body{content:'LEAKED'}").unwrap();
+        std::fs::write(
+            pack_dir.join("manifest.json"),
+            r#"{"name":"My-Theme","styles":["styles/escaped.css"],"scripts":[]}"#, 
+        )
+        .unwrap();
+
+        let link_img = pack_dir.join("assets/leaked.png");
+        let link_css = pack_dir.join("styles/escaped.css");
+
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&outside_img, &link_img).unwrap();
+            std::os::unix::fs::symlink(&outside_css, &link_css).unwrap();
+        }
+        #[cfg(windows)]
+        {
+            if std::os::windows::fs::symlink_file(&outside_img, &link_img).is_err()
+                || std::os::windows::fs::symlink_file(&outside_css, &link_css).is_err()
+            {
+                let _ = std::fs::remove_dir_all(&root);
+                return;
+            }
+        }
+
+        assert!(resolve_style_asset(&pack_dir, "assets/leaked.png").is_none());
+        assert!(open_style_asset(&pack_dir, "assets/leaked.png").is_none());
+
+        let loaded = load_style_pack(&root, "My-Theme");
+        assert!(!loaded.css_asset().1.contains("LEAKED"));
+
+        let report = validate_style_pack(&pack_dir);
+        assert!(report.errors().any(|e| e.code == "SYMLINK_ESCAPE"));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rejects_background_css_injection() {
+        let bg = StyleBackgroundConfig {
+            image_light: "backgrounds/day.webp".to_string(),
+            size: "cover; } body { display: none; /*".to_string(),
+            position: "center; background: url(javascript:alert(1))".to_string(),
+            overlay_scrim_light: "rgba(0,0,0,0.5); } body { color: red".to_string(),
+            overlay_scrim_dark: "url(https://evil.example/x.png)".to_string(),
+            ..StyleBackgroundConfig::default()
+        };
+        let css = build_background_override_css(&bg);
+        assert!(css.contains("--sanctuary-bg-size:cover;"));
+        assert!(css.contains("--sanctuary-bg-position:center center;"));
+        assert!(!css.contains("display: none"));
+        assert!(!css.contains("javascript:"));
+        assert!(!css.contains("--sanctuary-bg-scrim-light"));
+        assert!(!css.contains("--sanctuary-bg-scrim-dark"));
+
+        let dir = unique_temp_dir("sanctuary-style-bg-inj");
+        std::fs::create_dir_all(dir.join("backgrounds")).unwrap();
+        std::fs::write(dir.join("backgrounds/day.webp"), b"img").unwrap();
+        std::fs::write(
+            dir.join("manifest.json"),
+            r#"{
+  "name": "Bg-Inj",
+  "version": "1.0.0",
+  "styles": [],
+  "scripts": [],
+  "background": {
+    "image_light": "backgrounds/day.webp",
+    "size": "cover; } body { display: none; /*",
+    "position": "10px; }",
+    "overlay_scrim_light": "red; } body {}",
+    "overlay_scrim_dark": "url(evil.png)"
+  }
+}"#, 
+        )
+        .unwrap();
+        let report = validate_style_pack(&dir);
+        assert!(!report.is_valid());
+        let codes: Vec<&str> = report.errors().map(|e| e.code).collect();
+        assert!(codes.contains(&"UNSAFE_BACKGROUND_SIZE"));
+        assert!(codes.contains(&"UNSAFE_BACKGROUND_POSITION"));
+        assert!(codes.contains(&"UNSAFE_BACKGROUND_SCRIM"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rejects_wrong_asset_extension() {
+        let root = unique_temp_dir("sanctuary-style-bad-ext");
+        let pack_dir = root.join("styles/Bad-Ext.style");
+        std::fs::create_dir_all(pack_dir.join("assets")).unwrap();
+        std::fs::create_dir_all(pack_dir.join("styles")).unwrap();
+        std::fs::create_dir_all(pack_dir.join("scripts")).unwrap();
+        std::fs::write(pack_dir.join("assets/something.svg"), b"SVG_LEAK_MARKER").unwrap();
+        std::fs::write(pack_dir.join("styles/not_css.txt"), b"TXT_LEAK_MARKER").unwrap();
+        std::fs::write(pack_dir.join("scripts/not_js.json"), b"JSON_LEAK_MARKER").unwrap();
+        std::fs::write(
+            pack_dir.join("manifest.json"),
+            r#"{
+  "name": "Bad-Ext",
+  "version": "1.0.0",
+  "styles": ["assets/something.svg", "styles/not_css.txt"],
+  "scripts": ["scripts/not_js.json"]
+}"#, 
+        )
+        .unwrap();
+
+        let report = validate_style_pack(&pack_dir);
+        assert!(!report.is_valid());
+        let err_codes: Vec<&str> = report.errors().map(|e| e.code).collect();
+        assert!(err_codes.contains(&"DISALLOWED_ASSET_DIR"));
+        assert!(err_codes.contains(&"UNEXPECTED_EXTENSION"));
+
+        let loaded = load_style_pack(&root, "Bad-Ext");
+        assert!(!loaded.css_asset().1.contains("SVG_LEAK_MARKER"));
+        assert!(!loaded.css_asset().1.contains("TXT_LEAK_MARKER"));
+        assert!(!loaded.js_asset().1.contains("JSON_LEAK_MARKER"));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rejects_hidden_runtime_asset() {
+        let root = unique_temp_dir("sanctuary-style-hidden");
+        let pack_dir = root.join("styles/Hidden-Pack.style");
+        std::fs::create_dir_all(pack_dir.join("styles/.hidden")).unwrap();
+        std::fs::create_dir_all(pack_dir.join("scripts")).unwrap();
+        std::fs::write(
+            pack_dir.join("styles/.hidden/secret.css"),
+            b"body{content:'HIDDEN_CSS'}",
+        )
+        .unwrap();
+        std::fs::write(
+            pack_dir.join("scripts/.secret.js"),
+            b"window.__HIDDEN_JS__=1;",
+        )
+        .unwrap();
+        std::fs::write(
+            pack_dir.join("manifest.json"),
+            r#"{
+  "name": "Hidden-Pack",
+  "version": "1.0.0",
+  "styles": ["styles/.hidden/secret.css"],
+  "scripts": ["scripts/.secret.js"]
+}"#, 
+        )
+        .unwrap();
+
+        let loaded = load_style_pack(&root, "Hidden-Pack");
+        assert!(!loaded.css_asset().1.contains("HIDDEN_CSS"));
+        assert!(!loaded.js_asset().1.contains("__HIDDEN_JS__"));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn etag_changes_when_bundle_changes() {
+        let root = unique_temp_dir("sanctuary-style-etag");
+        let pack_dir = root.join("styles/Hash-Pack.style");
+        std::fs::create_dir_all(pack_dir.join("styles")).unwrap();
+        std::fs::create_dir_all(pack_dir.join("scripts")).unwrap();
+        std::fs::write(pack_dir.join("styles/custom.css"), b"body{color:red}").unwrap();
+        std::fs::write(pack_dir.join("scripts/custom.js"), b"window.__V=1;").unwrap();
+        std::fs::write(
+            pack_dir.join("manifest.json"),
+            r#"{"name":"Hash-Pack","version":"1.0.0","styles":["styles/custom.css"],"scripts":["scripts/custom.js"]}"#, 
+        )
+        .unwrap();
+
+        let first = load_style_pack(&root, "Hash-Pack");
+        let first_css_hash = first.css_asset().0.to_string();
+        let first_js_hash = first.js_asset().0.to_string();
+        assert_eq!(first_css_hash.len(), 32);
+        assert_eq!(first_js_hash.len(), 32);
+
+        std::fs::write(pack_dir.join("styles/custom.css"), b"body{color:blue}").unwrap();
+        std::fs::write(pack_dir.join("scripts/custom.js"), b"window.__V=2;").unwrap();
+
+        let second = load_style_pack(&root, "Hash-Pack");
+        assert_ne!(first_css_hash, second.css_asset().0);
+        assert_ne!(first_js_hash, second.js_asset().0);
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

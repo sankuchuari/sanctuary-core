@@ -4,9 +4,10 @@
 //! CSS 令牌防注入规则以及背景/动效参数边界，输出结构化诊断报告。
 
 use crate::{
-    StylePackManifest, has_hidden_segment, is_embedded_fallback_asset, is_safe_css_token_name,
-    is_safe_css_value, is_safe_relative_asset_path, normalize_style_pack_dir_name,
-    resolve_style_asset,
+    StylePackManifest, has_hidden_segment, is_allowed_runtime_asset_path,
+    is_embedded_fallback_asset, is_safe_css_background_position, is_safe_css_background_size,
+    is_safe_css_color, is_safe_css_token_name, is_safe_css_value, is_safe_relative_asset_path,
+    normalize_style_pack_dir_name, resolve_style_asset,
 };
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -185,10 +186,12 @@ fn scan_static_dir_warnings(pack_dir: &Path, sub_dir: &str, issues: &mut Vec<Val
 fn validate_asset_list(
     pack_dir: &Path,
     field: &str,
+    expected_dir: &str,
     items: &[String],
     expected_ext: &str,
     issues: &mut Vec<ValidationIssue>,
 ) {
+    let canon_pack = pack_dir.canonicalize().ok();
     let mut seen = HashSet::new();
     for (idx, rel) in items.iter().enumerate() {
         let loc = format!("{}[{}]", field, idx);
@@ -210,34 +213,62 @@ fn validate_asset_list(
                 format!("重复声明资源 `{}`", trimmed),
             );
         }
+        let mut invalid_target = false;
         if !trimmed.to_ascii_lowercase().ends_with(expected_ext) {
-            push_warn(
+            push_err(
                 issues,
                 "UNEXPECTED_EXTENSION",
                 loc.clone(),
-                format!("资源 `{}` 未使用预期的 `{}` 扩展名", trimmed, expected_ext),
+                format!("资源 `{}` 必须使用 `{}` 扩展名", trimmed, expected_ext),
             );
+            invalid_target = true;
+        }
+        if (!is_allowed_runtime_asset_path(trimmed, expected_dir, expected_ext) && !invalid_target)
+            || (!trimmed.starts_with(&format!("{}/", expected_dir))
+                && !trimmed.starts_with(&format!("./{}/", expected_dir)))
+        {
+            push_err(
+                issues,
+                "DISALLOWED_ASSET_DIR",
+                loc.clone(),
+                format!("资源 `{}` 必须位于 `{}/` 目录下", trimmed, expected_dir),
+            );
+            invalid_target = true;
+        }
+        if invalid_target {
+            continue;
         }
         let disk_path = pack_dir.join(trimmed);
-        if !disk_path.is_file() {
-            if is_embedded_fallback_asset(trimmed) {
-                push_warn(
-                    issues,
-                    "EMBEDDED_FALLBACK_USED",
-                    loc,
-                    format!(
-                        "磁盘未提供 `{}`，运行时将自动复用内置 Material-Design-3 资源（增量覆写主题可忽略）",
-                        trimmed
-                    ),
-                );
-            } else {
+        if disk_path.symlink_metadata().is_ok() {
+            let escapes = match (&canon_pack, disk_path.canonicalize().ok()) {
+                (Some(root), Some(target)) => !target.starts_with(root) || !target.is_file(),
+                _ => true,
+            };
+            if escapes {
                 push_err(
                     issues,
-                    "MISSING_ASSET_FILE",
+                    "SYMLINK_ESCAPE",
                     loc,
-                    format!("清单引用的自定义文件不存在: `{}`", trimmed),
+                    format!("资源 `{}` 通过符号链接逃逸主题包目录边界", trimmed),
                 );
             }
+        } else if is_embedded_fallback_asset(trimmed) {
+            push_warn(
+                issues,
+                "EMBEDDED_FALLBACK_USED",
+                loc,
+                format!(
+                    "磁盘未提供 `{}`，运行时将自动复用内置 Material-Design-3 资源（增量覆写主题可忽略）",
+                    trimmed
+                ),
+            );
+        } else {
+            push_err(
+                issues,
+                "MISSING_ASSET_FILE",
+                loc,
+                format!("清单引用的自定义文件不存在: `{}`", trimmed),
+            );
         }
     }
 }
@@ -353,8 +384,8 @@ pub fn validate_style_pack(pack_dir: &Path) -> StylePackValidationReport {
             "styles 数组为空，页面将缺少样式表",
         );
     }
-    validate_asset_list(pack_dir, "styles", &manifest.styles, ".css", &mut issues);
-    validate_asset_list(pack_dir, "scripts", &manifest.scripts, ".js", &mut issues);
+    validate_asset_list(pack_dir, "styles", "styles", &manifest.styles, ".css", &mut issues);
+    validate_asset_list(pack_dir, "scripts", "scripts", &manifest.scripts, ".js", &mut issues);
 
     // 3. 背景图路径与数值边界校验
     for (field, img_val) in [
@@ -410,6 +441,45 @@ pub fn validate_style_pack(pack_dir: &Path) -> StylePackValidationReport {
                 manifest.background.blur_px
             ),
         );
+    }
+    if !manifest.background.size.trim().is_empty()
+        && !is_safe_css_background_size(&manifest.background.size)
+    {
+        push_err(
+            &mut issues,
+            "UNSAFE_BACKGROUND_SIZE",
+            "background.size",
+            "background.size 仅允许合法 CSS background-size 值（auto/cover/contain 或 1~2 个长度/百分比）",
+        );
+    }
+    if !manifest.background.position.trim().is_empty()
+        && !is_safe_css_background_position(&manifest.background.position)
+    {
+        push_err(
+            &mut issues,
+            "UNSAFE_BACKGROUND_POSITION",
+            "background.position",
+            "background.position 仅允许合法 CSS background-position 值（方位关键字或长度/百分比）",
+        );
+    }
+    for (field, scrim) in [
+        (
+            "background.overlay_scrim_light",
+            manifest.background.overlay_scrim_light.trim(),
+        ),
+        (
+            "background.overlay_scrim_dark",
+            manifest.background.overlay_scrim_dark.trim(),
+        ),
+    ] {
+        if !scrim.is_empty() && !is_safe_css_color(scrim) {
+            push_err(
+                &mut issues,
+                "UNSAFE_BACKGROUND_SCRIM",
+                field,
+                format!("{} 必须是合法 CSS 颜色值（禁止分号、花括号、url() 或注入载荷）", field),
+            );
+        }
     }
 
     // 4. 动效配置校验

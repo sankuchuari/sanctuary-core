@@ -154,7 +154,7 @@ styles/
    sanctuary-core --init-style My-Custom-Theme
    ```
    也可以直接复制仓库内置的最小骨架 `styles/Minimal-Template.style/`，或完整复制 `styles/Material-Design-3.style/` 做全量重制。
-2. **修改清单与覆写样式**：编辑 `styles/My-Custom-Theme.style/manifest.json`（配置 `tokens`、`motion`、`accessibility`、`background` 与 `effects`）和 `styles/overrides.css`（完整 12 类 `--sc-*` 令牌说明见 [`docs/THEME_CONTRACT.md`](../THEME_CONTRACT.md)）。
+2. **修改清单与覆写样式**：编辑 `styles/My-Custom-Theme.style/manifest.json`（配置 `tokens`、`motion`、`accessibility`、`background` 与 `effects`）和 `styles/My-Custom-Theme.style/styles/overrides.css`（完整 12 类 `--sc-*` 令牌说明见 [`docs/THEME_CONTRACT.md`](../THEME_CONTRACT.md)）。
 3. **CLI 静态校验**：在启用前校验清单语法、路径穿越防护、缺失文件、`/style-assets/*` 白名单及 CSS 令牌防注入规则：
    ```bash
    sanctuary-core --validate-style styles/My-Custom-Theme.style

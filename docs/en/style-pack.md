@@ -153,7 +153,7 @@ The HTML shell (`src/web/page/shell.rs`) renders two stacked background layers:
    sanctuary-core --init-style My-Custom-Theme
    ```
    You can also copy `styles/Minimal-Template.style/` for lightweight overrides, or duplicate `styles/Material-Design-3.style/` for a full redesign.
-2. **Customize `manifest.json` & CSS**: Edit `manifest.json` (`tokens`, `motion`, `accessibility`, `background`, and `effects`) and `styles/overrides.css` (see [`docs/THEME_CONTRACT.md`](../THEME_CONTRACT.md) for all 12 `--sc-*` token categories).
+2. **Customize `manifest.json` & CSS**: Edit `styles/My-Custom-Theme.style/manifest.json` (`tokens`, `motion`, `accessibility`, `background`, and `effects`) and `styles/My-Custom-Theme.style/styles/overrides.css` (see [`docs/THEME_CONTRACT.md`](../THEME_CONTRACT.md) for all 12 `--sc-*` token categories).
 3. **Validate via CLI before activating** (checks JSON schema, path traversal, missing files, `/style-assets/*` allowlist, and CSS token safety):
    ```bash
    sanctuary-core --validate-style styles/My-Custom-Theme.style

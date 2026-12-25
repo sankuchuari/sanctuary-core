@@ -985,3 +985,182 @@ async fn muted_user_blocked_on_write_routes_e2e() {
     assert_eq!(ama_resp.status, 403);
     assert_eq!(ama_resp.json()["muted_until"], serde_json::json!(future_ts));
 }
+
+#[tokio::test]
+async fn dom_contract_all_pages() {
+    let server = spawn_test_server().await;
+    seed_sample_content(&server.state.content_pool).await;
+
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64;
+    sqlx::query(
+        "INSERT INTO moments (id, ts_dir, txt_url, images_json, likes, comments_json_url, created_at)
+         VALUES (1, '20260101', '/zone_source/text/20260101/content.txt', '[]', 0, '/zone_source/text/20260101/comments.json', ?1)",
+    )
+    .bind(now)
+    .execute(&server.state.content_pool)
+    .await
+    .expect("seed moment failed");
+
+    // 启动内存直播会话，确保 /live 渲染完整的播放器与弹幕侧栏 DOM 契约钩子
+    server
+        .state
+        .live
+        .start("E2E Live Contract".to_string(), None)
+        .await;
+
+    let page_contracts: &[(&str, &[&str])] = &[
+        (
+            "/",
+            &[
+                "data-sc-container",
+                "data-sc-nav=\"topbar\"",
+                "data-sc-nav=\"tabs\"",
+                "data-sc-player=\"music\"",
+                "data-sc-popover=\"theme\"",
+                "data-sc-toast-host",
+                "window.__SANCTUARY_THEME_POLICY__",
+                "id=\"home-feed-container\"",
+            ],
+        ),
+        (
+            "/moments",
+            &[
+                "data-sc-container",
+                "data-sc-nav=\"tabs\"",
+                "data-sc-sidebar=\"expanded\"",
+                "data-sc-sidebar-kind=\"moments-timeline\"",
+                "id=\"moments-cards-list\"",
+            ],
+        ),
+        (
+            "/logs",
+            &[
+                "data-sc-container",
+                "data-sc-nav=\"tabs\"",
+                "data-sc-sidebar=\"expanded\"",
+                "data-sc-sidebar-kind=\"timeline\"",
+                "id=\"logsTimelineNav\"",
+            ],
+        ),
+        (
+            "/log/1",
+            &[
+                "data-sc-reader-layout",
+                "data-sc-reader=\"article\"",
+                "data-sc-reader-body",
+                "data-sc-reader-toc",
+                "data-sc-sidebar=\"expanded\"",
+                "data-sc-sidebar-kind=\"toc\"",
+                "id=\"logArticleBody\"",
+            ],
+        ),
+        (
+            "/albums",
+            &[
+                "data-sc-container",
+                "data-sc-nav=\"tabs\"",
+                "albums-showcase-grid",
+            ],
+        ),
+        (
+            "/album/1",
+            &[
+                "data-sc-container",
+                "data-sc-dialog=\"lightbox\"",
+                "data-sc-dialog-panel",
+                "id=\"photoLightbox\"",
+            ],
+        ),
+        (
+            "/ama",
+            &[
+                "data-sc-container",
+                "data-sc-nav=\"tabs\"",
+                "id=\"amaCountBadge\"",
+                "id=\"amaListContainer\"",
+            ],
+        ),
+        (
+            "/guestbook",
+            &[
+                "data-sc-container",
+                "id=\"guestbookList\"",
+                "id=\"gbCountLabel\"",
+            ],
+        ),
+        (
+            "/live",
+            &[
+                "data-sc-container",
+                "data-sc-player=\"live\"",
+                "data-sc-player-controls",
+                "data-sc-player-play",
+                "data-sc-sidebar=\"expanded\"",
+                "data-sc-sidebar-kind=\"live-chat\"",
+                "id=\"liveStage\"",
+            ],
+        ),
+        (
+            "/login",
+            &[
+                "data-sc-container",
+                "id=\"authForm\"",
+                "id=\"usernameInput\"",
+                "id=\"passwordInput\"",
+            ],
+        ),
+    ];
+
+    for (path, hooks) in page_contracts {
+        let resp = send_http(&server, "GET", path, &[], &[]).await;
+        assert_eq!(resp.status, 200, "GET {path} 应返回 200");
+        let html = resp.text();
+        for hook in *hooks {
+            assert!(
+                html.contains(hook),
+                "页面 {path} 缺少预期 DOM 契约钩子: {hook}"
+            );
+        }
+    }
+
+    // 登录后验证 /ama 与 /guestbook 的底部输入栏契约钩子
+    let boundary = "SanctuaryDomContractAuth";
+    let ct = format!("multipart/form-data; boundary={boundary}");
+    let reg_body = build_multipart_form(
+        boundary,
+        &[
+            ("mode", "register"),
+            ("username", "e2e_dom_user"),
+            ("password", "D@m749!Qz"),
+        ],
+    );
+    let user_cookie = send_http(
+        &server,
+        "POST",
+        "/login",
+        &[("Content-Type", &ct)],
+        &reg_body,
+    )
+    .await
+    .session_cookie()
+    .expect("dom contract test user cookie");
+
+    let ama_auth = send_http(&server, "GET", "/ama", &[("Cookie", &user_cookie)], &[])
+        .await
+        .text();
+    assert!(ama_auth.contains("id=\"amaBottomBar\""));
+
+    let gb_auth = send_http(
+        &server,
+        "GET",
+        "/guestbook",
+        &[("Cookie", &user_cookie)],
+        &[],
+    )
+    .await
+    .text();
+    assert!(gb_auth.contains("id=\"gbBottomBar\""));
+}

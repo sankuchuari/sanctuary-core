@@ -30,60 +30,60 @@ pub fn minify_html(input: &str) -> String {
         }
 
         // 检查 <script>, <style>, <pre>, <code>, <textarea>
-        if bytes[i] == b'<' {
-            if let Some((tag_name, open_end)) = match_open_tag(input, i) {
-                if tag_name.eq_ignore_ascii_case("script") {
-                    out.push_str(&input[i..open_end]);
-                    if let Some(close_start) = find_close_tag(input, open_end, "script") {
-                        let body = &input[open_end..close_start];
-                        let open_tag = &input[i..open_end];
-                        // 仅处理无 src 或内联脚本，跳过 JSON/importmap 数据块
-                        if should_minify_script(open_tag) && !body.trim().is_empty() {
-                            out.push_str(&minify_js_safe(body));
-                        } else {
-                            out.push_str(body);
-                        }
-                        i = close_start;
-                        continue;
+        if bytes[i] == b'<'
+            && let Some((tag_name, open_end)) = match_open_tag(input, i)
+        {
+            if tag_name.eq_ignore_ascii_case("script") {
+                out.push_str(&input[i..open_end]);
+                if let Some(close_start) = find_close_tag(input, open_end, "script") {
+                    let body = &input[open_end..close_start];
+                    let open_tag = &input[i..open_end];
+                    // 仅处理无 src 或内联脚本，跳过 JSON/importmap 数据块
+                    if should_minify_script(open_tag) && !body.trim().is_empty() {
+                        out.push_str(&minify_js_safe(body));
+                    } else {
+                        out.push_str(body);
                     }
-                    i = open_end;
+                    i = close_start;
                     continue;
                 }
-                if tag_name.eq_ignore_ascii_case("style") {
-                    out.push_str(&input[i..open_end]);
-                    if let Some(close_start) = find_close_tag(input, open_end, "style") {
-                        let body = &input[open_end..close_start];
-                        out.push_str(&minify_css(body));
-                        i = close_start;
-                        continue;
-                    }
-                    i = open_end;
+                i = open_end;
+                continue;
+            }
+            if tag_name.eq_ignore_ascii_case("style") {
+                out.push_str(&input[i..open_end]);
+                if let Some(close_start) = find_close_tag(input, open_end, "style") {
+                    let body = &input[open_end..close_start];
+                    out.push_str(&minify_css(body));
+                    i = close_start;
                     continue;
                 }
-                if tag_name.eq_ignore_ascii_case("pre")
-                    || tag_name.eq_ignore_ascii_case("textarea")
-                    || tag_name.eq_ignore_ascii_case("code")
-                {
-                    out.push_str(&input[i..open_end]);
-                    if let Some(close_start) = find_close_tag(input, open_end, &tag_name) {
-                        out.push_str(&input[open_end..close_start]);
-                        i = close_start;
-                        continue;
-                    }
-                    i = open_end;
+                i = open_end;
+                continue;
+            }
+            if tag_name.eq_ignore_ascii_case("pre")
+                || tag_name.eq_ignore_ascii_case("textarea")
+                || tag_name.eq_ignore_ascii_case("code")
+            {
+                out.push_str(&input[i..open_end]);
+                if let Some(close_start) = find_close_tag(input, open_end, &tag_name) {
+                    out.push_str(&input[open_end..close_start]);
+                    i = close_start;
                     continue;
                 }
-                let open_tag = &input[i..open_end];
-                if !open_tag.ends_with("/>") && should_preserve_whitespace_tag(open_tag) {
-                    out.push_str(open_tag);
-                    if let Some(close_start) = find_matching_close_tag(input, open_end, &tag_name) {
-                        out.push_str(&input[open_end..close_start]);
-                        i = close_start;
-                        continue;
-                    }
-                    i = open_end;
+                i = open_end;
+                continue;
+            }
+            let open_tag = &input[i..open_end];
+            if !open_tag.ends_with("/>") && should_preserve_whitespace_tag(open_tag) {
+                out.push_str(open_tag);
+                if let Some(close_start) = find_matching_close_tag(input, open_end, &tag_name) {
+                    out.push_str(&input[open_end..close_start]);
+                    i = close_start;
                     continue;
                 }
+                i = open_end;
+                continue;
             }
         }
 
@@ -466,16 +466,16 @@ pub fn minify_js_safe(input: &str) -> String {
                     if let Some(top) = template_brace_stack.last_mut() {
                         *top += 1;
                     }
-                } else if b == b'}' {
-                    if let Some(top) = template_brace_stack.last_mut() {
-                        *top -= 1;
-                        if *top == 0 {
-                            template_brace_stack.pop();
-                            in_template_text = true;
-                            out.push('}');
-                            i += 1;
-                            continue;
-                        }
+                } else if b == b'}'
+                    && let Some(top) = template_brace_stack.last_mut()
+                {
+                    *top -= 1;
+                    if *top == 0 {
+                        template_brace_stack.pop();
+                        in_template_text = true;
+                        out.push('}');
+                        i += 1;
+                        continue;
                     }
                 }
 
