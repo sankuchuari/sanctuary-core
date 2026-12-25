@@ -326,23 +326,53 @@ pub(crate) async fn serve_shell_css(Path(req_hash): Path<String>, headers: Heade
         .unwrap()
 }
 
-pub(crate) async fn serve_style_asset(Path(rel): Path<String>) -> Response {
+const STYLE_ASSET_MAX_SVG_BYTES: u64 = 2 * 1024 * 1024;
+const STYLE_ASSET_MAX_ICO_BYTES: u64 = 1024 * 1024;
+const STYLE_ASSET_MAX_FONT_BYTES: u64 = 8 * 1024 * 1024;
+const STYLE_ASSET_MAX_IMAGE_BYTES: u64 = 16 * 1024 * 1024;
+
+fn style_asset_max_bytes(ext: Option<&str>) -> u64 {
+    match ext {
+        Some("svg") => STYLE_ASSET_MAX_SVG_BYTES,
+        Some("ico") => STYLE_ASSET_MAX_ICO_BYTES,
+        Some("woff2") | Some("woff") | Some("ttf") | Some("otf") => STYLE_ASSET_MAX_FONT_BYTES,
+        Some("jpg") | Some("jpeg") | Some("png") | Some("webp") | Some("avif") | Some("gif") => {
+            STYLE_ASSET_MAX_IMAGE_BYTES
+        }
+        _ => STYLE_ASSET_MAX_SVG_BYTES,
+    }
+}
+
+async fn serve_opened_style_asset(std_file: std::fs::File, file_path: PathBuf) -> Response {
     use tokio::io::AsyncReadExt;
 
-    let Some((std_file, file_path)) = style_pack::open_style_asset_file(&rel) else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
-    let mut file = fs::File::from_std(std_file);
-    let mut bytes = Vec::new();
-    if file.read_to_end(&mut bytes).await.is_err() {
-        return StatusCode::NOT_FOUND.into_response();
-    }
-    let mime = match file_path
+    let ext = file_path
         .extension()
         .and_then(|e| e.to_str())
-        .map(|e| e.to_ascii_lowercase())
-        .as_deref()
-    {
+        .map(|e| e.to_ascii_lowercase());
+    let max_bytes = style_asset_max_bytes(ext.as_deref());
+
+    let file = fs::File::from_std(std_file);
+    let Ok(meta) = file.metadata().await else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    if !meta.is_file() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    if meta.len() > max_bytes {
+        return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+    }
+
+    let mut bytes = Vec::with_capacity((meta.len().min(max_bytes)) as usize);
+    let mut limited = file.take(max_bytes + 1);
+    if limited.read_to_end(&mut bytes).await.is_err() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    if bytes.len() as u64 > max_bytes {
+        return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+    }
+
+    let mime = match ext.as_deref() {
         Some("jpg") | Some("jpeg") => "image/jpeg",
         Some("png") => "image/png",
         Some("webp") => "image/webp",
@@ -364,6 +394,13 @@ pub(crate) async fn serve_style_asset(Path(rel): Path<String>) -> Response {
         HeaderValue::from_static("public, max-age=86400"),
     );
     resp
+}
+
+pub(crate) async fn serve_style_asset(Path(rel): Path<String>) -> Response {
+    let Some((std_file, file_path)) = style_pack::open_style_asset_file(&rel) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    serve_opened_style_asset(std_file, file_path).await
 }
 
 pub(crate) async fn serve_shell_js(Path(req_hash): Path<String>, headers: HeaderMap) -> Response {
@@ -693,21 +730,21 @@ mod tests {
     #[test]
     fn runtime_asset_handler_uses_open_file() {
         let src = include_str!("seo_static.rs");
-        let handler_start = src
-            .find("pub(crate) async fn serve_style_asset")
-            .expect("serve_style_asset handler must exist");
-        let handler_end = src[handler_start..]
+        let helper_start = src
+            .find("async fn serve_opened_style_asset")
+            .expect("serve_opened_style_asset helper must exist");
+        let handler_end = src[helper_start..]
             .find("pub(crate) async fn serve_shell_js")
-            .map(|off| handler_start + off)
+            .map(|off| helper_start + off)
             .expect("serve_shell_js must follow serve_style_asset");
-        let handler_body = &src[handler_start..handler_end];
+        let handler_body = &src[helper_start..handler_end];
         assert!(
             handler_body.contains("style_pack::open_style_asset_file(&rel)"),
             "serve_style_asset must open style assets via verified file handle"
         );
         assert!(
             handler_body.contains("fs::File::from_std(std_file)"),
-            "serve_style_asset must read from the already-opened std::fs::File handle"
+            "serve_opened_style_asset must read from the already-opened std::fs::File handle"
         );
         assert!(
             !handler_body.contains("resolve_style_asset_file"),
@@ -717,5 +754,190 @@ mod tests {
             !handler_body.contains("fs::read("),
             "serve_style_asset must not use path-based tokio::fs::read"
         );
+    }
+
+    fn unique_test_pack_dir(prefix: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        std::env::temp_dir().join(format!("{}-{}-{}", prefix, std::process::id(), nanos))
+    }
+
+    fn test_style_asset_router(pack_dir: PathBuf) -> axum::Router {
+        use axum::routing::get;
+        axum::Router::new().route(
+            "/style-assets/*rel",
+            get(move |Path(rel): Path<String>| {
+                let pack_dir = pack_dir.clone();
+                async move {
+                    let Some((std_file, file_path)) =
+                        sanctuary_style::open_style_asset(&pack_dir, &rel)
+                    else {
+                        return StatusCode::NOT_FOUND.into_response();
+                    };
+                    serve_opened_style_asset(std_file, file_path).await
+                }
+            }),
+        )
+    }
+
+    #[tokio::test]
+    async fn style_asset_http_behavior_covers_mime_security_limits_and_handle_stability() {
+        use axum::http::Request;
+        use tower::ServiceExt;
+
+        let root = unique_test_pack_dir("sanctuary-seo-style-http");
+        let pack_dir = root.join("My-Theme.style");
+        let outside_dir = root.join("outside");
+        std::fs::create_dir_all(pack_dir.join("assets/fonts")).unwrap();
+        std::fs::create_dir_all(pack_dir.join("backgrounds")).unwrap();
+        std::fs::create_dir_all(&outside_dir).unwrap();
+
+        std::fs::write(pack_dir.join("assets/logo.png"), b"PNG_BYTES").unwrap();
+        std::fs::write(pack_dir.join("assets/icon.svg"), b"<svg></svg>").unwrap();
+        std::fs::write(pack_dir.join("assets/fonts/inter.woff2"), b"WOFF2_BYTES").unwrap();
+        std::fs::write(
+            pack_dir.join("assets/oversized.ico"),
+            vec![0x42u8; (STYLE_ASSET_MAX_ICO_BYTES + 1) as usize],
+        )
+        .unwrap();
+        std::fs::write(
+            pack_dir.join("assets/oversized.svg"),
+            vec![b'a'; (STYLE_ASSET_MAX_SVG_BYTES + 1) as usize],
+        )
+        .unwrap();
+        std::fs::write(outside_dir.join("secret.png"), b"SECRET_OUTSIDE").unwrap();
+        std::fs::write(pack_dir.join("manifest.json"), b"{}").unwrap();
+
+        let symlink_file = pack_dir.join("assets/escape.png");
+        let symlink_dir = pack_dir.join("assets/linked");
+        #[cfg(unix)]
+        let symlinks_created = {
+            std::os::unix::fs::symlink(outside_dir.join("secret.png"), &symlink_file).unwrap();
+            std::os::unix::fs::symlink(&outside_dir, &symlink_dir).unwrap();
+            true
+        };
+        #[cfg(windows)]
+        let symlinks_created =
+            std::os::windows::fs::symlink_file(outside_dir.join("secret.png"), &symlink_file)
+                .is_ok()
+                && std::os::windows::fs::symlink_dir(&outside_dir, &symlink_dir).is_ok();
+        #[cfg(not(any(unix, windows)))]
+        let symlinks_created = false;
+
+        let app = test_style_asset_router(pack_dir.clone());
+
+        // 1. 合法图片返回 200 与正确 MIME
+        let resp = app
+            .clone()
+            .oneshot(Request::builder().uri("/style-assets/assets/logo.png").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(resp.headers().get(header::CONTENT_TYPE).unwrap(), "image/png");
+        let body = axum::body::to_bytes(resp.into_body(), 1024).await.unwrap();
+        assert_eq!(&body[..], b"PNG_BYTES");
+
+        let resp = app
+            .clone()
+            .oneshot(Request::builder().uri("/style-assets/assets/icon.svg").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(resp.headers().get(header::CONTENT_TYPE).unwrap(), "image/svg+xml");
+
+        // 2. 合法字体返回 200 与正确 MIME
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/style-assets/assets/fonts/inter.woff2")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(resp.headers().get(header::CONTENT_TYPE).unwrap(), "font/woff2");
+        let body = axum::body::to_bytes(resp.into_body(), 1024).await.unwrap();
+        assert_eq!(&body[..], b"WOFF2_BYTES");
+
+        // 3. 路径遍历返回 404
+        for bad_uri in [
+            "/style-assets/../manifest.json",
+            "/style-assets/assets/../manifest.json",
+            "/style-assets/assets/../../outside/secret.png",
+        ] {
+            let resp = app
+                .clone()
+                .oneshot(Request::builder().uri(bad_uri).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::NOT_FOUND, "uri={bad_uri}");
+        }
+
+        // 4. 符号链接逃逸（文件与目录）返回 404
+        if symlinks_created {
+            for link_uri in [
+                "/style-assets/assets/escape.png",
+                "/style-assets/assets/linked/secret.png",
+            ] {
+                let resp = app
+                    .clone()
+                    .oneshot(Request::builder().uri(link_uri).body(Body::empty()).unwrap())
+                    .await
+                    .unwrap();
+                assert_eq!(resp.status(), StatusCode::NOT_FOUND, "uri={link_uri}");
+            }
+        }
+
+        // 5. 不存在的文件返回 404
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/style-assets/assets/missing.png")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+
+        // 6. 超大资源按类型限制返回 413 PAYLOAD_TOO_LARGE
+        for oversized_uri in [
+            "/style-assets/assets/oversized.ico",
+            "/style-assets/assets/oversized.svg",
+        ] {
+            let resp = app
+                .clone()
+                .oneshot(Request::builder().uri(oversized_uri).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(
+                resp.status(),
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "uri={oversized_uri}"
+            );
+        }
+
+        // 7. 文件打开后替换原路径，已打开句柄仍然读取原文件内容
+        let swap_path = pack_dir.join("assets/swap.png");
+        std::fs::write(&swap_path, b"ORIGINAL_PNG_CONTENT").unwrap();
+        let (opened_file, resolved_path) =
+            sanctuary_style::open_style_asset(&pack_dir, "assets/swap.png")
+                .expect("swap.png should open");
+        let replacement_tmp = pack_dir.join("assets/swap.new.tmp");
+        std::fs::write(&replacement_tmp, b"REPLACED_PNG_CONTENT").unwrap();
+        if std::fs::rename(&replacement_tmp, &swap_path).is_ok() {
+            let resp = serve_opened_style_asset(opened_file, resolved_path).await;
+            assert_eq!(resp.status(), StatusCode::OK);
+            assert_eq!(resp.headers().get(header::CONTENT_TYPE).unwrap(), "image/png");
+            let body = axum::body::to_bytes(resp.into_body(), 1024).await.unwrap();
+            assert_eq!(&body[..], b"ORIGINAL_PNG_CONTENT");
+        }
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

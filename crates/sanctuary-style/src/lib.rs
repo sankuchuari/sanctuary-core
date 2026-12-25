@@ -693,24 +693,76 @@ pub fn build_theme_override_css(manifest: &StylePackManifest) -> String {
     out
 }
 
+/// 单个主题 CSS/JS 文本文件的最大读取字节数（4 MiB），防止异常超大文本耗尽内存。
+const MAX_PACK_TEXT_BYTES: u64 = 4 * 1024 * 1024;
+
+/// 检查 `pack_dir` 下相对路径 `rel` 是否因文件/目录确实不存在而缺失（且沿途不存在符号链接）。
+///
+/// 仅在磁盘文件确实不存在时允许回退至内嵌默认样式；若沿途存在符号链接或目标文件存在但被安全句柄打开拒绝，
+/// 则返回 `false`，阻止静默回退或绕过检查。
+fn is_cleanly_absent_on_disk(pack_dir: &Path, rel: &str) -> bool {
+    let mut cur = pack_dir.to_path_buf();
+    let mut normals: Vec<&std::ffi::OsStr> = Vec::new();
+    for comp in Path::new(rel).components() {
+        match comp {
+            Component::Normal(seg) => normals.push(seg),
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => return false,
+        }
+    }
+    if normals.is_empty() {
+        return false;
+    }
+    for (idx, seg) in normals.iter().enumerate() {
+        cur.push(seg);
+        match std::fs::symlink_metadata(&cur) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() {
+                    return false;
+                }
+                if idx + 1 < normals.len() {
+                    if !meta.is_dir() {
+                        return false;
+                    }
+                } else {
+                    return false;
+                }
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return true,
+            Err(_) => return false,
+        }
+    }
+    false
+}
+
 fn read_pack_text(
     pack_dir: Option<&Path>,
     rel: &str,
     expected_dir: &str,
     expected_ext: &str,
 ) -> Option<String> {
+    use std::io::Read as _;
+
     if !is_allowed_runtime_asset_path(rel, expected_dir, expected_ext) {
         return None;
     }
     if let Some(dir) = pack_dir {
-        let full = dir.join(rel);
-        if full.symlink_metadata().is_ok() {
-            let canon_dir = dir.canonicalize().ok()?;
-            let canon_full = full.canonicalize().ok()?;
-            if !canon_full.starts_with(&canon_dir) || !canon_full.is_file() {
+        if let Some((file, _)) = open_file_within_pack_dir(dir, rel) {
+            let meta = file.metadata().ok()?;
+            if !meta.is_file() || meta.len() > MAX_PACK_TEXT_BYTES {
                 return None;
             }
-            return std::fs::read_to_string(&canon_full).ok();
+            let mut buf = Vec::with_capacity((meta.len().min(MAX_PACK_TEXT_BYTES)) as usize);
+            file.take(MAX_PACK_TEXT_BYTES + 1)
+                .read_to_end(&mut buf)
+                .ok()?;
+            if buf.len() as u64 > MAX_PACK_TEXT_BYTES {
+                return None;
+            }
+            return String::from_utf8(buf).ok();
+        }
+        if !is_cleanly_absent_on_disk(dir, rel) {
+            return None;
         }
     }
     match rel.trim() {
@@ -860,8 +912,8 @@ pub fn resolve_style_asset(pack_dir: &Path, rel_path: &str) -> Option<PathBuf> {
 ///   若旧内核或 seccomp 返回 `ENOSYS`/`EPERM` 则回退到逐级 `openat(O_DIRECTORY | O_NOFOLLOW)`；
 /// - **其他 Unix（macOS / BSD 等）**：基于目录文件描述符逐级 `openat(O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)`，
 ///   叶子节点使用 `O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK` 打开并通过 `fstat` 确认常规文件；
-/// - **Windows**：校验中间目录非重解析点，叶子节点以 `FILE_FLAG_OPEN_REPARSE_POINT` 打开句柄，
-///   并对已打开句柄检查 `FILE_ATTRIBUTE_REPARSE_POINT` 与规范路径边界。
+/// - **Windows**：打开 `pack_dir` 句柄并校验中间目录非重解析点，叶子节点以 `FILE_FLAG_OPEN_REPARSE_POINT` 打开句柄，
+///   直接对已打开句柄检查 `FILE_ATTRIBUTE_REPARSE_POINT` 并调用 `GetFinalPathNameByHandleW` 与目录句柄规范路径逐段比对。
 fn open_file_within_pack_dir(pack_dir: &Path, rel: &str) -> Option<(std::fs::File, PathBuf)> {
     let mut segments: Vec<&str> = Vec::new();
     for comp in Path::new(rel).components() {
@@ -982,9 +1034,56 @@ fn open_file_within_pack_dir(pack_dir: &Path, rel: &str) -> Option<(std::fs::Fil
 
     #[cfg(windows)]
     {
+        use std::ffi::OsString;
+        use std::os::windows::ffi::OsStringExt;
         use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+        use std::os::windows::io::AsRawHandle;
+
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetFinalPathNameByHandleW(
+                hFile: *mut core::ffi::c_void,
+                lpszFilePath: *mut u16,
+                cchFilePath: u32,
+                dwFlags: u32,
+            ) -> u32;
+        }
+
+        fn final_path_by_handle(file: &std::fs::File) -> Option<PathBuf> {
+            const FILE_NAME_NORMALIZED: u32 = 0x0;
+            const VOLUME_NAME_DOS: u32 = 0x0;
+            let handle = file.as_raw_handle();
+            let flags = FILE_NAME_NORMALIZED | VOLUME_NAME_DOS;
+            let required = unsafe {
+                GetFinalPathNameByHandleW(handle, std::ptr::null_mut(), 0, flags)
+            };
+            if required == 0 {
+                return None;
+            }
+            let mut buf = vec![0u16; required as usize];
+            let written = unsafe {
+                GetFinalPathNameByHandleW(handle, buf.as_mut_ptr(), buf.len() as u32, flags)
+            };
+            if written == 0 || written as usize >= buf.len() {
+                return None;
+            }
+            buf.truncate(written as usize);
+            Some(PathBuf::from(OsString::from_wide(&buf)))
+        }
+
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
         const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
         const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
+        const FILE_SHARE_ALL: u32 = 0x0000_0001 | 0x0000_0002 | 0x0000_0004;
+
+        // 先打开 pack_dir 自身句柄，获取内核级规范路径作为不可变边界基准。
+        let root_handle = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_ALL)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(&canon_pack)
+            .ok()?;
+        let root_final = final_path_by_handle(&root_handle)?;
 
         let mut cur = canon_pack.clone();
         for seg in &segments[..segments.len() - 1] {
@@ -998,6 +1097,7 @@ fn open_file_within_pack_dir(pack_dir: &Path, rel: &str) -> Option<(std::fs::Fil
         cur.push(segments[segments.len() - 1]);
         let file = std::fs::OpenOptions::new()
             .read(true)
+            .share_mode(FILE_SHARE_ALL)
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
             .open(&cur)
             .ok()?;
@@ -1007,11 +1107,25 @@ fn open_file_within_pack_dir(pack_dir: &Path, rel: &str) -> Option<(std::fs::Fil
         {
             return None;
         }
-        let canon_target = cur.canonicalize().ok()?;
-        if !canon_target.starts_with(&canon_pack) {
+        // 直接对已打开的文件句柄调用 GetFinalPathNameByHandleW，消除父目录竞态替换窗口。
+        let file_final = final_path_by_handle(&file)?;
+        let rel_from_root = file_final.strip_prefix(&root_final).ok()?;
+        let actual_segs: Vec<String> = rel_from_root
+            .components()
+            .filter_map(|c| match c {
+                Component::Normal(s) => s.to_str().map(|v| v.to_ascii_lowercase()),
+                _ => None,
+            })
+            .collect();
+        if actual_segs.len() != segments.len()
+            || !actual_segs
+                .iter()
+                .zip(segments.iter())
+                .all(|(a, b)| a == &b.to_ascii_lowercase())
+        {
             return None;
         }
-        Some((file, canon_target))
+        Some((file, file_final))
     }
 
     #[cfg(not(any(unix, windows)))]
@@ -1557,6 +1671,60 @@ mod tests {
 
         // 中间目录符号链接必须被原子拦截
         assert!(open_style_asset(&pack_dir, "assets/linked/secret.png").is_none());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn read_pack_text_uses_safe_handle_and_rejects_symlink_dirs() {
+        let root = unique_temp_dir("sanctuary-style-text-handle");
+        let pack_dir = root.join("styles/Text-Safe.style");
+        let outside_dir = root.join("outside-css");
+        std::fs::create_dir_all(pack_dir.join("styles")).unwrap();
+        std::fs::create_dir_all(pack_dir.join("scripts")).unwrap();
+        std::fs::create_dir_all(&outside_dir).unwrap();
+
+        std::fs::write(pack_dir.join("styles/local.css"), b"body{--ok-local:1}").unwrap();
+        std::fs::write(outside_dir.join("evil.css"), b"body{--evil-dir:1}").unwrap();
+        std::fs::write(outside_dir.join("evil.js"), b"window.__EVIL_DIR__=1;").unwrap();
+
+        let linked_styles = pack_dir.join("styles/linked");
+        let linked_scripts = pack_dir.join("scripts/linked");
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&outside_dir, &linked_styles).unwrap();
+            std::os::unix::fs::symlink(&outside_dir, &linked_scripts).unwrap();
+        }
+        #[cfg(windows)]
+        {
+            if std::os::windows::fs::symlink_dir(&outside_dir, &linked_styles).is_err()
+                || std::os::windows::fs::symlink_dir(&outside_dir, &linked_scripts).is_err()
+            {
+                let _ = std::fs::remove_dir_all(&root);
+                return;
+            }
+        }
+
+        std::fs::write(
+            pack_dir.join("manifest.json"),
+            r#"{
+  "name": "Text-Safe",
+  "version": "1.0.0",
+  "styles": ["styles/base.css", "styles/local.css", "styles/linked/evil.css"],
+  "scripts": ["scripts/core.js", "scripts/linked/evil.js"]
+}"#, 
+        )
+        .unwrap();
+
+        let loaded = load_style_pack(&root, "Text-Safe");
+        let css = loaded.css_asset().1;
+        let js = loaded.js_asset().1;
+        // 合法本地文件与缺失文件回退内嵌默认样式均应正常生效
+        assert!(css.contains("--ok-local:1"));
+        assert!(!js.is_empty());
+        // 通过目录符号链接逃逸的 CSS/JS 必须被拒绝
+        assert!(!css.contains("--evil-dir"));
+        assert!(!js.contains("__EVIL_DIR__"));
 
         let _ = std::fs::remove_dir_all(&root);
     }
