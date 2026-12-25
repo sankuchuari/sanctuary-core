@@ -216,6 +216,7 @@
     min-height: var(--sc-nav-height);
     padding: 6px 4px 14px;
     position: var(--sc-nav-position);
+    z-index: 150;
     background: var(--sc-nav-bg);
     opacity: var(--sc-nav-opacity);
     backdrop-filter: blur(var(--sc-nav-blur));
