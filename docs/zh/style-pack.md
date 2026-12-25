@@ -15,29 +15,33 @@ Sanctuary Core 将网页前端的样式、交互脚本与静态背景图统一�
 ```text
 styles/
 └── Material-Design-3.style/
-    ├── manifest.json           # 组件包清单、背景图配置与动效开关（核心入口）
-    ├── backgrounds/            # 网页静态背景图摆放目录（支持日/夜间双图）
+    ├── manifest.json           # 组件包清单、背景图、动效、无障碍与声明式令牌配置（核心入口）
+    ├── backgrounds/            # 网页静态背景图摆放目录（通过 /style-assets/backgrounds/* 访问）
     │   ├── README.md           # 背景图摆放快捷说明
     │   ├── light.webp          # （示例）日间模式背景图
     │   └── dark.webp           # （示例）夜间模式背景图
-    ├── styles/                 # 模块化 CSS 文件（按 manifest.json 顺序合并加载）
+    ├── assets/                 # 主题私有静态资源（通过 /style-assets/assets/* 访问）
+    │   ├── icons/              # 图标（.svg / .png / .ico 等）
+    │   ├── images/             # 插图与装饰图片
+    │   └── fonts/              # 网页字体（.woff2 / .woff / .ttf / .otf）
+    ├── styles/                 # 模块化 CSS 文件（按 manifest.json 顺序合并压缩）
     │   ├── base.css            # 主题色变量、全局基础排版与布局框架
     │   ├── background.css      # 静态背景层 (#sanctuaryBgImage) 与 Canvas 动效层样式
     │   ├── cards.css           # 内容卡片、文章与动态皮肤
     │   └── cursor.css          # 自定义跟随光标样式
-    └── scripts/                # 前端交互与动效脚本（按 manifest.json 顺序合并加载）
+    └── scripts/                # 前端交互与动效脚本（按 manifest.json 顺序合并压缩）
         ├── core.js             # 页面核心交互、主题切换、媒体播放与内容渲染
         ├── background.js       # Canvas 动态几何背景脚本
         └── cursor.js           # 自定义光标交互脚本
 ```
 
-> **加载与回退机制**：服务端优先从磁盘读取 `styles/<style_pack>.style/` 中的实时文件（修改后刷新页面即可生效）；若磁盘文件缺失，则自动回退到编译期内置的 `Material-Design-3.style` 资源，保证站点永不白屏。
+> **加载、缓存与生效机制**：服务端通过 `OnceLock<LoadedStylePack>` 在**进程启动后首次请求时**从磁盘读取 `styles/<style_pack>.style/`，一次性完成 `manifest.json` 解析、CSS/JS 拼装压缩与内容哈希缓存（不逐请求重复读盘，便于配合 `immutable` ETag 强缓存）。因此**修改 `manifest.json`、`styles/*.css`、`scripts/*.js` 或切换 `setting.json` 中的 `style_pack` 后，需要重启 Sanctuary Core 进程才会重新加载**；`backgrounds/` 与 `assets/` 下的静态文件则通过 `/style-assets/*` 按需从磁盘提供。若磁盘主题包缺失或清单损坏，服务端会自动回退到编译期内置的 `Material-Design-3.style`，保证站点永不白屏。
 
 ---
 
 ## 2. `manifest.json` 规范说明
 
-`manifest.json` 定义了组件包的元信息、资源加载顺序、静态背景图策略以及动效开关：
+`manifest.json` 定义了组件包的元信息、资源加载顺序、背景图策略、交互动效、全局动效参数、无障碍偏好以及声明式 CSS 令牌（所有新增字段均带默认值，完全向后兼容旧版清单）：
 
 ```json
 {
@@ -70,6 +74,20 @@ styles/
   },
   "effects": {
     "enable_custom_cursor": true
+  },
+  "motion": {
+    "enabled": true,
+    "duration_scale": 1.0,
+    "easing": "cubic-bezier(0.22, 1, 0.36, 1)"
+  },
+  "accessibility": {
+    "high_contrast": false,
+    "respect_reduced_motion": true
+  },
+  "tokens": {
+    "--brand-hue": "210",
+    "--sc-nav-height": "56px",
+    "--sc-reader-max-width": "760px"
   }
 }
 ```
@@ -77,14 +95,23 @@ styles/
 ### 字段详解
 
 - **`name` / `display_name` / `version` / `author` / `description`**：组件包标识与展示元数据。
-- **`styles`**：CSS 相对路径数组，服务端会按数组顺序拼接并在必要时压缩输出。
-- **`scripts`**：JS 相对路径数组，服务端按顺序拼接输出。
+- **`styles`**：CSS 相对路径数组，服务端按顺序拼接、压缩输出；最小覆写主题可直接引用内置基础层文件（如 `styles/base.css`），磁盘缺失时自动复用内嵌兜底资源。
+- **`scripts`**：JS 相对路径数组，服务端按顺序拼接、压缩输出。
 - **`background`**：静态背景图与 Canvas 动效组合控制区（详见第 3 节）。
-- **`effects.enable_custom_cursor`**：是否启用自定义跟随光标（`true` / `false`）。
+- **`effects.enable_custom_cursor`**：是否启用自定义跟随光标（`true` / `false`；设为 `false` 时自动跳过 `cursor.css` 与 `cursor.js`）。
+- **`motion`**：全局动效配置：
+  - `enabled`：动效总开关（`false` 时将全站动画与过渡时长压至 `0.01ms` 并关闭平滑滚动）。
+  - `duration_scale`：时长倍率（有效区间 `0.25..=3.0`，默认 `1.0`；按比例缩放 `--sc-motion-fast/normal/slow`）。
+  - `easing`：全局默认缓动曲线（映射至 `--sc-motion-ease`）。
+- **`accessibility`**：无障碍增强配置：
+  - `high_contrast`：默认是否启用高对比度边框与焦点环增强。
+  - `respect_reduced_motion`：是否尊重系统 `prefers-reduced-motion: reduce` 偏好（默认 `true`）。
+- **`tokens`**：声明式 CSS 自定义属性覆写映射（无需写整套 CSS 即可覆写 `--brand-hue`、`--sc-*` 等令牌；完整 12 类令牌清单见 [`docs/THEME_CONTRACT.md`](../THEME_CONTRACT.md)）。
+  - **CSS 令牌安全校验规则**：键名必须以 `--` 开头且仅含 ASCII 字母、数字、`-` 与 `_`；值长度不超过 `256` 字节，禁止空值、`;`、`{`、`}`、`/*`、`*/`、换行符，以及 `</style`、`expression(`、`javascript:` 等注入载荷。不合规条目会在构建期被过滤，并由 `--validate-style` 报出 `INVALID_TOKEN_NAME` / `UNSAFE_TOKEN_VALUE` 错误。
 
 ---
 
-## 3. 网页背景图摆放与动效叠加规则
+## 3. 网页背景图、静态资源白名单与动效叠加规则
 
 网页底层 DOM 结构固定为两层叠加（由 `src/web/page/shell.rs` 渲染）：
 
@@ -95,12 +122,12 @@ styles/
 <canvas id="bgTrianglesCanvas" aria-hidden="true"></canvas>
 ```
 
-### 3.1 摆放背景图
+### 3.1 摆放背景图与 `assets/` 静态资源
 
-1. 将图片放入当前组件包的 `backgrounds/` 目录中（例如 `styles/Material-Design-3.style/backgrounds/wallpaper.webp`）。
-2. 支持的图片格式：`.jpg`、`.jpeg`、`.png`、`.webp`、`.avif`、`.gif`、`.svg`。
-3. 服务端会自动通过安全路由 `/style-assets/backgrounds/<文件名>` 提供访问（已做路径穿越防护，禁止 `..`）。
-4. 在 `manifest.json` 的 `background` 字段中填入文件名即可（仅填文件名或 `backgrounds/<文件名>` 均可）。
+1. **背景图（`backgrounds/`）**：将图片放入当前组件包的 `backgrounds/` 目录，通过 `/style-assets/backgrounds/<文件名>` 提供访问。允许扩展名：`.jpg`、`.jpeg`、`.png`、`.webp`、`.avif`、`.gif`、`.svg`。
+2. **主题私有资源（`assets/`）**：将图标、装饰图或自定义字体放入 `assets/`（如 `assets/fonts/inter.woff2`、`assets/icons/logo.svg`），在 CSS 中通过 `url('/style-assets/assets/...')` 引用。允许扩展名：上述图片格式 + `.ico` + `.woff2` / `.woff` / `.ttf` / `.otf`。
+3. **路径安全白名单**：`/style-assets/*` 严格拒绝 `..`、绝对路径、以 `.` 开头的隐藏文件/目录，以及 `manifest.json`、`scripts/`、`styles/`、`.js` / `.json` 等非静态媒体文件。
+4. 在 `manifest.json` 的 `background` 字段中填入背景图文件名即可（仅填文件名或 `backgrounds/<文件名>` 均可）。
 
 ### 3.2 三种常见背景组合方案
 
@@ -127,18 +154,29 @@ styles/
    sanctuary-core --init-style My-Custom-Theme
    ```
    也可以直接复制仓库内置的最小骨架 `styles/Minimal-Template.style/`，或完整复制 `styles/Material-Design-3.style/` 做全量重制。
-2. **修改清单与覆写样式**：编辑 `styles/My-Custom-Theme.style/manifest.json`（支持 `tokens`、`motion`、`accessibility`、`background` 与 `effects` 声明式配置）和 `styles/overrides.css`（完整 12 类 `--sc-*` 令牌说明见 [`docs/THEME_CONTRACT.md`](../THEME_CONTRACT.md)）。
-3. **静态校验**：在切换前校验清单语法、路径穿越防护、`/style-assets/*` 白名单及令牌防注入规则：
+2. **修改清单与覆写样式**：编辑 `styles/My-Custom-Theme.style/manifest.json`（配置 `tokens`、`motion`、`accessibility`、`background` 与 `effects`）和 `styles/overrides.css`（完整 12 类 `--sc-*` 令牌说明见 [`docs/THEME_CONTRACT.md`](../THEME_CONTRACT.md)）。
+3. **CLI 静态校验**：在启用前校验清单语法、路径穿越防护、缺失文件、`/style-assets/*` 白名单及 CSS 令牌防注入规则：
    ```bash
    sanctuary-core --validate-style styles/My-Custom-Theme.style
    ```
-4. **启用新组件包**：
+4. **启用并重启生效**：
    - 在 `setting.json`（或桌面端 **设置 → 配置设置**）中将 `style_pack` 修改为 `"My-Custom-Theme"`（无需写 `.style` 后缀）。
-   - 保存后刷新网页即可看到新样式生效。
+   - 保存配置后**重启 Sanctuary Core 进程**并刷新浏览器即可看到新样式生效。
 
 ---
 
-## 5. 开发与迁移注意事项
+## 5. 安全边界与开发注意事项
+
+### 5.1 自定义 JS 的安全边界（信任模型）
+
+当前 `.style` 中的 `scripts` 会在启动时拼接并作为**站点同源脚本**在浏览器中运行。`/style-assets/*` 路径白名单与 CSS 令牌校验只能保护静态资源路由与样式注入面，**并不能限制主题 JavaScript 的执行权限**。因此必须遵循以下信任边界：
+
+- **`.style` 是可信代码包，而非不可信插件沙箱**：主题脚本拥有与主站脚本相同的 DOM 与同源请求权限。
+- **禁止普通访客上传并直接激活主题包**：主题包安装、导入与切换仅限站长在本地磁盘或桌面端完成。
+- **第三方主题发布与安装前必须经过代码审核**：重点审计 `scripts/*.js` 是否存在外发 Cookie/会话、劫持表单或加载未受信任外链脚本的行为。
+- **核心业务 API 不应被主题脚本覆写**：登录鉴权、点赞、评论、媒体上传、直播推拉流等核心交互由主程序负责，主题脚本仅应聚焦视觉与动效增强。
+
+### 5.2 开发与迁移建议
 
 - **禁止跨目录路径引用**：`manifest.json` 中的 `styles`、`scripts` 和 `background` 路径仅允许引用当前 `.style` 包内的相对路径，任何包含 `..` 或绝对路径的引用都会被安全校验拦截。
 - **优先使用语义化 `data-sc-*` DOM 契约钩子**：服务端模板与默认运行时已全站预埋 `[data-sc-container]`、`[data-sc-nav]`、`[data-sc-sidebar]`、`[data-sc-reader]`、`[data-sc-dialog]`、`[data-sc-toast-host]`、`[data-sc-player]`、`[data-sc-popover]` 以及 `html[data-motion="reduced"]` / `html[data-contrast="high"]` 钩子（并暴露 `window.showSanctuaryToast`）。编写自定义主题时优先针对这些稳定属性选择器与 `--sc-*` 令牌覆写，同时保留 `#sanctuaryBgImage`、`#bgTrianglesCanvas`、`#sanctuaryToastHost` 等核心节点 ID（完整契约见 [`docs/THEME_CONTRACT.md`](../THEME_CONTRACT.md)）。

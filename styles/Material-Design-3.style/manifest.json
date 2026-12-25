@@ -28,5 +28,15 @@
   },
   "effects": {
     "enable_custom_cursor": true
-  }
+  },
+  "motion": {
+    "enabled": true,
+    "duration_scale": 1.0,
+    "easing": "cubic-bezier(0.22, 1, 0.36, 1)"
+  },
+  "accessibility": {
+    "high_contrast": false,
+    "respect_reduced_motion": true
+  },
+  "tokens": {}
 }

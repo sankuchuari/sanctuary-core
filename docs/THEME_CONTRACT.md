@@ -112,9 +112,11 @@ sanctuary-core --validate-style styles/My-Theme.style
    - `#pjaxMain.pjax-leaving` / `#pjaxMain.pjax-entering`：PJAX 页面切换钩子；
    - `data-ym`、`data-images`、`data-likes`、`data-comments`、`data-views`：动态卡片与统计数据属性。
    - 完整按页面与组件拆分的 DOM 节点清单（含全部路由、节点 ID、默认类名及运行时注入组件）请参见 [`docs/zh/style-pack.md` 第 6 节](./zh/style-pack.md#6-sanctuary-core-全站网页-dom-组件清单)（[English](./en/style-pack.md#6-complete-web-dom-component-inventory)）。
-4. **职责边界原则**：
+4. **职责边界与安全信任模型**：
+   - **`.style` 是可信代码包，而非不可信插件沙箱**：`scripts` 会作为站点同源脚本执行，`/style-assets/*` 路径白名单与 CSS 令牌校验不能限制主题 JS 的执行权限；严禁允许普通访客上传并直接激活主题包，第三方主题发布与安装前必须经过代码审核；
    - **CSS 只负责展示**，不通过 CSS 隐藏或阻断关键业务表单与鉴权交互；
-   - **主题 JS 不应覆写核心业务请求**（登录、点赞、评论、媒体上传、直播播放）；
+   - **主题 JS 不应覆写核心业务 API**（登录、点赞、评论、媒体上传、直播播放）；
+   - **进程级缓存与重启重载**：`src/web/style_pack.rs` 通过 `OnceLock<LoadedStylePack>` 在进程首次加载时拼装、压缩并缓存 CSS/JS，修改 `manifest.json`、CSS/JS 或切换 `style_pack` 后需重启进程生效；
    - **容错兜底**：主题磁盘目录缺失或 `manifest.json` 解析失败时，`sanctuary-style` 自动回退至编译期内嵌的 `Material-Design-3.style`。
 
 ## 5. 演进路线（规划至 `2.0.0` 大版本）

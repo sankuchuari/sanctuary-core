@@ -15,27 +15,33 @@ Each `.style` pack is a self-contained directory named `<pack-name>.style`:
 ```text
 styles/
 └── Material-Design-3.style/
-    ├── manifest.json           # Pack metadata, asset order, background & effect toggles
-    ├── backgrounds/            # Static web background images (light & dark variants)
+    ├── manifest.json           # Pack metadata, asset order, background, motion, accessibility & tokens
+    ├── backgrounds/            # Static web background images (served at /style-assets/backgrounds/*)
     │   ├── README.md           # Quick guide for placing background images
     │   ├── light.webp          # (Example) Light-mode background image
     │   └── dark.webp           # (Example) Dark-mode background image
-    ├── styles/                 # Modular CSS files (concatenated in manifest order)
+    ├── assets/                 # Theme-private static assets (served at /style-assets/assets/*)
+    │   ├── icons/              # Icons (.svg / .png / .ico, etc.)
+    │   ├── images/             # Decorative illustrations & textures
+    │   └── fonts/              # Web fonts (.woff2 / .woff / .ttf / .otf)
+    ├── styles/                 # Modular CSS files (concatenated & minified in manifest order)
     │   ├── base.css            # Theme tokens, base typography & layout framework
     │   ├── background.css      # Static background (#sanctuaryBgImage) & Canvas layer
     │   ├── cards.css           # Content cards & post skins
     │   └── cursor.css          # Custom cursor styles
-    └── scripts/                # Frontend scripts (concatenated in manifest order)
+    └── scripts/                # Frontend scripts (concatenated & minified in manifest order)
         ├── core.js             # Core UI interactions, theme toggle, media & rendering
         ├── background.js       # Canvas geometric background animation
         └── cursor.js           # Custom cursor interaction script
 ```
 
-> **Runtime Loading & Fallback**: Sanctuary Core reads `styles/<style_pack>.style/` directly from disk at runtime (refresh the browser to see edits immediately). If disk files are missing, it transparently falls back to the compile-time embedded `Material-Design-3.style` bundle.
+> **Loading, Caching & Reload Semantics**: Sanctuary Core loads `styles/<style_pack>.style/` **once per process** via `OnceLock<LoadedStylePack>`, parsing `manifest.json` and caching the assembled, minified CSS/JS bundles in memory with content-hashed `immutable` ETags (avoiding per-request disk reads). Consequently, **editing `manifest.json`, `styles/*.css`, `scripts/*.js`, or changing `style_pack` in `setting.json` requires restarting the Sanctuary Core process to take effect**. Static files under `backgrounds/` and `assets/` are resolved from disk on demand via `/style-assets/*`. If disk files are missing or invalid, the server transparently falls back to the compile-time embedded `Material-Design-3.style` bundle.
 
 ---
 
 ## 2. `manifest.json` Schema
+
+All newer fields (`motion`, `accessibility`, `tokens`) default cleanly for full backward compatibility:
 
 ```json
 {
@@ -68,6 +74,20 @@ styles/
   },
   "effects": {
     "enable_custom_cursor": true
+  },
+  "motion": {
+    "enabled": true,
+    "duration_scale": 1.0,
+    "easing": "cubic-bezier(0.22, 1, 0.36, 1)"
+  },
+  "accessibility": {
+    "high_contrast": false,
+    "respect_reduced_motion": true
+  },
+  "tokens": {
+    "--brand-hue": "210",
+    "--sc-nav-height": "56px",
+    "--sc-reader-max-width": "760px"
   }
 }
 ```
@@ -75,14 +95,23 @@ styles/
 ### Field Reference
 
 - **`name` / `display_name` / `version` / `author` / `description`**: Pack identity and metadata.
-- **`styles`**: Ordered list of relative CSS paths loaded and bundled by the server.
-- **`scripts`**: Ordered list of relative JS paths loaded and bundled by the server.
+- **`styles`**: Ordered list of relative CSS paths loaded, concatenated, and minified by the server. Lightweight packs can reference built-in base files (e.g., `styles/base.css`) and automatically inherit the embedded fallback when omitted on disk.
+- **`scripts`**: Ordered list of relative JS paths loaded, concatenated, and minified by the server.
 - **`background`**: Controls static background images, readability scrims, and Canvas effect visibility.
-- **`effects.enable_custom_cursor`**: Enables or disables the custom cursor effect (`true` / `false`).
+- **`effects.enable_custom_cursor`**: Enables or disables the custom cursor effect (`true` / `false`; skips `cursor.css` and `cursor.js` when `false`).
+- **`motion`**: Global motion configuration:
+  - `enabled`: Master motion toggle (`false` clamps transitions/animations to `0.01ms` and disables smooth scrolling).
+  - `duration_scale`: Speed multiplier (`0.25..=3.0`, default `1.0`) scaling `--sc-motion-fast/normal/slow`.
+  - `easing`: Default easing curve mapped to `--sc-motion-ease`.
+- **`accessibility`**: Accessibility enhancements:
+  - `high_contrast`: Enables stronger outlines and focus rings by default.
+  - `respect_reduced_motion`: Honors OS `prefers-reduced-motion: reduce` (default `true`).
+- **`tokens`**: Declarative CSS custom property overrides (`--brand-hue`, `--sc-*`, etc.; see [`docs/THEME_CONTRACT.md`](../THEME_CONTRACT.md) for all 12 token categories).
+  - **CSS Token Security Validation**: Names must start with `--` and contain only ASCII alphanumeric characters, `-`, or `_`. Values must be non-empty, `<= 256` bytes, and free of `;`, `{`, `}`, `/*`, `*/`, newlines, `</style`, `expression(`, and `javascript:`. Unsafe entries are filtered at build time and reported as `INVALID_TOKEN_NAME` / `UNSAFE_TOKEN_VALUE` by `--validate-style`.
 
 ---
 
-## 3. Background Images & Canvas Effect Layering
+## 3. Background Images, `assets/` Allowlist & Canvas Layering
 
 The HTML shell (`src/web/page/shell.rs`) renders two stacked background layers:
 
@@ -93,12 +122,11 @@ The HTML shell (`src/web/page/shell.rs`) renders two stacked background layers:
 <canvas id="bgTrianglesCanvas" aria-hidden="true"></canvas>
 ```
 
-### 3.1 Adding Background Images
+### 3.1 Adding Backgrounds & Static Assets
 
-1. Drop your image(s) into `styles/<your-pack>.style/backgrounds/` (e.g., `wallpaper.webp`).
-2. Supported extensions: `.jpg`, `.jpeg`, `.png`, `.webp`, `.avif`, `.gif`, `.svg`.
-3. Assets are served safely at `/style-assets/backgrounds/<filename>` (path traversal via `..` is blocked).
-4. Set `image_light` and/or `image_dark` in `manifest.json` to the filename (or `backgrounds/<filename>`).
+1. **Backgrounds (`backgrounds/`)**: Drop images into `styles/<your-pack>.style/backgrounds/` and reference them in `manifest.json` (`image_light` / `image_dark`). Served at `/style-assets/backgrounds/<filename>` for `.jpg`, `.jpeg`, `.png`, `.webp`, `.avif`, `.gif`, `.svg`.
+2. **Theme Assets (`assets/`)**: Place icons, illustrations, or web fonts under `assets/` (e.g., `assets/fonts/inter.woff2`, `assets/icons/logo.svg`) and reference them in CSS via `url('/style-assets/assets/...')`. Allowed extensions: all image extensions above plus `.ico`, `.woff2`, `.woff`, `.ttf`, `.otf`.
+3. **Strict Path Allowlist**: `/style-assets/*` blocks `..`, absolute paths, dot-prefixed hidden segments, and non-media files (`manifest.json`, `scripts/`, `styles/`, `.js`, `.json`, etc.).
 
 ### 3.2 Three Common Background Modes
 
@@ -126,17 +154,28 @@ The HTML shell (`src/web/page/shell.rs`) renders two stacked background layers:
    ```
    You can also copy `styles/Minimal-Template.style/` for lightweight overrides, or duplicate `styles/Material-Design-3.style/` for a full redesign.
 2. **Customize `manifest.json` & CSS**: Edit `manifest.json` (`tokens`, `motion`, `accessibility`, `background`, and `effects`) and `styles/overrides.css` (see [`docs/THEME_CONTRACT.md`](../THEME_CONTRACT.md) for all 12 `--sc-*` token categories).
-3. **Validate before activating**:
+3. **Validate via CLI before activating** (checks JSON schema, path traversal, missing files, `/style-assets/*` allowlist, and CSS token safety):
    ```bash
    sanctuary-core --validate-style styles/My-Custom-Theme.style
    ```
-4. **Activate the pack**:
+4. **Activate & restart to reload**:
    - Set `"style_pack": "My-Custom-Theme"` in `setting.json` (or via **Settings → Configuration** in the GUI; omit the `.style` suffix).
-   - Save and refresh your browser.
+   - Save and **restart the Sanctuary Core process**, then refresh your browser.
 
 ---
 
-## 5. Best Practices
+## 5. Security Boundaries & Best Practices
+
+### 5.1 Custom JavaScript Security Model
+
+Scripts declared in `.style` are concatenated and executed as **same-origin site JavaScript**. While `/style-assets/*` path allowlisting and CSS token validation protect static asset serving and CSS injection surfaces, **they do not sandbox theme JavaScript**:
+
+- **`.style` is a trusted code bundle, not an untrusted plugin sandbox**: Theme scripts run with full same-origin DOM and fetch privileges.
+- **Never allow untrusted visitors to upload and activate `.style` packs**: Installation and activation must remain strictly owner-only (local disk or desktop app).
+- **Audit third-party themes before publishing or installing**: Review `scripts/*.js` for unauthorized network requests, credential access, or form hijacking.
+- **Do not override core business APIs**: Authentication, likes, comments, media uploads, and live streaming belong to Sanctuary Core; theme scripts should remain limited to visuals and motion.
+
+### 5.2 Authoring Guidelines
 
 - **Keep paths relative**: Only relative paths inside the `.style` pack are allowed; absolute paths or `..` segments are rejected for security.
 - **Prefer semantic `data-sc-*` DOM contract hooks**: Server templates and the default runtime pre-embed `[data-sc-container]`, `[data-sc-nav]`, `[data-sc-sidebar]`, `[data-sc-reader]`, `[data-sc-dialog]`, `[data-sc-toast-host]`, `[data-sc-player]`, `[data-sc-popover]`, and `html[data-motion="reduced"]` / `html[data-contrast="high"]` (plus `window.showSanctuaryToast`). Target these stable attributes and `--sc-*` tokens first while preserving core IDs like `#sanctuaryBgImage`, `#bgTrianglesCanvas`, and `#sanctuaryToastHost` (see [`docs/THEME_CONTRACT.md`](../THEME_CONTRACT.md)).
