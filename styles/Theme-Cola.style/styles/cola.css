@@ -1,0 +1,909 @@
+/* ==========================================================================
+ * Theme-Cola for Sanctuary Core (styles/cola.css)
+ * Inspired by hexo-theme-cola (sankuchuari.github.io)
+ * ========================================================================== */
+
+:root {
+  --cola-card-bg: rgba(255, 255, 255, 0.96);
+  --cola-card-subtle: #f6f7f9;
+  --cola-text: #333333;
+  --cola-text-muted: #666666;
+  --cola-border: rgba(0, 0, 0, 0.07);
+  --cola-dash: #cccccc;
+  --cola-shadow: 0 0 5px rgba(51, 51, 51, 0.36);
+  --cola-header-height: 100px;
+}
+
+html[data-theme="dark"] {
+  --cola-card-bg: rgba(26, 28, 36, 0.94);
+  --cola-card-subtle: rgba(38, 41, 52, 0.9);
+  --cola-text: #e6e8ef;
+  --cola-text-muted: #a2a8b8;
+  --cola-border: rgba(255, 255, 255, 0.09);
+  --cola-dash: rgba(255, 255, 255, 0.18);
+  --cola-shadow: 0 0 8px rgba(0, 0, 0, 0.6);
+}
+
+/* --------------------------------------------------------------------------
+ * 1. Top Reading Progress Bar (Theme-Cola #progress)
+ * -------------------------------------------------------------------------- */
+#colaProgress {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 3px;
+  background: #22c55e;
+  z-index: 9999;
+  pointer-events: none;
+  transition: width 0.1s cubic-bezier(0.215, 0.61, 0.355, 1);
+}
+
+/* --------------------------------------------------------------------------
+ * 2. Fixed Top Banner Header (.top-bar -> Theme-Cola .header)
+ * -------------------------------------------------------------------------- */
+.top-bar {
+  position: fixed !important;
+  top: 0 !important;
+  left: 0 !important;
+  right: 0 !important;
+  width: 100% !important;
+  height: var(--cola-header-height) !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  z-index: 150 !important;
+  display: flex !important;
+  justify-content: center !important;
+  align-items: flex-start !important;
+  background: transparent !important;
+  border-radius: 0 !important;
+  box-shadow: 0 0 6px rgba(30, 30, 35, 0.55) !important;
+  backdrop-filter: blur(2px) !important;
+  -webkit-backdrop-filter: blur(2px) !important;
+  overflow: visible !important;
+}
+
+.top-bar::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: url('/style-assets/assets/top-cover.jpeg') no-repeat center center / cover;
+  opacity: 0.84;
+  z-index: 0;
+  pointer-events: none;
+}
+
+html[data-theme="dark"] .top-bar::before {
+  opacity: 0.72;
+  filter: brightness(0.68) contrast(1.06);
+}
+
+.cola-header-inner {
+  width: min(1200px, calc(100% - 28px));
+  padding-top: 20px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+  position: relative;
+  z-index: 10;
+}
+
+.top-left-group {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex-shrink: 0;
+}
+
+.top-bar .blog-title {
+  color: #ffffff !important;
+  font-size: 20px !important;
+  font-weight: 800 !important;
+  letter-spacing: 0.2px;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.55);
+  white-space: nowrap;
+}
+
+.top-bar .top-clock {
+  background: rgba(0, 0, 0, 0.34) !important;
+  color: #ffffff !important;
+  border: 1px solid rgba(255, 255, 255, 0.28) !important;
+  border-radius: 5px !important;
+  font-size: 12px !important;
+  padding: 2px 8px !important;
+  backdrop-filter: blur(4px);
+}
+
+/* Header Search Box (Theme-Cola .header-search) */
+.cola-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.cola-search {
+  display: flex;
+  align-items: stretch;
+  height: 34px;
+}
+
+.cola-search-input {
+  width: 240px;
+  padding: 0 10px;
+  border: 1px solid rgba(255, 255, 255, 0.65);
+  border-right: none;
+  border-radius: 5px 0 0 5px;
+  background: rgba(255, 255, 255, 0.93);
+  color: #333;
+  font-size: 13px;
+  outline: none;
+  transition: width 0.2s ease, background 0.2s ease;
+}
+
+.cola-search-input:focus {
+  width: 270px;
+  background: #ffffff;
+}
+
+html[data-theme="dark"] .cola-search-input {
+  background: rgba(26, 28, 36, 0.92);
+  color: #e6e8ef;
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+.cola-search-btn {
+  padding: 0 10px;
+  background: #dddddd;
+  color: #333;
+  border: 1px solid #dddddd;
+  border-radius: 0 5px 5px 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+html[data-theme="dark"] .cola-search-btn {
+  background: #353948;
+  color: #e6e8ef;
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+.cola-search-layer {
+  position: absolute;
+  top: 38px;
+  left: 0;
+  width: 310px;
+  background: var(--cola-card-bg);
+  color: var(--cola-text);
+  border-radius: 5px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+  border: 1px solid var(--cola-border);
+  z-index: 220;
+  overflow: hidden;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.cola-search-layer.hidden {
+  opacity: 0;
+  transform: translateY(8px);
+  pointer-events: none;
+  visibility: hidden;
+}
+
+.cola-search-layer-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 10px;
+  font-size: 12px;
+  color: var(--cola-text-muted);
+  border-bottom: 1px solid var(--cola-border);
+}
+
+.cola-search-close {
+  background: none;
+  border: none;
+  color: var(--cola-text);
+  text-decoration: underline;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.cola-search-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.cola-search-list li {
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--cola-border);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.cola-search-list li:hover {
+  background: var(--cola-card-subtle);
+}
+
+.cola-search-list li mark {
+  background: transparent;
+  color: #e53935;
+  font-weight: 700;
+}
+
+.cola-search-empty {
+  padding: 16px 10px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--cola-text-muted);
+}
+
+/* Header Navigation Menu (Theme-Cola .header-menu) */
+.cola-header-right {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+}
+
+.cola-header-menu {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.cola-header-menu > li {
+  position: relative;
+  display: flex;
+  justify-content: center;
+}
+
+.cola-header-menu > li > a {
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 700;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 0;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
+  white-space: nowrap;
+}
+
+.cola-header-menu > li::after {
+  content: "";
+  position: absolute;
+  bottom: -2px;
+  width: 0;
+  height: 3px;
+  background-color: #ffffff;
+  border-radius: 5px;
+  transition: width 0.28s ease;
+}
+
+.cola-header-menu > li:hover::after,
+.cola-header-menu > li.active::after {
+  width: 100%;
+}
+
+/* Topbar utility buttons styled for top-cover banner */
+.top-bar .top-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.top-bar .icon-pill-btn {
+  background: rgba(255, 255, 255, 0.2) !important;
+  color: #ffffff !important;
+  border: 1px solid rgba(255, 255, 255, 0.35) !important;
+  backdrop-filter: blur(6px);
+}
+
+.top-bar .icon-pill-btn:hover {
+  background: rgba(255, 255, 255, 0.32) !important;
+}
+
+.top-bar .top-actions > a.m3-btn {
+  background: rgba(255, 255, 255, 0.22) !important;
+  color: #ffffff !important;
+  border: 1px solid rgba(255, 255, 255, 0.38) !important;
+  border-radius: 999px !important;
+  backdrop-filter: blur(6px);
+  height: 34px !important;
+  padding: 0 12px 0 6px !important;
+  font-size: 13px !important;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+}
+
+.top-bar .top-actions > a.m3-btn:hover {
+  background: rgba(255, 255, 255, 0.34) !important;
+}
+
+.top-bar #themePopover {
+  top: 64px !important;
+  right: 0 !important;
+  z-index: 230 !important;
+  border-radius: 8px !important;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.26) !important;
+}
+
+/* --------------------------------------------------------------------------
+ * 3. Main 3-Column Container (Theme-Cola .main: 210px | flex | 250px)
+ * -------------------------------------------------------------------------- */
+.container {
+  max-width: 1200px !important;
+  width: 100% !important;
+  margin: 0 auto !important;
+  padding: 115px 0 60px !important;
+  position: relative;
+  z-index: 3;
+}
+
+.cola-main-grid {
+  display: flex;
+  align-items: flex-start;
+  gap: 15px;
+  width: 100%;
+}
+
+.cola-left {
+  width: 215px;
+  flex: 0 0 215px;
+  position: sticky;
+  top: 115px;
+  z-index: 5;
+}
+
+#pjaxMain {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.cola-right {
+  width: 250px;
+  flex: 0 0 250px;
+  position: sticky;
+  top: 115px;
+  z-index: 5;
+}
+
+/* Article reading page: hide right sidebar just like Theme-Cola .is-article */
+html.cola-is-article .cola-right {
+  display: none !important;
+}
+
+/* Diary editor route: hide both sidebars for full-width dual-pane workspace */
+html.cola-hide-sidebars .cola-left,
+html.cola-hide-sidebars .cola-right {
+  display: none !important;
+}
+
+html.cola-hide-sidebars .container {
+  max-width: min(100%, 1440px) !important;
+  padding: 115px 20px 40px !important;
+}
+
+/* Hide redundant 4-tile .nav-grid on desktop where header + left menu exist */
+@media (min-width: 1024px) {
+  #pjaxMain > .nav-grid {
+    display: none !important;
+  }
+}
+
+/* --------------------------------------------------------------------------
+ * 4. Shared Cola Card Blocks (.cola-block & .m3-card)
+ * -------------------------------------------------------------------------- */
+.cola-block {
+  background: var(--cola-card-bg);
+  color: var(--cola-text);
+  border-radius: 5px;
+  box-shadow: var(--cola-shadow);
+  border: 1px solid var(--cola-border);
+  overflow: hidden;
+  margin-top: 15px;
+}
+
+.cola-block:first-child {
+  margin-top: 0;
+}
+
+.m3-card {
+  background: var(--cola-card-bg) !important;
+  border-radius: 5px !important;
+  box-shadow: var(--cola-shadow) !important;
+  border: 1px solid var(--cola-border) !important;
+  margin-bottom: 15px !important;
+}
+
+/* --------------------------------------------------------------------------
+ * 5. Left Sidebar Widgets (Profile, Dual-Line Menu, Site Info)
+ * -------------------------------------------------------------------------- */
+.cola-profile-info {
+  padding: 15px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  background: url('/style-assets/assets/avatar-bg.jpeg') no-repeat center center / cover;
+  position: relative;
+}
+
+.cola-profile-info::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(135deg, rgba(0, 0, 0, 0.28), rgba(0, 0, 0, 0.42));
+  pointer-events: none;
+}
+
+.cola-profile-info > * {
+  position: relative;
+  z-index: 1;
+}
+
+.cola-avatar {
+  width: 60px;
+  height: 60px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 2px solid rgba(255, 255, 255, 0.88);
+  flex-shrink: 0;
+  will-change: transform;
+}
+
+.cola-intro {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  min-width: 0;
+}
+
+.cola-name {
+  font-size: 16px;
+  font-weight: 700;
+  color: #ffffff;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.65);
+  margin: 0 0 6px 0;
+  max-width: 115px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cola-tags {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.cola-tag {
+  color: #ffffff;
+  font-size: 12px;
+  line-height: 1.3;
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-weight: 600;
+}
+
+.cola-tag:nth-child(1) {
+  background-color: #1e90ff;
+}
+
+.cola-tag:nth-child(2) {
+  background-color: #800080;
+}
+
+.cola-motto {
+  padding: 13px 15px 6px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--cola-text);
+  text-shadow: 0 3px 2px rgba(102, 102, 102, 0.22);
+}
+
+.cola-motto p {
+  margin: 0;
+}
+
+.cola-github-bar {
+  padding: 10px 14px;
+  display: flex;
+  align-items: center;
+}
+
+.cola-github-bar .line {
+  flex: 1;
+  height: 1px;
+  background-color: var(--cola-dash);
+}
+
+.cola-github-bar a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  margin: 0 10px;
+  border-radius: 50%;
+  color: var(--cola-text-muted);
+  transition: box-shadow 0.2s ease, color 0.2s ease;
+}
+
+.cola-github-bar a:hover {
+  color: var(--cola-text);
+  box-shadow: 0 0 5px rgba(51, 51, 51, 0.45);
+}
+
+.cola-statics {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  padding: 0 12px 15px;
+}
+
+.cola-statics > a {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 4px;
+  border-radius: 4px;
+  color: #ffffff !important;
+  text-decoration: none;
+  font-size: 12px;
+  font-weight: 600;
+  transition: box-shadow 0.2s ease, transform 0.15s ease;
+}
+
+.cola-statics > a:hover {
+  box-shadow: 3px 3px 5px rgba(0, 0, 0, 0.45) inset;
+}
+
+.cola-statics > a:nth-child(1) {
+  background-color: #ff6347;
+}
+
+.cola-statics > a:nth-child(2) {
+  background-color: #ffa500;
+}
+
+.cola-statics > a:nth-child(3) {
+  background-color: #008000;
+}
+
+.cola-statics > a .cola-stat-icon {
+  margin-bottom: 3px;
+  display: inline-flex;
+}
+
+/* Left Navigation Menu with Theme-Cola Dual-Line Hover */
+.cola-left-menu {
+  list-style: none;
+  margin: 0;
+  padding: 12px 15px;
+  display: flex;
+  flex-direction: column;
+}
+
+.cola-left-menu > li {
+  position: relative;
+  display: flex;
+}
+
+.cola-left-menu > li > a {
+  width: 100%;
+  color: var(--cola-text);
+  padding: 9px 2px;
+  font-size: 14px;
+  text-decoration: none;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  transition: color 0.2s ease;
+}
+
+.cola-left-menu > li.active > a {
+  color: var(--md-sys-color-primary);
+  font-weight: 700;
+}
+
+.cola-left-menu > li::after,
+.cola-left-menu > li::before {
+  content: "";
+  position: absolute;
+  bottom: 3px;
+  width: 0;
+  height: 1px;
+  background-color: var(--cola-text-muted);
+  border-radius: 5px;
+  transition: width 0.45s ease;
+}
+
+.cola-left-menu > li::before {
+  bottom: 0;
+  right: 0;
+}
+
+.cola-left-menu > li::after {
+  left: 0;
+}
+
+.cola-left-menu > li:hover::after,
+.cola-left-menu > li:hover::before,
+.cola-left-menu > li.active::after,
+.cola-left-menu > li.active::before {
+  width: 100%;
+}
+
+/* Left Site Info Card */
+.cola-site {
+  padding: 12px 14px;
+}
+
+.cola-site-title {
+  font-size: 14px;
+  font-weight: 700;
+  margin: 0 0 12px 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.cola-site-row {
+  color: var(--cola-text-muted);
+  font-size: 13px;
+  margin: 6px 0 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+/* --------------------------------------------------------------------------
+ * 6. Right Sidebar Widgets (Board, Docked Music Player, Operate Items, Footer)
+ * -------------------------------------------------------------------------- */
+.cola-board-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 12px;
+  border-bottom: 1px dashed var(--cola-dash);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.cola-board-content {
+  padding: 11px 12px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--cola-text);
+}
+
+/* Docked Music Player inside Right Sidebar (Theme-Cola #aplayer position) */
+.cola-music-slot {
+  margin-top: 15px;
+  overflow: visible !important;
+}
+
+.cola-music-slot .mp-wrap {
+  width: 100% !important;
+  position: relative !important;
+  display: block !important;
+}
+
+.cola-music-slot .mp-pill {
+  width: 100% !important;
+  max-width: none !important;
+  height: auto !important;
+  padding: 10px !important;
+  border: none !important;
+  border-radius: 5px !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  display: flex !important;
+  align-items: center !important;
+  gap: 10px !important;
+}
+
+.cola-music-slot .mp-cover-btn {
+  width: 50px !important;
+  height: 50px !important;
+  border-radius: 5px !important;
+  flex-shrink: 0 !important;
+}
+
+.cola-music-slot .mp-expanded-body {
+  display: flex !important;
+  flex-direction: column !important;
+  justify-content: center !important;
+  flex: 1 1 auto !important;
+  width: auto !important;
+  max-width: none !important;
+  opacity: 1 !important;
+  pointer-events: auto !important;
+  overflow: visible !important;
+  margin: 0 !important;
+  gap: 6px !important;
+}
+
+.cola-music-slot .mp-ctrl-row {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: flex-start !important;
+  gap: 8px !important;
+}
+
+.cola-music-slot .mp-prog-row {
+  display: flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+  width: 100% !important;
+}
+
+.cola-music-slot .mp-seek {
+  flex: 1 !important;
+  min-width: 0 !important;
+  width: auto !important;
+}
+
+.cola-music-slot .mp-time {
+  font-size: 11px !important;
+  white-space: nowrap !important;
+}
+
+.cola-music-slot .mp-list-btn {
+  display: inline-flex !important;
+  flex-shrink: 0 !important;
+  width: 28px !important;
+  height: 28px !important;
+}
+
+.cola-music-slot .mp-playlist-pop {
+  position: static !important;
+  width: 100% !important;
+  max-height: 220px !important;
+  margin-top: 0 !important;
+  border: none !important;
+  border-top: 1px dashed var(--cola-dash) !important;
+  border-radius: 0 0 5px 5px !important;
+  box-shadow: none !important;
+  background: transparent !important;
+}
+
+/* Operate Items (Back-to-Top & Guestbook/Comments with Radial Fill) */
+.cola-operate-items {
+  display: flex;
+  gap: 10px;
+  margin-top: 15px;
+}
+
+.cola-operate-item {
+  flex: 1;
+  padding: 11px 8px;
+  display: inline-flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  color: var(--cola-text);
+  background: var(--cola-card-bg);
+  border: 1px solid var(--cola-border);
+  border-radius: 5px;
+  box-shadow: var(--cola-shadow);
+  position: relative;
+  cursor: pointer;
+  overflow: hidden;
+  text-decoration: none;
+  font-family: inherit;
+}
+
+.cola-operate-item::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  transform: scale(0);
+  transition: transform 0.3s ease, border-radius 0.3s ease;
+  z-index: 0;
+}
+
+.cola-operate-item.backtop::after {
+  background-color: #87ceeb;
+}
+
+.cola-operate-item.turn-comment::after {
+  background-color: #ffa500;
+}
+
+.cola-operate-item:hover {
+  color: #ffffff;
+}
+
+.cola-operate-item:hover::after {
+  transform: scale(1);
+  border-radius: 0;
+}
+
+.cola-operate-item svg,
+.cola-operate-item span {
+  position: relative;
+  z-index: 1;
+}
+
+.cola-operate-item span {
+  margin-top: 5px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* Right Site Footer Card */
+.cola-right-site {
+  padding: 14px;
+  font-size: 13px;
+  color: var(--cola-text);
+}
+
+.cola-right-power {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.cola-right-power a {
+  color: var(--cola-text);
+  text-decoration: underline;
+}
+
+.cola-right-refer {
+  color: var(--cola-text-muted);
+  font-size: 12px;
+  margin: 0;
+}
+
+/* --------------------------------------------------------------------------
+ * 7. Responsive Mobile / Tablet (< 1024px)
+ * -------------------------------------------------------------------------- */
+@media (max-width: 1023px) {
+  .top-bar {
+    height: 64px !important;
+    align-items: center !important;
+  }
+
+  .cola-header-inner {
+    width: calc(100% - 20px);
+    padding-top: 0;
+    gap: 8px;
+  }
+
+  .cola-search-wrap,
+  .cola-header-menu,
+  .cola-left,
+  .cola-right {
+    display: none !important;
+  }
+
+  .container {
+    padding: 76px 12px 40px !important;
+  }
+
+  .top-bar .blog-title {
+    font-size: 17px !important;
+  }
+
+  .top-bar #themePopover {
+    top: 54px !important;
+  }
+}

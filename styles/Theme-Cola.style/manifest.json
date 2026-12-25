@@ -1,0 +1,53 @@
+{
+  "name": "Theme-Cola",
+  "display_name": "Theme Cola",
+  "version": "1.0.0",
+  "author": "Sankuchuari",
+  "description": "复刻经典 Hexo Theme-Cola 三栏博客布局：固定顶栏横幅与导航、左侧个人名片与双线菜单、右侧公告栏与嵌入式音乐播放器及回到顶部按钮，完整适配 Sanctuary Core 全路由与日/夜间模式。",
+  "styles": [
+    "styles/base.css",
+    "styles/background.css",
+    "styles/cards.css",
+    "styles/cursor.css",
+    "styles/profile.css",
+    "styles/cola.css"
+  ],
+  "scripts": [
+    "scripts/core.js",
+    "scripts/cursor.js",
+    "scripts/profile.js",
+    "scripts/cola.js"
+  ],
+  "background": {
+    "image_light": "backgrounds/bg-cover.jpeg",
+    "image_dark": "backgrounds/bg-cover.jpeg",
+    "size": "cover",
+    "position": "center center",
+    "opacity": 1.0,
+    "blur_px": 0,
+    "overlay_scrim_light": "rgba(255, 255, 255, 0.08)",
+    "overlay_scrim_dark": "rgba(14, 16, 22, 0.72)",
+    "enable_canvas_effect": false
+  },
+  "effects": {
+    "enable_custom_cursor": true
+  },
+  "motion": {
+    "enabled": true,
+    "duration_scale": 1.0,
+    "easing": "cubic-bezier(0.22, 1, 0.36, 1)"
+  },
+  "accessibility": {
+    "high_contrast": false,
+    "respect_reduced_motion": true
+  },
+  "tokens": {
+    "--brand-hue": "210",
+    "--sc-nav-height": "100px",
+    "--sc-nav-position": "fixed",
+    "--sc-nav-blur": "2px",
+    "--sc-btn-radius": "6px",
+    "--sc-input-radius": "5px",
+    "--sc-reader-max-width": "860px"
+  }
+}

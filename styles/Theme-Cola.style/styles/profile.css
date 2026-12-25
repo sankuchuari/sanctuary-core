@@ -1,0 +1,421 @@
+/* ==========================================================================
+ * Material Design 3 — Desktop Profile Settings (/login) & Split Markdown Editor
+ *
+ * 1. Expands the signed-in /login profile workspace (>= 1024px) from 440px to
+ *    a balanced 2-column Material 3 layout while keeping signed-out auth compact.
+ * 2. Styles the embedded simplified split-pane Markdown editor (.m3-mini-editor)
+ *    for "主页详细自我介绍" using Material 3 dynamic --md-sys-color-* tokens.
+ * ========================================================================== */
+
+@media (min-width: 1024px) {
+  #pjaxMain > div:has(#profileNewPwd) {
+    max-width: 100% !important;
+    width: 100%;
+  }
+
+  #pjaxMain > div:has(#profileNewPwd) > section.m3-card {
+    padding: 26px 30px;
+  }
+
+  #pjaxMain > div:has(#profileNewPwd) > section.m3-card > p {
+    margin-bottom: 18px !important;
+  }
+
+  /* Section 1: 个人资料设置 — 2-column balanced layout */
+  #authForm:has(#profileNewPwd) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px 24px;
+    align-items: start;
+  }
+
+  #authForm:has(#profileNewPwd) > .m3-field {
+    margin-bottom: 0 !important;
+  }
+
+  #authForm:has(#profileNewPwd) > .m3-field:first-child {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  #authForm:has(#profileNewPwd) > #avatarFieldBlock {
+    grid-column: 1;
+    grid-row: 2;
+  }
+
+  #authForm:has(#profileNewPwd) > div:has(#bindXBtn) {
+    grid-column: 1;
+    grid-row: 3;
+    margin-top: 0 !important;
+    padding-top: 14px !important;
+  }
+
+  #authForm:has(#profileNewPwd) > div:has(#profileNewPwd) {
+    grid-column: 2;
+    grid-row: 1 / span 3;
+    margin-top: 0 !important;
+    padding: 18px 20px !important;
+    border: 1px solid var(--md-sys-color-outline-variant) !important;
+    border-radius: 18px;
+    background: var(--md-sys-color-surface-container);
+    align-self: stretch;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  #authForm:has(#profileNewPwd) > div:has(#profileNewPwd) > div:first-child {
+    margin-bottom: 2px !important;
+  }
+
+  #authForm:has(#profileNewPwd) > div:has(#profileNewPwd) > .m3-field {
+    margin-bottom: 0 !important;
+  }
+
+  #authForm:has(#profileNewPwd) > div:has(#submitBtn) {
+    grid-column: 1 / -1;
+    grid-row: 4;
+    margin-top: 4px !important;
+    padding-top: 16px;
+    border-top: 1px solid var(--md-sys-color-outline-variant);
+    justify-content: flex-end;
+    align-items: center;
+  }
+
+  #authForm:has(#profileNewPwd) #submitBtn {
+    flex: 0 1 220px !important;
+    min-width: 160px;
+  }
+
+  /* Section 2: 空间配置 (zone_setting.toml) — 2-column grid + full-width split editor */
+  section.m3-card > div:has(#saveZoneSettingBtn) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px 24px;
+    align-items: start;
+    margin-top: 26px !important;
+    padding-top: 22px !important;
+  }
+
+  section.m3-card > div:has(#saveZoneSettingBtn) > h3 {
+    grid-column: 1 / -1;
+    order: 0;
+    margin-bottom: -10px !important;
+  }
+
+  section.m3-card > div:has(#saveZoneSettingBtn) > p {
+    grid-column: 1 / -1;
+    order: 0;
+    margin-bottom: 2px !important;
+  }
+
+  section.m3-card > div:has(#saveZoneSettingBtn) > .m3-field {
+    margin-bottom: 0 !important;
+    order: 1;
+  }
+
+  section.m3-card > div:has(#saveZoneSettingBtn) > .m3-field:has(#zsBio),
+  section.m3-card > div:has(#saveZoneSettingBtn) > .m3-field:has(#zsSocials) {
+    order: 2;
+  }
+
+  section.m3-card > div:has(#saveZoneSettingBtn) #zsBio,
+  section.m3-card > div:has(#saveZoneSettingBtn) #zsSocials {
+    min-height: 136px;
+    max-height: 180px;
+    overflow-y: auto !important;
+    resize: vertical !important;
+  }
+
+  section.m3-card > div:has(#saveZoneSettingBtn) > .m3-field:has(#zsIntroMd) {
+    grid-column: 1 / -1;
+    order: 3;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  section.m3-card > div:has(#saveZoneSettingBtn) > #saveZoneSettingBtn {
+    grid-column: 1 / -1;
+    order: 4;
+    justify-self: end;
+    width: auto !important;
+    min-width: 200px;
+    padding: 0 28px;
+    margin-top: 4px;
+  }
+}
+
+/* ==========================================================================
+ * Simplified Split-Pane Markdown Editor (/login 主页详细自我介绍)
+ * ========================================================================== */
+.m3-mini-editor {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: 16px;
+  background: var(--md-sys-color-surface);
+  overflow: hidden;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.m3-mini-editor:focus-within {
+  border-color: var(--md-sys-color-primary);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--md-sys-color-primary) 26%, transparent);
+}
+
+.m3-mini-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 12px;
+  background: var(--md-sys-color-surface-container);
+  border-bottom: 1px solid var(--md-sys-color-outline-variant);
+}
+
+.m3-mini-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px;
+}
+
+.m3-mt-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.m3-mt-btn.m3-mt-wide {
+  padding: 0 9px;
+  font-weight: 600;
+}
+
+.m3-mt-btn:hover {
+  color: var(--md-sys-color-on-secondary-container);
+  background: var(--md-sys-color-secondary-container);
+}
+
+.m3-mt-sep {
+  display: inline-block;
+  width: 1px;
+  height: 16px;
+  margin: 0 4px;
+  background: var(--md-sys-color-outline-variant);
+}
+
+.m3-mini-modes {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: 999px;
+  background: var(--md-sys-color-surface);
+}
+
+.m3-mode-pill {
+  border: 0;
+  border-radius: 999px;
+  padding: 4px 11px;
+  background: transparent;
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.m3-mode-pill:hover {
+  color: var(--md-sys-color-on-surface);
+}
+
+.m3-mode-pill.active {
+  color: var(--md-sys-color-on-secondary-container);
+  background: var(--md-sys-color-secondary-container);
+}
+
+.m3-mini-split {
+  display: grid;
+  grid-template-columns: minmax(180px, var(--m3-split, 50%)) 8px minmax(180px, 1fr);
+  height: 520px;
+  min-height: 360px;
+}
+
+.m3-mini-editor.mode-edit .m3-mini-split {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.m3-mini-editor.mode-edit .m3-mini-resizer,
+.m3-mini-editor.mode-edit .m3-mini-preview-pane {
+  display: none;
+}
+
+.m3-mini-editor.mode-preview .m3-mini-split {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.m3-mini-editor.mode-preview .m3-mini-source,
+.m3-mini-editor.mode-preview .m3-mini-resizer {
+  display: none;
+}
+
+.m3-mini-source {
+  display: flex;
+  min-width: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--md-sys-color-surface);
+}
+
+.m3-mini-gutter {
+  flex: 0 0 44px;
+  width: 44px;
+  padding: 14px 8px 14px 4px;
+  overflow: hidden;
+  user-select: none;
+  text-align: right;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--md-sys-color-outline);
+  background: var(--md-sys-color-surface-container);
+  border-right: 1px solid var(--md-sys-color-outline-variant);
+}
+
+.m3-gutter-ln {
+  height: 21.45px;
+  padding-right: 4px;
+  border-radius: 4px;
+}
+
+.m3-gutter-ln.active {
+  color: var(--md-sys-color-on-secondary-container);
+  font-weight: 700;
+  background: var(--md-sys-color-secondary-container);
+}
+
+textarea.m3-mini-ta {
+  flex: 1 1 auto !important;
+  width: 100% !important;
+  height: 100% !important;
+  min-height: 0 !important;
+  max-height: none !important;
+  margin: 0 !important;
+  padding: 14px 16px !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  outline: none !important;
+  box-shadow: none !important;
+  resize: none !important;
+  background: transparent !important;
+  color: var(--md-sys-color-on-surface) !important;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+  font-size: 13px !important;
+  line-height: 1.65 !important;
+  tab-size: 2;
+  white-space: pre;
+  overflow: auto !important;
+}
+
+.m3-mini-resizer {
+  position: relative;
+  cursor: col-resize;
+  background: color-mix(in srgb, var(--md-sys-color-outline-variant) 55%, transparent);
+  transition: background 140ms ease;
+}
+
+.m3-mini-resizer::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 2px;
+  height: 36px;
+  border-radius: 999px;
+  transform: translate(-50%, -50%);
+  background: var(--md-sys-color-outline);
+  opacity: 0.65;
+}
+
+.m3-mini-resizer:hover,
+.m3-mini-resizer.dragging {
+  background: color-mix(in srgb, var(--md-sys-color-primary) 18%, transparent);
+}
+
+.m3-mini-resizer:hover::after,
+.m3-mini-resizer.dragging::after {
+  background: var(--md-sys-color-primary);
+  opacity: 1;
+}
+
+.m3-mini-preview-pane {
+  min-width: 0;
+  height: 100%;
+  padding: 16px 20px;
+  overflow-y: auto;
+  background: color-mix(in srgb, var(--md-sys-color-surface-container) 36%, var(--md-sys-color-surface));
+}
+
+.m3-mini-preview-pane #zsIntroPreview {
+  margin: 0;
+  min-height: 100%;
+}
+
+.m3-mini-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px;
+  border-top: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container);
+  font-size: 12px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.m3-mini-cursor {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: 8px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--md-sys-color-on-surface);
+  background: var(--md-sys-color-surface);
+}
+
+.m3-mini-count {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 899px) {
+  .m3-mini-editor.mode-split .m3-mini-split {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 280px 0 280px;
+    height: auto;
+  }
+
+  .m3-mini-editor.mode-split .m3-mini-resizer {
+    display: none;
+  }
+
+  .m3-mini-editor.mode-split .m3-mini-preview-pane {
+    border-top: 1px solid var(--md-sys-color-outline-variant);
+  }
+}
