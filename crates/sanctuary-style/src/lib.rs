@@ -779,8 +779,10 @@ fn read_pack_text(
 
 /// 从指定运行根目录加载并拼装压缩样式包（若磁盘不存在则自动回退到编译期内嵌样式包）。
 ///
-/// 加载磁盘样式包时会同步执行 [`validate_style_pack`]，将检出的错误记录到
-/// [`LoadedStylePack::validation_errors`] 并输出日志，避免非法配置被静默跳过。
+/// 加载策略与 [`validate_style_pack`] 的阻断语义保持严格一致：
+/// - **存在 `Error`（`!report.is_valid()`）**：拒绝整个磁盘主题包并回退到编译期内嵌默认主题，
+///   同时在 [`LoadedStylePack::validation_errors`] 中保留完整错误诊断；
+/// - **仅存在 `Warning` 或无问题（`report.is_valid()`）**：允许正常加载磁盘主题包。
 pub fn load_style_pack(base_dir: &Path, pack_name: &str) -> LoadedStylePack {
     let candidate_dir = style_pack_dir_in(base_dir, pack_name);
     let manifest_path = candidate_dir.join("manifest.json");
@@ -788,20 +790,22 @@ pub fn load_style_pack(base_dir: &Path, pack_name: &str) -> LoadedStylePack {
     let (pack_dir, manifest) = if manifest_path.is_file() {
         let report = validate_style_pack(&candidate_dir);
         validation_errors = report.errors().cloned().collect();
-        if !validation_errors.is_empty() {
+        if !report.is_valid() {
             eprintln!(
-                "[sanctuary-style] 主题包 '{}' 校验发现 {} 个错误:\n{}",
+                "[sanctuary-style] 主题包 '{}' 校验存在 {} 个阻断性错误，已拒绝加载并回退至内置默认主题:\n{}",
                 pack_name,
                 validation_errors.len(),
                 report.format_text()
             );
-        }
-        match std::fs::read_to_string(&manifest_path)
-            .ok()
-            .and_then(|raw| serde_json::from_str::<StylePackManifest>(&raw).ok())
-        {
-            Some(m) => (Some(candidate_dir), m),
-            None => (None, StylePackManifest::default()),
+            (None, StylePackManifest::default())
+        } else {
+            match std::fs::read_to_string(&manifest_path)
+                .ok()
+                .and_then(|raw| serde_json::from_str::<StylePackManifest>(&raw).ok())
+            {
+                Some(m) => (Some(candidate_dir), m),
+                None => (None, StylePackManifest::default()),
+            }
         }
     } else {
         (None, StylePackManifest::default())
@@ -1705,27 +1709,149 @@ mod tests {
             }
         }
 
+        // 1. 合法本地文件可通过安全句柄读取
+        let local_css = read_pack_text(Some(&pack_dir), "styles/local.css", "styles", ".css")
+            .expect("valid local CSS should read via safe handle");
+        assert!(local_css.contains("--ok-local:1"));
+        // 2. 磁盘上干净缺失的内置文件允许回退内嵌默认样式
+        assert!(read_pack_text(Some(&pack_dir), "styles/base.css", "styles", ".css").is_some());
+        // 3. 通过目录符号链接逃逸的 CSS/JS 必须被直接拒绝
+        assert!(read_pack_text(Some(&pack_dir), "styles/linked/evil.css", "styles", ".css").is_none());
+        assert!(read_pack_text(Some(&pack_dir), "scripts/linked/evil.js", "scripts", ".js").is_none());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn load_style_pack_rejects_errors_and_allows_warnings_only() {
+        let root = unique_temp_dir("sanctuary-style-error-policy");
+
+        // 场景 A：包含阻断性 Error -> 拒绝整个主题包，回退至内置默认主题
+        let broken_dir = root.join("styles/Error-Pack.style");
+        std::fs::create_dir_all(broken_dir.join("styles")).unwrap();
         std::fs::write(
-            pack_dir.join("manifest.json"),
+            broken_dir.join("styles/custom.css"),
+            b"body{--should-not-load:1}",
+        )
+        .unwrap();
+        std::fs::write(
+            broken_dir.join("manifest.json"),
             r#"{
-  "name": "Text-Safe",
+  "name": "Error-Pack",
   "version": "1.0.0",
-  "styles": ["styles/base.css", "styles/local.css", "styles/linked/evil.css"],
-  "scripts": ["scripts/core.js", "scripts/linked/evil.js"]
+  "styles": ["styles/custom.css", "styles/missing.css"],
+  "scripts": []
 }"#, 
         )
         .unwrap();
 
-        let loaded = load_style_pack(&root, "Text-Safe");
-        let css = loaded.css_asset().1;
-        let js = loaded.js_asset().1;
-        // 合法本地文件与缺失文件回退内嵌默认样式均应正常生效
-        assert!(css.contains("--ok-local:1"));
-        assert!(!js.is_empty());
-        // 通过目录符号链接逃逸的 CSS/JS 必须被拒绝
-        assert!(!css.contains("--evil-dir"));
-        assert!(!js.contains("__EVIL_DIR__"));
+        let rejected = load_style_pack(&root, "Error-Pack");
+        assert!(
+            rejected.pack_dir().is_none(),
+            "pack with validation errors must fall back to embedded default"
+        );
+        assert!(!rejected.validation_errors().is_empty());
+        assert!(!rejected.css_asset().1.contains("--should-not-load"));
 
+        // 场景 B：仅存在 Warning（如回退内嵌默认文件）-> 允许正常加载磁盘主题包
+        let warn_dir = root.join("styles/Warn-Only.style");
+        std::fs::create_dir_all(warn_dir.join("styles")).unwrap();
+        std::fs::write(
+            warn_dir.join("styles/custom.css"),
+            b"body{--warning-pack-ok:1}",
+        )
+        .unwrap();
+        std::fs::write(
+            warn_dir.join("manifest.json"),
+            r#"{
+  "name": "Warn-Only",
+  "version": "1.0.0",
+  "styles": ["styles/base.css", "styles/custom.css"],
+  "scripts": ["scripts/core.js"]
+}"#, 
+        )
+        .unwrap();
+
+        let report = validate_style_pack(&warn_dir);
+        assert!(report.is_valid());
+        assert!(report.warnings().any(|w| w.code == "EMBEDDED_FALLBACK_USED"));
+
+        let accepted = load_style_pack(&root, "Warn-Only");
+        assert!(accepted.pack_dir().is_some());
+        assert!(accepted.validation_errors().is_empty());
+        assert!(accepted.css_asset().1.contains("--warning-pack-ok:1"));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn open_style_asset_concurrent_parent_dir_swap_never_escapes() {
+        use std::io::Read as _;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let root = unique_temp_dir("sanctuary-style-concurrent-swap");
+        let pack_dir = root.join("styles/Race-Pack.style");
+        let outside_dir = root.join("outside");
+        let safe_sub = pack_dir.join("assets/sub");
+        let backup_sub = pack_dir.join("assets/sub_backup");
+        std::fs::create_dir_all(&safe_sub).unwrap();
+        std::fs::create_dir_all(&outside_dir).unwrap();
+        std::fs::write(safe_sub.join("target.png"), b"SAFE_INSIDE").unwrap();
+        std::fs::write(outside_dir.join("target.png"), b"SECRET_OUTSIDE").unwrap();
+
+        // 先探测当前运行环境是否允许创建目录符号链接（Windows 非管理员环境可能无权限）
+        let probe_link = pack_dir.join("assets/probe_link");
+        #[cfg(unix)]
+        let can_symlink_dir = std::os::unix::fs::symlink(&outside_dir, &probe_link).is_ok();
+        #[cfg(windows)]
+        let can_symlink_dir = std::os::windows::fs::symlink_dir(&outside_dir, &probe_link).is_ok();
+        #[cfg(not(any(unix, windows)))]
+        let can_symlink_dir = false;
+        let _ = std::fs::remove_file(&probe_link);
+        let _ = std::fs::remove_dir(&probe_link);
+        if !can_symlink_dir {
+            let _ = std::fs::remove_dir_all(&root);
+            return;
+        }
+
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_bg = Arc::clone(&stop);
+        let safe_sub_bg = safe_sub.clone();
+        let backup_sub_bg = backup_sub.clone();
+        let outside_bg = outside_dir.clone();
+
+        let swapper = std::thread::spawn(move || {
+            while !stop_bg.load(Ordering::Relaxed) {
+                if std::fs::rename(&safe_sub_bg, &backup_sub_bg).is_ok() {
+                    #[cfg(unix)]
+                    let _ = std::os::unix::fs::symlink(&outside_bg, &safe_sub_bg);
+                    #[cfg(windows)]
+                    let _ = std::os::windows::fs::symlink_dir(&outside_bg, &safe_sub_bg);
+                    std::thread::yield_now();
+                    #[cfg(unix)]
+                    let _ = std::fs::remove_file(&safe_sub_bg);
+                    #[cfg(windows)]
+                    let _ = std::fs::remove_dir(&safe_sub_bg);
+                    let _ = std::fs::rename(&backup_sub_bg, &safe_sub_bg);
+                }
+                std::thread::yield_now();
+            }
+        });
+
+        for _ in 0..400 {
+            if let Some((mut file, _)) = open_style_asset(&pack_dir, "assets/sub/target.png") {
+                let mut buf = Vec::new();
+                file.read_to_end(&mut buf).unwrap();
+                assert_eq!(
+                    buf, b"SAFE_INSIDE",
+                    "concurrent parent-dir swap must never escape pack_dir"
+                );
+            }
+        }
+
+        stop.store(true, Ordering::Relaxed);
+        let _ = swapper.join();
         let _ = std::fs::remove_dir_all(&root);
     }
 }
