@@ -4,10 +4,13 @@
 //! CSS 令牌防注入规则以及背景/动效参数边界，输出结构化诊断报告。
 
 use crate::{
-    StylePackManifest, has_hidden_segment, is_allowed_runtime_asset_path,
-    is_embedded_fallback_asset, is_safe_css_background_position, is_safe_css_background_size,
-    is_safe_css_color, is_safe_css_token_name, is_safe_css_value, is_safe_relative_asset_path,
-    normalize_style_pack_dir_name, resolve_style_asset,
+    MAX_MANIFEST_ENTRIES, MAX_PACK_CSS_BYTES, MAX_PACK_JS_BYTES, MAX_PACK_TEXT_BYTES,
+    ManifestReadError, StylePackManifest, embedded_fallback_asset_len, has_hidden_segment,
+    is_allowed_runtime_asset_path, is_cleanly_absent_on_disk, is_embedded_fallback_asset,
+    is_safe_css_background_position, is_safe_css_background_size, is_safe_css_color,
+    is_safe_css_token_name, is_safe_css_value, is_safe_relative_asset_path,
+    normalize_style_pack_dir_name, open_file_within_pack_dir, read_pack_manifest_safe,
+    resolve_style_asset,
 };
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -183,18 +186,24 @@ fn scan_static_dir_warnings(pack_dir: &Path, sub_dir: &str, issues: &mut Vec<Val
     }
 }
 
+struct AssetListSpec<'a> {
+    field: &'a str,
+    expected_dir: &'a str,
+    expected_ext: &'a str,
+    max_total_bytes: usize,
+    total_too_large_code: &'static str,
+}
+
 fn validate_asset_list(
     pack_dir: &Path,
-    field: &str,
-    expected_dir: &str,
+    spec: &AssetListSpec<'_>,
     items: &[String],
-    expected_ext: &str,
     issues: &mut Vec<ValidationIssue>,
 ) {
-    let canon_pack = pack_dir.canonicalize().ok();
     let mut seen = HashSet::new();
+    let mut total_bytes: u64 = 0;
     for (idx, rel) in items.iter().enumerate() {
-        let loc = format!("{}[{}]", field, idx);
+        let loc = format!("{}[{}]", spec.field, idx);
         let trimmed = rel.trim();
         if !is_safe_relative_asset_path(trimmed) || has_hidden_segment(trimmed) {
             push_err(
@@ -214,45 +223,57 @@ fn validate_asset_list(
             );
         }
         let mut invalid_target = false;
-        if !trimmed.to_ascii_lowercase().ends_with(expected_ext) {
+        if !trimmed.to_ascii_lowercase().ends_with(spec.expected_ext) {
             push_err(
                 issues,
                 "UNEXPECTED_EXTENSION",
                 loc.clone(),
-                format!("资源 `{}` 必须使用 `{}` 扩展名", trimmed, expected_ext),
+                format!("资源 `{}` 必须使用 `{}` 扩展名", trimmed, spec.expected_ext),
             );
             invalid_target = true;
         }
-        if (!is_allowed_runtime_asset_path(trimmed, expected_dir, expected_ext) && !invalid_target)
-            || (!trimmed.starts_with(&format!("{}/", expected_dir))
-                && !trimmed.starts_with(&format!("./{}/", expected_dir)))
+        if (!is_allowed_runtime_asset_path(trimmed, spec.expected_dir, spec.expected_ext)
+            && !invalid_target)
+            || (!trimmed.starts_with(&format!("{}/", spec.expected_dir))
+                && !trimmed.starts_with(&format!("./{}/", spec.expected_dir)))
         {
             push_err(
                 issues,
                 "DISALLOWED_ASSET_DIR",
                 loc.clone(),
-                format!("资源 `{}` 必须位于 `{}/` 目录下", trimmed, expected_dir),
+                format!("资源 `{}` 必须位于 `{}/` 目录下", trimmed, spec.expected_dir),
             );
             invalid_target = true;
         }
         if invalid_target {
             continue;
         }
-        let disk_path = pack_dir.join(trimmed);
-        if disk_path.symlink_metadata().is_ok() {
-            let escapes = match (&canon_pack, disk_path.canonicalize().ok()) {
-                (Some(root), Some(target)) => !target.starts_with(root) || !target.is_file(),
-                _ => true,
-            };
-            if escapes {
+        if let Some((file, _)) = open_file_within_pack_dir(pack_dir, trimmed) {
+            let file_len = file.metadata().map(|m| m.len()).unwrap_or(0);
+            if file_len > MAX_PACK_TEXT_BYTES {
                 push_err(
                     issues,
-                    "SYMLINK_ESCAPE",
+                    "ASSET_FILE_TOO_LARGE",
                     loc,
-                    format!("资源 `{}` 通过符号链接逃逸主题包目录边界", trimmed),
+                    format!(
+                        "资源 `{}` 大小为 {} 字节，超过单文件上限 {} 字节",
+                        trimmed, file_len, MAX_PACK_TEXT_BYTES
+                    ),
                 );
+            } else {
+                total_bytes = total_bytes.saturating_add(file_len).saturating_add(1);
             }
+        } else if !is_cleanly_absent_on_disk(pack_dir, trimmed) {
+            push_err(
+                issues,
+                "SYMLINK_ESCAPE",
+                loc,
+                format!("资源 `{}` 通过符号链接逃逸主题包目录边界或不是常规文件", trimmed),
+            );
         } else if is_embedded_fallback_asset(trimmed) {
+            if let Some(len) = embedded_fallback_asset_len(trimmed) {
+                total_bytes = total_bytes.saturating_add(len as u64).saturating_add(1);
+            }
             push_warn(
                 issues,
                 "EMBEDDED_FALLBACK_USED",
@@ -270,6 +291,17 @@ fn validate_asset_list(
                 format!("清单引用的自定义文件不存在: `{}`", trimmed),
             );
         }
+    }
+    if total_bytes > spec.max_total_bytes as u64 {
+        push_err(
+            issues,
+            spec.total_too_large_code,
+            spec.field,
+            format!(
+                "{} 总大小为 {} 字节，超过主题包上限 {} 字节",
+                spec.field, total_bytes, spec.max_total_bytes
+            ),
+        );
     }
 }
 
@@ -292,29 +324,14 @@ pub fn validate_style_pack(pack_dir: &Path) -> StylePackValidationReport {
         };
     }
 
-    let manifest_path = pack_dir.join("manifest.json");
-    if !manifest_path.is_file() {
-        push_err(
-            &mut issues,
-            "MANIFEST_MISSING",
-            "manifest.json",
-            "缺少必需的 manifest.json 清单文件",
-        );
-        return StylePackValidationReport {
-            pack_dir: pack_buf,
-            manifest: None,
-            issues,
-        };
-    }
-
-    let raw = match std::fs::read_to_string(&manifest_path) {
-        Ok(text) => text,
-        Err(e) => {
+    let manifest: StylePackManifest = match read_pack_manifest_safe(pack_dir) {
+        Ok(m) => m,
+        Err(ManifestReadError::Missing) => {
             push_err(
                 &mut issues,
-                "MANIFEST_READ_ERROR",
+                "MANIFEST_MISSING",
                 "manifest.json",
-                format!("无法读取 manifest.json: {}", e),
+                "缺少必需的 manifest.json 清单文件",
             );
             return StylePackValidationReport {
                 pack_dir: pack_buf,
@@ -322,11 +339,46 @@ pub fn validate_style_pack(pack_dir: &Path) -> StylePackValidationReport {
                 issues,
             };
         }
-    };
-
-    let manifest: StylePackManifest = match serde_json::from_str(&raw) {
-        Ok(m) => m,
-        Err(e) => {
+        Err(ManifestReadError::TooLarge { limit }) => {
+            push_err(
+                &mut issues,
+                "MANIFEST_TOO_LARGE",
+                "manifest.json",
+                format!("manifest.json 大小超过上限 {} 字节", limit),
+            );
+            return StylePackValidationReport {
+                pack_dir: pack_buf,
+                manifest: None,
+                issues,
+            };
+        }
+        Err(ManifestReadError::UnsafeOrUnreadable) => {
+            push_err(
+                &mut issues,
+                "MANIFEST_UNSAFE_OR_UNREADABLE",
+                "manifest.json",
+                "manifest.json 无法通过安全句柄打开（可能为符号链接、非常规文件或无读取权限）",
+            );
+            return StylePackValidationReport {
+                pack_dir: pack_buf,
+                manifest: None,
+                issues,
+            };
+        }
+        Err(ManifestReadError::InvalidUtf8) => {
+            push_err(
+                &mut issues,
+                "MANIFEST_READ_ERROR",
+                "manifest.json",
+                "manifest.json 不是合法 UTF-8 文本",
+            );
+            return StylePackValidationReport {
+                pack_dir: pack_buf,
+                manifest: None,
+                issues,
+            };
+        }
+        Err(ManifestReadError::ParseError(e)) => {
             push_err(
                 &mut issues,
                 "MANIFEST_PARSE_ERROR",
@@ -375,7 +427,19 @@ pub fn validate_style_pack(pack_dir: &Path) -> StylePackValidationReport {
         );
     }
 
-    // 2. styles 与 scripts 资源路径校验
+    // 2. styles 与 scripts 规模与资源路径校验
+    let total_entries = manifest.styles.len().saturating_add(manifest.scripts.len());
+    if total_entries > MAX_MANIFEST_ENTRIES {
+        push_err(
+            &mut issues,
+            "TOO_MANY_MANIFEST_ENTRIES",
+            "manifest.json",
+            format!(
+                "styles + scripts 总条目数为 {}，超过上限 {}",
+                total_entries, MAX_MANIFEST_ENTRIES
+            ),
+        );
+    }
     if manifest.styles.is_empty() {
         push_warn(
             &mut issues,
@@ -384,8 +448,30 @@ pub fn validate_style_pack(pack_dir: &Path) -> StylePackValidationReport {
             "styles 数组为空，页面将缺少样式表",
         );
     }
-    validate_asset_list(pack_dir, "styles", "styles", &manifest.styles, ".css", &mut issues);
-    validate_asset_list(pack_dir, "scripts", "scripts", &manifest.scripts, ".js", &mut issues);
+    validate_asset_list(
+        pack_dir,
+        &AssetListSpec {
+            field: "styles",
+            expected_dir: "styles",
+            expected_ext: ".css",
+            max_total_bytes: MAX_PACK_CSS_BYTES,
+            total_too_large_code: "PACK_CSS_TOO_LARGE",
+        },
+        &manifest.styles,
+        &mut issues,
+    );
+    validate_asset_list(
+        pack_dir,
+        &AssetListSpec {
+            field: "scripts",
+            expected_dir: "scripts",
+            expected_ext: ".js",
+            max_total_bytes: MAX_PACK_JS_BYTES,
+            total_too_large_code: "PACK_JS_TOO_LARGE",
+        },
+        &manifest.scripts,
+        &mut issues,
+    );
 
     // 3. 背景图路径与数值边界校验
     for (field, img_val) in [
