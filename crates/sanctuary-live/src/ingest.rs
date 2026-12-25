@@ -699,8 +699,7 @@ pub async fn serve_rtmp_listener(listener: TcpListener, live: LiveHub) {
                 });
             }
             Err(e) => {
-                live.hooks()
-                    .log_warn(format!("[RTMP] accept 异常: {}", e));
+                live.hooks().log_warn(format!("[RTMP] accept 异常: {}", e));
                 tokio::time::sleep(Duration::from_millis(200)).await;
             }
         }
@@ -762,10 +761,8 @@ async fn run_rtmp_server(live: LiveHub, port: u16) {
             ));
             match TcpListener::bind(&v4_addr).await {
                 Ok(v4_listener) => {
-                    live.hooks().log_info(format!(
-                        "[RTMP] OBS 推流接入服务已启动，监听 {}",
-                        v4_addr
-                    ));
+                    live.hooks()
+                        .log_info(format!("[RTMP] OBS 推流接入服务已启动，监听 {}", v4_addr));
                     serve_rtmp_listener(v4_listener, live).await;
                 }
                 Err(bind_err) => {
@@ -970,13 +967,7 @@ async fn handle_rtmp_client(
                                 &mut ok_status,
                             );
                             if let Err(e) = stream
-                                .write_all(&rtmp_build_chunks(
-                                    5,
-                                    20,
-                                    1,
-                                    &ok_status,
-                                    out_chunk_size,
-                                ))
+                                .write_all(&rtmp_build_chunks(5, 20, 1, &ok_status, out_chunk_size))
                                 .await
                             {
                                 break 'outer Err(format!("发送 publish onStatus 失败: {}", e));
@@ -1497,8 +1488,14 @@ mod tests {
     fn stream_key_verification_supports_raw_query_and_srt_sid() {
         assert!(verify_stream_key("my-secret", "my-secret"));
         assert!(verify_stream_key("live?key=my-secret", "my-secret"));
-        assert!(verify_stream_key("#!::r=live/my-secret,m=publish", "my-secret"));
-        assert!(!verify_stream_key("#!::r=live/wrong,m=publish", "my-secret"));
+        assert!(verify_stream_key(
+            "#!::r=live/my-secret,m=publish",
+            "my-secret"
+        ));
+        assert!(!verify_stream_key(
+            "#!::r=live/wrong,m=publish",
+            "my-secret"
+        ));
         assert!(verify_stream_key("anything", ""));
     }
 
@@ -1506,10 +1503,8 @@ mod tests {
     fn avcc_rtp_packetizer_emits_sps_pps_and_fua_for_large_idr() {
         let mut pktz = AvccRtpPacketizer::default();
         let seq_tag = vec![
-            0x17, 0x00, 0x00, 0x00, 0x00,
-            0x01, 0x42, 0xC0, 0x1F, 0xFF,
-            0xE1, 0x00, 0x04, 0x67, 0x42, 0xC0, 0x1F,
-            0x01, 0x00, 0x03, 0x68, 0xCE, 0x38,
+            0x17, 0x00, 0x00, 0x00, 0x00, 0x01, 0x42, 0xC0, 0x1F, 0xFF, 0xE1, 0x00, 0x04, 0x67,
+            0x42, 0xC0, 0x1F, 0x01, 0x00, 0x03, 0x68, 0xCE, 0x38,
         ];
         assert!(pktz.process_flv_video(0, &seq_tag).is_empty());
 
