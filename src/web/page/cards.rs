@@ -1,25 +1,15 @@
 //! 共享信息流与内容卡片组件：说说卡片、动态卡片、日志预览卡片、媒体九宫格、引用卡片、点赞/评论区与留言弹幕墙。
 
 #[allow(unused_imports)]
-use crate::{
-    AppState,
-    config::load_zone_setting,
-    content_db, db,
-    live::LiveSession,
-};
+use super::{common::*, markdown::*, shell::*, shell_css_asset, shell_js_asset};
+#[allow(unused_imports)]
+use crate::{AppState, config::load_zone_setting, content_db, db, live::LiveSession};
 #[allow(unused_imports)]
 use axum::{
     Json,
     extract::{Path, Query, State},
     http::{HeaderMap, header},
     response::{Html, IntoResponse, Redirect, Response},
-};
-#[allow(unused_imports)]
-use super::{
-    common::*,
-    markdown::*,
-    shell::*,
-    shell_css_asset, shell_js_asset,
 };
 
 pub(super) fn render_diary_meta_items(
@@ -38,7 +28,10 @@ pub(super) fn render_diary_meta_items(
             escape_html(name)
         ));
     }
-    parts.push(format!("<span>发布于 {}</span>", format_cn_full_date(created_at)));
+    parts.push(format!(
+        "<span>发布于 {}</span>",
+        format_cn_full_date(created_at)
+    ));
     if updated_at > created_at + 60 {
         parts.push(format!(
             r#"<span style="display:inline-flex;align-items:center;gap:4px;">{}更新于 {}</span>"#,
@@ -46,7 +39,10 @@ pub(super) fn render_diary_meta_items(
             format_cn_full_date(updated_at)
         ));
     }
-    parts.push(format!("<span>约 {} 字 · {} 分钟阅读</span>", char_count, read_mins));
+    parts.push(format!(
+        "<span>约 {} 字 · {} 分钟阅读</span>",
+        char_count, read_mins
+    ));
     if source == "qzone" {
         parts.push(qzone_source_badge_html());
     }
@@ -60,11 +56,15 @@ pub(super) fn render_diary_preview_card(
     is_owner: bool,
 ) -> String {
     let meta = parse_diary_front_matter(&d.markdown, d.id);
-    let dates_html = render_diary_meta_items(None, d.created_at, d.updated_at, &meta.body, &d.source);
+    let dates_html =
+        render_diary_meta_items(None, d.created_at, d.updated_at, &meta.body, &d.source);
     let summary_html = if meta.summary.is_empty() {
         String::new()
     } else {
-        format!(r#"<p class="log-card-summary">{}</p>"#, escape_html(&meta.summary))
+        format!(
+            r#"<p class="log-card-summary">{}</p>"#,
+            escape_html(&meta.summary)
+        )
     };
     let tags_html: String = meta
         .tags
@@ -274,14 +274,18 @@ pub(super) fn home_activity_script() -> &'static str {
     "#
 }
 
-
 /// 统一的 Material 3 样式表 + 顶栏（含日/夜间切换、自定义色调控制器与通用 Markdown/评论引擎）
 
 pub(super) fn like_heart_svg() -> &'static str {
     r#"<svg class="like-heart-svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>"#
 }
 
-pub(super) fn render_like_pill_btn(target_type: &str, target_id: i64, likes: i64, liked: bool) -> String {
+pub(super) fn render_like_pill_btn(
+    target_type: &str,
+    target_id: i64,
+    likes: i64,
+    liked: bool,
+) -> String {
     let active_cls = if liked { " liked" } else { "" };
     let active_style = if liked {
         "background:var(--md-sys-color-secondary-container);color:var(--md-sys-color-on-secondary-container);border-color:var(--md-sys-color-primary);"
@@ -461,20 +465,43 @@ pub(super) fn render_media_grid(urls: &[String]) -> String {
             }
         })
         .collect();
-    let cols_cls = if urls.len() == 2 || urls.len() == 4 { "cols-2" } else { "cols-3" };
+    let cols_cls = if urls.len() == 2 || urls.len() == 4 {
+        "cols-2"
+    } else {
+        "cols-3"
+    };
     format!(r#"<div class="img-grid {cols_cls}">{items}</div>"#)
 }
 
 fn extract_first_http_url(text: &str) -> Option<String> {
     for raw_tok in text.split_whitespace() {
-        let idx = raw_tok
-            .find("https://")
-            .or_else(|| raw_tok.find("http://"));
+        let idx = raw_tok.find("https://").or_else(|| raw_tok.find("http://"));
         let Some(start) = idx else { continue };
         let cand = raw_tok[start..].trim_end_matches(|c: char| {
             matches!(
                 c,
-                '.' | ',' | '!' | '?' | ';' | ':' | ')' | ']' | '}' | '\'' | '"' | '>' | '。' | '，' | '！' | '？' | '；' | '：' | '）' | '】' | '》' | '」' | '』'
+                '.' | ','
+                    | '!'
+                    | '?'
+                    | ';'
+                    | ':'
+                    | ')'
+                    | ']'
+                    | '}'
+                    | '\''
+                    | '"'
+                    | '>'
+                    | '。'
+                    | '，'
+                    | '！'
+                    | '？'
+                    | '；'
+                    | '：'
+                    | '）'
+                    | '】'
+                    | '》'
+                    | '」'
+                    | '』'
             )
         });
         if cand.len() > 10 && (cand.starts_with("https://") || cand.starts_with("http://")) {
@@ -484,7 +511,11 @@ fn extract_first_http_url(text: &str) -> Option<String> {
     None
 }
 
-pub(super) fn render_quoted_tweet_node(q: &content_db::QuotedTweet, depth: usize, is_qzone: bool) -> String {
+pub(super) fn render_quoted_tweet_node(
+    q: &content_db::QuotedTweet,
+    depth: usize,
+    is_qzone: bool,
+) -> String {
     if depth >= 3 {
         return String::new();
     }
@@ -497,12 +528,20 @@ pub(super) fn render_quoted_tweet_node(q: &content_db::QuotedTweet, depth: usize
         u
     } else if is_qzone {
         if !user_seg.is_empty() && !q.id.trim().is_empty() {
-            format!("https://user.qzone.qq.com/{}/mood/{}", user_seg, q.id.trim())
+            format!(
+                "https://user.qzone.qq.com/{}/mood/{}",
+                user_seg,
+                q.id.trim()
+            )
         } else {
             String::new()
         }
     } else if !q.id.trim().is_empty() {
-        let u = if user_seg.is_empty() { "i/web" } else { user_seg };
+        let u = if user_seg.is_empty() {
+            "i/web"
+        } else {
+            user_seg
+        };
         format!("https://{}/{}/status/{}", host, u, q.id.trim())
     } else {
         String::new()
@@ -515,7 +554,10 @@ pub(super) fn render_quoted_tweet_node(q: &content_db::QuotedTweet, depth: usize
 
     let avatar_html = if !q.author_avatar.trim().is_empty() {
         let av_src = if crate::is_allowed_ext_img_url(q.author_avatar.trim()) {
-            format!("/api/thumb?src={}&w=64", url_encode_component(q.author_avatar.trim()))
+            format!(
+                "/api/thumb?src={}&w=64",
+                url_encode_component(q.author_avatar.trim())
+            )
         } else {
             escape_html(q.author_avatar.trim())
         };
@@ -547,10 +589,14 @@ pub(super) fn render_quoted_tweet_node(q: &content_db::QuotedTweet, depth: usize
     let meta_html = if meta_parts.is_empty() {
         String::new()
     } else {
-        format!(r#"<span class="x-quote-meta">{}</span>"#, meta_parts.join(" · "))
+        format!(
+            r#"<span class="x-quote-meta">{}</span>"#,
+            meta_parts.join(" · ")
+        )
     };
 
-    let header_inner = format!(r#"{avatar_html}<span class="x-quote-name">{display_name}</span>{meta_html}"#);
+    let header_inner =
+        format!(r#"{avatar_html}<span class="x-quote-name">{display_name}</span>{meta_html}"#);
     let header_html = if !url.is_empty() {
         format!(
             r#"<a class="x-quote-header" href="{}" target="_blank" rel="noopener noreferrer" title="打开引用链接">{}{}</a>"#,
@@ -562,16 +608,30 @@ pub(super) fn render_quoted_tweet_node(q: &content_db::QuotedTweet, depth: usize
         format!(r#"<div class="x-quote-header">{}</div>"#, header_inner)
     };
 
-    let cleaned_text = if is_qzone { q.text.trim().to_string() } else { strip_tco_links(&q.text) };
+    let cleaned_text = if is_qzone {
+        q.text.trim().to_string()
+    } else {
+        strip_tco_links(&q.text)
+    };
     let dup_title = !q.author_name.trim().is_empty() && cleaned_text == q.author_name.trim();
     let text_html = if !cleaned_text.is_empty() && !dup_title {
-        format!(r#"<div class="x-quote-text">{}</div>"#, if is_qzone { render_text_with_qzone_em(&cleaned_text) } else { escape_html(&cleaned_text) })
+        format!(
+            r#"<div class="x-quote-text">{}</div>"#,
+            if is_qzone {
+                render_text_with_qzone_em(&cleaned_text)
+            } else {
+                escape_html(&cleaned_text)
+            }
+        )
     } else {
         String::new()
     };
 
     let media_html = if !q.media_urls.is_empty() {
-        format!(r#"<div class="x-quote-media">{}</div>"#, render_media_grid(&q.media_urls))
+        format!(
+            r#"<div class="x-quote-media">{}</div>"#,
+            render_media_grid(&q.media_urls)
+        )
     } else {
         String::new()
     };
@@ -581,7 +641,11 @@ pub(super) fn render_quoted_tweet_node(q: &content_db::QuotedTweet, depth: usize
         None => String::new(),
     };
 
-    let base_cls = if depth == 0 { "x-quote-card" } else { "x-quote-card is-nested" };
+    let base_cls = if depth == 0 {
+        "x-quote-card"
+    } else {
+        "x-quote-card is-nested"
+    };
     if !url.is_empty() {
         let js_url = escape_html(&url.replace('\\', "\\\\").replace('\'', "\\'"));
         format!(
@@ -707,7 +771,11 @@ pub(super) fn render_moment_card(
                 .map(|n| escape_html(n))
                 .collect::<Vec<_>>()
                 .join("、");
-            format!("{} 等{}人赞了", head, m.likes.max(m.liked_users.len() as i64))
+            format!(
+                "{} 等{}人赞了",
+                head,
+                m.likes.max(m.liked_users.len() as i64)
+            )
         } else {
             let all = m
                 .liked_users
@@ -977,8 +1045,15 @@ pub(super) fn render_activity_card(
     current_user_id: Option<&str>,
     liked: bool,
 ) -> String {
-    let comments_html =
-        render_comments_section("activity", item.id, &item.comments, can_comment, current_username, current_user_id, is_owner);
+    let comments_html = render_comments_section(
+        "activity",
+        item.id,
+        &item.comments,
+        can_comment,
+        current_username,
+        current_user_id,
+        is_owner,
+    );
     let like_btn_html = render_like_pill_btn(&item.target_type, item.target_id, item.likes, liked);
     let imgs_html = render_media_grid(&item.images);
 

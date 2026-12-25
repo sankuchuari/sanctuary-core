@@ -47,7 +47,13 @@ pub(super) fn upgrade_qzone_img_url(url: &str) -> String {
             .replace("&rf=viewer_4", "")
             .replace("rf=viewer_311&", "")
             .replace("rf=viewer_4&", "");
-        if u.contains("/psbe?") || u.contains("/psb?") || u.contains("/m/") || u.contains("/c/") || u.contains("/s/") || u.contains("/r/") {
+        if u.contains("/psbe?")
+            || u.contains("/psb?")
+            || u.contains("/m/")
+            || u.contains("/c/")
+            || u.contains("/s/")
+            || u.contains("/r/")
+        {
             u = u
                 .replace("/m/", "/b/")
                 .replace("/c/", "/b/")
@@ -62,7 +68,9 @@ pub(super) fn upgrade_qzone_img_url(url: &str) -> String {
                 .split('&')
                 .filter(|kv| {
                     let lower = kv.to_lowercase();
-                    !(lower.starts_with("w=") || lower.starts_with("h=") || lower.starts_with("t=5"))
+                    !(lower.starts_with("w=")
+                        || lower.starts_with("h=")
+                        || lower.starts_with("t=5"))
                 })
                 .collect();
             u = if kept.is_empty() {
@@ -100,7 +108,10 @@ pub(crate) fn find_ffmpeg() -> Option<PathBuf> {
     }
     #[cfg(target_os = "windows")]
     {
-        if let Ok(out) = crate::core::new_background_command("where").arg("ffmpeg").output() {
+        if let Ok(out) = crate::core::new_background_command("where")
+            .arg("ffmpeg")
+            .output()
+        {
             if out.status.success() {
                 if let Some(line) = String::from_utf8_lossy(&out.stdout).lines().next() {
                     let p = PathBuf::from(line.trim());
@@ -113,7 +124,10 @@ pub(crate) fn find_ffmpeg() -> Option<PathBuf> {
     }
     #[cfg(not(target_os = "windows"))]
     {
-        if let Ok(out) = crate::core::new_background_command("which").arg("ffmpeg").output() {
+        if let Ok(out) = crate::core::new_background_command("which")
+            .arg("ffmpeg")
+            .output()
+        {
             if out.status.success() {
                 let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
                 if !s.is_empty() {
@@ -139,9 +153,7 @@ fn is_m3u8_file(path: &Path) -> bool {
     };
     let slice = &buf[..n];
     // 跳过可能的 UTF-8 BOM 和空白字符
-    let trimmed = slice
-        .strip_prefix(&[0xEF, 0xBB, 0xBF])
-        .unwrap_or(slice);
+    let trimmed = slice.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(slice);
     let trimmed = trimmed
         .iter()
         .position(|b| !b.is_ascii_whitespace())
@@ -365,7 +377,9 @@ pub(super) async fn localize_diary_html_images(
     used_album_indices: &mut std::collections::HashSet<usize>,
 ) -> String {
     let ts_dir = uuid::Uuid::new_v4().simple().to_string();
-    let dest_dir = PathBuf::from(config::ZONE_SOURCE_DIR).join("diary").join(&ts_dir);
+    let dest_dir = PathBuf::from(config::ZONE_SOURCE_DIR)
+        .join("diary")
+        .join(&ts_dir);
     let url_prefix = format!("/{}/diary/{}", config::ZONE_SOURCE_DIR, ts_dir);
 
     let mut out = String::with_capacity(html.len());
@@ -380,7 +394,9 @@ pub(super) async fn localize_diary_html_images(
         };
         let src_val = &after[..end_q];
         out.push_str(before);
-        if (src_val.starts_with("http://") || src_val.starts_with("https://") || src_val.starts_with("//"))
+        if (src_val.starts_with("http://")
+            || src_val.starts_with("https://")
+            || src_val.starts_with("//"))
             && (src_val.contains("qpic.cn")
                 || src_val.contains("photo.store.qq.com")
                 || src_val.contains("qzone.qq.com"))
@@ -476,7 +492,6 @@ pub(super) async fn localize_diary_html_images(
 
     out
 }
-
 
 /// 使用 ffmpeg 提取图片或视频首帧的 16x16 灰度缩略特征（256 字节），用于识别并消除重复的视频预览图
 fn extract_gray_thumb_16x16(ffmpeg: &Path, path: &Path, is_video: bool) -> Option<[u8; 256]> {
@@ -603,4 +618,3 @@ pub(super) async fn dedup_video_preview_thumbnails(local_media: &mut Vec<String>
     }
     *local_media = new_media;
 }
-

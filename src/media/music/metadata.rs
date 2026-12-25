@@ -338,7 +338,10 @@ mod tests {
 
     #[test]
     fn detect_image_mime_identifies_supported_signatures() {
-        assert_eq!(detect_image_mime(&[0xFF, 0xD8, 0xFF, 0xE0]), Some("image/jpeg"));
+        assert_eq!(
+            detect_image_mime(&[0xFF, 0xD8, 0xFF, 0xE0]),
+            Some("image/jpeg")
+        );
         assert_eq!(detect_image_mime(b"\x89PNG\r\n\x1a\n00"), Some("image/png"));
         assert_eq!(detect_image_mime(b"RIFF1234WEBP"), Some("image/webp"));
         assert_eq!(detect_image_mime(b"GIF89a"), Some("image/gif"));

@@ -86,7 +86,9 @@ async fn enrich_moments_time_from_main(
       return docs.some(d => d.querySelectorAll('#feed_me_list li, .f-single, .feed_list > li, [data-tid]').length > 0);
     })()"#;
     let _ = cdp.wait_for_js_truthy(ready_js, 12).await;
-    let _ = cdp.eval_js("window.scrollTo(0, document.body.scrollHeight * 0.45);").await;
+    let _ = cdp
+        .eval_js("window.scrollTo(0, document.body.scrollHeight * 0.45);")
+        .await;
     tokio::time::sleep(Duration::from_millis(800)).await;
 
     let js = format!(
@@ -129,7 +131,9 @@ async fn enrich_moments_time_from_main(
       return out;
     }})()"#
     );
-    let Ok(Value::Array(main_items)) = cdp.eval_js(&js).await else { return };
+    let Ok(Value::Array(main_items)) = cdp.eval_js(&js).await else {
+        return;
+    };
     if main_items.is_empty() {
         return;
     }
@@ -156,15 +160,20 @@ async fn enrich_moments_time_from_main(
             let m_tid = mi.get("tid").and_then(|v| v.as_str()).unwrap_or("");
             let m_prefix = norm_txt(mi.get("prefix").and_then(|v| v.as_str()).unwrap_or(""));
             let m_ts = mi.get("created_at").and_then(|v| v.as_i64()).unwrap_or(0);
-            if m_ts <= 0 { continue; }
+            if m_ts <= 0 {
+                continue;
+            }
             if !tid.is_empty() && !m_tid.is_empty() && (tid == m_tid || m_tid.contains(tid)) {
                 matched_ts = m_ts;
                 break;
             }
             let c18: String = content_norm.chars().take(18).collect();
             let m18: String = m_prefix.chars().take(18).collect();
-            if c18.chars().count() >= 6 && m18.chars().count() >= 6
-                && (content_norm.starts_with(&m18) || m_prefix.starts_with(&c18) || content_norm.contains(&m18))
+            if c18.chars().count() >= 6
+                && m18.chars().count() >= 6
+                && (content_norm.starts_with(&m18)
+                    || m_prefix.starts_with(&c18)
+                    || content_norm.contains(&m18))
             {
                 matched_ts = m_ts;
                 break;
@@ -292,7 +301,11 @@ async fn scrape_moments_via_api(
         .or_else(|| extract_cookie_value(&cookie_header, "rv2"))
         .ok_or_else(|| "missing p_skey/skey cookie".to_string())?;
     let gtk = calc_qzone_gtk(&skey);
-    let limit = if max_items > 0 { max_items as usize } else { usize::MAX };
+    let limit = if max_items > 0 {
+        max_items as usize
+    } else {
+        usize::MAX
+    };
     let uin = qq.trim();
     let base = base_url.trim_end_matches('/');
 
@@ -328,7 +341,11 @@ async fn scrape_moments_via_api(
         let mut page_new = 0usize;
         for m in list {
             let tid = m.get("tid").and_then(|v| v.as_str()).unwrap_or("").trim();
-            let content = m.get("content").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let content = m
+                .get("content")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
             let created_at = m.get("created_time").and_then(|v| v.as_i64()).unwrap_or(0);
             if let Some(min_ts) = since_ts {
                 if created_at > 0 && created_at < min_ts {
@@ -423,7 +440,10 @@ async fn scrape_moments_via_api(
                 .trim()
                 .to_string();
             if rt_text.is_empty() {
-                if let Some(conlist) = rt_con_obj.and_then(|o| o.get("conlist")).and_then(|v| v.as_array()) {
+                if let Some(conlist) = rt_con_obj
+                    .and_then(|o| o.get("conlist"))
+                    .and_then(|v| v.as_array())
+                {
                     let parts: Vec<&str> = conlist
                         .iter()
                         .filter_map(|item| item.get("con").and_then(|v| v.as_str()))
@@ -449,7 +469,10 @@ async fn scrape_moments_via_api(
             if let Some(arr) = m.get("rt_pic").and_then(|v| v.as_array()) {
                 extra_rt_pics.extend(arr.iter().cloned());
             }
-            if let Some(arr) = rt_con_obj.and_then(|o| o.get("pic")).and_then(|v| v.as_array()) {
+            if let Some(arr) = rt_con_obj
+                .and_then(|o| o.get("pic"))
+                .and_then(|v| v.as_array())
+            {
                 extra_rt_pics.extend(arr.iter().cloned());
             }
             for p in extra_rt_pics {
@@ -488,9 +511,8 @@ async fn scrape_moments_via_api(
                         .or_else(|| v.as_i64().map(|n| n.to_string()))
                 })
                 .unwrap_or_default();
-            let rt_created_at = parse_qzone_api_ts(
-                m.get("rt_created_time").or_else(|| m.get("rt_createTime")),
-            );
+            let rt_created_at =
+                parse_qzone_api_ts(m.get("rt_created_time").or_else(|| m.get("rt_createTime")));
             let pick_normalized_rt_url = |raw: &str| -> Option<String> {
                 let norm = normalize_qzone_external_url(raw);
                 let s = norm.trim();
@@ -597,7 +619,11 @@ async fn scrape_moments_via_api(
     println!(
         "[QZone Sync] 官方接口成功获取 {} 条说说（{}）",
         out.len(),
-        if stopped_early { "增量截断" } else { "完整扫描" }
+        if stopped_early {
+            "增量截断"
+        } else {
+            "完整扫描"
+        }
     );
     Ok(ScrapeResult {
         items: out,
@@ -820,13 +846,19 @@ pub(super) async fn scrape_moments(
                 break;
             }
             if incremental && round == 0 && total > 0 && round_new == 0 {
-                println!("[QZone Sync] 空间动态(/1)增量模式首屏 {} 条均已同步，无需向下滚动", total);
+                println!(
+                    "[QZone Sync] 空间动态(/1)增量模式首屏 {} 条均已同步，无需向下滚动",
+                    total
+                );
                 break;
             }
             if incremental && round >= 1 && round_unseen_total > 0 && round_new == 0 {
                 existing_only_rounds += 1;
                 if existing_only_rounds >= 2 {
-                    println!("[QZone Sync] 空间动态(/1)增量模式连续 {} 轮均为已同步条目，提前停止滚动（已加载 {} 条）", existing_only_rounds, total);
+                    println!(
+                        "[QZone Sync] 空间动态(/1)增量模式连续 {} 轮均为已同步条目，提前停止滚动（已加载 {} 条）",
+                        existing_only_rounds, total
+                    );
                     break;
                 }
             } else if round_new > 0 {
@@ -1061,7 +1093,12 @@ pub(super) async fn scrape_moments(
       return results;
     }})()"#
     );
-    let mut items = cdp.eval_js(&js).await?.as_array().cloned().unwrap_or_default();
+    let mut items = cdp
+        .eval_js(&js)
+        .await?
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
     if let Some(min_ts) = since_ts {
         items.retain(|it| {
             let ts = it.get("created_at").and_then(|v| v.as_i64()).unwrap_or(0);
@@ -1074,7 +1111,11 @@ pub(super) async fn scrape_moments(
 
     // 逐个点击视频槽位并仅替换对应槽位，保留全部其他图片和视频的原始顺序（已同步说说直接跳过，不触发视频播放请求）
     for item in items.iter_mut() {
-        let tid = item.get("tid").and_then(|v| v.as_str()).unwrap_or("").trim();
+        let tid = item
+            .get("tid")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
         if !tid.is_empty() && existing_ids.contains(tid) {
             continue;
         }
@@ -1088,8 +1129,16 @@ pub(super) async fn scrape_moments(
         }
         let mut known_urls: std::collections::HashSet<String> = std::collections::HashSet::new();
         for task in tasks {
-            let Some(slot_idx) = task.get("slot_idx").and_then(|v| v.as_u64()).map(|n| n as usize) else { continue };
-            let Some(trigger_id) = task.get("trigger_id").and_then(|v| v.as_str()) else { continue };
+            let Some(slot_idx) = task
+                .get("slot_idx")
+                .and_then(|v| v.as_u64())
+                .map(|n| n as usize)
+            else {
+                continue;
+            };
+            let Some(trigger_id) = task.get("trigger_id").and_then(|v| v.as_str()) else {
+                continue;
+            };
             let trig_json = serde_json::to_string(trigger_id).unwrap_or_else(|_| "\"\"".into());
 
             // 点击前先快照当前页面及嵌套 iframe 已知的所有视频 URL，避免重复匹配前一个视频
@@ -1114,7 +1163,9 @@ pub(super) async fn scrape_moments(
             );
             if let Ok(Value::Array(arr)) = cdp.eval_js(&snap_js).await {
                 for v in arr {
-                    if let Some(u) = v.as_str() { known_urls.insert(u.to_string()); }
+                    if let Some(u) = v.as_str() {
+                        known_urls.insert(u.to_string());
+                    }
                 }
             }
 
@@ -1203,7 +1254,11 @@ pub(super) async fn scrape_moments(
         "[QZone Sync] 从空间动态(/{})获取 {} 条说说（{}）",
         QZONE_TAB_MOMENT,
         items.len(),
-        if complete_scan { "完整扫描" } else { "增量/截断" }
+        if complete_scan {
+            "完整扫描"
+        } else {
+            "增量/截断"
+        }
     );
     Ok(ScrapeResult {
         items,
@@ -1223,7 +1278,8 @@ pub(super) async fn scrape_diaries(
     if max_items < 0 {
         return Ok(vec![]);
     }
-    cdp.navigate(&qzone_tab_url(base_url, qq, QZONE_TAB_DIARY)).await?;
+    cdp.navigate(&qzone_tab_url(base_url, qq, QZONE_TAB_DIARY))
+        .await?;
     let ready_js = r#"(() => {
       const docs = [document];
       document.querySelectorAll('iframe').forEach(f => { try { const d = f.contentDocument || f.contentWindow?.document; if (d) docs.push(d); } catch (_) {} });
@@ -1256,8 +1312,17 @@ pub(super) async fn scrape_diaries(
       return results;
     }})()"#
     );
-    let mut items = cdp.eval_js(&js).await?.as_array().cloned().unwrap_or_default();
-    println!("[QZone Sync] 在 /{} 目录发现 {} 篇公开日志链接", QZONE_TAB_DIARY, items.len());
+    let mut items = cdp
+        .eval_js(&js)
+        .await?
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    println!(
+        "[QZone Sync] 在 /{} 目录发现 {} 篇公开日志链接",
+        QZONE_TAB_DIARY,
+        items.len()
+    );
 
     if let Some(min_ts) = since_ts {
         items.retain(|it| {
@@ -1271,7 +1336,9 @@ pub(super) async fn scrape_diaries(
 
     let mut out = Vec::with_capacity(items.len());
     for mut item in items {
-        let Some(bid) = item.get("id").and_then(|v| v.as_str()).map(String::from) else { continue };
+        let Some(bid) = item.get("id").and_then(|v| v.as_str()).map(String::from) else {
+            continue;
+        };
         if existing_diary_ids.contains(&bid) {
             if let Some(obj) = item.as_object_mut() {
                 obj.insert("skipped_existing".into(), json!(true));
@@ -1284,7 +1351,14 @@ pub(super) async fn scrape_diaries(
             .and_then(|v| v.as_str())
             .filter(|u| u.starts_with("http"))
             .map(String::from)
-            .unwrap_or_else(|| format!("{}/{}/blog/{}", base_url.trim_end_matches('/'), qq.trim(), bid));
+            .unwrap_or_else(|| {
+                format!(
+                    "{}/{}/blog/{}",
+                    base_url.trim_end_matches('/'),
+                    qq.trim(),
+                    bid
+                )
+            });
 
         if cdp.navigate(&detail_url).await.is_ok() {
             let body_ready_js = r#"(() => {
@@ -1339,9 +1413,16 @@ pub(super) async fn scrape_diaries(
                 }
             }
         }
-        let html_len = item.get("html").and_then(|v| v.as_str()).map(|s| s.len()).unwrap_or(0);
+        let html_len = item
+            .get("html")
+            .and_then(|v| v.as_str())
+            .map(|s| s.len())
+            .unwrap_or(0);
         if html_len == 0 {
-            eprintln!("[QZone Sync] 日志 {} ({}) 未解析到正文内容", bid, detail_url);
+            eprintln!(
+                "[QZone Sync] 日志 {} ({}) 未解析到正文内容",
+                bid, detail_url
+            );
         }
         if let Some(min_ts) = since_ts {
             let ts = item.get("created_at").and_then(|v| v.as_i64()).unwrap_or(0);
@@ -1370,11 +1451,17 @@ async fn scrape_albums_via_api(
         .or_else(|| extract_cookie_value(&cookie_header, "rv2"))
         .ok_or_else(|| "missing p_skey/skey cookie".to_string())?;
     let gtk = calc_qzone_gtk(&skey);
-    let limit = if max_items > 0 { max_items as usize } else { usize::MAX };
+    let limit = if max_items > 0 {
+        max_items as usize
+    } else {
+        usize::MAX
+    };
     let uin = qq.trim();
     let base = base_url.trim_end_matches('/');
 
-    let t = chrono::Utc::now().timestamp_millis().rem_euclid(1_000_000_000);
+    let t = chrono::Utc::now()
+        .timestamp_millis()
+        .rem_euclid(1_000_000_000);
     let list_url = format!(
         "{}/proxy/domain/photo.qzone.qq.com/fcgi-bin/fcg_list_album_v3?g_tk={}&callback=shine0_Callback&t={}&hostUin={}&uin={}&appid=4&inCharset=utf-8&outCharset=utf-8&source=qzone&plat=qzone&format=jsonp&notice=0&filter=1&handset=4&pageNumModeSort=40&pageNumModeClass=15&needUserInfo=1&idcNum=4&callbackFun=shine0",
         base, gtk, t, uin, uin
@@ -1415,7 +1502,11 @@ async fn scrape_albums_via_api(
             .and_then(|v| v.as_str())
             .unwrap_or("QQ空间相册")
             .trim();
-        let desc = alb.get("desc").and_then(|v| v.as_str()).unwrap_or("").trim();
+        let desc = alb
+            .get("desc")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
         let created_at = alb
             .get("createtime")
             .or_else(|| alb.get("modifytime"))
@@ -1430,11 +1521,16 @@ async fn scrape_albums_via_api(
 
         let total_val = alb.get("total").and_then(|v| v.as_i64()).unwrap_or(0);
         let modify_ts = alb.get("modifytime").and_then(|v| v.as_i64()).unwrap_or(0);
-        let upload_ts = alb.get("lastuploadtime").and_then(|v| v.as_i64()).unwrap_or(0);
+        let upload_ts = alb
+            .get("lastuploadtime")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0);
         let meta_sig = fnv1a_hex(&json!([name, desc, total_val, modify_ts, upload_ts]).to_string());
         if existing_album_ids.contains(id) {
             let meta_key = format!("qzone_album_meta_sig:{}", id);
-            if content_db::get_sync_state(pool, &meta_key).await.as_deref() == Some(meta_sig.as_str()) {
+            if content_db::get_sync_state(pool, &meta_key).await.as_deref()
+                == Some(meta_sig.as_str())
+            {
                 out.push(json!({
                     "id": id,
                     "name": name,
@@ -1476,7 +1572,9 @@ async fn scrape_albums_via_api(
         let mut page_start = 0usize;
         let page_num = 100usize;
         loop {
-            let pt = chrono::Utc::now().timestamp_millis().rem_euclid(1_000_000_000);
+            let pt = chrono::Utc::now()
+                .timestamp_millis()
+                .rem_euclid(1_000_000_000);
             let p_url = format!(
                 "{}/proxy/domain/photo.qzone.qq.com/fcgi-bin/cgi_list_photo?g_tk={}&callback=shine0_Callback&t={}&mode=0&idcNum=4&hostUin={}&topicId={}&noTopic=0&uin={}&pageStart={}&pageNum={}&skipCmtCount=0&singleurl=1&batchId=&notice=0&appid=4&inCharset=utf-8&outCharset=utf-8&source=qzone&plat=qzone&outstyle=json&format=jsonp&json_esc=1&callbackFun=shine0",
                 base, gtk, pt, uin, id, uin, page_start, page_num
@@ -1492,9 +1590,16 @@ async fn scrape_albums_via_api(
                 .unwrap_or_default();
             if photos.is_empty() {
                 let code = pd.get("code").and_then(|v| v.as_i64()).unwrap_or(0);
-                let total = pd.get("data").and_then(|d| d.get("totalInAlbum")).and_then(|v| v.as_i64()).unwrap_or(0);
+                let total = pd
+                    .get("data")
+                    .and_then(|d| d.get("totalInAlbum"))
+                    .and_then(|v| v.as_i64())
+                    .unwrap_or(0);
                 if page_start == 0 {
-                    eprintln!("[QZone Sync] 相册「{}」cgi_list_photo 返回空 (code={}, totalInAlbum={})", name, code, total);
+                    eprintln!(
+                        "[QZone Sync] 相册「{}」cgi_list_photo 返回空 (code={}, totalInAlbum={})",
+                        name, code, total
+                    );
                 }
                 break;
             }
@@ -1510,12 +1615,20 @@ async fn scrape_albums_via_api(
                         .and_then(|vi| {
                             ["video_url", "url", "play_url", "org_url"]
                                 .iter()
-                                .find_map(|k| vi.get(*k).and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()))
+                                .find_map(|k| {
+                                    vi.get(*k)
+                                        .and_then(|v| v.as_str())
+                                        .filter(|s| !s.trim().is_empty())
+                                })
                         })
                         .or_else(|| {
                             ["video_url", "video_play_url", "raw_video_url"]
                                 .iter()
-                                .find_map(|k| p.get(*k).and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()))
+                                .find_map(|k| {
+                                    p.get(*k)
+                                        .and_then(|v| v.as_str())
+                                        .filter(|s| !s.trim().is_empty())
+                                })
                         })
                         .unwrap_or("")
                         .to_string();
@@ -1524,25 +1637,45 @@ async fn scrape_albums_via_api(
                     if v_url.is_empty() {
                         let pic_key = ["lloc", "sloc"]
                             .iter()
-                            .find_map(|k| p.get(*k).and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()))
+                            .find_map(|k| {
+                                p.get(*k)
+                                    .and_then(|v| v.as_str())
+                                    .filter(|s| !s.trim().is_empty())
+                            })
                             .unwrap_or("");
                         if !pic_key.is_empty() {
-                            let ft = chrono::Utc::now().timestamp_millis().rem_euclid(1_000_000_000);
+                            let ft = chrono::Utc::now()
+                                .timestamp_millis()
+                                .rem_euclid(1_000_000_000);
                             let fv_url = format!(
                                 "{}/proxy/domain/photo.qzone.qq.com/fcgi-bin/cgi_floatview_photo_list_v2?g_tk={}&t={}&topicId={}&picKey={}&shootTime=&cmtOrder=1&fupdate=1&plat=qzone&source=qzone&cmtNum=0&likeNum=0&inCharset=utf-8&outCharset=utf-8&callbackFun=viewer&offset=0&number=1&appid=4&isFirst=1&hostUin={}&uin={}&format=jsonp",
                                 base, gtk, ft, id, pic_key, uin, uin
                             );
-                            if let Ok(fv) = fetch_qzone_api_jsonp(&fv_url, base, &cookie_header).await {
-                                if let Some(fp_list) = fv.get("data").and_then(|d| d.get("photos")).and_then(|v| v.as_array()) {
-                                    let target = fp_list.iter().find(|fp| {
-                                        fp.get("lloc").and_then(|v| v.as_str()) == Some(pic_key)
-                                            || fp.get("sloc").and_then(|v| v.as_str()) == Some(pic_key)
-                                    }).or_else(|| fp_list.first());
+                            if let Ok(fv) =
+                                fetch_qzone_api_jsonp(&fv_url, base, &cookie_header).await
+                            {
+                                if let Some(fp_list) = fv
+                                    .get("data")
+                                    .and_then(|d| d.get("photos"))
+                                    .and_then(|v| v.as_array())
+                                {
+                                    let target = fp_list
+                                        .iter()
+                                        .find(|fp| {
+                                            fp.get("lloc").and_then(|v| v.as_str()) == Some(pic_key)
+                                                || fp.get("sloc").and_then(|v| v.as_str())
+                                                    == Some(pic_key)
+                                        })
+                                        .or_else(|| fp_list.first());
                                     if let Some(fp) = target {
                                         if let Some(found_v) = fp.get("video_info").and_then(|vi| {
                                             ["video_url", "url", "play_url", "org_url"]
                                                 .iter()
-                                                .find_map(|k| vi.get(*k).and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()))
+                                                .find_map(|k| {
+                                                    vi.get(*k)
+                                                        .and_then(|v| v.as_str())
+                                                        .filter(|s| !s.trim().is_empty())
+                                                })
                                         }) {
                                             v_url = found_v.to_string();
                                         }
@@ -1560,7 +1693,11 @@ async fn scrape_albums_via_api(
                 // 修复 Bug：过滤空字符串 ""，否则 raw: "" 会阻止回退到 origin_url / url / pre
                 let img_url = ["raw", "origin_url", "url", "pre"]
                     .iter()
-                    .find_map(|k| p.get(*k).and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()))
+                    .find_map(|k| {
+                        p.get(*k)
+                            .and_then(|v| v.as_str())
+                            .filter(|s| !s.trim().is_empty())
+                    })
                     .unwrap_or("");
                 if !img_url.is_empty() {
                     push_m(img_url, false);
@@ -1570,7 +1707,10 @@ async fn scrape_albums_via_api(
             if page_added == 0 && !photos.is_empty() {
                 if let Some(obj) = photos[0].as_object() {
                     let keys: Vec<&str> = obj.keys().map(|k| k.as_str()).collect();
-                    eprintln!("[QZone Sync] 相册「{}」未提取到媒体 URL，首项字段: {:?}", name, keys);
+                    eprintln!(
+                        "[QZone Sync] 相册「{}」未提取到媒体 URL，首项字段: {:?}",
+                        name, keys
+                    );
                 }
             }
             let total_in_album = pd
@@ -1620,12 +1760,23 @@ pub(super) async fn scrape_albums(
         });
     }
     // 优先调用与 QzonePhoto 同源的 QQ 空间官方相册接口（原图 raw / 视频 video_info / 完整简介）
-    match scrape_albums_via_api(cdp, base_url, qq, max_items, since_ts, pool, existing_album_ids).await {
+    match scrape_albums_via_api(
+        cdp,
+        base_url,
+        qq,
+        max_items,
+        since_ts,
+        pool,
+        existing_album_ids,
+    )
+    .await
+    {
         Ok(res) if !res.items.is_empty() => return Ok(res),
         Ok(_) => eprintln!("[QZone Sync] 相册官方接口返回空，回退 DOM 抓取"),
         Err(e) => eprintln!("[QZone Sync] 相册官方接口失败 ({})，回退 DOM 抓取", e),
     }
-    cdp.navigate(&qzone_tab_url(base_url, qq, QZONE_TAB_ALBUM)).await?;
+    cdp.navigate(&qzone_tab_url(base_url, qq, QZONE_TAB_ALBUM))
+        .await?;
     let ready_js = r#"(() => {
       const docs = [document];
       document.querySelectorAll('iframe').forEach(f => { try { const d = f.contentDocument || f.contentWindow?.document; if (d) docs.push(d); } catch (_) {} });
@@ -1658,7 +1809,12 @@ pub(super) async fn scrape_albums(
       return results;
     }})()"#
     );
-    let mut items = cdp.eval_js(&js).await?.as_array().cloned().unwrap_or_default();
+    let mut items = cdp
+        .eval_js(&js)
+        .await?
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
     if let Some(min_ts) = since_ts {
         items.retain(|it| {
             let ts = it.get("created_at").and_then(|v| v.as_i64()).unwrap_or(0);
@@ -1671,7 +1827,9 @@ pub(super) async fn scrape_albums(
 
     // 进入每个相册详情页抓取全部照片和视频（已同步相册跳过，避免 DOM 回退时重复打开相册和点击视频）
     for item in items.iter_mut() {
-        let Some(aid) = item.get("id").and_then(|v| v.as_str()).map(String::from) else { continue };
+        let Some(aid) = item.get("id").and_then(|v| v.as_str()).map(String::from) else {
+            continue;
+        };
         if existing_album_ids.contains(&aid) {
             if let Some(obj) = item.as_object_mut() {
                 obj.insert("unchanged".into(), json!(true));
@@ -1682,7 +1840,12 @@ pub(super) async fn scrape_albums(
         let album_url = if href.starts_with("http") {
             href.to_string()
         } else {
-            format!("{}/{}/photo/{}", base_url.trim_end_matches('/'), qq.trim(), aid)
+            format!(
+                "{}/{}/photo/{}",
+                base_url.trim_end_matches('/'),
+                qq.trim(),
+                aid
+            )
         };
         if cdp.navigate(&album_url).await.is_ok() {
             let photo_ready_js = r#"(() => {
@@ -1797,10 +1960,19 @@ pub(super) async fn scrape_albums(
                         }
                     }
                 }
-                let mut media_arr = val.get("media").and_then(|v| v.as_array()).cloned().unwrap_or_default();
-                let video_tasks = val.get("video_tasks").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                let mut media_arr = val
+                    .get("media")
+                    .and_then(|v| v.as_array())
+                    .cloned()
+                    .unwrap_or_default();
+                let video_tasks = val
+                    .get("video_tasks")
+                    .and_then(|v| v.as_array())
+                    .cloned()
+                    .unwrap_or_default();
                 if !video_tasks.is_empty() {
-                    let mut known_urls: std::collections::HashSet<String> = std::collections::HashSet::new();
+                    let mut known_urls: std::collections::HashSet<String> =
+                        std::collections::HashSet::new();
                     let snap_js = r#"(() => {
                       const s = [];
                       const docs = [document];
@@ -1820,14 +1992,26 @@ pub(super) async fn scrape_albums(
                       return s;
                     })()"#;
                     for task in video_tasks {
-                        let Some(slot_idx) = task.get("slot_idx").and_then(|v| v.as_u64()).map(|n| n as usize) else { continue };
-                        let Some(trigger_id) = task.get("trigger_id").and_then(|v| v.as_str()) else { continue };
+                        let Some(slot_idx) = task
+                            .get("slot_idx")
+                            .and_then(|v| v.as_u64())
+                            .map(|n| n as usize)
+                        else {
+                            continue;
+                        };
+                        let Some(trigger_id) = task.get("trigger_id").and_then(|v| v.as_str())
+                        else {
+                            continue;
+                        };
                         if let Ok(Value::Array(arr)) = cdp.eval_js(snap_js).await {
                             for v in arr {
-                                if let Some(u) = v.as_str() { known_urls.insert(u.to_string()); }
+                                if let Some(u) = v.as_str() {
+                                    known_urls.insert(u.to_string());
+                                }
                             }
                         }
-                        let trig_json = serde_json::to_string(trigger_id).unwrap_or_else(|_| "\"\"".into());
+                        let trig_json =
+                            serde_json::to_string(trigger_id).unwrap_or_else(|_| "\"\"".into());
                         let point_js = format!(
                             r#"(() => {{
                               const id = {trig_json};
@@ -1900,14 +2084,30 @@ pub(super) async fn scrape_albums(
                 let orig_deadline = std::time::Instant::now() + Duration::from_secs(600);
                 for (slot_idx, entry) in media_arr.iter_mut().enumerate() {
                     if std::time::Instant::now() >= orig_deadline {
-                        eprintln!("[QZone Sync] 相册 {} 原图抓取达到单相册时限，剩余照片保留大图升级地址", aid);
+                        eprintln!(
+                            "[QZone Sync] 相册 {} 原图抓取达到单相册时限，剩余照片保留大图升级地址",
+                            aid
+                        );
                         break;
                     }
-                    let is_vid = entry.get("is_video").and_then(|v| v.as_bool()).unwrap_or(false);
-                    let cur_url = entry.get("url").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                    if is_vid || cur_url.is_empty() { continue; }
+                    let is_vid = entry
+                        .get("is_video")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false);
+                    let cur_url = entry
+                        .get("url")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    if is_vid || cur_url.is_empty() {
+                        continue;
+                    }
                     // 仅当 URL 明确不含缩略图参数时跳过；否则都点开尝试「查看原图」
-                    if cur_url.contains("r.photo.store.qq.com/psc?") && cur_url.contains("/b/") && !cur_url.contains("rf=viewer") && !cur_url.contains("t=5") {
+                    if cur_url.contains("r.photo.store.qq.com/psc?")
+                        && cur_url.contains("/b/")
+                        && !cur_url.contains("rf=viewer")
+                        && !cur_url.contains("t=5")
+                    {
                         continue;
                     }
                     let point_js = format!(
@@ -1998,7 +2198,11 @@ pub(super) async fn scrape_albums(
             }
         }
         // 回退到封面图
-        let cover = item.get("cover").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let cover = item
+            .get("cover")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
         if cover.starts_with("http") && !cover.to_lowercase().contains("pic-none.png") {
             if let Some(obj) = item.as_object_mut() {
                 obj.insert("media".into(), json!([{ "url": cover, "is_video": false }]));
@@ -2091,16 +2295,16 @@ pub(super) fn pick_matching_album_indices(
             .filter(|(idx, it)| !used.contains(idx) && it.is_video == want_video && it.ref_ts() > 0)
             .filter_map(|(idx, it)| {
                 let diff = (it.ref_ts() - target_ts).abs();
-                if diff <= win {
-                    Some((diff, idx))
-                } else {
-                    None
-                }
+                if diff <= win { Some((diff, idx)) } else { None }
             })
             .collect();
         if !cands.is_empty() {
             cands.sort_by_key(|&(diff, idx)| (diff, idx));
-            return cands.into_iter().take(max_count).map(|(_, idx)| idx).collect();
+            return cands
+                .into_iter()
+                .take(max_count)
+                .map(|(_, idx)| idx)
+                .collect();
         }
     }
     Vec::new()
@@ -2138,7 +2342,9 @@ pub(super) async fn fetch_private_media_album_items(
     let uin = qq.trim();
     let base = base_url.trim_end_matches('/');
 
-    let t = chrono::Utc::now().timestamp_millis().rem_euclid(1_000_000_000);
+    let t = chrono::Utc::now()
+        .timestamp_millis()
+        .rem_euclid(1_000_000_000);
     let list_url = format!(
         "{}/proxy/domain/photo.qzone.qq.com/fcgi-bin/fcg_list_album_v3?g_tk={}&callback=shine0_Callback&t={}&hostUin={}&uin={}&appid=4&inCharset=utf-8&outCharset=utf-8&source=qzone&plat=qzone&format=jsonp&notice=0&filter=1&handset=4&pageNumModeSort=40&pageNumModeClass=15&needUserInfo=1&idcNum=4&callbackFun=shine0",
         base, gtk, t, uin, uin
@@ -2157,7 +2363,11 @@ pub(super) async fn fetch_private_media_album_items(
     let mut matched_id = String::new();
     let mut all_names = Vec::new();
     for alb in &raw_albums {
-        let name = alb.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
+        let name = alb
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
         let id = alb.get("id").and_then(|v| v.as_str()).unwrap_or("").trim();
         if !name.is_empty() {
             all_names.push(name.to_string());
@@ -2179,7 +2389,9 @@ pub(super) async fn fetch_private_media_album_items(
     let mut page_start = 0usize;
     let page_num = 100usize;
     loop {
-        let pt = chrono::Utc::now().timestamp_millis().rem_euclid(1_000_000_000);
+        let pt = chrono::Utc::now()
+            .timestamp_millis()
+            .rem_euclid(1_000_000_000);
         let p_url = format!(
             "{}/proxy/domain/photo.qzone.qq.com/fcgi-bin/cgi_list_photo?g_tk={}&callback=shine0_Callback&t={}&mode=0&idcNum=4&hostUin={}&topicId={}&noTopic=0&uin={}&pageStart={}&pageNum={}&skipCmtCount=0&singleurl=1&batchId=&notice=0&appid=4&inCharset=utf-8&outCharset=utf-8&source=qzone&plat=qzone&outstyle=json&format=jsonp&json_esc=1&callbackFun=shine0",
             base, gtk, pt, uin, matched_id, uin, page_start, page_num
@@ -2209,40 +2421,63 @@ pub(super) async fn fetch_private_media_album_items(
                     .and_then(|vi| {
                         ["video_url", "url", "play_url", "org_url"]
                             .iter()
-                            .find_map(|k| vi.get(*k).and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()))
+                            .find_map(|k| {
+                                vi.get(*k)
+                                    .and_then(|v| v.as_str())
+                                    .filter(|s| !s.trim().is_empty())
+                            })
                     })
                     .or_else(|| {
                         ["video_url", "video_play_url", "raw_video_url"]
                             .iter()
-                            .find_map(|k| p.get(*k).and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()))
+                            .find_map(|k| {
+                                p.get(*k)
+                                    .and_then(|v| v.as_str())
+                                    .filter(|s| !s.trim().is_empty())
+                            })
                     })
                     .unwrap_or("")
                     .to_string();
                 if v_url.is_empty() {
                     let pic_key = ["lloc", "sloc"]
                         .iter()
-                        .find_map(|k| p.get(*k).and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()))
+                        .find_map(|k| {
+                            p.get(*k)
+                                .and_then(|v| v.as_str())
+                                .filter(|s| !s.trim().is_empty())
+                        })
                         .unwrap_or("");
                     if !pic_key.is_empty() {
-                        let ft = chrono::Utc::now().timestamp_millis().rem_euclid(1_000_000_000);
+                        let ft = chrono::Utc::now()
+                            .timestamp_millis()
+                            .rem_euclid(1_000_000_000);
                         let fv_url = format!(
                             "{}/proxy/domain/photo.qzone.qq.com/fcgi-bin/cgi_floatview_photo_list_v2?g_tk={}&t={}&topicId={}&picKey={}&shootTime=&cmtOrder=1&fupdate=1&plat=qzone&source=qzone&cmtNum=0&likeNum=0&inCharset=utf-8&outCharset=utf-8&callbackFun=viewer&offset=0&number=1&appid=4&isFirst=1&hostUin={}&uin={}&format=jsonp",
                             base, gtk, ft, matched_id, pic_key, uin, uin
                         );
                         if let Ok(fv) = fetch_qzone_api_jsonp(&fv_url, base, &cookie_header).await {
-                            if let Some(fp_list) = fv.get("data").and_then(|d| d.get("photos")).and_then(|v| v.as_array()) {
+                            if let Some(fp_list) = fv
+                                .get("data")
+                                .and_then(|d| d.get("photos"))
+                                .and_then(|v| v.as_array())
+                            {
                                 let target = fp_list
                                     .iter()
                                     .find(|fp| {
                                         fp.get("lloc").and_then(|v| v.as_str()) == Some(pic_key)
-                                            || fp.get("sloc").and_then(|v| v.as_str()) == Some(pic_key)
+                                            || fp.get("sloc").and_then(|v| v.as_str())
+                                                == Some(pic_key)
                                     })
                                     .or_else(|| fp_list.first());
                                 if let Some(fp) = target {
                                     if let Some(found_v) = fp.get("video_info").and_then(|vi| {
-                                        ["video_url", "url", "play_url", "org_url"]
-                                            .iter()
-                                            .find_map(|k| vi.get(*k).and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()))
+                                        ["video_url", "url", "play_url", "org_url"].iter().find_map(
+                                            |k| {
+                                                vi.get(*k)
+                                                    .and_then(|v| v.as_str())
+                                                    .filter(|s| !s.trim().is_empty())
+                                            },
+                                        )
                                     }) {
                                         v_url = found_v.to_string();
                                     }
@@ -2252,7 +2487,11 @@ pub(super) async fn fetch_private_media_album_items(
                     }
                 }
                 if !v_url.is_empty() {
-                    let u = if v_url.starts_with("//") { format!("https:{}", v_url) } else { v_url };
+                    let u = if v_url.starts_with("//") {
+                        format!("https:{}", v_url)
+                    } else {
+                        v_url
+                    };
                     out.push(MediaAlbumItem {
                         url: u,
                         is_video: true,
@@ -2264,7 +2503,11 @@ pub(super) async fn fetch_private_media_album_items(
             }
             let img_url = ["raw", "origin_url", "url", "pre"]
                 .iter()
-                .find_map(|k| p.get(*k).and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()))
+                .find_map(|k| {
+                    p.get(*k)
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.trim().is_empty())
+                })
                 .unwrap_or("");
             if !img_url.is_empty() {
                 let u = if img_url.starts_with("//") {
@@ -2299,4 +2542,3 @@ pub(super) async fn fetch_private_media_album_items(
     );
     Ok(out)
 }
-

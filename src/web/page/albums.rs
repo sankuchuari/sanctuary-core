@@ -1,26 +1,15 @@
 //! 相册画廊页（`/albums`）与相册详情页（`/album/:id`）。
 
 #[allow(unused_imports)]
-use crate::{
-    AppState,
-    config::load_zone_setting,
-    content_db, db,
-    live::LiveSession,
-};
+use super::{cards::*, common::*, markdown::*, shell::*, shell_css_asset, shell_js_asset};
+#[allow(unused_imports)]
+use crate::{AppState, config::load_zone_setting, content_db, db, live::LiveSession};
 #[allow(unused_imports)]
 use axum::{
     Json,
     extract::{Path, Query, State},
     http::{HeaderMap, header},
     response::{Html, IntoResponse, Redirect, Response},
-};
-#[allow(unused_imports)]
-use super::{
-    cards::*,
-    common::*,
-    markdown::*,
-    shell::*,
-    shell_css_asset, shell_js_asset,
 };
 
 /// 4. 相册列表页 `/albums`（含 3 天内上传新图右上角 `New!` 角标 + 博主专属相册回收站）
@@ -416,8 +405,15 @@ pub async fn album_detail_page(
         false
     };
     let album_like_btn = render_like_pill_btn("album", album.id, album.likes, album_liked);
-    let comments_section_html =
-        render_comments_section("album", album.id, &comments, can_comment, current_username, current_user_id, is_owner);
+    let comments_section_html = render_comments_section(
+        "album",
+        album.id,
+        &comments,
+        can_comment,
+        current_username,
+        current_user_id,
+        is_owner,
+    );
 
     // 序列化每张图片的元数据供前端灯箱使用
     let lightbox_items_json: String = {
@@ -590,7 +586,11 @@ pub async fn album_detail_page(
         album_like_btn = album_like_btn,
         comments_section_html = comments_section_html,
         photos_html = photos_html,
-        desc_hint = if is_owner { "点击编辑图片描述" } else { "" },
+        desc_hint = if is_owner {
+            "点击编辑图片描述"
+        } else {
+            ""
+        },
         safe_lightbox_script = safe_lightbox_script,
         owner_manage_modal_and_js = owner_manage_modal_and_js,
         fab = fab,

@@ -1,12 +1,9 @@
 //! 登录 / 注册 / 个人资料与头像裁剪设置页（`/login`）。
 
 #[allow(unused_imports)]
-use crate::{
-    AppState,
-    config::load_zone_setting,
-    content_db, db,
-    live::LiveSession,
-};
+use super::{cards::*, common::*, markdown::*, shell::*, shell_css_asset, shell_js_asset};
+#[allow(unused_imports)]
+use crate::{AppState, config::load_zone_setting, content_db, db, live::LiveSession};
 #[allow(unused_imports)]
 use axum::{
     Json,
@@ -14,17 +11,13 @@ use axum::{
     http::{HeaderMap, header},
     response::{Html, IntoResponse, Redirect, Response},
 };
-#[allow(unused_imports)]
-use super::{
-    cards::*,
-    common::*,
-    markdown::*,
-    shell::*,
-    shell_css_asset, shell_js_asset,
-};
 
 fn avatar_section_html(current_avatar: &str, hidden_by_default: bool) -> String {
-    let display_style = if hidden_by_default { "display:none;" } else { "" };
+    let display_style = if hidden_by_default {
+        "display:none;"
+    } else {
+        ""
+    };
     let preview_inner = if current_avatar.is_empty() {
         r#"<div style="width:48px;height:48px;border-radius:50%;background:var(--md-sys-color-secondary-container);color:var(--md-sys-color-on-secondary-container);display:flex;align-items:center;justify-content:center;flex-shrink:0;">
              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -210,14 +203,46 @@ pub async fn login_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
                     blog_name = escape_html(&zone.blog_name),
                     nickname = escape_html(&zone.nickname),
                     badge = escape_html(&zone.badge),
-                    sel_default = if zone.normalized_moment_card_style() == "default" { "selected" } else { "" },
-                    sel_stars = if zone.normalized_moment_card_style() == "stars" { "selected" } else { "" },
-                    sel_ocean = if zone.normalized_moment_card_style() == "ocean" { "selected" } else { "" },
-                    sel_sunshine = if zone.normalized_moment_card_style() == "sunshine" { "selected" } else { "" },
-                    sel_snow = if zone.normalized_moment_card_style() == "snow" { "selected" } else { "" },
-                    sel_rain = if zone.normalized_moment_card_style() == "rain" { "selected" } else { "" },
-                    sel_sakura = if zone.normalized_moment_card_style() == "sakura" { "selected" } else { "" },
-                    sel_meadow = if zone.normalized_moment_card_style() == "meadow" { "selected" } else { "" },
+                    sel_default = if zone.normalized_moment_card_style() == "default" {
+                        "selected"
+                    } else {
+                        ""
+                    },
+                    sel_stars = if zone.normalized_moment_card_style() == "stars" {
+                        "selected"
+                    } else {
+                        ""
+                    },
+                    sel_ocean = if zone.normalized_moment_card_style() == "ocean" {
+                        "selected"
+                    } else {
+                        ""
+                    },
+                    sel_sunshine = if zone.normalized_moment_card_style() == "sunshine" {
+                        "selected"
+                    } else {
+                        ""
+                    },
+                    sel_snow = if zone.normalized_moment_card_style() == "snow" {
+                        "selected"
+                    } else {
+                        ""
+                    },
+                    sel_rain = if zone.normalized_moment_card_style() == "rain" {
+                        "selected"
+                    } else {
+                        ""
+                    },
+                    sel_sakura = if zone.normalized_moment_card_style() == "sakura" {
+                        "selected"
+                    } else {
+                        ""
+                    },
+                    sel_meadow = if zone.normalized_moment_card_style() == "meadow" {
+                        "selected"
+                    } else {
+                        ""
+                    },
                     bio = escape_html(&zone.bio),
                     socials_text = escape_html(&socials_text),
                     intro_md = escape_html(&zone.intro_md)
@@ -283,8 +308,16 @@ pub async fn login_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
                 username = escape_html(&user.username),
                 avatar_block = avatar_section_html(&user.avatar_url, false),
                 owner_zone_editor_html = owner_zone_editor_html,
-                x_bind_label = if user.x_uid.is_empty() { "未绑定 X 账号".to_string() } else { format!("已绑定 X：@{}", escape_html(&user.x_handle)) },
-                x_bind_btn = if user.x_uid.is_empty() { "绑定 X 账号" } else { "换绑 X 账号" },
+                x_bind_label = if user.x_uid.is_empty() {
+                    "未绑定 X 账号".to_string()
+                } else {
+                    format!("已绑定 X：@{}", escape_html(&user.x_handle))
+                },
+                x_bind_btn = if user.x_uid.is_empty() {
+                    "绑定 X 账号"
+                } else {
+                    "换绑 X 账号"
+                },
             )
         }
 
@@ -799,8 +832,10 @@ pub async fn login_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
         }})();
         </script>
         "#,
-        supabase_url_js = serde_json::to_string(&crate::config::supabase_url()).unwrap_or_else(|_| "\"\"".into()),
-        supabase_key_js = serde_json::to_string(&crate::config::supabase_publishable_key()).unwrap_or_else(|_| "\"\"".into()),
+        supabase_url_js =
+            serde_json::to_string(&crate::config::supabase_url()).unwrap_or_else(|_| "\"\"".into()),
+        supabase_key_js = serde_json::to_string(&crate::config::supabase_publishable_key())
+            .unwrap_or_else(|_| "\"\"".into()),
     );
 
     Html(m3_shell(

@@ -135,7 +135,9 @@ pub(crate) async fn security_and_minify_middleware(
 ) -> Response {
     if let (Some(apex_host), Some(host_val)) = (
         config::apex_redirect_host(),
-        req.headers().get(header::HOST).and_then(|v| v.to_str().ok()),
+        req.headers()
+            .get(header::HOST)
+            .and_then(|v| v.to_str().ok()),
     ) {
         let host_only = host_val.trim().split(':').next().unwrap_or("");
         if host_only.eq_ignore_ascii_case(&apex_host) {
@@ -162,7 +164,11 @@ pub(crate) async fn security_and_minify_middleware(
 mod tests {
     use super::*;
 
-    fn make_resp(status: StatusCode, ct: Option<&str>, body_len: usize) -> axum::http::Response<Body> {
+    fn make_resp(
+        status: StatusCode,
+        ct: Option<&str>,
+        body_len: usize,
+    ) -> axum::http::Response<Body> {
         let mut builder = axum::http::Response::builder().status(status);
         if let Some(ct_val) = ct {
             builder = builder.header(header::CONTENT_TYPE, ct_val);
@@ -177,14 +183,22 @@ mod tests {
     fn compression_predicate_accepts_large_text_and_rejects_small_binary_or_non_ok() {
         let pred = TextOnlyCompressionPredicate;
 
-        assert!(pred.should_compress(&make_resp(StatusCode::OK, Some("text/html; charset=utf-8"), 512)));
+        assert!(pred.should_compress(&make_resp(
+            StatusCode::OK,
+            Some("text/html; charset=utf-8"),
+            512
+        )));
         assert!(pred.should_compress(&make_resp(StatusCode::OK, Some("application/json"), 256)));
         assert!(pred.should_compress(&make_resp(StatusCode::OK, Some("image/svg+xml"), 300)));
 
         // 小于 256 字节不压缩
         assert!(!pred.should_compress(&make_resp(StatusCode::OK, Some("text/html"), 255)));
         // 非 200 状态码不压缩
-        assert!(!pred.should_compress(&make_resp(StatusCode::PARTIAL_CONTENT, Some("text/html"), 512)));
+        assert!(!pred.should_compress(&make_resp(
+            StatusCode::PARTIAL_CONTENT,
+            Some("text/html"),
+            512
+        )));
         assert!(!pred.should_compress(&make_resp(StatusCode::NOT_FOUND, Some("text/plain"), 512)));
         // 二进制与媒体类型不压缩
         assert!(!pred.should_compress(&make_resp(StatusCode::OK, Some("image/jpeg"), 4096)));
@@ -199,9 +213,10 @@ mod tests {
         assert!(!pred.should_compress(&encoded));
 
         let mut ranged = make_resp(StatusCode::OK, Some("text/plain"), 512);
-        ranged
-            .headers_mut()
-            .insert(header::CONTENT_RANGE, HeaderValue::from_static("bytes 0-511/1024"));
+        ranged.headers_mut().insert(
+            header::CONTENT_RANGE,
+            HeaderValue::from_static("bytes 0-511/1024"),
+        );
         assert!(!pred.should_compress(&ranged));
     }
 
@@ -211,27 +226,44 @@ mod tests {
             .status(StatusCode::OK)
             .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
             .header(header::CONTENT_LENGTH, "48")
-            .body(Body::from("<div>\n  <!-- strip me -->\n  <p>hi</p>\n</div>"))
+            .body(Body::from(
+                "<div>\n  <!-- strip me -->\n  <p>hi</p>\n</div>",
+            ))
             .unwrap();
         apply_security_headers(html_res.headers_mut());
         let html_res = maybe_minify_html_response(html_res).await;
 
         assert_eq!(
-            html_res.headers().get(header::X_CONTENT_TYPE_OPTIONS).and_then(|v| v.to_str().ok()),
+            html_res
+                .headers()
+                .get(header::X_CONTENT_TYPE_OPTIONS)
+                .and_then(|v| v.to_str().ok()),
             Some("nosniff")
         );
         assert_eq!(
-            html_res.headers().get(header::X_FRAME_OPTIONS).and_then(|v| v.to_str().ok()),
+            html_res
+                .headers()
+                .get(header::X_FRAME_OPTIONS)
+                .and_then(|v| v.to_str().ok()),
             Some("SAMEORIGIN")
         );
         assert_eq!(
-            html_res.headers().get(header::REFERRER_POLICY).and_then(|v| v.to_str().ok()),
+            html_res
+                .headers()
+                .get(header::REFERRER_POLICY)
+                .and_then(|v| v.to_str().ok()),
             Some("strict-origin-when-cross-origin")
         );
-        assert!(html_res.headers().contains_key(header::CONTENT_SECURITY_POLICY));
+        assert!(
+            html_res
+                .headers()
+                .contains_key(header::CONTENT_SECURITY_POLICY)
+        );
         assert!(html_res.headers().get(header::CONTENT_LENGTH).is_none());
 
-        let html_body = axum::body::to_bytes(html_res.into_body(), 1024).await.unwrap();
+        let html_body = axum::body::to_bytes(html_res.into_body(), 1024)
+            .await
+            .unwrap();
         let html_text = String::from_utf8(html_body.to_vec()).unwrap();
         assert!(html_text.contains("<div><p>hi</p></div>"));
         assert!(!html_text.contains("strip me"));
@@ -243,7 +275,9 @@ mod tests {
             .unwrap();
         apply_security_headers(json_res.headers_mut());
         let json_res = maybe_minify_html_response(json_res).await;
-        let json_body = axum::body::to_bytes(json_res.into_body(), 1024).await.unwrap();
+        let json_body = axum::body::to_bytes(json_res.into_body(), 1024)
+            .await
+            .unwrap();
         let json_text = String::from_utf8(json_body.to_vec()).unwrap();
         assert!(json_text.contains("<!-- not stripped -->"));
     }

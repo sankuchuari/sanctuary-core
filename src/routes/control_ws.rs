@@ -81,7 +81,10 @@ pub(crate) async fn deck_ws_handler(
 }
 
 async fn handle_deck_socket(mut socket: WebSocket, state: AppState) {
-    logger::tagged_info("Deck", "sanctuary-deck 已连接，正在推送服务端全量基准数据...");
+    logger::tagged_info(
+        "Deck",
+        "sanctuary-deck 已连接，正在推送服务端全量基准数据...",
+    );
     // 客户端一连上就自动下发服务端最新全量数据（toml + 头像 + 说说 + 日志 + 相册）
     send_full_sync(&mut socket, &state).await;
 
@@ -180,11 +183,16 @@ async fn handle_deck_socket(mut socket: WebSocket, state: AppState) {
                             setting.nickname = nickname;
                             setting.badge = badge;
                             setting.bio = bio;
-                            setting.socials = socials.into_iter().map(|mut s| {
-                                let resolved = config::resolve_social_name_from_url(&s.url);
-                                if !resolved.is_empty() { s.name = resolved; }
-                                s
-                            }).collect();
+                            setting.socials = socials
+                                .into_iter()
+                                .map(|mut s| {
+                                    let resolved = config::resolve_social_name_from_url(&s.url);
+                                    if !resolved.is_empty() {
+                                        s.name = resolved;
+                                    }
+                                    s
+                                })
+                                .collect();
                             setting.intro_md = intro_md;
                             if let Some(style) = moment_card_style {
                                 setting.moment_card_style = style;
@@ -219,12 +227,21 @@ async fn handle_deck_socket(mut socket: WebSocket, state: AppState) {
                             send_full_sync(&mut socket, &state).await;
                         }
                         DeckPacket::PublishMoment { text, images } => {
-                            let resp = match content_db::create_moment(&state.content_pool, &text, &images).await {
+                            let resp = match content_db::create_moment(
+                                &state.content_pool,
+                                &text,
+                                &images,
+                            )
+                            .await
+                            {
                                 Ok(id) => DeckPacket::ActionResult {
                                     ok: true,
                                     message: format!("说说 #{} 发布成功", id),
                                 },
-                                Err(e) => DeckPacket::ActionResult { ok: false, message: e },
+                                Err(e) => DeckPacket::ActionResult {
+                                    ok: false,
+                                    message: e,
+                                },
                             };
                             let _ = socket
                                 .send(Message::Text(serde_json::to_string(&resp).unwrap()))
@@ -236,25 +253,47 @@ async fn handle_deck_socket(mut socket: WebSocket, state: AppState) {
                             markdown,
                             images: _,
                         } => {
-                            let resp = match content_db::create_diary(&state.content_pool, &markdown).await {
+                            let resp = match content_db::create_diary(
+                                &state.content_pool,
+                                &markdown,
+                            )
+                            .await
+                            {
                                 Ok(id) => DeckPacket::ActionResult {
                                     ok: true,
                                     message: format!("日志 #{} 发布成功", id),
                                 },
-                                Err(e) => DeckPacket::ActionResult { ok: false, message: e },
+                                Err(e) => DeckPacket::ActionResult {
+                                    ok: false,
+                                    message: e,
+                                },
                             };
                             let _ = socket
                                 .send(Message::Text(serde_json::to_string(&resp).unwrap()))
                                 .await;
                             send_full_sync(&mut socket, &state).await;
                         }
-                        DeckPacket::PublishAlbum { album_name,description, images,} => {
-                            let resp = match content_db::create_album(&state.content_pool, &album_name, &description, &images).await {
+                        DeckPacket::PublishAlbum {
+                            album_name,
+                            description,
+                            images,
+                        } => {
+                            let resp = match content_db::create_album(
+                                &state.content_pool,
+                                &album_name,
+                                &description,
+                                &images,
+                            )
+                            .await
+                            {
                                 Ok(id) => DeckPacket::ActionResult {
                                     ok: true,
                                     message: format!("相册 #{} 创建成功", id),
                                 },
-                                Err(e) => DeckPacket::ActionResult { ok: false, message: e },
+                                Err(e) => DeckPacket::ActionResult {
+                                    ok: false,
+                                    message: e,
+                                },
                             };
                             let _ = socket
                                 .send(Message::Text(serde_json::to_string(&resp).unwrap()))
@@ -281,8 +320,16 @@ async fn handle_deck_socket(mut socket: WebSocket, state: AppState) {
                                 "Deck",
                                 format!(
                                     "直播开启: {} (screen={}, sys_audio={}, mic={}, cam={}, source={}x{}@{}fps, deck_v4={:?}, deck_v6={:?})",
-                                    title, share_screen, share_system_audio, share_mic, share_camera,
-                                    source_width, source_height, source_fps, public_ipv4, public_ipv6
+                                    title,
+                                    share_screen,
+                                    share_system_audio,
+                                    share_mic,
+                                    share_camera,
+                                    source_width,
+                                    source_height,
+                                    source_fps,
+                                    public_ipv4,
+                                    public_ipv6
                                 ),
                             );
                             state.live.update_deck_network(
@@ -353,9 +400,7 @@ async fn handle_deck_socket(mut socket: WebSocket, state: AppState) {
                             }
                         }
                         DeckPacket::LiveChat {
-                            username,
-                            content,
-                            ..
+                            username, content, ..
                         } => {
                             let _ = state.live.push_chat(username, content).await;
                         }
@@ -373,4 +418,3 @@ async fn handle_deck_socket(mut socket: WebSocket, state: AppState) {
     state.live.stop().await;
     logger::tagged_info("Deck", "sanctuary-deck 已断开（已自动下播）");
 }
-

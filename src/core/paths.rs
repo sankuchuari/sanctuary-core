@@ -97,7 +97,11 @@ fn resolve_portable_base(exe_path: Option<&Path>) -> PathBuf {
         if let Some(dir) = exe.parent() {
             let s = dir.to_string_lossy();
             if s.ends_with(".app/Contents/MacOS") {
-                if let Some(app_parent) = dir.parent().and_then(|p| p.parent()).and_then(|p| p.parent()) {
+                if let Some(app_parent) = dir
+                    .parent()
+                    .and_then(|p| p.parent())
+                    .and_then(|p| p.parent())
+                {
                     return app_parent.to_path_buf();
                 }
             }
@@ -323,8 +327,7 @@ pub fn setup_done_marker_path() -> PathBuf {
 pub fn ensure_runtime_dirs() -> Result<(), String> {
     let p = app_paths();
     for dir in [&p.config_dir, &p.data_dir, &p.db_dir, &p.log_dir] {
-        std::fs::create_dir_all(dir)
-            .map_err(|e| format!("创建运行目录 {:?} 失败: {}", dir, e))?;
+        std::fs::create_dir_all(dir).map_err(|e| format!("创建运行目录 {:?} 失败: {}", dir, e))?;
     }
     Ok(())
 }

@@ -42,7 +42,13 @@ fn find_existing_chromium() -> Option<PathBuf> {
     if local_dir.is_dir() {
         if let Some(found) = find_file_recursive(
             &local_dir,
-            &["Google Chrome for Testing", "Chromium", "chrome", "chrome.exe", "msedge.exe"],
+            &[
+                "Google Chrome for Testing",
+                "Chromium",
+                "chrome",
+                "chrome.exe",
+                "msedge.exe",
+            ],
             7,
         ) {
             let s = found.to_string_lossy();
@@ -79,7 +85,10 @@ fn find_existing_chromium() -> Option<PathBuf> {
             }
         }
         for bin in ["chrome.exe", "msedge.exe", "chromium.exe"] {
-            if let Ok(out) = crate::core::new_background_command("where").arg(bin).output() {
+            if let Ok(out) = crate::core::new_background_command("where")
+                .arg(bin)
+                .output()
+            {
                 if out.status.success() {
                     if let Some(line) = String::from_utf8_lossy(&out.stdout).lines().next() {
                         let p = PathBuf::from(line.trim());
@@ -121,8 +130,8 @@ fn find_free_port() -> Result<u16, String> {
     Ok(listener.local_addr().map_err(|e| e.to_string())?.port())
 }
 
-use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::AtomicU16;
+use std::sync::{Mutex, OnceLock};
 
 pub(super) struct ChromiumRuntime {
     pub(super) active_port: AtomicU16,
@@ -186,7 +195,9 @@ pub fn chromium_status_json() -> Value {
 pub async fn get_cdp_ws_url_once(port: u16) -> Result<String, String> {
     let url = format!("http://127.0.0.1:{}/json/list", port);
     let out = tokio::task::spawn_blocking(move || {
-        crate::core::new_background_command("curl").args(["-fsS", "--max-time", "2", &url]).output()
+        crate::core::new_background_command("curl")
+            .args(["-fsS", "--max-time", "2", &url])
+            .output()
     })
     .await
     .map_err(|e| e.to_string())?
@@ -196,7 +207,10 @@ pub async fn get_cdp_ws_url_once(port: u16) -> Result<String, String> {
     }
     let list: Value = serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())?;
     list.as_array()
-        .and_then(|arr| arr.iter().find(|t| t.get("type").and_then(|v| v.as_str()) == Some("page")))
+        .and_then(|arr| {
+            arr.iter()
+                .find(|t| t.get("type").and_then(|v| v.as_str()) == Some("page"))
+        })
         .and_then(|t| t.get("webSocketDebuggerUrl").and_then(|v| v.as_str()))
         .map(String::from)
         .ok_or_else(|| "未找到可用页面".to_string())
@@ -217,7 +231,9 @@ pub async fn start_manual_chromium(target_url: Option<String>) -> Result<u16, St
         }
         return Ok(existing_port);
     }
-    let exe = tokio::task::spawn_blocking(ensure_chromium).await.map_err(|e| e.to_string())??;
+    let exe = tokio::task::spawn_blocking(ensure_chromium)
+        .await
+        .map_err(|e| e.to_string())??;
     let mut guard = launch_chromium(&exe, true)?;
     let port = guard.port;
     let ws = wait_for_cdp_ws_url(&mut guard).await?;
@@ -225,21 +241,34 @@ pub async fn start_manual_chromium(target_url: Option<String>) -> Result<u16, St
     let _ = cdp.call("Page.enable", json!({})).await;
     let default_url = {
         let cfg = config::qzone_base_url();
-        if cfg.is_empty() { "https://user.qzone.qq.com".to_string() } else { cfg }
+        if cfg.is_empty() {
+            "https://user.qzone.qq.com".to_string()
+        } else {
+            cfg
+        }
     };
-    let go = target_url.filter(|s| !s.trim().is_empty()).unwrap_or(default_url);
+    let go = target_url
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(default_url);
     let _ = cdp.call("Page.navigate", json!({ "url": go })).await;
     set_chromium_url(go);
     set_chromium_status("无头运行中（手动交互）");
     if let Ok(mut mg) = chromium_state().manual_guard.lock() {
         *mg = Some(guard);
     }
-    crate::logger::info(format!("[Chromium] 已在后台无头模式启动 (CDP 端口: {})", port));
+    crate::logger::info(format!(
+        "[Chromium] 已在后台无头模式启动 (CDP 端口: {})",
+        port
+    ));
     Ok(port)
 }
 
 pub fn stop_manual_chromium() -> bool {
-    let guard = chromium_state().manual_guard.lock().ok().and_then(|mut g| g.take());
+    let guard = chromium_state()
+        .manual_guard
+        .lock()
+        .ok()
+        .and_then(|mut g| g.take());
     if guard.is_some() {
         drop(guard);
         crate::logger::info("[Chromium] 已关闭手动启动的后台浏览器");
@@ -347,7 +376,11 @@ fn find_qzone_login_frame_id(node: &Value) -> Option<String> {
     None
 }
 
-pub(super) async fn eval_js_in_context(cdp: &mut CdpClient, context_id: i64, expression: &str) -> Result<Value, String> {
+pub(super) async fn eval_js_in_context(
+    cdp: &mut CdpClient,
+    context_id: i64,
+    expression: &str,
+) -> Result<Value, String> {
     let res = cdp
         .call(
             "Runtime.evaluate",
@@ -465,12 +498,7 @@ pub async fn chromium_capture_qzone_qr_png() -> Result<Vec<u8>, String> {
                         .eval_js(frame_offset_js)
                         .await
                         .ok()
-                        .and_then(|v| {
-                            Some((
-                                v.get("fx")?.as_f64()?,
-                                v.get("fy")?.as_f64()?,
-                            ))
-                        })
+                        .and_then(|v| Some((v.get("fx")?.as_f64()?, v.get("fy")?.as_f64()?)))
                         .unwrap_or((0.0, 0.0));
                     clip = Some(json!({
                         "x": (fx + ix - 6.0).max(0.0),
@@ -623,7 +651,8 @@ pub fn render_qr_png_to_terminal(png_bytes: &[u8]) -> Result<String, String> {
 
     // 3. 缩放到适合终端展示的模块网格（最大 41x41，保持比例）
     let target_w: usize = (bw as usize).clamp(25, 41);
-    let target_h: usize = ((target_w as f64 * (bh as f64 / bw as f64)).round() as usize).clamp(25, 41);
+    let target_h: usize =
+        ((target_w as f64 * (bh as f64 / bw as f64)).round() as usize).clamp(25, 41);
     let quiet: usize = 2;
     let grid_w = target_w + quiet * 2;
     let grid_h = target_h + quiet * 2;
@@ -698,7 +727,8 @@ pub async fn chromium_navigate(url: &str) -> Result<(), String> {
 /// 刷新后台 Chromium 当前页面。
 pub async fn chromium_reload() -> Result<(), String> {
     let mut cdp = connect_active_cdp().await?;
-    cdp.call("Page.reload", json!({ "ignoreCache": false })).await?;
+    cdp.call("Page.reload", json!({ "ignoreCache": false }))
+        .await?;
     Ok(())
 }
 
@@ -758,7 +788,8 @@ pub async fn chromium_insert_text(text: &str) -> Result<(), String> {
         return Ok(());
     }
     let mut cdp = connect_active_cdp().await?;
-    cdp.call("Input.insertText", json!({ "text": text })).await?;
+    cdp.call("Input.insertText", json!({ "text": text }))
+        .await?;
     Ok(())
 }
 
@@ -966,7 +997,12 @@ fn terminate_pid_safely(pid: u32) {
 }
 
 fn remove_chromium_lockfiles(profile_dir: &Path) {
-    for lock_name in ["SingletonLock", "SingletonSocket", "SingletonCookie", "lockfile"] {
+    for lock_name in [
+        "SingletonLock",
+        "SingletonSocket",
+        "SingletonCookie",
+        "lockfile",
+    ] {
         let _ = std::fs::remove_file(profile_dir.join(lock_name));
     }
 }
@@ -1091,7 +1127,9 @@ fn launch_chromium(exe: &Path, _headless: bool) -> Result<BrowserGuard, String> 
         .arg("about:blank")
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    let child = cmd.spawn().map_err(|e| format!("启动 Chromium 失败: {}", e))?;
+    let child = cmd
+        .spawn()
+        .map_err(|e| format!("启动 Chromium 失败: {}", e))?;
     windows_job::assign_child(&child);
     register_chromium_pid(child.id());
     let st = chromium_state();
@@ -1120,7 +1158,10 @@ impl CdpClient {
             "GET {} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {}\r\nSec-WebSocket-Version: 13\r\n\r\n",
             path, port, key
         );
-        stream.write_all(req.as_bytes()).await.map_err(|e| e.to_string())?;
+        stream
+            .write_all(req.as_bytes())
+            .await
+            .map_err(|e| e.to_string())?;
         let mut resp = Vec::new();
         let mut buf = [0u8; 512];
         loop {
@@ -1155,34 +1196,52 @@ impl CdpClient {
         for (i, &b) in payload.iter().enumerate() {
             frame.push(b ^ mask[i % 4]);
         }
-        self.stream.write_all(&frame).await.map_err(|e| e.to_string())
+        self.stream
+            .write_all(&frame)
+            .await
+            .map_err(|e| e.to_string())
     }
 
     pub(super) async fn read_message(&mut self) -> Result<Option<String>, String> {
         let mut assembled = Vec::new();
         loop {
             let mut h2 = [0u8; 2];
-            self.stream.read_exact(&mut h2).await.map_err(|e| e.to_string())?;
+            self.stream
+                .read_exact(&mut h2)
+                .await
+                .map_err(|e| e.to_string())?;
             let fin = (h2[0] & 0x80) != 0;
             let opcode = h2[0] & 0x0F;
             let masked = (h2[1] & 0x80) != 0;
             let mut payload_len = (h2[1] & 0x7F) as u64;
             if payload_len == 126 {
                 let mut ext = [0u8; 2];
-                self.stream.read_exact(&mut ext).await.map_err(|e| e.to_string())?;
+                self.stream
+                    .read_exact(&mut ext)
+                    .await
+                    .map_err(|e| e.to_string())?;
                 payload_len = u16::from_be_bytes(ext) as u64;
             } else if payload_len == 127 {
                 let mut ext = [0u8; 8];
-                self.stream.read_exact(&mut ext).await.map_err(|e| e.to_string())?;
+                self.stream
+                    .read_exact(&mut ext)
+                    .await
+                    .map_err(|e| e.to_string())?;
                 payload_len = u64::from_be_bytes(ext);
             }
             let mut mask = [0u8; 4];
             if masked {
-                self.stream.read_exact(&mut mask).await.map_err(|e| e.to_string())?;
+                self.stream
+                    .read_exact(&mut mask)
+                    .await
+                    .map_err(|e| e.to_string())?;
             }
             let mut payload = vec![0u8; payload_len as usize];
             if payload_len > 0 {
-                self.stream.read_exact(&mut payload).await.map_err(|e| e.to_string())?;
+                self.stream
+                    .read_exact(&mut payload)
+                    .await
+                    .map_err(|e| e.to_string())?;
             }
             if masked {
                 for (i, b) in payload.iter_mut().enumerate() {
@@ -1254,7 +1313,10 @@ impl CdpClient {
 
     pub(super) async fn has_login_cookies(&mut self, base_url: &str) -> bool {
         let Ok(res) = self
-            .call("Network.getCookies", json!({ "urls": [format!("{}/", base_url.trim_end_matches('/'))] }))
+            .call(
+                "Network.getCookies",
+                json!({ "urls": [format!("{}/", base_url.trim_end_matches('/'))] }),
+            )
             .await
         else {
             return false;
@@ -1448,10 +1510,7 @@ async fn wait_for_cdp_ws_url(guard: &mut BrowserGuard) -> Result<String, String>
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
-    Err(format!(
-        "等待 Chrome 调试端口 {} 超时（20s）",
-        port
-    ))
+    Err(format!("等待 Chrome 调试端口 {} 超时（20s）", port))
 }
 
 async fn try_autofill_login(cdp: &mut CdpClient, qq: &str, pwd: &str) -> String {
@@ -1487,10 +1546,19 @@ async fn try_autofill_login(cdp: &mut CdpClient, qq: &str, pwd: &str) -> String 
           return checkDoc(document);
         }})()"#
     );
-    cdp.eval_js(&script).await.ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_else(|| "none".into())
+    cdp.eval_js(&script)
+        .await
+        .ok()
+        .and_then(|v| v.as_str().map(String::from))
+        .unwrap_or_else(|| "none".into())
 }
 
-pub(super) async fn ensure_logged_in_cdp(exe: &Path, base_url: &str, qq: &str, pwd: &str) -> Result<(BrowserGuard, CdpClient), String> {
+pub(super) async fn ensure_logged_in_cdp(
+    exe: &Path,
+    base_url: &str,
+    qq: &str,
+    pwd: &str,
+) -> Result<(BrowserGuard, CdpClient), String> {
     // 如果后台 GUI 手动启动了一个浏览器实例，先关闭它以释放同一个 profile 目录锁
     stop_manual_chromium();
     let home_url = format!("{}/{}", base_url, qq);
@@ -1541,4 +1609,3 @@ pub(super) async fn ensure_logged_in_cdp(exe: &Path, base_url: &str, qq: &str, p
 pub fn qzone_tab_url(base_url: &str, qq: &str, tab: &str) -> String {
     format!("{}/{}/{}", base_url.trim_end_matches('/'), qq.trim(), tab)
 }
-

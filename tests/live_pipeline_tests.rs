@@ -110,13 +110,27 @@ async fn rtmp_handshake_and_publish(stream: &mut TcpStream, publish_key: &str) -
     amf0_str("connect", &mut connect_body);
     amf0_num(1.0, &mut connect_body);
     amf0_empty_obj(&mut connect_body);
-    wire.extend_from_slice(&build_rtmp_chunk_fmt0(3, 0, 20, 0, &connect_body, chunk_size));
+    wire.extend_from_slice(&build_rtmp_chunk_fmt0(
+        3,
+        0,
+        20,
+        0,
+        &connect_body,
+        chunk_size,
+    ));
 
     let mut create_body = Vec::new();
     amf0_str("createStream", &mut create_body);
     amf0_num(2.0, &mut create_body);
     amf0_null(&mut create_body);
-    wire.extend_from_slice(&build_rtmp_chunk_fmt0(3, 0, 20, 0, &create_body, chunk_size));
+    wire.extend_from_slice(&build_rtmp_chunk_fmt0(
+        3,
+        0,
+        20,
+        0,
+        &create_body,
+        chunk_size,
+    ));
 
     let mut publish_body = Vec::new();
     amf0_str("publish", &mut publish_body);
@@ -124,7 +138,14 @@ async fn rtmp_handshake_and_publish(stream: &mut TcpStream, publish_key: &str) -
     amf0_null(&mut publish_body);
     amf0_str(publish_key, &mut publish_body);
     amf0_str("live", &mut publish_body);
-    wire.extend_from_slice(&build_rtmp_chunk_fmt0(5, 0, 20, 1, &publish_body, chunk_size));
+    wire.extend_from_slice(&build_rtmp_chunk_fmt0(
+        5,
+        0,
+        20,
+        1,
+        &publish_body,
+        chunk_size,
+    ));
 
     stream.write_all(&wire).await.expect("write RTMP commands");
 
@@ -266,7 +287,10 @@ async fn rtmp_ingest_to_http_flv_and_webrtc_rtp_pipeline() {
     media_wire.extend_from_slice(&build_rtmp_chunk_fmt0(4, 0, 9, 1, &avc_seq_header, 4096));
     media_wire.extend_from_slice(&build_rtmp_chunk_fmt0(4, 0, 8, 1, &aac_seq_header, 4096));
     media_wire.extend_from_slice(&build_rtmp_chunk_fmt0(4, 33, 9, 1, &idr_tag, 4096));
-    client.write_all(&media_wire).await.expect("write RTMP media");
+    client
+        .write_all(&media_wire)
+        .await
+        .expect("write RTMP media");
 
     // 轮询等待异步消费完成
     let mut ready = false;
@@ -322,7 +346,9 @@ async fn srt_v5_udp_handshake_auth_and_session_lifecycle() {
     let hub = new_live_hub();
     let server = tokio::spawn(serve_srt_socket(server_sock, hub.clone()));
 
-    let client = UdpSocket::bind("127.0.0.1:0").await.expect("bind UDP client");
+    let client = UdpSocket::bind("127.0.0.1:0")
+        .await
+        .expect("bind UDP client");
     let peer_sock_id = 0x2233_4455u32;
     let mut buf = [0u8; 2048];
 
@@ -335,7 +361,10 @@ async fn srt_v5_udp_handshake_auth_and_session_lifecycle() {
         .unwrap();
     assert_eq!(n, 64);
     assert_eq!(&buf[0..4], &0x8000_0000u32.to_be_bytes());
-    assert_eq!(u32::from_be_bytes([buf[12], buf[13], buf[14], buf[15]]), peer_sock_id);
+    assert_eq!(
+        u32::from_be_bytes([buf[12], buf[13], buf[14], buf[15]]),
+        peer_sock_id
+    );
 
     // 2. 错误 StreamID 的 Conclusion 握手应被拒绝（不开启会话）
     let expected_key = config::live_stream_key();
@@ -345,7 +374,10 @@ async fn srt_v5_udp_handshake_auth_and_session_lifecycle() {
         client.send_to(&bad_concl, server_addr).await.unwrap();
         let no_reply =
             tokio::time::timeout(Duration::from_millis(150), client.recv_from(&mut buf)).await;
-        assert!(no_reply.is_err(), "unauthorized SRT conclusion must be ignored");
+        assert!(
+            no_reply.is_err(),
+            "unauthorized SRT conclusion must be ignored"
+        );
         assert!(hub.current.read().await.is_none());
     }
 
@@ -357,7 +389,10 @@ async fn srt_v5_udp_handshake_auth_and_session_lifecycle() {
         .await
         .expect("SRT conclusion timeout")
         .unwrap();
-    assert_eq!(n, 80, "SRT conclusion reply should include 16B HSRSP extension");
+    assert_eq!(
+        n, 80,
+        "SRT conclusion reply should include 16B HSRSP extension"
+    );
     let local_socket_id = u32::from_be_bytes([buf[40], buf[41], buf[42], buf[43]]);
     assert_ne!(local_socket_id, 0);
 
@@ -428,8 +463,14 @@ async fn srt_v5_udp_handshake_auth_and_session_lifecycle() {
 #[tokio::test]
 async fn llhls_playlist_and_init_segment_pipeline() {
     let hub = new_live_hub();
-    hub.start_external_ingest("obs_rtmp", "LL-HLS 集成测试".into(), String::new(), true, true)
-        .await;
+    hub.start_external_ingest(
+        "obs_rtmp",
+        "LL-HLS 集成测试".into(),
+        String::new(),
+        true,
+        true,
+    )
+    .await;
 
     let ftyp = make_mp4_box(b"ftyp", b"iso5\x00\x00\x00\x01");
     let moov = make_mp4_box(b"moov", b"avc1mp4a_init");

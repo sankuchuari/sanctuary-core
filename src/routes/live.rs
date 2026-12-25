@@ -1,11 +1,7 @@
 //! 直播状态查询、码率/分辨率控制、简介更新与直播间聊天接口。
 
 use super::{check_effective_mute, format_hhmmss};
-use crate::{
-    AppState, auth, config,
-    config::load_zone_setting,
-    db, live,
-};
+use crate::{AppState, auth, config, config::load_zone_setting, db, live};
 use axum::{
     Json,
     extract::State,
@@ -116,7 +112,11 @@ pub(crate) async fn api_live_quality(
         .into_response(),
         Err((code, msg)) => {
             let status = StatusCode::from_u16(code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-            (status, Json(serde_json::json!({ "ok": false, "error": msg }))).into_response()
+            (
+                status,
+                Json(serde_json::json!({ "ok": false, "error": msg })),
+            )
+                .into_response()
         }
     }
 }
@@ -183,8 +183,17 @@ pub(crate) async fn api_live_chat(
             .as_ref()
             .is_some_and(|u| config::is_owner_username(&u.username));
     if !is_owner && !req.content.trim().is_empty() {
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
-        if let Some(until) = check_effective_mute(&state, current_u.as_ref().map(|u| u.id.as_str()), &client_ip).await {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs() as i64;
+        if let Some(until) = check_effective_mute(
+            &state,
+            current_u.as_ref().map(|u| u.id.as_str()),
+            &client_ip,
+        )
+        .await
+        {
             let msg = format!("您已被禁言 {}", format_hhmmss(until - now));
             return (
                 StatusCode::FORBIDDEN,
@@ -196,14 +205,20 @@ pub(crate) async fn api_live_chat(
             .as_ref()
             .map(|u| format!("u:{}", u.id))
             .unwrap_or_else(|| format!("ip:{}", client_ip));
-        if let Err((until, newly_triggered)) = state.live.check_and_record_chat(&spam_key, Some(&client_ip)) {
+        if let Err((until, newly_triggered)) = state
+            .live
+            .check_and_record_chat(&spam_key, Some(&client_ip))
+        {
             if newly_triggered {
                 if let Some(ref u) = current_u {
                     db::set_user_mute_until(&state.pool, &u.id, until).await;
                 }
             }
             let msg = if newly_triggered {
-                format!("触发刷屏规则，您已被全站禁言 2 小时（{}）", format_hhmmss(until - now))
+                format!(
+                    "触发刷屏规则，您已被全站禁言 2 小时（{}）",
+                    format_hhmmss(until - now)
+                )
             } else {
                 format!("您已被禁言 {}", format_hhmmss(until - now))
             };
@@ -230,7 +245,9 @@ pub(crate) async fn api_live_chat(
         .push_chat_with_color(sender_name, req.content, req.color)
         .await
     {
-        Some(msg) => Json(serde_json::json!({ "ok": true, "message": msg, "msg": msg })).into_response(),
+        Some(msg) => {
+            Json(serde_json::json!({ "ok": true, "message": msg, "msg": msg })).into_response()
+        }
         None => (
             StatusCode::BAD_REQUEST,
             Json(serde_json::json!({ "ok": false, "error": "评论内容不能为空" })),
@@ -238,4 +255,3 @@ pub(crate) async fn api_live_chat(
             .into_response(),
     }
 }
-

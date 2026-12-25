@@ -111,12 +111,8 @@ pub(crate) async fn convert_ncm_files_in_dir(dir: &StdPath) {
                     }
                 }
             } else {
-                let final_mp3 = ensure_mp3_id3_tag(
-                    &audio_data,
-                    &title,
-                    &artist,
-                    cover_bytes.as_deref(),
-                );
+                let final_mp3 =
+                    ensure_mp3_id3_tag(&audio_data, &title, &artist, cover_bytes.as_deref());
                 if std::fs::write(&mp3_path, final_mp3).is_ok() {
                     converted_ok = true;
                 }

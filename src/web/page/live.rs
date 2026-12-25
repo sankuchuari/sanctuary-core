@@ -1,26 +1,15 @@
 //! 实时直播观看页（`/live`）。
 
 #[allow(unused_imports)]
-use crate::{
-    AppState,
-    config::load_zone_setting,
-    content_db, db,
-    live::LiveSession,
-};
+use super::{cards::*, common::*, markdown::*, shell::*, shell_css_asset, shell_js_asset};
+#[allow(unused_imports)]
+use crate::{AppState, config::load_zone_setting, content_db, db, live::LiveSession};
 #[allow(unused_imports)]
 use axum::{
     Json,
     extract::{Path, Query, State},
     http::{HeaderMap, header},
     response::{Html, IntoResponse, Redirect, Response},
-};
-#[allow(unused_imports)]
-use super::{
-    cards::*,
-    common::*,
-    markdown::*,
-    shell::*,
-    shell_css_asset, shell_js_asset,
 };
 
 /// 7. 直播间页面 `/live`
@@ -92,7 +81,7 @@ fn render_active_live_body(
     let player_script = render_live_player_script(session, default_chat_user);
 
     format!(
-                r##"
+        r##"
                 <section class="live-room-shell">
                   <div id="liveStage" class="live-room-stage" data-sc-player="live">
                     <video id="liveVideo" autoplay muted playsinline></video>
@@ -298,7 +287,7 @@ fn render_active_live_body(
 
 fn render_offline_live_body(owner_name: &str) -> String {
     format!(
-            r#"
+        r#"
             <div class="subpage-header">
               <a href="/" class="live-back-icon-btn" aria-label="返回主页" title="返回主页">
                 <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5m7 7-7-7 7-7"/></svg>
@@ -309,7 +298,7 @@ fn render_offline_live_body(owner_name: &str) -> String {
               <span style="font-size:13px;opacity:0.7;">{owner_name}</span>
             </section>
             "#,
-            owner_name = escape_html(owner_name)
+        owner_name = escape_html(owner_name)
     )
 }
 

@@ -52,7 +52,10 @@ fn parse_query_kv(query: &str) -> Vec<(String, String)> {
 
 fn query_param<'a>(pairs: &'a [(String, String)], keys: &[&str]) -> Option<&'a str> {
     for wanted in keys {
-        if let Some((_, v)) = pairs.iter().find(|(k, v)| k.eq_ignore_ascii_case(wanted) && !v.trim().is_empty()) {
+        if let Some((_, v)) = pairs
+            .iter()
+            .find(|(k, v)| k.eq_ignore_ascii_case(wanted) && !v.trim().is_empty())
+        {
             return Some(v.trim());
         }
     }
@@ -62,7 +65,8 @@ fn query_param<'a>(pairs: &'a [(String, String)], keys: &[&str]) -> Option<&'a s
 fn extract_bvid(text: &str) -> Option<String> {
     let bytes = text.as_bytes();
     for i in 0..bytes.len().saturating_sub(11) {
-        if (bytes[i] == b'B' || bytes[i] == b'b') && (bytes[i + 1] == b'V' || bytes[i + 1] == b'v') {
+        if (bytes[i] == b'B' || bytes[i] == b'b') && (bytes[i + 1] == b'V' || bytes[i + 1] == b'v')
+        {
             let cand = &text[i..i + 12];
             if cand[2..].bytes().all(|b| b.is_ascii_alphanumeric()) {
                 return Some(format!("BV{}", &cand[2..]));
@@ -97,7 +101,12 @@ impl SimpleUrl {
             None => (before_query, String::from("/")),
         };
         let host_port = authority.rsplit('@').next().unwrap_or(authority);
-        let host = host_port.split(':').next().unwrap_or("").trim().to_ascii_lowercase();
+        let host = host_port
+            .split(':')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
         if host.is_empty() {
             return None;
         }
@@ -156,7 +165,10 @@ fn resolve_qq_miniprogram_url(parsed: &SimpleUrl) -> Option<String> {
         .find(|seg| seg.len() >= 9 && seg.bytes().all(|b| b.is_ascii_digit()))
         .unwrap_or("");
     let top_pairs = parsed.query_pairs();
-    let inner_raw = query_param(&top_pairs, &["s", "path", "page", "url", "target", "jump_url"])?;
+    let inner_raw = query_param(
+        &top_pairs,
+        &["s", "path", "page", "url", "target", "jump_url"],
+    )?;
     let inner = pct_decode_lossy(inner_raw);
     let (inner_path, inner_qs) = match inner.split_once('?') {
         Some((p, q)) => (p.trim(), q.trim()),
@@ -165,7 +177,10 @@ fn resolve_qq_miniprogram_url(parsed: &SimpleUrl) -> Option<String> {
     let inner_pairs = parse_query_kv(inner_qs);
 
     // 通用内嵌 http(s) 跳转链接
-    if let Some(u) = query_param(&inner_pairs, &["url", "jump_url", "web_url", "target", "link"]) {
+    if let Some(u) = query_param(
+        &inner_pairs,
+        &["url", "jump_url", "web_url", "target", "link"],
+    ) {
         if u.starts_with("http://") || u.starts_with("https://") {
             return Some(u.to_string());
         }
@@ -223,7 +238,11 @@ fn resolve_qq_miniprogram_url(parsed: &SimpleUrl) -> Option<String> {
         if inner_path.contains("live") {
             if let Some(room) = query_param(&inner_pairs, &["roomid", "room_id", "id"]) {
                 if room.bytes().all(|b| b.is_ascii_digit()) {
-                    return Some(format!("{}/{}", https_origin(&["live", "bilibili", "com"]), room));
+                    return Some(format!(
+                        "{}/{}",
+                        https_origin(&["live", "bilibili", "com"]),
+                        room
+                    ));
                 }
             }
         }
@@ -238,7 +257,11 @@ fn resolve_qq_miniprogram_url(parsed: &SimpleUrl) -> Option<String> {
         if inner_path.contains("dynamic") || inner_path.contains("opus") {
             if let Some(did) = query_param(&inner_pairs, &["id", "dyn_id", "dynamic_id"]) {
                 if did.bytes().all(|b| b.is_ascii_digit()) {
-                    return Some(format!("{}/{}", https_origin(&["t", "bilibili", "com"]), did));
+                    return Some(format!(
+                        "{}/{}",
+                        https_origin(&["t", "bilibili", "com"]),
+                        did
+                    ));
                 }
             }
         }
@@ -272,7 +295,11 @@ fn resolve_qq_miniprogram_url(parsed: &SimpleUrl) -> Option<String> {
         }
         if let Some(aid) = query_param(&inner_pairs, &["article_id", "id"]) {
             if inner_path.contains("article") {
-                return Some(format!("{}/p/{}", https_origin(&["zhuanlan", "zhihu", "com"]), aid));
+                return Some(format!(
+                    "{}/p/{}",
+                    https_origin(&["zhuanlan", "zhihu", "com"]),
+                    aid
+                ));
             }
         }
     }
@@ -280,14 +307,22 @@ fn resolve_qq_miniprogram_url(parsed: &SimpleUrl) -> Option<String> {
     // 微博 QQ 小程序 (1109964015)
     if appid == "1109964015" {
         if let Some(mid) = query_param(&inner_pairs, &["id", "mid", "blog_id"]) {
-            return Some(format!("{}/detail/{}", https_origin(&["weibo", "com"]), mid));
+            return Some(format!(
+                "{}/detail/{}",
+                https_origin(&["weibo", "com"]),
+                mid
+            ));
         }
     }
 
     // 小红书 QQ 小程序 (1109907872)
     if appid == "1109907872" {
         if let Some(nid) = query_param(&inner_pairs, &["id", "note_id", "noteId"]) {
-            return Some(format!("{}/explore/{}", https_origin(&["www", "xiaohongshu", "com"]), nid));
+            return Some(format!(
+                "{}/explore/{}",
+                https_origin(&["www", "xiaohongshu", "com"]),
+                nid
+            ));
         }
     }
 
@@ -335,7 +370,12 @@ fn resolve_mobile_qzone_url(parsed: &SimpleUrl) -> Option<String> {
     if appid == "4" || path_low.contains("photo") || path_low.contains("album") {
         return Some(format!("{}/{}/4", web_qzone, uin));
     }
-    if !tid.is_empty() && (appid == "311" || path_low.contains("mood") || path_low.contains("detail") || path_low.contains("ugc")) {
+    if !tid.is_empty()
+        && (appid == "311"
+            || path_low.contains("mood")
+            || path_low.contains("detail")
+            || path_low.contains("ugc"))
+    {
         return Some(format!("{}/{}/mood/{}", web_qzone, uin, tid));
     }
     if !tid.is_empty() {
@@ -360,12 +400,17 @@ pub fn normalize_qzone_external_url(raw: &str) -> String {
         let is_qq_redirector = host == join_host(&["c", "pc", "qq", "com"])
             || host == join_host(&["ti", "qq", "com"])
             || host == join_host(&["url", "cn"])
-            || (host.ends_with(&join_host(&["qzone", "qq", "com"])) && parsed.path().contains("/proxy/"));
+            || (host.ends_with(&join_host(&["qzone", "qq", "com"]))
+                && parsed.path().contains("/proxy/"));
         if is_qq_redirector {
             let pairs = parsed.query_pairs();
-            if let Some(target) = query_param(&pairs, &["pfurl", "url", "target", "jump_url", "web_url"]) {
+            if let Some(target) =
+                query_param(&pairs, &["pfurl", "url", "target", "jump_url", "web_url"])
+            {
                 let decoded = pct_decode_lossy(target);
-                if (decoded.starts_with("http://") || decoded.starts_with("https://")) && decoded != current {
+                if (decoded.starts_with("http://") || decoded.starts_with("https://"))
+                    && decoded != current
+                {
                     current = decoded;
                     continue;
                 }
@@ -439,17 +484,38 @@ pub fn normalize_urls_in_text(text: &str) -> String {
     }
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
-    while let Some(pos) = rest.find("http://").into_iter().chain(rest.find("https://")).min() {
+    while let Some(pos) = rest
+        .find("http://")
+        .into_iter()
+        .chain(rest.find("https://"))
+        .min()
+    {
         out.push_str(&rest[..pos]);
         let after = &rest[pos..];
         let end = after
             .find(|c: char| {
                 c.is_whitespace()
-                    || matches!(c, '<' | '>' | '"' | '\'' | '`' | '（' | '）' | '【' | '】' | '，' | '。' | '；' | '！' | '？')
+                    || matches!(
+                        c,
+                        '<' | '>'
+                            | '"'
+                            | '\''
+                            | '`'
+                            | '（'
+                            | '）'
+                            | '【'
+                            | '】'
+                            | '，'
+                            | '。'
+                            | '；'
+                            | '！'
+                            | '？'
+                    )
             })
             .unwrap_or(after.len());
         let raw_url = &after[..end];
-        let trimmed_url = raw_url.trim_end_matches(|c: char| matches!(c, ')' | ']' | ',' | '.' | ';' | '!'));
+        let trimmed_url =
+            raw_url.trim_end_matches(|c: char| matches!(c, ')' | ']' | ',' | '.' | ';' | '!'));
         let trailing = &raw_url[trimmed_url.len()..];
         out.push_str(&normalize_qzone_external_url(trimmed_url));
         out.push_str(trailing);
@@ -472,7 +538,10 @@ mod url_norm_tests {
         let got = normalize_qzone_external_url(&mini);
         assert_eq!(
             got,
-            format!("{}/video/BV1xx411c7mD?p=2", https_origin(&["www", "bilibili", "com"]))
+            format!(
+                "{}/video/BV1xx411c7mD?p=2",
+                https_origin(&["www", "bilibili", "com"])
+            )
         );
     }
 
@@ -485,22 +554,36 @@ mod url_norm_tests {
         let got = normalize_qzone_external_url(&mob);
         assert_eq!(
             got,
-            format!("{}/12345678/mood/abc999", https_origin(&["user", "qzone", "qq", "com"]))
+            format!(
+                "{}/12345678/mood/abc999",
+                https_origin(&["user", "qzone", "qq", "com"])
+            )
         );
     }
 
     #[test]
     fn test_qq_redirector_unwrap_mobile_bili() {
-        let inner = format!("{}/video/BV1ab411c7mD?share_source=qq&p=3", https_origin(&["m", "bilibili", "com"]));
+        let inner = format!(
+            "{}/video/BV1ab411c7mD?share_source=qq&p=3",
+            https_origin(&["m", "bilibili", "com"])
+        );
         let redir = format!(
             "{}/middlem.html?pfurl={}",
             https_origin(&["c", "pc", "qq", "com"]),
-            inner.replace(':', "%3A").replace('/', "%2F").replace('?', "%3F").replace('&', "%26").replace('=', "%3D")
+            inner
+                .replace(':', "%3A")
+                .replace('/', "%2F")
+                .replace('?', "%3F")
+                .replace('&', "%26")
+                .replace('=', "%3D")
         );
         let got = normalize_qzone_external_url(&redir);
         assert_eq!(
             got,
-            format!("{}/video/BV1ab411c7mD?p=3", https_origin(&["www", "bilibili", "com"]))
+            format!(
+                "{}/video/BV1ab411c7mD?p=3",
+                https_origin(&["www", "bilibili", "com"])
+            )
         );
     }
 }

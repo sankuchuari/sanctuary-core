@@ -37,7 +37,6 @@ fn ensure_within_dir(base: &std::path::Path, candidate: &std::path::Path) -> boo
     cand_canon.starts_with(&base_canon)
 }
 
-
 pub(crate) async fn serve_user_source(
     Path((uid, filename)): Path<(String, String)>,
     headers: HeaderMap,
@@ -149,7 +148,11 @@ fn site_origin_from_headers(headers: &HeaderMap) -> String {
     if !configured.is_empty() {
         return configured;
     }
-    let scheme = if config::tls_paths().is_some() { "https" } else { "http" };
+    let scheme = if config::tls_paths().is_some() {
+        "https"
+    } else {
+        "http"
+    };
     if let Some(h) = headers.get(header::HOST).and_then(|v| v.to_str().ok()) {
         let host = h.trim();
         let valid = !host.is_empty()
@@ -169,11 +172,18 @@ pub fn format_lastmod(ts: i64) -> Option<String> {
     if ts <= 0 {
         return None;
     }
-    let secs = if ts > 1_000_000_000_000 { ts / 1000 } else { ts };
+    let secs = if ts > 1_000_000_000_000 {
+        ts / 1000
+    } else {
+        ts
+    };
     chrono::DateTime::from_timestamp(secs, 0).map(|dt| dt.format("%Y-%m-%d").to_string())
 }
 
-pub(crate) async fn serve_sitemap_xml(State(state): State<AppState>, headers: HeaderMap) -> Response {
+pub(crate) async fn serve_sitemap_xml(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Response {
     let origin = site_origin_from_headers(&headers);
     let mut xml = String::from(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
@@ -212,7 +222,11 @@ pub(crate) async fn serve_sitemap_xml(State(state): State<AppState>, headers: He
     let albums = albums_res.unwrap_or_default();
 
     for (id, created_at, updated_at) in diaries {
-        let ts = if updated_at > 0 { updated_at } else { created_at };
+        let ts = if updated_at > 0 {
+            updated_at
+        } else {
+            created_at
+        };
         let lastmod_tag = format_lastmod(ts)
             .map(|d| format!("<lastmod>{}</lastmod>", d))
             .unwrap_or_default();
@@ -225,7 +239,11 @@ pub(crate) async fn serve_sitemap_xml(State(state): State<AppState>, headers: He
     }
 
     for (id, created_at, last_upload_at) in albums {
-        let ts = if last_upload_at > 0 { last_upload_at } else { created_at };
+        let ts = if last_upload_at > 0 {
+            last_upload_at
+        } else {
+            created_at
+        };
         let lastmod_tag = format_lastmod(ts)
             .map(|d| format!("<lastmod>{}</lastmod>", d))
             .unwrap_or_default();
@@ -302,7 +320,10 @@ pub(crate) async fn serve_favicon_png() -> Response {
 pub(crate) async fn serve_shell_css(Path(req_hash): Path<String>, headers: HeaderMap) -> Response {
     let (hash, css) = page::shell_css_asset();
     let etag = format!("\"css-{}\"", hash);
-    if let Some(inm) = headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()) {
+    if let Some(inm) = headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+    {
         if inm.trim() == "*" || inm.split(',').any(|t| t.trim() == etag) {
             return Response::builder()
                 .status(StatusCode::NOT_MODIFIED)
@@ -406,7 +427,10 @@ pub(crate) async fn serve_style_asset(Path(rel): Path<String>) -> Response {
 pub(crate) async fn serve_shell_js(Path(req_hash): Path<String>, headers: HeaderMap) -> Response {
     let (hash, js) = page::shell_js_asset();
     let etag = format!("\"js-{}\"", hash);
-    if let Some(inm) = headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()) {
+    if let Some(inm) = headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+    {
         if inm.trim() == "*" || inm.split(',').any(|t| t.trim() == etag) {
             return Response::builder()
                 .status(StatusCode::NOT_MODIFIED)
@@ -423,7 +447,10 @@ pub(crate) async fn serve_shell_js(Path(req_hash): Path<String>, headers: Header
         "public, max-age=300"
     };
     Response::builder()
-        .header(header::CONTENT_TYPE, "application/javascript; charset=utf-8")
+        .header(
+            header::CONTENT_TYPE,
+            "application/javascript; charset=utf-8",
+        )
         .header(header::ETAG, &etag)
         .header(header::CACHE_CONTROL, cache_ctrl)
         .body(Body::from(js))
@@ -480,7 +507,10 @@ async fn ensure_optimized_owner_avatar(src_path: PathBuf) -> PathBuf {
     if ok { opt_path } else { src_path }
 }
 
-pub(crate) async fn serve_owner_source(Path(filename): Path<String>, headers: HeaderMap) -> Response {
+pub(crate) async fn serve_owner_source(
+    Path(filename): Path<String>,
+    headers: HeaderMap,
+) -> Response {
     if !is_safe_path_segment(&filename) || filename.to_ascii_lowercase().ends_with(".toml") {
         return StatusCode::BAD_REQUEST.into_response();
     }
@@ -501,8 +531,10 @@ pub(crate) async fn serve_zone_source(
     Path((kind, ts, filename)): Path<(String, String, String)>,
     headers: HeaderMap,
 ) -> Response {
-    if !matches!(kind.as_str(), "image" | "text" | "diary" | "comment" | "media")
-        || !is_safe_path_segment(&ts)
+    if !matches!(
+        kind.as_str(),
+        "image" | "text" | "diary" | "comment" | "media"
+    ) || !is_safe_path_segment(&ts)
         || !is_safe_path_segment(&filename)
     {
         return StatusCode::BAD_REQUEST.into_response();
@@ -548,7 +580,6 @@ pub fn parse_byte_range(range_header: &str, file_size: u64) -> Option<(u64, u64)
     Some((start, end))
 }
 
-
 fn build_etag(file_size: u64, mtime: SystemTime) -> String {
     let nanos = mtime
         .duration_since(UNIX_EPOCH)
@@ -562,14 +593,23 @@ pub(crate) async fn serve_static_file(file_path: PathBuf, headers: &HeaderMap) -
         .extension()
         .and_then(|s| s.to_str())
         .map(|s| s.to_lowercase());
-    let is_owner_asset = file_path
-        .to_string_lossy()
-        .contains(OWNER_SOURCE_DIR);
+    let is_owner_asset = file_path.to_string_lossy().contains(OWNER_SOURCE_DIR);
     let is_media = matches!(
         ext.as_deref(),
-        Some("png") | Some("jpg") | Some("jpeg") | Some("webp") | Some("gif")
-        | Some("avif") | Some("heic") | Some("heif") | Some("jxl")
-        | Some("mp4") | Some("m4v") | Some("webm") | Some("mov") | Some("mkv")
+        Some("png")
+            | Some("jpg")
+            | Some("jpeg")
+            | Some("webp")
+            | Some("gif")
+            | Some("avif")
+            | Some("heic")
+            | Some("heif")
+            | Some("jxl")
+            | Some("mp4")
+            | Some("m4v")
+            | Some("webm")
+            | Some("mov")
+            | Some("mkv")
     );
     let cache_ctrl = if is_owner_asset {
         "public, max-age=2592000"
@@ -601,7 +641,10 @@ pub(crate) async fn serve_static_file_with_cache(
     let mtime = meta.modified().unwrap_or(UNIX_EPOCH);
     let etag = build_etag(file_size, mtime);
 
-    if let Some(inm) = headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()) {
+    if let Some(inm) = headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+    {
         if inm.trim() == "*" || inm.split(',').any(|t| t.trim() == etag) {
             return Response::builder()
                 .status(StatusCode::NOT_MODIFIED)
@@ -721,10 +764,19 @@ mod tests {
         assert_eq!(format_lastmod(-10), None);
         assert_eq!(format_lastmod(0), None);
         // 2026-01-01 16:00:00 UTC（秒级与毫秒级均应按 UTC 格式化）
-        assert_eq!(format_lastmod(1_767_283_200), Some("2026-01-01".to_string()));
-        assert_eq!(format_lastmod(1_767_283_200_000), Some("2026-01-01".to_string()));
+        assert_eq!(
+            format_lastmod(1_767_283_200),
+            Some("2026-01-01".to_string())
+        );
+        assert_eq!(
+            format_lastmod(1_767_283_200_000),
+            Some("2026-01-01".to_string())
+        );
         // 2026-01-02 00:00:00 UTC
-        assert_eq!(format_lastmod(1_767_312_000), Some("2026-01-02".to_string()));
+        assert_eq!(
+            format_lastmod(1_767_312_000),
+            Some("2026-01-02".to_string())
+        );
     }
 
     #[test]
@@ -831,21 +883,37 @@ mod tests {
         // 1. 合法图片返回 200 与正确 MIME
         let resp = app
             .clone()
-            .oneshot(Request::builder().uri("/style-assets/assets/logo.png").body(Body::empty()).unwrap())
+            .oneshot(
+                Request::builder()
+                    .uri("/style-assets/assets/logo.png")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
-        assert_eq!(resp.headers().get(header::CONTENT_TYPE).unwrap(), "image/png");
+        assert_eq!(
+            resp.headers().get(header::CONTENT_TYPE).unwrap(),
+            "image/png"
+        );
         let body = axum::body::to_bytes(resp.into_body(), 1024).await.unwrap();
         assert_eq!(&body[..], b"PNG_BYTES");
 
         let resp = app
             .clone()
-            .oneshot(Request::builder().uri("/style-assets/assets/icon.svg").body(Body::empty()).unwrap())
+            .oneshot(
+                Request::builder()
+                    .uri("/style-assets/assets/icon.svg")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
-        assert_eq!(resp.headers().get(header::CONTENT_TYPE).unwrap(), "image/svg+xml");
+        assert_eq!(
+            resp.headers().get(header::CONTENT_TYPE).unwrap(),
+            "image/svg+xml"
+        );
 
         // 2. 合法字体返回 200 与正确 MIME
         let resp = app
@@ -859,7 +927,10 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
-        assert_eq!(resp.headers().get(header::CONTENT_TYPE).unwrap(), "font/woff2");
+        assert_eq!(
+            resp.headers().get(header::CONTENT_TYPE).unwrap(),
+            "font/woff2"
+        );
         let body = axum::body::to_bytes(resp.into_body(), 1024).await.unwrap();
         assert_eq!(&body[..], b"WOFF2_BYTES");
 
@@ -885,7 +956,12 @@ mod tests {
             ] {
                 let resp = app
                     .clone()
-                    .oneshot(Request::builder().uri(link_uri).body(Body::empty()).unwrap())
+                    .oneshot(
+                        Request::builder()
+                            .uri(link_uri)
+                            .body(Body::empty())
+                            .unwrap(),
+                    )
                     .await
                     .unwrap();
                 assert_eq!(resp.status(), StatusCode::NOT_FOUND, "uri={link_uri}");
@@ -912,7 +988,12 @@ mod tests {
         ] {
             let resp = app
                 .clone()
-                .oneshot(Request::builder().uri(oversized_uri).body(Body::empty()).unwrap())
+                .oneshot(
+                    Request::builder()
+                        .uri(oversized_uri)
+                        .body(Body::empty())
+                        .unwrap(),
+                )
                 .await
                 .unwrap();
             assert_eq!(
@@ -933,7 +1014,10 @@ mod tests {
         if std::fs::rename(&replacement_tmp, &swap_path).is_ok() {
             let resp = serve_opened_style_asset(opened_file, resolved_path).await;
             assert_eq!(resp.status(), StatusCode::OK);
-            assert_eq!(resp.headers().get(header::CONTENT_TYPE).unwrap(), "image/png");
+            assert_eq!(
+                resp.headers().get(header::CONTENT_TYPE).unwrap(),
+                "image/png"
+            );
             let body = axum::body::to_bytes(resp.into_body(), 1024).await.unwrap();
             assert_eq!(&body[..], b"ORIGINAL_PNG_CONTENT");
         }

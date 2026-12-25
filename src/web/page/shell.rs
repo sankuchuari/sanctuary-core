@@ -1,25 +1,15 @@
 //! 全站 HTML 外壳与公共交互容器：Material 3 顶栏、导航栏、SEO 元数据、博主快捷按钮与全局弹窗。
 
 #[allow(unused_imports)]
-use crate::{
-    AppState,
-    config::load_zone_setting,
-    content_db, db,
-    live::LiveSession,
-};
+use super::{cards::*, common::*, markdown::*, shell_css_asset, shell_js_asset};
+#[allow(unused_imports)]
+use crate::{AppState, config::load_zone_setting, content_db, db, live::LiveSession};
 #[allow(unused_imports)]
 use axum::{
     Json,
     extract::{Path, Query, State},
     http::{HeaderMap, header},
     response::{Html, IntoResponse, Redirect, Response},
-};
-#[allow(unused_imports)]
-use super::{
-    cards::*,
-    common::*,
-    markdown::*,
-    shell_css_asset, shell_js_asset,
 };
 
 pub(super) struct ArticleSeoMeta<'a> {
@@ -87,7 +77,12 @@ fn build_theme_policy_init_script(
     )
 }
 
-pub(super) fn m3_shell(page_title: &str, blog_title: &str, right_action_html: &str, body_html: &str) -> String {
+pub(super) fn m3_shell(
+    page_title: &str,
+    blog_title: &str,
+    right_action_html: &str,
+    body_html: &str,
+) -> String {
     m3_shell_with_seo(page_title, blog_title, right_action_html, body_html, None)
 }
 
@@ -119,17 +114,51 @@ pub(super) fn m3_shell_with_seo(
     };
     let pt_trim = page_title.trim();
     let (default_canonical_path, page_desc_fallback) = if pt_trim.contains("说说") {
-        ("/moments", format!("{} 的日常说说与动态碎片，同步自 QQ空间与 X，记录生活瞬间。", owner_label))
+        (
+            "/moments",
+            format!(
+                "{} 的日常说说与动态碎片，同步自 QQ空间与 X，记录生活瞬间。",
+                owner_label
+            ),
+        )
     } else if pt_trim.contains("日志") {
-        ("/logs", format!("{} 的技术笔记、随笔与长文日志，涵盖开发实践与日常思考。", owner_label))
+        (
+            "/logs",
+            format!(
+                "{} 的技术笔记、随笔与长文日志，涵盖开发实践与日常思考。",
+                owner_label
+            ),
+        )
     } else if pt_trim.contains("相册") {
-        ("/albums", format!("{} 的个人相册与影像记录，收集生活中的照片与视频回忆。", owner_label))
+        (
+            "/albums",
+            format!(
+                "{} 的个人相册与影像记录，收集生活中的照片与视频回忆。",
+                owner_label
+            ),
+        )
     } else if pt_trim.contains("留言") {
-        ("/guestbook", format!("{} 的留言板，欢迎来访打卡、交流想法或留下脚印。", owner_label))
-    } else if pt_trim.contains("匿问") || pt_trim.contains("问答") || pt_trim.contains("提问") {
-        ("/ama", format!("向 {} 匿名提问或交流技术、生活与有趣的想法。", owner_label))
+        (
+            "/guestbook",
+            format!(
+                "{} 的留言板，欢迎来访打卡、交流想法或留下脚印。",
+                owner_label
+            ),
+        )
+    } else if pt_trim.contains("匿问") || pt_trim.contains("问答") || pt_trim.contains("提问")
+    {
+        (
+            "/ama",
+            format!("向 {} 匿名提问或交流技术、生活与有趣的想法。", owner_label),
+        )
     } else {
-        ("/", format!("{} 的个人空间：记录日常动态说说、技术随笔与长文日志、摄影相册与匿问我答。", blog_title.trim()))
+        (
+            "/",
+            format!(
+                "{} 的个人空间：记录日常动态说说、技术随笔与长文日志、摄影相册与匿问我答。",
+                blog_title.trim()
+            ),
+        )
     };
     let canonical_path = article_seo
         .as_ref()
@@ -164,7 +193,11 @@ pub(super) fn m3_shell_with_seo(
     let seo_desc = escape_html(&seo_desc_raw);
     let seo_site = escape_html(blog_title.trim());
     let seo_img = escape_html(&format!("{}/owner_source/avatar.jpg", site_origin));
-    let og_type = if article_seo.is_some() { "article" } else { "website" };
+    let og_type = if article_seo.is_some() {
+        "article"
+    } else {
+        "website"
+    };
     let schema_ctx = ["https", "://schema.org"].join("");
     let schema_json = if let Some(ref seo) = article_seo {
         serde_json::json!({
@@ -197,7 +230,9 @@ pub(super) fn m3_shell_with_seo(
                 "image": format!("{}/owner_source/avatar.jpg", site_origin)
             }
         })
-    }.to_string().replace("</", r"<\/");
+    }
+    .to_string()
+    .replace("</", r"<\/");
     let theme_policy_init_script = build_theme_policy_init_script(
         crate::style_pack::active_motion_config(),
         crate::style_pack::active_accessibility_config(),
@@ -364,7 +399,11 @@ pub(super) async fn user_action_btn(state: &AppState, headers: &HeaderMap) -> St
 }
 
 /// 仅当登录账号为博主时渲染右下角圆形 ➕ 悬浮按钮及其左上方弹出选择菜单
-pub(super) async fn owner_fab_html(state: &AppState, headers: &HeaderMap, extra_bottom_px: u32) -> String {
+pub(super) async fn owner_fab_html(
+    state: &AppState,
+    headers: &HeaderMap,
+    extra_bottom_px: u32,
+) -> String {
     if !is_owner_logged_in(state, headers).await {
         return String::new();
     }
@@ -818,7 +857,10 @@ mod tests {
             "data-sc-nav-item=\"albums\"",
             "data-sc-nav-item=\"ama\"",
         ] {
-            assert!(nav.contains(hook), "nav_grid_html 缺少 DOM 契约钩子: {hook}");
+            assert!(
+                nav.contains(hook),
+                "nav_grid_html 缺少 DOM 契约钩子: {hook}"
+            );
         }
 
         let confirm = global_confirm_modal_html();
@@ -911,7 +953,9 @@ mod tests {
         let cursor_js = include_str!("../../../styles/Material-Design-3.style/scripts/cursor.js");
         assert!(cursor_js.contains("window.__isSanctuaryMotionReduced"));
         assert!(cursor_js.contains("cancelAnimationFrame(cursorRafId)"));
-        assert!(cursor_js.contains("document.documentElement.classList.remove('has-custom-cursor')"));
+        assert!(
+            cursor_js.contains("document.documentElement.classList.remove('has-custom-cursor')")
+        );
         assert!(cursor_js.contains("attributeFilter: ['data-motion']"));
     }
 
@@ -952,7 +996,10 @@ mod tests {
         let core_js = include_str!("../../../styles/Material-Design-3.style/scripts/core.js");
         assert!(core_js.contains("window.__syncSanctuaryMotionPolicy = () =>"));
         assert!(
-            core_js.matches("window.__syncSanctuaryMotionPolicy()").count() >= 3,
+            core_js
+                .matches("window.__syncSanctuaryMotionPolicy()")
+                .count()
+                >= 3,
             "initShellDynamicParts, theme toggle, and system preference listeners must all sync motion policy"
         );
     }

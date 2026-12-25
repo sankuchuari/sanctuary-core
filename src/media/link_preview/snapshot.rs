@@ -174,7 +174,8 @@ pub(super) async fn parse_web_snapshot(orig_url: &str, final_url: &str) -> LinkP
             .unwrap_or_default();
         if !snap_img.is_empty() {
             data.cover_image = snap_img;
-            data.extra_meta.insert("snapshot".to_string(), "1".to_string());
+            data.extra_meta
+                .insert("snapshot".to_string(), "1".to_string());
         }
     }
 
@@ -195,4 +196,3 @@ pub(super) async fn parse_web_snapshot(orig_url: &str, final_url: &str) -> LinkP
     }
     data
 }
-

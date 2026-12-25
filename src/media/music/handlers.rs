@@ -299,12 +299,18 @@ mod tests {
     #[test]
     fn parse_music_byte_range_caps_open_and_explicit_ranges() {
         let ten_mb = 10 * 1024 * 1024;
-        assert_eq!(parse_music_byte_range("bytes=0-", ten_mb), Some((0, 512 * 1024 - 1)));
+        assert_eq!(
+            parse_music_byte_range("bytes=0-", ten_mb),
+            Some((0, 512 * 1024 - 1))
+        );
         assert_eq!(
             parse_music_byte_range("bytes=1024-", ten_mb),
             Some((1024, 1024 + 1024 * 1024 - 1))
         );
-        assert_eq!(parse_music_byte_range("bytes=-500", 2000), Some((1500, 1999)));
+        assert_eq!(
+            parse_music_byte_range("bytes=-500", 2000),
+            Some((1500, 1999))
+        );
         assert_eq!(parse_music_byte_range("bytes=2000-", 2000), None);
         assert_eq!(parse_music_byte_range("bytes=500-400", 2000), None);
         assert_eq!(parse_music_byte_range("bytes=0-10", 0), None);

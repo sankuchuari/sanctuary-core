@@ -146,7 +146,10 @@ impl SyncRegistry {
     ) -> Option<Result<ProviderSyncCount, String>> {
         let provider = self.get(id)?;
         if !provider.is_enabled() {
-            return Some(Err(format!("同步源 {} 当前未启用", provider.display_name())));
+            return Some(Err(format!(
+                "同步源 {} 当前未启用",
+                provider.display_name()
+            )));
         }
         Some(provider.sync_incremental(pool).await)
     }
@@ -314,7 +317,10 @@ mod tests {
             Box::pin(async move { res })
         }
 
-        fn rescan_all<'a>(&'a self, _pool: &'a SqlitePool) -> SyncFuture<'a, Result<usize, String>> {
+        fn rescan_all<'a>(
+            &'a self,
+            _pool: &'a SqlitePool,
+        ) -> SyncFuture<'a, Result<usize, String>> {
             let res = self.rescan_result.map_err(|s| s.to_string());
             Box::pin(async move { res })
         }

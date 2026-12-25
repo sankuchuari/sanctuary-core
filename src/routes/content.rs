@@ -49,19 +49,35 @@ pub(crate) async fn api_toggle_like(
     Json(req): Json<LikeReq>,
 ) -> impl IntoResponse {
     let Some(user) = current_user(&state, &headers).await else {
-        return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({ "error": "请先登录" }))).into_response();
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({ "error": "请先登录" })),
+        )
+            .into_response();
     };
-    match content_db::toggle_like(&state.content_pool, &user.id, &user.username, &req.target_type, req.target_id).await {
+    match content_db::toggle_like(
+        &state.content_pool,
+        &user.id,
+        &user.username,
+        &req.target_type,
+        req.target_id,
+    )
+    .await
+    {
         Ok((likes, liked, liked_users)) => Json(serde_json::json!({
             "ok": true,
             "likes": likes,
             "liked": liked,
             "liked_users": liked_users
-        })).into_response(),
-        Err(e) => (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": e }))).into_response(),
+        }))
+        .into_response(),
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": e })),
+        )
+            .into_response(),
     }
 }
-
 
 pub(crate) async fn api_add_comment(
     State(state): State<AppState>,
@@ -70,13 +86,24 @@ pub(crate) async fn api_add_comment(
     Json(req): Json<CommentReq>,
 ) -> impl IntoResponse {
     let Some(user) = current_user(&state, &headers).await else {
-        return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({ "error": "请先登录" }))).into_response();
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({ "error": "请先登录" })),
+        )
+            .into_response();
     };
     if !config::is_owner_username(&user.username) {
         if let Some(until) = check_effective_mute(&state, Some(&user.id), &client_ip).await {
-            let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs() as i64;
             let msg = format!("您已被禁言 {}", format_hhmmss(until - now));
-            return (StatusCode::FORBIDDEN, Json(serde_json::json!({ "error": msg, "muted_until": until }))).into_response();
+            return (
+                StatusCode::FORBIDDEN,
+                Json(serde_json::json!({ "error": msg, "muted_until": until })),
+            )
+                .into_response();
         }
     }
     match content_db::add_comment(
@@ -89,7 +116,9 @@ pub(crate) async fn api_add_comment(
         &req.content,
         req.parent_id.as_deref(),
         req.reply_to.as_deref(),
-    ).await {
+    )
+    .await
+    {
         Ok((comment_uid, created_at)) => {
             if let Some(until) = enforce_anti_spam_after_post(&state, &user).await {
                 return (StatusCode::FORBIDDEN, Json(serde_json::json!({
@@ -106,9 +135,14 @@ pub(crate) async fn api_add_comment(
                 "parent_id": req.parent_id,
                 "reply_to": req.reply_to,
                 "created_at": created_at
-            })).into_response()
+            }))
+            .into_response()
         }
-        Err(e) => (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": e }))).into_response(),
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": e })),
+        )
+            .into_response(),
     }
 }
 
@@ -118,15 +152,30 @@ pub(crate) async fn api_delete_comment(
     Path(comment_uid): Path<String>,
 ) -> impl IntoResponse {
     let Some(user) = current_user(&state, &headers).await else {
-        return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({ "error": "请先登录" }))).into_response();
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({ "error": "请先登录" })),
+        )
+            .into_response();
     };
     let is_owner = config::is_owner_username(&user.username);
-    match content_db::delete_comment(&state.content_pool, &comment_uid, &user.id, &user.username, is_owner).await {
+    match content_db::delete_comment(
+        &state.content_pool,
+        &comment_uid,
+        &user.id,
+        &user.username,
+        is_owner,
+    )
+    .await
+    {
         Ok(_) => Json(serde_json::json!({ "ok": true })).into_response(),
-        Err(e) => (StatusCode::FORBIDDEN, Json(serde_json::json!({ "error": e }))).into_response(),
+        Err(e) => (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({ "error": e })),
+        )
+            .into_response(),
     }
 }
-
 
 pub(crate) async fn guestbook_submit(
     State(state): State<AppState>,
@@ -143,16 +192,27 @@ pub(crate) async fn guestbook_submit(
     let cookie = headers.get(header::COOKIE).and_then(|v| v.to_str().ok());
     let Some(user) = db::get_user_by_cookie(&state.pool, cookie).await else {
         if wants_json {
-            return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({ "error": "请先登录后再留言" }))).into_response();
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(serde_json::json!({ "error": "请先登录后再留言" })),
+            )
+                .into_response();
         }
         return (StatusCode::UNAUTHORIZED, "请先登录后再留言").into_response();
     };
     if !config::is_owner_username(&user.username) {
         if let Some(until) = check_effective_mute(&state, Some(&user.id), &client_ip).await {
-            let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs() as i64;
             let msg = format!("您已被禁言 {}", format_hhmmss(until - now));
             if wants_json {
-                return (StatusCode::FORBIDDEN, Json(serde_json::json!({ "error": msg, "muted_until": until }))).into_response();
+                return (
+                    StatusCode::FORBIDDEN,
+                    Json(serde_json::json!({ "error": msg, "muted_until": until })),
+                )
+                    .into_response();
             }
             return (StatusCode::FORBIDDEN, msg).into_response();
         }
@@ -165,13 +225,20 @@ pub(crate) async fn guestbook_submit(
         &user.avatar_url,
         &form.content,
     )
-        .await
+    .await
     {
         Ok(_) => {
             if let Some(until) = enforce_anti_spam_after_post(&state, &user).await {
-                let msg = format!("短时间内发布过多消息，已自动删除1分钟内发言并禁言 {}", format_hhmmss(config::spam_mute_secs()));
+                let msg = format!(
+                    "短时间内发布过多消息，已自动删除1分钟内发言并禁言 {}",
+                    format_hhmmss(config::spam_mute_secs())
+                );
                 if wants_json {
-                    return (StatusCode::FORBIDDEN, Json(serde_json::json!({ "error": msg, "muted_until": until }))).into_response();
+                    return (
+                        StatusCode::FORBIDDEN,
+                        Json(serde_json::json!({ "error": msg, "muted_until": until })),
+                    )
+                        .into_response();
                 }
                 return (StatusCode::FORBIDDEN, msg).into_response();
             }
@@ -188,14 +255,19 @@ pub(crate) async fn guestbook_submit(
                         "content": form.content.trim(),
                         "created_at": ts
                     }
-                })).into_response()
+                }))
+                .into_response()
             } else {
                 Redirect::to("/guestbook").into_response()
             }
         }
         Err(msg) => {
             if wants_json {
-                (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": msg }))).into_response()
+                (
+                    StatusCode::BAD_REQUEST,
+                    Json(serde_json::json!({ "error": msg })),
+                )
+                    .into_response()
             } else {
                 (StatusCode::BAD_REQUEST, msg).into_response()
             }
@@ -223,8 +295,6 @@ pub(crate) async fn web_update_moment(
         Err(e) => (StatusCode::BAD_REQUEST, e).into_response(),
     }
 }
-
-
 
 pub(crate) async fn web_delete_activity(
     State(state): State<AppState>,
@@ -289,7 +359,6 @@ pub(crate) struct WebZoneSettingReq {
     moment_card_style: Option<String>,
 }
 
-
 pub(crate) async fn web_create_moment(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -327,7 +396,14 @@ pub(crate) async fn web_create_album(
         return (StatusCode::FORBIDDEN, "仅博主本人可创建相册").into_response();
     }
 
-    match content_db::create_album(&state.content_pool, &req.album_name, &req.description, &req.images).await {
+    match content_db::create_album(
+        &state.content_pool,
+        &req.album_name,
+        &req.description,
+        &req.images,
+    )
+    .await
+    {
         Ok(id) => Json(serde_json::json!({ "ok": true, "id": id })).into_response(),
         Err(e) => (StatusCode::BAD_REQUEST, e).into_response(),
     }
@@ -360,11 +436,17 @@ pub(crate) async fn web_update_zone_setting(
     setting.nickname = req.nickname;
     setting.badge = req.badge;
     setting.bio = req.bio;
-    setting.socials = req.socials.into_iter().map(|mut s| {
-        let resolved = config::resolve_social_name_from_url(&s.url);
-        if !resolved.is_empty() { s.name = resolved; }
-        s
-    }).collect();
+    setting.socials = req
+        .socials
+        .into_iter()
+        .map(|mut s| {
+            let resolved = config::resolve_social_name_from_url(&s.url);
+            if !resolved.is_empty() {
+                s.name = resolved;
+            }
+            s
+        })
+        .collect();
     setting.intro_md = req.intro_md;
     if let Some(style) = req.moment_card_style {
         setting.moment_card_style = style;
@@ -379,9 +461,12 @@ pub(crate) async fn web_update_zone_setting(
             if fs::write(&avatar_path, bytes).await.is_ok() {
                 setting.avatar = "avatar.jpg".to_string();
                 generate_circular_favicon().await;
-                let _ = sqlx::query("UPDATE users SET avatar_url = '/owner_source/avatar.jpg' WHERE username = ?1").bind(config::owner_username())
-                    .execute(&state.pool)
-                    .await;
+                let _ = sqlx::query(
+                    "UPDATE users SET avatar_url = '/owner_source/avatar.jpg' WHERE username = ?1",
+                )
+                .bind(config::owner_username())
+                .execute(&state.pool)
+                .await;
                 if let Some(owner) = current_user(&state, &headers).await {
                     content_db::sync_user_profile(
                         &state.content_pool,
@@ -401,7 +486,6 @@ pub(crate) async fn web_update_zone_setting(
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
     }
 }
-
 
 #[derive(Deserialize)]
 pub(crate) struct WebUpdateAlbumMetaReq {
@@ -491,7 +575,7 @@ pub(crate) async fn web_update_album_photo_desc(
         &req.photo_url,
         &req.description,
     )
-        .await
+    .await
     {
         Ok(_) => Json(serde_json::json!({ "ok": true })).into_response(),
         Err(e) => (StatusCode::BAD_REQUEST, e).into_response(),
@@ -547,7 +631,6 @@ pub(crate) async fn web_delete_moment(
     }
 }
 
-
 // 删除 main.rs 第 636~663 行的 DeleteActivityQuery 和重复的 web_delete_activity，
 // 并将文件最后两个函数替换为以下实现：
 
@@ -572,7 +655,7 @@ pub(crate) async fn web_remove_album_photo_item(
         req.activity_id,
         &req.url,
     )
-        .await
+    .await
     {
         Ok(_) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
@@ -599,13 +682,12 @@ pub(crate) async fn web_append_album_activity_photos(
         activity_id,
         &req.urls,
     )
-        .await
+    .await
     {
         Ok(_) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
     }
 }
-
 
 #[derive(Deserialize)]
 pub(crate) struct AmaCreateReq {
@@ -619,7 +701,6 @@ pub(crate) struct AmaAnswerReq {
     answer: String,
 }
 
-
 pub(crate) async fn api_create_ama(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -627,24 +708,46 @@ pub(crate) async fn api_create_ama(
     Json(req): Json<AmaCreateReq>,
 ) -> Response {
     let Some(user) = current_user(&state, &headers).await else {
-        return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({ "error": "请先登录后再提问" }))).into_response();
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({ "error": "请先登录后再提问" })),
+        )
+            .into_response();
     };
     if !config::is_owner_username(&user.username) {
         if let Some(until) = check_effective_mute(&state, Some(&user.id), &client_ip).await {
-            let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs() as i64;
             let msg = format!("您已被禁言 {}", format_hhmmss(until - now));
-            return (StatusCode::FORBIDDEN, Json(serde_json::json!({ "error": msg, "muted_until": until }))).into_response();
+            return (
+                StatusCode::FORBIDDEN,
+                Json(serde_json::json!({ "error": msg, "muted_until": until })),
+            )
+                .into_response();
         }
     }
 
     const PALETTE: &[&str] = &[
-        "#F28B82", "#FBBC04", "#81C995", "#78D9EC", "#A8C7FA",
-        "#C58AF9", "#F48FB1", "#FFAB91", "#80CBC4", "#9FA8DA",
+        "#F28B82", "#FBBC04", "#81C995", "#78D9EC", "#A8C7FA", "#C58AF9", "#F48FB1", "#FFAB91",
+        "#80CBC4", "#9FA8DA",
     ];
-    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().subsec_nanos() as usize;
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .subsec_nanos() as usize;
     let bg = PALETTE[nanos % PALETTE.len()];
 
-    match content_db::create_ama_question(&state.content_pool, &user.id, &req.question, &req.card_style, bg).await {
+    match content_db::create_ama_question(
+        &state.content_pool,
+        &user.id,
+        &req.question,
+        &req.card_style,
+        bg,
+    )
+    .await
+    {
         Ok(id) => {
             if let Some(until) = enforce_anti_spam_after_post(&state, &user).await {
                 return (StatusCode::FORBIDDEN, Json(serde_json::json!({
@@ -660,9 +763,14 @@ pub(crate) async fn api_create_ama(
                 "card_style": style_slug,
                 "avatar_bg": bg,
                 "views": 1
-            })).into_response()
+            }))
+            .into_response()
         }
-        Err(e) => (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": e }))).into_response(),
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": e })),
+        )
+            .into_response(),
     }
 }
 
@@ -677,7 +785,11 @@ pub(crate) async fn api_answer_ama(
     }
     match content_db::answer_ama_question(&state.content_pool, id, &req.answer).await {
         Ok(_) => Json(serde_json::json!({ "ok": true })).into_response(),
-        Err(e) => (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": e }))).into_response(),
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": e })),
+        )
+            .into_response(),
     }
 }
 
@@ -694,4 +806,3 @@ pub(crate) async fn api_delete_ama(
         Err(e) => (StatusCode::BAD_REQUEST, e).into_response(),
     }
 }
-

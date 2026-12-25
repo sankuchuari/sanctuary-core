@@ -67,7 +67,17 @@ pub async fn create_x_moment(
         return Ok(None);
     }
     let id = res.last_insert_rowid();
-    record_activity(pool, "moment", "moment", id, "", text, &images_json, created_at).await;
+    record_activity(
+        pool,
+        "moment",
+        "moment",
+        id,
+        "",
+        text,
+        &images_json,
+        created_at,
+    )
+    .await;
     Ok(Some(id))
 }
 
@@ -173,13 +183,18 @@ pub async fn create_qzone_moment(
             .await
             .map_err(|e| e.to_string())?;
     if let Some((existing_id, old_images_json, ts_dir, old_created_at, old_quoted_json)) = exists {
-        let has_hotlink = old_images_json.contains("http://") || old_images_json.contains("https://");
-        let new_is_local = !new_images_json.contains("http://") && !new_images_json.contains("https://");
+        let has_hotlink =
+            old_images_json.contains("http://") || old_images_json.contains("https://");
+        let new_is_local =
+            !new_images_json.contains("http://") && !new_images_json.contains("https://");
         let old_urls: Vec<String> = serde_json::from_str(&old_images_json).unwrap_or_default();
         let old_len = old_urls.len();
         let is_vid_url = |u: &str| {
             let l = u.to_lowercase();
-            l.ends_with(".mp4") || l.ends_with(".mov") || l.ends_with(".webm") || l.ends_with(".m4v")
+            l.ends_with(".mp4")
+                || l.ends_with(".mov")
+                || l.ends_with(".webm")
+                || l.ends_with(".m4v")
         };
         let old_vid_cnt = old_urls.iter().filter(|u| is_vid_url(u)).count();
         let new_vid_cnt = image_urls.iter().filter(|u| is_vid_url(u)).count();
@@ -225,7 +240,10 @@ pub async fn create_qzone_moment(
             .await;
         }
         // 若旧正文因“展开查看全文”被截断而新正文更完整，则自动补全
-        let content_path = PathBuf::from(ZONE_SOURCE_DIR).join("text").join(&ts_dir).join("content.txt");
+        let content_path = PathBuf::from(ZONE_SOURCE_DIR)
+            .join("text")
+            .join(&ts_dir)
+            .join("content.txt");
         if let Ok(old_text) = fs::read_to_string(&content_path).await {
             if text.trim().chars().count() > old_text.trim().chars().count() {
                 let _ = fs::write(&content_path, text).await;
@@ -239,7 +257,9 @@ pub async fn create_qzone_moment(
             }
         }
         // 若旧时间精确到日（00:00 CST）而新时间来自 /main 且包含具体时分，则升级发布时间
-        if created_at > 0 && is_cst_midnight(old_created_at) && !is_cst_midnight(created_at)
+        if created_at > 0
+            && is_cst_midnight(old_created_at)
+            && !is_cst_midnight(created_at)
             && cst_day_key(old_created_at) == cst_day_key(created_at)
         {
             let _ = sqlx::query("UPDATE moments SET created_at = ?1 WHERE id = ?2")
@@ -290,7 +310,17 @@ pub async fn create_qzone_moment(
         return Ok(None);
     }
     let id = res.last_insert_rowid();
-    record_activity(pool, "moment", "moment", id, "", text, &images_json, created_at).await;
+    record_activity(
+        pool,
+        "moment",
+        "moment",
+        id,
+        "",
+        text,
+        &images_json,
+        created_at,
+    )
+    .await;
     Ok(Some(id))
 }
 
@@ -305,12 +335,13 @@ pub async fn create_qzone_diary(
     if ext_id.is_empty() {
         return Ok(None);
     }
-    let exists: Option<(i64, String, i64, String)> =
-        sqlx::query_as("SELECT id, markdown, created_at, ts_dir FROM diaries WHERE external_id = ?1 LIMIT 1")
-            .bind(ext_id)
-            .fetch_optional(pool)
-            .await
-            .map_err(|e| e.to_string())?;
+    let exists: Option<(i64, String, i64, String)> = sqlx::query_as(
+        "SELECT id, markdown, created_at, ts_dir FROM diaries WHERE external_id = ?1 LIMIT 1",
+    )
+    .bind(ext_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| e.to_string())?;
     if let Some((existing_id, old_md, old_created_at, ts_dir)) = exists {
         let old_empty = old_md.trim().len() < 40;
         let has_hotlink = old_md.contains("qpic.cn") || old_md.contains("photo.store.qq.com");
@@ -343,14 +374,16 @@ pub async fn create_qzone_diary(
             .await;
         }
         // 修复之前未能解析出正确发布时间（落到同步当天）或标题含时间的日志日期
-        if created_at > 0 && old_created_at != created_at
+        if created_at > 0
+            && old_created_at != created_at
             && (old_title_dirty || created_at < old_created_at - 3600)
         {
-            let _ = sqlx::query("UPDATE diaries SET created_at = ?1, updated_at = ?1 WHERE id = ?2")
-                .bind(created_at)
-                .bind(existing_id)
-                .execute(pool)
-                .await;
+            let _ =
+                sqlx::query("UPDATE diaries SET created_at = ?1, updated_at = ?1 WHERE id = ?2")
+                    .bind(created_at)
+                    .bind(existing_id)
+                    .execute(pool)
+                    .await;
             let _ = sqlx::query(
                 "UPDATE activities SET created_at = ?1 WHERE target_type = 'diary' AND target_id = ?2",
             )
@@ -392,7 +425,10 @@ pub async fn create_qzone_diary(
     }
     let id = res.last_insert_rowid();
     let (title, summary) = extract_diary_title_and_summary(markdown);
-    record_activity(pool, "diary", "diary", id, &title, &summary, "[]", created_at).await;
+    record_activity(
+        pool, "diary", "diary", id, &title, &summary, "[]", created_at,
+    )
+    .await;
     Ok(Some(id))
 }
 
@@ -410,20 +446,43 @@ pub async fn create_qzone_album(
         return Ok(None);
     }
     let new_images_json = serde_json::to_string(image_urls).unwrap_or_else(|_| "[]".into());
-    let exists: Option<(i64, String, String)> =
-        sqlx::query_as("SELECT id, images_json, description FROM albums WHERE external_id = ?1 LIMIT 1")
-            .bind(ext_id)
-            .fetch_optional(pool)
-            .await
-            .map_err(|e| e.to_string())?;
+    let exists: Option<(i64, String, String)> = sqlx::query_as(
+        "SELECT id, images_json, description FROM albums WHERE external_id = ?1 LIMIT 1",
+    )
+    .bind(ext_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| e.to_string())?;
     if let Some((existing_id, old_images_json, old_desc)) = exists {
         let old_urls: Vec<String> = serde_json::from_str(&old_images_json).unwrap_or_default();
         let old_len = old_urls.len();
-        let old_vid_cnt = old_urls.iter().filter(|u| u.to_lowercase().ends_with(".mp4") || u.to_lowercase().ends_with(".mov") || u.to_lowercase().ends_with(".webm")).count();
-        let new_vid_cnt = image_urls.iter().filter(|u| u.to_lowercase().ends_with(".mp4") || u.to_lowercase().ends_with(".mov") || u.to_lowercase().ends_with(".webm")).count();
-        let has_hotlink = old_images_json.contains("http://") || old_images_json.contains("https://");
-        let new_is_local = !new_images_json.contains("http://") && !new_images_json.contains("https://");
-        if !image_urls.is_empty() && new_is_local && (has_hotlink || image_urls.len() > old_len || new_vid_cnt > old_vid_cnt || image_urls != old_urls.as_slice()) {
+        let old_vid_cnt = old_urls
+            .iter()
+            .filter(|u| {
+                u.to_lowercase().ends_with(".mp4")
+                    || u.to_lowercase().ends_with(".mov")
+                    || u.to_lowercase().ends_with(".webm")
+            })
+            .count();
+        let new_vid_cnt = image_urls
+            .iter()
+            .filter(|u| {
+                u.to_lowercase().ends_with(".mp4")
+                    || u.to_lowercase().ends_with(".mov")
+                    || u.to_lowercase().ends_with(".webm")
+            })
+            .count();
+        let has_hotlink =
+            old_images_json.contains("http://") || old_images_json.contains("https://");
+        let new_is_local =
+            !new_images_json.contains("http://") && !new_images_json.contains("https://");
+        if !image_urls.is_empty()
+            && new_is_local
+            && (has_hotlink
+                || image_urls.len() > old_len
+                || new_vid_cnt > old_vid_cnt
+                || image_urls != old_urls.as_slice())
+        {
             let mut meta_map: HashMap<String, PhotoMeta> = HashMap::new();
             for u in image_urls {
                 meta_map.insert(
@@ -523,7 +582,17 @@ pub async fn create_qzone_album(
     } else {
         description.trim().to_string()
     };
-    record_activity(pool, "album_create", "album", id, name, &summary, &images_json, created_at).await;
+    record_activity(
+        pool,
+        "album_create",
+        "album",
+        id,
+        name,
+        &summary,
+        &images_json,
+        created_at,
+    )
+    .await;
     Ok(Some(id))
 }
 
@@ -569,7 +638,9 @@ async fn local_media_url_exists_on_disk(url: &str, allowed_subdir: &str) -> bool
     if rel.is_empty() || rel.contains("..") {
         return false;
     }
-    let file_path = PathBuf::from(ZONE_SOURCE_DIR).join(allowed_subdir).join(rel);
+    let file_path = PathBuf::from(ZONE_SOURCE_DIR)
+        .join(allowed_subdir)
+        .join(rel);
     fs::metadata(&file_path)
         .await
         .map(|m| m.is_file() && m.len() > 0)
@@ -658,21 +729,22 @@ pub async fn backfill_qzone_moment_quote_url(
         return Ok(false);
     }
     qt.url = clean_url.to_string();
-    let updated = serde_json::to_string(&qt)
-        .map_err(|e| format!("序列化 quoted_json 失败: {}", e))?;
-    sqlx::query(
-        "UPDATE moments SET quoted_json = ?1 WHERE source = 'qzone' AND external_id = ?2",
-    )
-    .bind(&updated)
-    .bind(ext_id)
-    .execute(pool)
-    .await
-    .map_err(|e| format!("回填 quoted_json.url 失败: {}", e))?;
+    let updated =
+        serde_json::to_string(&qt).map_err(|e| format!("序列化 quoted_json 失败: {}", e))?;
+    sqlx::query("UPDATE moments SET quoted_json = ?1 WHERE source = 'qzone' AND external_id = ?2")
+        .bind(&updated)
+        .bind(ext_id)
+        .execute(pool)
+        .await
+        .map_err(|e| format!("回填 quoted_json.url 失败: {}", e))?;
     Ok(true)
 }
 
 /// 检查已有 QQ 空间相册是否已完备（无外链且全部本地文件存在），若完备则返回本地媒体数量
-pub async fn get_qzone_album_localized_count(pool: &SqlitePool, external_id: &str) -> Option<usize> {
+pub async fn get_qzone_album_localized_count(
+    pool: &SqlitePool,
+    external_id: &str,
+) -> Option<usize> {
     let ext_id = external_id.trim();
     if ext_id.is_empty() {
         return None;
@@ -752,7 +824,8 @@ pub async fn replace_qzone_album_media(
     let old_urls: Vec<String> = serde_json::from_str(&old_images_json).unwrap_or_default();
     let old_len = old_urls.len();
     let new_len = new_image_urls.len();
-    let new_set: std::collections::HashSet<&str> = new_image_urls.iter().map(|s| s.as_str()).collect();
+    let new_set: std::collections::HashSet<&str> =
+        new_image_urls.iter().map(|s| s.as_str()).collect();
     for old_u in &old_urls {
         if !new_set.contains(old_u.as_str()) {
             if let Some(rel) = old_u.strip_prefix('/') {
@@ -829,7 +902,9 @@ mod tests {
         assert_eq!(get_sync_state(&pool, "k1").await, None);
 
         assert_eq!(get_x_last_tweet_id(&pool).await, None);
-        set_x_last_tweet_id(&pool, "1890000000000000001").await.unwrap();
+        set_x_last_tweet_id(&pool, "1890000000000000001")
+            .await
+            .unwrap();
         assert_eq!(
             get_x_last_tweet_id(&pool).await,
             Some("1890000000000000001".to_string())

@@ -91,10 +91,8 @@ pub(super) fn parse_bilibili_video(orig_url: &str, final_url: &str) -> LinkPrevi
                     .unwrap_or("")
                     .trim()
                     .to_string();
-                data.description = truncate_chars(
-                    v.get("desc").and_then(|x| x.as_str()).unwrap_or(""),
-                    120,
-                );
+                data.description =
+                    truncate_chars(v.get("desc").and_then(|x| x.as_str()).unwrap_or(""), 120);
                 let pic = normalize_remote_url(
                     v.get("pic").and_then(|x| x.as_str()).unwrap_or(""),
                     final_url,
@@ -319,7 +317,8 @@ pub(super) fn parse_music(orig_url: &str, final_url: &str) -> LinkPreviewData {
         }
     }
 
-    let fetch_target = if labels_end_with(&l, &["music", "163", "com"]) && final_url.contains("/#/") {
+    let fetch_target = if labels_end_with(&l, &["music", "163", "com"]) && final_url.contains("/#/")
+    {
         final_url.replace("/#/", "/")
     } else {
         final_url.to_string()
@@ -339,7 +338,11 @@ pub(super) fn parse_music(orig_url: &str, final_url: &str) -> LinkPreviewData {
                     data.author_name = meta.author;
                 } else if !meta.description.is_empty() {
                     if let Some(after) = meta.description.strip_prefix("歌手：") {
-                        let a = after.split(['。', '，', '.', ',']).next().unwrap_or("").trim();
+                        let a = after
+                            .split(['。', '，', '.', ','])
+                            .next()
+                            .unwrap_or("")
+                            .trim();
                         if !a.is_empty() {
                             data.author_name = a.to_string();
                         }
@@ -387,11 +390,7 @@ pub(super) fn parse_xiaohongshu(orig_url: &str, final_url: &str) -> LinkPreviewD
 
     if let Some(html) = curl_fetch_text(final_url, Some(&xhs_ref), 640 * 1024) {
         let meta = extract_html_meta(&html);
-        data.title = meta
-            .title
-            .trim_end_matches(" - 小红书")
-            .trim()
-            .to_string();
+        data.title = meta.title.trim_end_matches(" - 小红书").trim().to_string();
         data.description = truncate_chars(&meta.description, 120);
         if !meta.image.is_empty() {
             let pic = normalize_remote_url(&meta.image, final_url);
@@ -419,7 +418,8 @@ pub(super) fn parse_x_post(orig_url: &str, final_url: &str) -> LinkPreviewData {
     if let Some((_, path)) = extract_host_and_path(final_url) {
         if let Some(first_seg) = path.split('/').find(|s| !s.is_empty()) {
             let clean = first_seg.split('?').next().unwrap_or(first_seg);
-            if !clean.is_empty() && !matches!(clean, "i" | "home" | "explore" | "search" | "intent") {
+            if !clean.is_empty() && !matches!(clean, "i" | "home" | "explore" | "search" | "intent")
+            {
                 data.author_handle = format!("@{}", clean);
             }
         }
@@ -427,7 +427,10 @@ pub(super) fn parse_x_post(orig_url: &str, final_url: &str) -> LinkPreviewData {
 
     let oembed_url = https_url_labels(
         &["publish", "twitter", "com"],
-        &format!("/oembed?omit_script=true&url={}", url_encode_component(final_url)),
+        &format!(
+            "/oembed?omit_script=true&url={}",
+            url_encode_component(final_url)
+        ),
     );
     if let Some(json) = curl_fetch_json(&oembed_url, None, &[]) {
         if let Some(name) = json.get("author_name").and_then(|x| x.as_str()) {
@@ -446,8 +449,10 @@ pub(super) fn parse_x_post(orig_url: &str, final_url: &str) -> LinkPreviewData {
                 if let Some(gt) = low[p_start..].find('>') {
                     let body_start = p_start + gt + 1;
                     if let Some(p_end) = low[body_start..].find("</p>") {
-                        data.description =
-                            truncate_chars(&strip_html_tags(&embed_html[body_start..body_start + p_end]), 280);
+                        data.description = truncate_chars(
+                            &strip_html_tags(&embed_html[body_start..body_start + p_end]),
+                            280,
+                        );
                     }
                 }
             }
@@ -528,7 +533,10 @@ pub(super) fn parse_youtube(orig_url: &str, final_url: &str) -> LinkPreviewData 
 
     let oembed = https_url_labels(
         &["www", "youtube", "com"],
-        &format!("/oembed?format=json&url={}", url_encode_component(final_url)),
+        &format!(
+            "/oembed?format=json&url={}",
+            url_encode_component(final_url)
+        ),
     );
     if let Some(json) = curl_fetch_json(&oembed, None, &[]) {
         if let Some(t) = json.get("title").and_then(|x| x.as_str()) {
@@ -544,7 +552,10 @@ pub(super) fn parse_youtube(orig_url: &str, final_url: &str) -> LinkPreviewData 
 
     if data.cover_image.is_empty() {
         if let Some(vid) = extract_youtube_id(final_url) {
-            let thumb = https_url_labels(&["i", "ytimg", "com"], &format!("/vi/{}/hqdefault.jpg", vid));
+            let thumb = https_url_labels(
+                &["i", "ytimg", "com"],
+                &format!("/vi/{}/hqdefault.jpg", vid),
+            );
             data.cover_image = cache_remote_image(&thumb, None);
         }
     }
@@ -553,7 +564,8 @@ pub(super) fn parse_youtube(orig_url: &str, final_url: &str) -> LinkPreviewData 
             let meta = extract_html_meta(&html);
             data.title = meta.title.trim_end_matches(" - YouTube").trim().to_string();
             if data.cover_image.is_empty() && !meta.image.is_empty() {
-                data.cover_image = cache_remote_image(&normalize_remote_url(&meta.image, final_url), None);
+                data.cover_image =
+                    cache_remote_image(&normalize_remote_url(&meta.image, final_url), None);
             }
         }
     }
@@ -690,7 +702,9 @@ pub(super) fn parse_github(orig_url: &str, final_url: &str) -> LinkPreviewData {
             if let Some(full) = json.get("full_name").and_then(|x| x.as_str()) {
                 data.title = full.to_string();
                 data.description = truncate_chars(
-                    json.get("description").and_then(|x| x.as_str()).unwrap_or(""),
+                    json.get("description")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or(""),
                     140,
                 );
                 if let Some(owner) = json.get("owner") {
@@ -705,14 +719,17 @@ pub(super) fn parse_github(orig_url: &str, final_url: &str) -> LinkPreviewData {
                 }
                 if let Some(lang) = json.get("language").and_then(|x| x.as_str()) {
                     if !lang.is_empty() {
-                        data.extra_meta.insert("language".to_string(), lang.to_string());
+                        data.extra_meta
+                            .insert("language".to_string(), lang.to_string());
                     }
                 }
                 if let Some(stars) = json.get("stargazers_count").and_then(|x| x.as_i64()) {
-                    data.extra_meta.insert("stars".to_string(), format_compact_num(stars));
+                    data.extra_meta
+                        .insert("stars".to_string(), format_compact_num(stars));
                 }
                 if let Some(forks) = json.get("forks_count").and_then(|x| x.as_i64()) {
-                    data.extra_meta.insert("forks".to_string(), format_compact_num(forks));
+                    data.extra_meta
+                        .insert("forks".to_string(), format_compact_num(forks));
                 }
             }
         }
@@ -724,10 +741,8 @@ pub(super) fn parse_github(orig_url: &str, final_url: &str) -> LinkPreviewData {
                 data.title = name.to_string();
                 data.author_name = login.to_string();
                 data.author_handle = format!("@{}", login);
-                data.description = truncate_chars(
-                    json.get("bio").and_then(|x| x.as_str()).unwrap_or(""),
-                    140,
-                );
+                data.description =
+                    truncate_chars(json.get("bio").and_then(|x| x.as_str()).unwrap_or(""), 140);
                 if let Some(av) = json.get("avatar_url").and_then(|x| x.as_str()) {
                     data.author_avatar = cache_remote_image(av, None);
                 }
@@ -744,7 +759,8 @@ pub(super) fn parse_github(orig_url: &str, final_url: &str) -> LinkPreviewData {
             data.title = meta.title.trim_end_matches(" · GitHub").trim().to_string();
             data.description = truncate_chars(&meta.description, 140);
             if !meta.image.is_empty() {
-                data.cover_image = cache_remote_image(&normalize_remote_url(&meta.image, final_url), None);
+                data.cover_image =
+                    cache_remote_image(&normalize_remote_url(&meta.image, final_url), None);
             }
         }
     }
@@ -757,4 +773,3 @@ pub(super) fn parse_github(orig_url: &str, final_url: &str) -> LinkPreviewData {
     }
     data
 }
-

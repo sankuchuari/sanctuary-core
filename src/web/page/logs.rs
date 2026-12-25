@@ -1,26 +1,15 @@
 //! 日志列表页（`/logs`）与日志详情页（`/log/:id`）。
 
 #[allow(unused_imports)]
-use crate::{
-    AppState,
-    config::load_zone_setting,
-    content_db, db,
-    live::LiveSession,
-};
+use super::{cards::*, common::*, markdown::*, shell::*, shell_css_asset, shell_js_asset};
+#[allow(unused_imports)]
+use crate::{AppState, config::load_zone_setting, content_db, db, live::LiveSession};
 #[allow(unused_imports)]
 use axum::{
     Json,
     extract::{Path, Query, State},
     http::{HeaderMap, header},
     response::{Html, IntoResponse, Redirect, Response},
-};
-#[allow(unused_imports)]
-use super::{
-    cards::*,
-    common::*,
-    markdown::*,
-    shell::*,
-    shell_css_asset, shell_js_asset,
 };
 
 /// 3. 日志列表页 `/logs`（左侧 TIMELINE 滚动高亮侧边栏 + 右侧时间线卡片）
@@ -84,7 +73,7 @@ pub async fn logs_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
             )
         };
 
-        cards_html.push_str(&render_diary_preview_card(d, owner_name, true,is_owner));
+        cards_html.push_str(&render_diary_preview_card(d, owner_name, true, is_owner));
     }
 
     let logs_layout_html = if diaries.is_empty() {
@@ -588,8 +577,13 @@ pub async fn log_detail_page(
         .collect::<Vec<_>>()
         .join("");
 
-    let meta_row_html =
-        render_diary_meta_items(Some(owner_name), diary.created_at, diary.updated_at, &meta.body, &diary.source);
+    let meta_row_html = render_diary_meta_items(
+        Some(owner_name),
+        diary.created_at,
+        diary.updated_at,
+        &meta.body,
+        &diary.source,
+    );
 
     let edit_btn_html = if is_owner {
         format!(
@@ -615,10 +609,18 @@ pub async fn log_detail_page(
     } else {
         false
     };
-    let comments = content_db::list_comments_with_activity(&state.content_pool, "diary", diary.id).await;
+    let comments =
+        content_db::list_comments_with_activity(&state.content_pool, "diary", diary.id).await;
     let diary_like_btn = render_like_pill_btn("diary", diary.id, diary.likes, liked);
-    let comments_section_html =
-        render_comments_section("diary", diary.id, &comments, can_comment, current_username, current_user_id, is_owner);
+    let comments_section_html = render_comments_section(
+        "diary",
+        diary.id,
+        &comments,
+        can_comment,
+        current_username,
+        current_user_id,
+        is_owner,
+    );
 
     let body = format!(
         r#"

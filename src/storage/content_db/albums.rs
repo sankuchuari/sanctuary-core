@@ -7,7 +7,7 @@ use super::{
     new_uid, now_secs, save_base64_images, write_empty_comments_json,
 };
 use crate::config::ZONE_SOURCE_DIR;
-use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use sqlx::SqlitePool;
 use std::{collections::HashMap, path::PathBuf};
 use tokio::fs;
@@ -69,7 +69,17 @@ pub async fn create_album(
     } else {
         description.trim().to_string()
     };
-    record_activity(pool, "album_create", "album", id, name, &summary, &images_json, ts).await;
+    record_activity(
+        pool,
+        "album_create",
+        "album",
+        id,
+        name,
+        &summary,
+        &images_json,
+        ts,
+    )
+    .await;
     Ok(id)
 }
 
@@ -84,9 +94,9 @@ pub async fn remove_single_photo_from_album_and_activity(
     if let Ok((old_json, old_meta_json)) = sqlx::query_as::<_, (String, String)>(
         "SELECT images_json, photo_meta_json FROM albums WHERE id = ?1",
     )
-        .bind(album_id)
-        .fetch_one(pool)
-        .await
+    .bind(album_id)
+    .fetch_one(pool)
+    .await
     {
         let mut urls: Vec<String> = serde_json::from_str(&old_json).unwrap_or_default();
         urls.retain(|u| u != photo_url);
@@ -114,9 +124,9 @@ pub async fn remove_single_photo_from_album_and_activity(
         if let Ok((act_json, title)) = sqlx::query_as::<_, (String, String)>(
             "SELECT images_json, title FROM activities WHERE id = ?1",
         )
-            .bind(aid)
-            .fetch_one(pool)
-            .await
+        .bind(aid)
+        .fetch_one(pool)
+        .await
         {
             let mut urls: Vec<String> = serde_json::from_str(&act_json).unwrap_or_default();
             urls.retain(|u| u != photo_url);
@@ -150,9 +160,9 @@ pub async fn append_photos_to_album_activity(
     if let Ok((old_json, old_meta_json)) = sqlx::query_as::<_, (String, String)>(
         "SELECT images_json, photo_meta_json FROM albums WHERE id = ?1",
     )
-        .bind(album_id)
-        .fetch_one(pool)
-        .await
+    .bind(album_id)
+    .fetch_one(pool)
+    .await
     {
         let mut urls: Vec<String> = serde_json::from_str(&old_json).unwrap_or_default();
         let mut meta_map: HashMap<String, PhotoMeta> =
@@ -189,9 +199,9 @@ pub async fn append_photos_to_album_activity(
     if let Ok((act_json, title)) = sqlx::query_as::<_, (String, String)>(
         "SELECT images_json, title FROM activities WHERE id = ?1",
     )
-        .bind(activity_id)
-        .fetch_one(pool)
-        .await
+    .bind(activity_id)
+    .fetch_one(pool)
+    .await
     {
         let mut urls: Vec<String> = serde_json::from_str(&act_json).unwrap_or_default();
         urls.extend(new_urls.iter().cloned());
@@ -267,12 +277,12 @@ pub async fn update_album_meta(
         "UPDATE activities SET title = ?1, summary = ?2
          WHERE kind = 'album_create' AND target_type = 'album' AND target_id = ?3",
     )
-        .bind(name)
-        .bind(desc)
-        .bind(album_id)
-        .execute(pool)
-        .await
-        .ok();
+    .bind(name)
+    .bind(desc)
+    .bind(album_id)
+    .execute(pool)
+    .await
+    .ok();
 
     Ok(())
 }
@@ -296,7 +306,9 @@ pub async fn append_album_images(
         .await
         .map_err(|e| format!("查询目标相册失败: {}", e))?;
 
-    let dir = PathBuf::from(ZONE_SOURCE_DIR).join("image").join(&row.ts_dir);
+    let dir = PathBuf::from(ZONE_SOURCE_DIR)
+        .join("image")
+        .join(&row.ts_dir);
     fs::create_dir_all(&dir).await.map_err(|e| e.to_string())?;
 
     let mut existing_urls: Vec<String> = serde_json::from_str(&row.images_json).unwrap_or_default();
@@ -353,11 +365,15 @@ pub async fn append_album_images(
         "album",
         album_id,
         &row.album_name,
-        &format!("向相册《{}》更新了 {} 张照片", row.album_name, added_urls.len()),
+        &format!(
+            "向相册《{}》更新了 {} 张照片",
+            row.album_name,
+            added_urls.len()
+        ),
         &added_json,
         now,
     )
-        .await;
+    .await;
 
     Ok(new_count)
 }
@@ -546,7 +562,8 @@ mod tests {
         let album = get_album_by_id(&pool, 1).await.unwrap();
         assert_eq!(album.album_name, "秋日旅行");
         assert_eq!(album.description, "更新后的描述");
-        let meta: HashMap<String, PhotoMeta> = serde_json::from_str(&album.photo_meta_json).unwrap();
+        let meta: HashMap<String, PhotoMeta> =
+            serde_json::from_str(&album.photo_meta_json).unwrap();
         assert_eq!(meta["/zone_source/image/a1/1.jpg"].description, "银杏大道");
 
         // 软删除后从正常列表消失并进入回收站

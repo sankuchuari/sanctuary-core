@@ -94,9 +94,7 @@ fn strip_tco_links(text: &str) -> String {
                 idx += ch.len_utf8();
                 continue;
             }
-            let tok_end = rest
-                .find(|c: char| c.is_whitespace())
-                .unwrap_or(rest.len());
+            let tok_end = rest.find(|c: char| c.is_whitespace()).unwrap_or(rest.len());
             let token = &rest[..tok_end];
             let lower = token.to_ascii_lowercase();
             if lower.starts_with("https://t.co/") || lower.starts_with("http://t.co/") {
@@ -107,7 +105,11 @@ fn strip_tco_links(text: &str) -> String {
             idx += tok_end;
         }
         if removed_any {
-            out.push(rebuilt.trim_end_matches(|c: char| c == ' ' || c == '\t').to_string());
+            out.push(
+                rebuilt
+                    .trim_end_matches(|c: char| c == ' ' || c == '\t')
+                    .to_string(),
+            );
         } else {
             out.push(rebuilt);
         }
@@ -335,7 +337,12 @@ fn parse_official_media_urls(item: &Value, media_map: &HashMap<String, String>) 
 }
 
 fn fetch_single_tweet_by_id(tweet_id: &str, bearer: &str) -> Result<Value, String> {
-    let url = format!("{}/2/tweets/{}?{}", api_base(), tweet_id, api_tweet_query_params());
+    let url = format!(
+        "{}/2/tweets/{}?{}",
+        api_base(),
+        tweet_id,
+        api_tweet_query_params()
+    );
     curl_x_json(&url, bearer)
 }
 
@@ -353,10 +360,8 @@ fn build_quoted_tweet_from_api(
 
     if let Some(item) = tweets_map.get(quoted_id) {
         let author_id = item.get("author_id").and_then(|v| v.as_str()).unwrap_or("");
-        let (author_name, author_username, author_avatar) = users_map
-            .get(author_id)
-            .cloned()
-            .unwrap_or_default();
+        let (author_name, author_username, author_avatar) =
+            users_map.get(author_id).cloned().unwrap_or_default();
         let raw_text = item.get("text").and_then(|v| v.as_str()).unwrap_or("");
         let text = strip_tco_links(raw_text);
         let media_urls = parse_official_media_urls(item, media_map);
@@ -411,10 +416,8 @@ fn build_quoted_tweet_from_api(
     let sub_tweets = collect_included_tweets_map(&single_val);
 
     let author_id = data.get("author_id").and_then(|v| v.as_str()).unwrap_or("");
-    let (author_name, author_username, author_avatar) = sub_users
-        .get(author_id)
-        .cloned()
-        .unwrap_or_default();
+    let (author_name, author_username, author_avatar) =
+        sub_users.get(author_id).cloned().unwrap_or_default();
     let raw_text = data.get("text").and_then(|v| v.as_str()).unwrap_or("");
     let text = strip_tco_links(raw_text);
     let media_urls = parse_official_media_urls(data, &sub_media);
@@ -569,7 +572,12 @@ fn fetch_tweets_via_official_api(
         }
     }
 
-    Ok(apply_since_and_limit(all_tweets, since_id, since_ts, max_results))
+    Ok(apply_since_and_limit(
+        all_tweets,
+        since_id,
+        since_ts,
+        max_results,
+    ))
 }
 
 fn parse_syndication_quoted(qt: &Value, depth: usize) -> Option<QuotedTweet> {
@@ -774,7 +782,12 @@ fn fetch_tweets_via_syndication(
             quoted_json: serialize_quoted_opt(quoted_opt),
         });
     }
-    Ok(apply_since_and_limit(tweets, since_id, since_ts, max_results))
+    Ok(apply_since_and_limit(
+        tweets,
+        since_id,
+        since_ts,
+        max_results,
+    ))
 }
 
 fn extract_xml_tag(block: &str, tag: &str) -> Option<String> {
@@ -851,7 +864,14 @@ fn fetch_tweets_via_rss(
     max_results: usize,
 ) -> Result<Vec<FetchedTweet>, String> {
     let out = crate::core::new_background_command("curl")
-        .args(["-fsSL", "--max-time", "12", "-A", "SanctuaryCore/1.0", rss_url])
+        .args([
+            "-fsSL",
+            "--max-time",
+            "12",
+            "-A",
+            "SanctuaryCore/1.0",
+            rss_url,
+        ])
         .output()
         .map_err(|e| format!("RSS 请求失败: {}", e))?;
 
@@ -908,7 +928,12 @@ fn fetch_tweets_via_rss(
             quoted_json: "none".to_string(),
         });
     }
-    Ok(apply_since_and_limit(tweets, since_id, since_ts, max_results))
+    Ok(apply_since_and_limit(
+        tweets,
+        since_id,
+        since_ts,
+        max_results,
+    ))
 }
 
 /// 为历史已同步但尚未检测引用推文的 X 说说补拉引用数据（每条最多检测一次）
@@ -1194,4 +1219,3 @@ mod tests {
         assert_eq!(unescape_xml_entities(&raw), "Rust & Axum");
     }
 }
-
