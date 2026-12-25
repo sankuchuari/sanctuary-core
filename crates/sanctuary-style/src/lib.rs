@@ -902,14 +902,14 @@ fn open_file_within_pack_dir(pack_dir: &Path, rel: &str) -> Option<(std::fs::Fil
                 mode: u64,
                 resolve: u64,
             }
+            const RESOLVE_NO_SYMLINKS: u64 = 0x04;
             const RESOLVE_BENEATH: u64 = 0x08;
-            const RESOLVE_NO_SYMLINKS: u64 = 0x10;
 
             let joined = segments.join("/");
             let rel_cstr = CString::new(joined.as_bytes()).ok()?;
             let how = OpenHow {
                 flags: (libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK)
-                    as u64,
+                    as u32 as u64,
                 mode: 0,
                 resolve: RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS,
             };
