@@ -146,7 +146,7 @@
     searchWrap.className = 'cola-search-wrap';
     searchWrap.innerHTML =
       '<div class="cola-search">' +
-        '<input id="colaSearchInput" class="cola-search-input" type="text" placeholder="检索当前页动态或日志..." autocomplete="off">' +
+        '<input id="colaSearchInput" class="cola-search-input" type="text" placeholder="检索动态、日志或说说..." autocomplete="off">' +
         '<button type="button" id="colaSearchBtn" class="cola-search-btn" title="检索" aria-label="检索">' +
           '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>' +
         '</button>' +
@@ -179,12 +179,100 @@
     if (popover) inner.appendChild(popover);
     topBar.appendChild(inner);
 
-    /* Search handler: filters cards in #pjaxMain and scrolls on click */
+    /* Search handler: only searches text content of feed/moments/logs */
     var ipt = document.getElementById('colaSearchInput');
     var btn = document.getElementById('colaSearchBtn');
     var layer = document.getElementById('colaSearchLayer');
     var listEl = document.getElementById('colaSearchList');
     var closeBtn = document.getElementById('colaSearchClose');
+
+    function joinNodeTexts(root, selector) {
+      var nodes = root.querySelectorAll(selector);
+      var parts = [];
+      for (var n = 0; n < nodes.length; n++) {
+        var t = (nodes[n].textContent || '').replace(/\s+/g, ' ').trim();
+        if (t) parts.push(t);
+      }
+      return parts.join(' ');
+    }
+
+    function collectSearchableEntries(main) {
+      if (!main) return [];
+      var entries = [];
+
+      /* 1. Home feed items (#home-feed-container > article) */
+      var homeFeed = main.querySelector('#home-feed-container');
+      if (homeFeed) {
+        var feedCards = homeFeed.querySelectorAll(':scope > article');
+        for (var i = 0; i < feedCards.length; i++) {
+          var card = feedCards[i];
+          var txt = '';
+          var kind = '动态';
+          if (card.classList.contains('log-timeline-card')) {
+            kind = '日志';
+            txt = joinNodeTexts(card, '.log-card-title, .log-card-summary');
+          } else if (card.id && card.id.indexOf('home-moment-') === 0) {
+            kind = '说说';
+            txt = joinNodeTexts(card, '.home-moment-body, .x-quote-text');
+          } else if (card.id && card.id.indexOf('activity-') === 0) {
+            kind = '动态';
+            var divs = card.querySelectorAll(':scope > div');
+            if (divs.length >= 2) {
+              txt = (divs[1].textContent || '').replace(/\s+/g, ' ').trim();
+            }
+          }
+          if (txt) entries.push({ el: card, kind: kind, text: txt });
+        }
+        return entries;
+      }
+
+      /* 2. Moments page (.qz-moment-card) */
+      var momentCards = main.querySelectorAll('.qz-moment-card');
+      if (momentCards.length) {
+        for (var m = 0; m < momentCards.length; m++) {
+          var mTxt = joinNodeTexts(momentCards[m], '.qz-body-text, .x-quote-text');
+          if (mTxt) entries.push({ el: momentCards[m], kind: '说说', text: mTxt });
+        }
+        return entries;
+      }
+
+      /* 3. Logs list page (.log-timeline-card) */
+      var logCards = main.querySelectorAll('.log-timeline-card');
+      if (logCards.length) {
+        for (var l = 0; l < logCards.length; l++) {
+          var lTxt = joinNodeTexts(logCards[l], '.log-card-title, .log-card-summary');
+          if (lTxt) entries.push({ el: logCards[l], kind: '日志', text: lTxt });
+        }
+        return entries;
+      }
+
+      /* 4. Log detail page (#logArticleBody) */
+      var logBody = main.querySelector('#logArticleBody');
+      if (logBody) {
+        var blocks = logBody.querySelectorAll('h1, h2, h3, h4, p, li, blockquote, pre');
+        for (var b = 0; b < blocks.length; b++) {
+          var bTxt = (blocks[b].textContent || '').replace(/\s+/g, ' ').trim();
+          if (bTxt) entries.push({ el: blocks[b], kind: '日志', text: bTxt });
+        }
+        return entries;
+      }
+
+      /* 5. Activity detail page (/activity/:id) */
+      var actCards = main.querySelectorAll('section.m3-card');
+      for (var a = 0; a < actCards.length; a++) {
+        var ac = actCards[a];
+        if (!ac.querySelector('.activity-tag')) continue;
+        var aTxt = joinNodeTexts(ac, '.md-rich-body, h3, p');
+        if (!aTxt) {
+          var directDivs = ac.querySelectorAll(':scope > div');
+          if (directDivs.length >= 2) {
+            aTxt = (directDivs[1].textContent || '').replace(/\s+/g, ' ').trim();
+          }
+        }
+        if (aTxt) entries.push({ el: ac, kind: '动态', text: aTxt });
+      }
+      return entries;
+    }
 
     function runSearch() {
       var q = (ipt.value || '').trim();
@@ -193,19 +281,24 @@
         return;
       }
       var main = document.getElementById('pjaxMain');
-      var cards = main ? Array.from(main.querySelectorAll('.m3-card, .diary-card, .album-card')) : [];
+      var entries = collectSearchableEntries(main);
       var lower = q.toLowerCase();
       listEl.innerHTML = '';
       var matched = 0;
-      for (var c = 0; c < cards.length; c++) {
-        var card = cards[c];
-        var txt = (card.textContent || '').replace(/\s+/g, ' ').trim();
+      for (var c = 0; c < entries.length; c++) {
+        var entry = entries[c];
+        var txt = entry.text;
         var idx = txt.toLowerCase().indexOf(lower);
         if (idx !== -1) {
           matched++;
           var start = Math.max(0, idx - 14);
-          var snippet = txt.slice(start, idx + q.length + 28);
+          var end = Math.min(txt.length, idx + q.length + 28);
+          var snippet = txt.slice(start, end);
           var li = document.createElement('li');
+          var badge = document.createElement('span');
+          badge.className = 'cola-search-badge';
+          badge.textContent = entry.kind;
+          li.appendChild(badge);
           var before = snippet.slice(0, idx - start);
           var hit = snippet.slice(idx - start, idx - start + q.length);
           var after = snippet.slice(idx - start + q.length);
@@ -213,19 +306,21 @@
           var mk = document.createElement('mark');
           mk.textContent = hit;
           li.appendChild(mk);
-          li.appendChild(document.createTextNode(after + '…'));
-          (function (targetCard) {
+          li.appendChild(document.createTextNode(after + (end < txt.length ? '…' : '')));
+          (function (targetEl) {
             li.addEventListener('click', function () {
               layer.classList.add('hidden');
-              targetCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
             });
-          })(card);
+          })(entry.el);
           listEl.appendChild(li);
           if (matched >= 12) break;
         }
       }
-      if (!matched) {
-        listEl.innerHTML = '<div class="cola-search-empty">当前页面没有匹配到内容</div>';
+      if (!entries.length) {
+        listEl.innerHTML = '<div class="cola-search-empty">当前页面没有可检索的动态、日志或说说</div>';
+      } else if (!matched) {
+        listEl.innerHTML = '<div class="cola-search-empty">未在动态、日志或说说中匹配到内容</div>';
       }
       layer.classList.remove('hidden');
     }
