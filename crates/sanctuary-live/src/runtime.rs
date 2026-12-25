@@ -91,7 +91,11 @@ impl LiveRuntimeHooks for DefaultLiveHooks {
     }
 
     fn find_ffmpeg(&self) -> Option<PathBuf> {
-        let bin = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
+        let bin = if cfg!(windows) {
+            "ffmpeg.exe"
+        } else {
+            "ffmpeg"
+        };
         let path_var = std::env::var_os("PATH")?;
         for dir in std::env::split_paths(&path_var) {
             let candidate = dir.join(bin);

@@ -4,6 +4,7 @@
 //! - 连续超限自动触发短期封禁（429 + Retry-After）
 //! - 限制内存表上限与全局并发数，避免自身被耗尽
 
+use crate::config;
 use axum::{
     extract::{ConnectInfo, Request},
     http::{HeaderValue, StatusCode, header},
@@ -17,7 +18,6 @@ use std::{
     sync::{Mutex, OnceLock},
     time::{Duration, Instant},
 };
-use crate::config;
 use tokio::sync::Semaphore;
 
 const MAX_TRACKED_IPS: usize = 20_000;
@@ -198,9 +198,7 @@ impl ShardedLimiter {
 
     fn check_request(&self, ip: IpAddr, strict_kind: Option<BucketKind>) -> Result<(), u64> {
         let idx = self.shard_index(ip);
-        let mut guard = self.shards[idx]
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut guard = self.shards[idx].lock().unwrap_or_else(|e| e.into_inner());
         if let Err(wait) = guard.check(ip, BucketKind::Global) {
             Err(wait)
         } else if let Some(kind) = strict_kind {
@@ -221,9 +219,7 @@ impl ShardedLimiter {
         ban_duration: Duration,
     ) -> Result<(), u64> {
         let idx = self.shard_index(ip);
-        let mut guard = self.shards[idx]
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut guard = self.shards[idx].lock().unwrap_or_else(|e| e.into_inner());
         guard.check_with_rule(ip, kind, max_req, window, ban_strikes, ban_duration)
     }
 }
@@ -243,9 +239,7 @@ fn classify_request(path: &str, method: &axum::http::Method) -> Option<BucketKin
     if p == "/login" && method == axum::http::Method::POST {
         return Some(BucketKind::Auth);
     }
-    if p == "/api/auth/x"
-        || p == "/api/check_username"
-    {
+    if p == "/api/auth/x" || p == "/api/check_username" {
         return Some(BucketKind::Auth);
     }
     if p == "/api/social_icon"
@@ -260,11 +254,7 @@ fn classify_request(path: &str, method: &axum::http::Method) -> Option<BucketKin
 }
 
 fn too_many_requests(retry_after: u64) -> Response {
-    let mut res = (
-        StatusCode::TOO_MANY_REQUESTS,
-        "请求过于频繁，请稍后再试",
-    )
-        .into_response();
+    let mut res = (StatusCode::TOO_MANY_REQUESTS, "请求过于频繁，请稍后再试").into_response();
     if let Ok(v) = HeaderValue::from_str(&retry_after.to_string()) {
         res.headers_mut().insert(header::RETRY_AFTER, v);
     }
@@ -303,11 +293,7 @@ pub async fn anti_ddos_middleware(req: Request, next: Next) -> Response {
     }
 
     let Ok(_permit) = concurrency_semaphore().try_acquire() else {
-        let mut res = (
-            StatusCode::SERVICE_UNAVAILABLE,
-            "服务繁忙，请稍后重试",
-        )
-            .into_response();
+        let mut res = (StatusCode::SERVICE_UNAVAILABLE, "服务繁忙，请稍后重试").into_response();
         res.headers_mut()
             .insert(header::RETRY_AFTER, HeaderValue::from_static("2"));
         return res;
@@ -383,7 +369,14 @@ mod tests {
         );
         assert!(
             state
-                .check_with_rule(other_ip, BucketKind::Auth, 15, window, ban_strikes, ban_duration)
+                .check_with_rule(
+                    other_ip,
+                    BucketKind::Auth,
+                    15,
+                    window,
+                    ban_strikes,
+                    ban_duration
+                )
                 .is_ok()
         );
     }
@@ -400,9 +393,10 @@ mod tests {
                 std::thread::spawn(move || {
                     let ip = IpAddr::V4(Ipv4Addr::new(198, 51, 100, oct));
                     for _ in 0..5 {
-                        assert!(lim
-                            .check_with_rule(ip, BucketKind::Write, 5, window, 2, ban_duration)
-                            .is_ok());
+                        assert!(
+                            lim.check_with_rule(ip, BucketKind::Write, 5, window, 2, ban_duration)
+                                .is_ok()
+                        );
                     }
                     // 第 6 次触发窗口限流，第 7 次触发封禁
                     let first_err = lim
@@ -422,4 +416,3 @@ mod tests {
         }
     }
 }
-

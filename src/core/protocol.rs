@@ -42,15 +42,9 @@ pub enum DeckPacket {
         moment_card_style: Option<String>,
     },
     /// 配置更新结果回执。
-    SettingUpdated {
-        ok: bool,
-        message: String,
-    },
+    SettingUpdated { ok: bool, message: String },
     /// 创建说说（`images` 为 Base64 或已上传路径数组）。
-    PublishMoment {
-        text: String,
-        images: Vec<String>,
-    },
+    PublishMoment { text: String, images: Vec<String> },
     /// 创建日志（`images` 为 Base64 数组）。
     PublishDiary {
         title: String,
@@ -65,10 +59,7 @@ pub enum DeckPacket {
         images: Vec<String>,
     },
     /// 通用写操作结果回执。
-    ActionResult {
-        ok: bool,
-        message: String,
-    },
+    ActionResult { ok: bool, message: String },
     /// 开启直播会话（支持屏幕、系统音频、麦克风、摄像头 4 项自由组合标记及输出端公网直连信息）。
     StartLive {
         title: String,

@@ -43,7 +43,12 @@ impl LogEntry {
 
     /// 格式化为规范的单行展示文本：`[HH:MM:SS] [Tag] 正文`。
     pub fn formatted_line(&self) -> String {
-        format!("[{}] [{}] {}", self.time_str, self.tag, self.body_without_tag())
+        format!(
+            "[{}] [{}] {}",
+            self.time_str,
+            self.tag,
+            self.body_without_tag()
+        )
     }
 }
 
@@ -116,8 +121,7 @@ pub fn current_log_file() -> Option<PathBuf> {
 
 /// 在指定目录下创建 `YYYY-MM-DD-HH-MM-SS.log` 并启用实时落盘。
 pub fn init_file_logging_in(dir: &Path) -> Result<PathBuf, String> {
-    std::fs::create_dir_all(dir)
-        .map_err(|e| format!("创建日志目录 {:?} 失败: {}", dir, e))?;
+    std::fs::create_dir_all(dir).map_err(|e| format!("创建日志目录 {:?} 失败: {}", dir, e))?;
     let filename = chrono::Local::now()
         .format("%Y-%m-%d-%H-%M-%S.log")
         .to_string();
@@ -158,7 +162,13 @@ fn ansi_color_for(level: &str) -> &'static str {
 
 fn emit_cli(entry: &LogEntry) {
     let color = ansi_color_for(&entry.level);
-    let line = format!("{}[{}] [{}] {}\x1b[0m\n", color, entry.time_str, entry.tag, entry.body_without_tag());
+    let line = format!(
+        "{}[{}] [{}] {}\x1b[0m\n",
+        color,
+        entry.time_str,
+        entry.tag,
+        entry.body_without_tag()
+    );
     let is_err = !entry.level.eq_ignore_ascii_case("INFO");
     if is_err {
         let mut stderr = std::io::stderr().lock();

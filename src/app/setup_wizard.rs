@@ -107,7 +107,9 @@ pub fn detect_system_lang() -> WizardLang {
                 if out.status.success() {
                     let s = String::from_utf8_lossy(&out.stdout);
                     for line in s.lines() {
-                        let t = line.trim().trim_matches(|c| c == '"' || c == ',' || c == ' ');
+                        let t = line
+                            .trim()
+                            .trim_matches(|c| c == '"' || c == ',' || c == ' ');
                         if t.is_empty() || t == "(" || t == ")" {
                             continue;
                         }
@@ -283,7 +285,10 @@ fn validate_core_step_lang(draft: &WizardDraft, lang: WizardLang) -> Result<u16,
     db::validate_owner_password(&draft.owner_password)?;
     if draft.owner_password != draft.owner_password_confirm {
         return Err(lang
-            .t("两次输入的博主登录密码不一致", "The two passwords do not match")
+            .t(
+                "两次输入的博主登录密码不一致",
+                "The two passwords do not match",
+            )
             .to_string());
     }
     if draft.owner_secret.trim().len() < 8 {
@@ -370,10 +375,8 @@ fn validate_community_step_lang(
 }
 
 fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
-    std::fs::create_dir_all(dst)
-        .map_err(|e| format!("创建目标目录 {:?} 失败: {}", dst, e))?;
-    let entries = std::fs::read_dir(src)
-        .map_err(|e| format!("读取目录 {:?} 失败: {}", src, e))?;
+    std::fs::create_dir_all(dst).map_err(|e| format!("创建目标目录 {:?} 失败: {}", dst, e))?;
+    let entries = std::fs::read_dir(src).map_err(|e| format!("读取目录 {:?} 失败: {}", src, e))?;
     for entry in entries {
         let entry = entry.map_err(|e| format!("遍历目录 {:?} 失败: {}", src, e))?;
         let path = entry.path();
@@ -427,8 +430,7 @@ fn ensure_docs_deployed(lang: WizardLang) -> Result<(), String> {
             WizardLang::Zh => EMBEDDED_AGREEMENT_MD,
             WizardLang::En => EMBEDDED_AGREEMENT_EN_MD,
         };
-        std::fs::write(&license_dst, content)
-            .map_err(|e| format!("写入基础协议失败: {}", e))?;
+        std::fs::write(&license_dst, content).map_err(|e| format!("写入基础协议失败: {}", e))?;
     }
     let usage_dst = doc_dir.join("USAGE.md");
     if !usage_dst.exists() {
@@ -490,8 +492,7 @@ pub fn create_desktop_shortcut() -> Result<Option<PathBuf>, String> {
              Categories=Network;Utility;\n",
             exe.display()
         );
-        std::fs::write(&entry_path, content)
-            .map_err(|e| format!("写入桌面快捷方式失败: {}", e))?;
+        std::fs::write(&entry_path, content).map_err(|e| format!("写入桌面快捷方式失败: {}", e))?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -649,7 +650,11 @@ fn apply_wizard_config_lang(draft: &WizardDraft, lang: WizardLang) -> Result<(),
             .as_secs();
         std::fs::write(
             &marker_tmp,
-            format!("version={}\ncompleted_at={}\n", env!("CARGO_PKG_VERSION"), ts),
+            format!(
+                "version={}\ncompleted_at={}\n",
+                env!("CARGO_PKG_VERSION"),
+                ts
+            ),
         )
         .map_err(|e| format!("写入向导完成标记失败: {}", e))?;
         std::fs::rename(&marker_tmp, &marker)
@@ -698,7 +703,10 @@ fn load_usage_text(lang: WizardLang) -> String {
 pub fn purge_user_data_with_rollback() -> Result<Vec<PathBuf>, String> {
     let p = paths::app_paths();
     if p.portable {
-        return Err("当前为便携开发模式，请直接手动删除项目目录或设置 SANCTUARY_PORTABLE=0 后再执行清理".to_string());
+        return Err(
+            "当前为便携开发模式，请直接手动删除项目目录或设置 SANCTUARY_PORTABLE=0 后再执行清理"
+                .to_string(),
+        );
     }
 
     let mut targets = vec![
@@ -725,8 +733,7 @@ pub fn purge_user_data_with_rollback() -> Result<Vec<PathBuf>, String> {
         .unwrap_or_default()
         .as_secs();
     let quarantine = std::env::temp_dir().join(format!("sanctuary-purge-quarantine-{}", ts));
-    std::fs::create_dir_all(&quarantine)
-        .map_err(|e| format!("创建隔离回滚目录失败: {}", e))?;
+    std::fs::create_dir_all(&quarantine).map_err(|e| format!("创建隔离回滚目录失败: {}", e))?;
 
     let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
     for (idx, src) in top_targets.iter().enumerate() {
@@ -797,7 +804,10 @@ impl SetupWizardApp {
         self.usage_text = load_usage_text(self.lang);
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(
             self.lang
-                .t("Sanctuary Core 初始化配置向导", "Sanctuary Core Setup Wizard")
+                .t(
+                    "Sanctuary Core 初始化配置向导",
+                    "Sanctuary Core Setup Wizard",
+                )
                 .to_string(),
         ));
     }
@@ -983,8 +993,7 @@ impl SetupWizardApp {
                     let is_last = row_idx + 1 == rows.len();
                     let (sep_rect, _) =
                         ui.allocate_exact_size(Vec2::new(avail_w, 1.0), egui::Sense::hover());
-                    ui.painter()
-                        .rect_filled(sep_rect, 0.0, p.outline_variant);
+                    ui.painter().rect_filled(sep_rect, 0.0, p.outline_variant);
 
                     Frame::none()
                         .fill(row_bg)
@@ -1065,11 +1074,7 @@ impl SetupWizardApp {
                     .show(ui, |ui| {
                         ui.set_min_width((ui.available_width() - 4.0).max(200.0));
                         if !lang.is_empty() {
-                            ui.label(
-                                RichText::new(lang)
-                                    .font(font_mono(11.0))
-                                    .color(p.primary),
-                            );
+                            ui.label(RichText::new(lang).font(font_mono(11.0)).color(p.primary));
                             ui.add_space(3.0);
                         }
                         ui.add(
@@ -1164,11 +1169,7 @@ impl SetupWizardApp {
                 let indent = (leading_spaces as f32 * 6.0).min(36.0);
                 ui.horizontal_top(|ui| {
                     ui.add_space(indent + 6.0);
-                    ui.label(
-                        RichText::new("•")
-                            .font(font_medium(13.5))
-                            .color(p.primary),
-                    );
+                    ui.label(RichText::new("•").font(font_medium(13.5)).color(p.primary));
                     let job = Self::build_inline_markdown_job(
                         p,
                         item.trim(),
@@ -1182,13 +1183,8 @@ impl SetupWizardApp {
                 continue;
             }
 
-            let job = Self::build_inline_markdown_job(
-                p,
-                trimmed,
-                13.5,
-                p.on_surface_variant,
-                false,
-            );
+            let job =
+                Self::build_inline_markdown_job(p, trimmed, 13.5, p.on_surface_variant, false);
             ui.add(egui::Label::new(job).wrap());
             i += 1;
         }
@@ -1725,7 +1721,10 @@ impl SetupWizardApp {
                         ui,
                         &p,
                         lang.t("触发刷屏后自动禁言时长（秒）", "Auto-mute duration (secs)"),
-                        lang.t("默认 7200（即 2 小时，最小 60 秒）", "Default 7200 (min 60s)"),
+                        lang.t(
+                            "默认 7200（即 2 小时，最小 60 秒）",
+                            "Default 7200 (min 60s)",
+                        ),
                         &mut self.draft.spam_mute_secs,
                         false,
                     );
@@ -1881,8 +1880,7 @@ impl eframe::App for SetupWizardApp {
 
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| match self.step {
                         0 => {
-                            let can_next =
-                                self.agreement_scrolled_bottom && self.agreement_checked;
+                            let can_next = self.agreement_scrolled_bottom && self.agreement_checked;
                             ui.add_enabled_ui(can_next, |ui| {
                                 if draw_m3_pill_button(
                                     ui,
@@ -2079,7 +2077,10 @@ pub fn run_setup_wizard() -> Result<WizardOutcome, String> {
     let outcome = Arc::new(Mutex::new(WizardOutcome::Exit));
     let outcome_clone = outcome.clone();
     let lang = detect_system_lang();
-    let title = lang.t("Sanctuary Core 初始化配置向导", "Sanctuary Core Setup Wizard");
+    let title = lang.t(
+        "Sanctuary Core 初始化配置向导",
+        "Sanctuary Core Setup Wizard",
+    );
 
     let mut viewport = egui::ViewportBuilder::default()
         .with_title(title)
@@ -2101,10 +2102,7 @@ pub fn run_setup_wizard() -> Result<WizardOutcome, String> {
     )
     .map_err(|e| format!("初始化配置向导启动失败: {}", e))?;
 
-    let final_outcome = outcome
-        .lock()
-        .map(|g| *g)
-        .unwrap_or(WizardOutcome::Exit);
+    let final_outcome = outcome.lock().map(|g| *g).unwrap_or(WizardOutcome::Exit);
     Ok(final_outcome)
 }
 
@@ -2190,7 +2188,10 @@ fn run_setup_wizard_cli_inner() -> Result<WizardOutcome, String> {
     }
 
     // Step 1: License Agreement
-    println!("\n[1/8] {}", lang.t("基础协议与免责条款", "License Agreement & Terms of Use"));
+    println!(
+        "\n[1/8] {}",
+        lang.t("基础协议与免责条款", "License Agreement & Terms of Use")
+    );
     let agreement = load_agreement_text(lang);
     let preview_lines: Vec<&str> = agreement.lines().take(24).collect();
     for l in &preview_lines {
@@ -2227,18 +2228,41 @@ fn run_setup_wizard_cli_inner() -> Result<WizardOutcome, String> {
     let mut draft = WizardDraft::default();
     let app_p = paths::app_paths();
     println!("\n[2/8] {}", lang.t("运行目录确认", "Runtime Directories"));
-    println!("  {}: {}", lang.t("配置目录", "Config"), app_p.config_dir.display());
-    println!("  {}: {}", lang.t("数据目录", "Data"), app_p.data_dir.display());
-    println!("  {}: {}", lang.t("数据库目录", "Database"), app_p.db_dir.display());
-    println!("  {}: {}", lang.t("日志目录", "Logs"), app_p.log_dir.display());
-    println!("  {}: {}", lang.t("文档目录", "Docs"), app_p.doc_dir.display());
+    println!(
+        "  {}: {}",
+        lang.t("配置目录", "Config"),
+        app_p.config_dir.display()
+    );
+    println!(
+        "  {}: {}",
+        lang.t("数据目录", "Data"),
+        app_p.data_dir.display()
+    );
+    println!(
+        "  {}: {}",
+        lang.t("数据库目录", "Database"),
+        app_p.db_dir.display()
+    );
+    println!(
+        "  {}: {}",
+        lang.t("日志目录", "Logs"),
+        app_p.log_dir.display()
+    );
+    println!(
+        "  {}: {}",
+        lang.t("文档目录", "Docs"),
+        app_p.doc_dir.display()
+    );
     draft.create_desktop_shortcut = cli_prompt_yes_no(
         lang.t("是否创建桌面快捷方式？", "Create a desktop shortcut?"),
         false,
     )?;
 
     // Step 3: Core config
-    println!("\n[3/8] {}", lang.t("核心账号与端口配置", "Core Account & Server Port"));
+    println!(
+        "\n[3/8] {}",
+        lang.t("核心账号与端口配置", "Core Account & Server Port")
+    );
     loop {
         draft.owner_username = cli_prompt_with_default(
             lang.t("博主用户名 (owner_username)", "Owner Username"),
@@ -2248,10 +2272,8 @@ fn run_setup_wizard_cli_inner() -> Result<WizardOutcome, String> {
             "博主登录密码 (至少8位，含大小写字母、数字和标点): ",
             "Owner Password (>=8 chars: upper, lower, digit, symbol): ",
         ))?;
-        draft.owner_password_confirm = cli_prompt(lang.t(
-            "确认博主登录密码: ",
-            "Confirm Owner Password: ",
-        ))?;
+        draft.owner_password_confirm =
+            cli_prompt(lang.t("确认博主登录密码: ", "Confirm Owner Password: "))?;
         draft.owner_secret = cli_prompt_with_default(
             lang.t("管理密钥 (owner_secret)", "Owner Secret"),
             &draft.owner_secret,
@@ -2261,14 +2283,15 @@ fn run_setup_wizard_cli_inner() -> Result<WizardOutcome, String> {
             &draft.server_port,
         )?;
         draft.import_style_pack = cli_prompt_yes_no(
-            lang.t("是否导入本地个性化 .style 样式包？", "Import a local custom .style pack?"),
+            lang.t(
+                "是否导入本地个性化 .style 样式包？",
+                "Import a local custom .style pack?",
+            ),
             false,
         )?;
         if draft.import_style_pack {
-            draft.style_pack_source_dir = cli_prompt(lang.t(
-                "本地 .style 文件夹路径: ",
-                "Local .style folder path: ",
-            ))?;
+            draft.style_pack_source_dir =
+                cli_prompt(lang.t("本地 .style 文件夹路径: ", "Local .style folder path: "))?;
         }
 
         match validate_core_step_lang(&draft, lang) {
@@ -2286,25 +2309,43 @@ fn run_setup_wizard_cli_inner() -> Result<WizardOutcome, String> {
     // Step 4: Optional features
     println!("\n[4/8] {}", lang.t("可选功能开关", "Optional Features"));
     if cli_prompt_yes_no(
-        lang.t("是否自定义可选功能？（选 N 将保持全部默认开启）", "Customize optional features? (N keeps defaults)"),
+        lang.t(
+            "是否自定义可选功能？（选 N 将保持全部默认开启）",
+            "Customize optional features? (N keeps defaults)",
+        ),
         false,
     )? {
         draft.enable_music = cli_prompt_yes_no(
-            lang.t("开启内置音乐曲库与播放 (enable_music)?", "Enable built-in music library (enable_music)?"),
+            lang.t(
+                "开启内置音乐曲库与播放 (enable_music)?",
+                "Enable built-in music library (enable_music)?",
+            ),
             draft.enable_music,
         )?;
         draft.enable_sync = cli_prompt_yes_no(
-            lang.t("开启 X / QQ 空间同步 (enable_sync)?", "Enable X / Qzone sync (enable_sync)?"),
+            lang.t(
+                "开启 X / QQ 空间同步 (enable_sync)?",
+                "Enable X / Qzone sync (enable_sync)?",
+            ),
             draft.enable_sync,
         )?;
         draft.enable_x_login = cli_prompt_yes_no(
-            lang.t("开启通过 X 登录 (enable_x_login)?", "Enable Sign in with X (enable_x_login)?"),
+            lang.t(
+                "开启通过 X 登录 (enable_x_login)?",
+                "Enable Sign in with X (enable_x_login)?",
+            ),
             draft.enable_x_login,
         )?;
     }
 
     // Step 5: X & QQ Credentials
-    println!("\n[5/8] {}", lang.t("X 与 QQ 同步凭据（可选）", "X & QQ Sync Credentials (Optional)"));
+    println!(
+        "\n[5/8] {}",
+        lang.t(
+            "X 与 QQ 同步凭据（可选）",
+            "X & QQ Sync Credentials (Optional)"
+        )
+    );
     println!(
         "  {}",
         lang.t(
@@ -2313,19 +2354,21 @@ fn run_setup_wizard_cli_inner() -> Result<WizardOutcome, String> {
         )
     );
     if cli_prompt_yes_no(
-        lang.t("是否现在填写 X / QQ 同步凭据？", "Configure X / QQ credentials now?"),
+        lang.t(
+            "是否现在填写 X / QQ 同步凭据？",
+            "Configure X / QQ credentials now?",
+        ),
         false,
     )? {
         draft.x_username = cli_prompt_with_default("X Username", &draft.x_username)?;
         draft.x_bearer_token = cli_prompt_with_default("X Bearer Token", &draft.x_bearer_token)?;
         draft.x_rss_url = cli_prompt_with_default("X RSS URL", &draft.x_rss_url)?;
         draft.supabase_url = cli_prompt_with_default("Supabase URL", &draft.supabase_url)?;
-        draft.supabase_publishable_key = cli_prompt_with_default(
-            "Supabase Publishable Key",
-            &draft.supabase_publishable_key,
-        )?;
+        draft.supabase_publishable_key =
+            cli_prompt_with_default("Supabase Publishable Key", &draft.supabase_publishable_key)?;
         draft.qq_number = cli_prompt_with_default(lang.t("QQ 号", "QQ Number"), &draft.qq_number)?;
-        draft.qq_password = cli_prompt_with_default(lang.t("QQ 密码", "QQ Password"), &draft.qq_password)?;
+        draft.qq_password =
+            cli_prompt_with_default(lang.t("QQ 密码", "QQ Password"), &draft.qq_password)?;
         draft.qzone_base_url = cli_prompt_with_default(
             lang.t("QQ 空间地址", "Qzone Base URL"),
             &draft.qzone_base_url,
@@ -2333,9 +2376,15 @@ fn run_setup_wizard_cli_inner() -> Result<WizardOutcome, String> {
     }
 
     // Step 6: Community Anti-Spam
-    println!("\n[6/8] {}", lang.t("社区发言规范与反刷屏参数", "Community Anti-Spam Rules"));
+    println!(
+        "\n[6/8] {}",
+        lang.t("社区发言规范与反刷屏参数", "Community Anti-Spam Rules")
+    );
     if cli_prompt_yes_no(
-        lang.t("是否自定义防刷屏参数？（选 N 保持默认 10 / 25 / 7200s）", "Customize anti-spam rules? (N keeps defaults 10 / 25 / 7200s)"),
+        lang.t(
+            "是否自定义防刷屏参数？（选 N 保持默认 10 / 25 / 7200s）",
+            "Customize anti-spam rules? (N keeps defaults 10 / 25 / 7200s)",
+        ),
         false,
     )? {
         loop {
@@ -2348,7 +2397,10 @@ fn run_setup_wizard_cli_inner() -> Result<WizardOutcome, String> {
                 &draft.spam_max_per_5min,
             )?;
             draft.spam_mute_secs = cli_prompt_with_default(
-                lang.t("自动禁言时长（秒，>=60）", "Auto-mute duration (secs, >=60)"),
+                lang.t(
+                    "自动禁言时长（秒，>=60）",
+                    "Auto-mute duration (secs, >=60)",
+                ),
                 &draft.spam_mute_secs,
             )?;
             match validate_community_step_lang(&draft, lang) {
@@ -2359,7 +2411,13 @@ fn run_setup_wizard_cli_inner() -> Result<WizardOutcome, String> {
     }
 
     // Commit config
-    println!("\n{}", lang.t("正在保存配置并初始化数据库...", "Saving configuration and initializing database..."));
+    println!(
+        "\n{}",
+        lang.t(
+            "正在保存配置并初始化数据库...",
+            "Saving configuration and initializing database..."
+        )
+    );
     apply_wizard_config_lang(&draft, lang)?;
     if let Some(code) = chosen_lang_setting {
         let _ = config::set_setting_language(code);
@@ -2378,7 +2436,10 @@ fn run_setup_wizard_cli_inner() -> Result<WizardOutcome, String> {
         app_p.doc_dir.join("USAGE.md").display()
     );
     if cli_prompt_yes_no(
-        lang.t("是否在终端查看《使用说明》摘要？", "View Usage Guide summary in terminal?"),
+        lang.t(
+            "是否在终端查看《使用说明》摘要？",
+            "View Usage Guide summary in terminal?",
+        ),
         false,
     )? {
         let usage = load_usage_text(lang);
@@ -2388,9 +2449,15 @@ fn run_setup_wizard_cli_inner() -> Result<WizardOutcome, String> {
     }
 
     // Step 8: Finish
-    println!("\n[8/8] {}", lang.t("初始化配置已完成！", "Setup complete!"));
+    println!(
+        "\n[8/8] {}",
+        lang.t("初始化配置已完成！", "Setup complete!")
+    );
     let launch = cli_prompt_yes_no(
-        lang.t("是否立即进入 Sanctuary Core 命令行控制台？", "Launch Sanctuary Core CLI console now?"),
+        lang.t(
+            "是否立即进入 Sanctuary Core 命令行控制台？",
+            "Launch Sanctuary Core CLI console now?",
+        ),
         true,
     )?;
     Ok(if launch {

@@ -14,8 +14,7 @@ use crate::logger::{self, LogEntry, MAX_LOG_HISTORY};
 use egui::{
     Align, Align2, Color32, ColorImage, Context, CursorIcon, FontData, FontDefinitions, FontFamily,
     FontId, FontTweak, Frame, Layout, Margin, Pos2, Rect, Response, RichText, Rounding, ScrollArea,
-    Sense, Shape, Stroke, TextEdit, TextureHandle, TextureOptions, Ui, Vec2, Visuals,
-    epaint::Mesh,
+    Sense, Shape, Stroke, TextEdit, TextureHandle, TextureOptions, Ui, Vec2, Visuals, epaint::Mesh,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -573,12 +572,21 @@ pub(crate) fn install_cjk_fonts(ctx: &Context) {
     // 2. 其他平台或回退字体探测
     if !loaded_regular {
         let regular_candidates: &[(&str, Option<&str>)] = &[
-            ("/System/Library/Fonts/STHeiti Medium.ttc", Some("STHeitiSC-Medium")),
-            ("/System/Library/Fonts/Hiragino Sans GB.ttc", Some("HiraginoSansGB-W3")),
+            (
+                "/System/Library/Fonts/STHeiti Medium.ttc",
+                Some("STHeitiSC-Medium"),
+            ),
+            (
+                "/System/Library/Fonts/Hiragino Sans GB.ttc",
+                Some("HiraginoSansGB-W3"),
+            ),
             ("C:\\Windows\\Fonts\\msyh.ttc", None),
             ("C:\\Windows\\Fonts\\Deng.ttf", None),
             ("C:\\Windows\\Fonts\\simhei.ttf", None),
-            ("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", None),
+            (
+                "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+                None,
+            ),
             ("/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc", None),
             ("/usr/share/fonts/truetype/wqy/wqy-microhei.ttc", None),
         ];
@@ -599,8 +607,14 @@ pub(crate) fn install_cjk_fonts(ctx: &Context) {
 
     if !loaded_medium {
         let medium_candidates: &[(&str, Option<&str>)] = &[
-            ("/System/Library/Fonts/Hiragino Sans GB.ttc", Some("HiraginoSansGB-W6")),
-            ("/System/Library/Fonts/STHeiti Medium.ttc", Some("STHeitiSC-Medium")),
+            (
+                "/System/Library/Fonts/Hiragino Sans GB.ttc",
+                Some("HiraginoSansGB-W6"),
+            ),
+            (
+                "/System/Library/Fonts/STHeiti Medium.ttc",
+                Some("STHeitiSC-Medium"),
+            ),
             ("C:\\Windows\\Fonts\\msyhbd.ttc", None),
             ("/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc", None),
             ("/usr/share/fonts/noto-cjk/NotoSansCJK-Bold.ttc", None),
@@ -687,7 +701,9 @@ fn open_url_in_browser(url: &str) -> Result<(), String> {
         .args(["/C", "start", "", url])
         .spawn();
     #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
-    let status = crate::core::new_background_command("xdg-open").arg(url).spawn();
+    let status = crate::core::new_background_command("xdg-open")
+        .arg(url)
+        .spawn();
 
     status.map(|_| ()).map_err(|e| e.to_string())
 }
@@ -699,9 +715,13 @@ fn open_dir_in_file_manager(dir: &std::path::Path) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     let status = crate::core::new_background_command("open").arg(dir).spawn();
     #[cfg(target_os = "windows")]
-    let status = crate::core::new_background_command("explorer").arg(dir).spawn();
+    let status = crate::core::new_background_command("explorer")
+        .arg(dir)
+        .spawn();
     #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
-    let status = crate::core::new_background_command("xdg-open").arg(dir).spawn();
+    let status = crate::core::new_background_command("xdg-open")
+        .arg(dir)
+        .spawn();
 
     status.map(|_| ()).map_err(|e| e.to_string())
 }
@@ -839,60 +859,330 @@ enum StatusNotice {
 }
 
 const APP_SETTING_SCHEMA: &[(&str, &str, &str, FieldValueKind)] = &[
-    ("language", "界面与命令行显示语言（auto 跟随系统 / zh 中文 / en English）", "UI & CLI display language (auto / zh / en)", FieldValueKind::String),
-    ("site_url", "站点规范公开地址（留空则按请求 Host 动态推导）", "Canonical public site URL (empty = infer from Host)", FieldValueKind::String),
-    ("style_pack", "网页 .style 样式组件包名称（位于 styles/ 目录，修改后需重启生效）", "Web .style pack name under styles/ (restart required)", FieldValueKind::String),
-    ("server_host", "IPv4 服务监听地址（修改后需重启生效）", "IPv4 listen address (restart required)", FieldValueKind::String),
-    ("server_port", "HTTP / HTTPS 监听端口（修改后需重启生效）", "HTTP / HTTPS listen port (restart required)", FieldValueKind::U16),
-    ("enable_ipv6", "启用 IPv6 双栈监听（true / false，重启生效）", "Enable IPv6 dual-stack listening (restart required)", FieldValueKind::Bool),
-    ("enable_music", "启用音乐曲库与播放功能（true / false，重启生效）", "Enable music library and streaming (restart required)", FieldValueKind::Bool),
-    ("enable_sync", "启用 X / QQ 空间同步功能（true / false，重启生效）", "Enable X / QZone sync loops (restart required)", FieldValueKind::Bool),
-    ("enable_x_login", "启用通过 X (Supabase OAuth) 登录与绑定（true / false）", "Enable X (Supabase OAuth) login and binding", FieldValueKind::Bool),
-    ("owner_username", "博主登录用户名（修改后需重启生效）", "Owner login username (restart required)", FieldValueKind::String),
-    ("owner_secret", "管理与推流鉴权密钥（修改后需重启生效）", "Admin & stream authentication secret (restart required)", FieldValueKind::String),
-    ("tls_cert_path", "TLS 证书 PEM 文件路径（与私钥同时填写启用 HTTPS）", "TLS certificate PEM path (enables HTTPS with key)", FieldValueKind::String),
-    ("tls_key_path", "TLS 私钥 PEM 文件路径（修改后需重启生效）", "TLS private key PEM path (restart required)", FieldValueKind::String),
-    ("max_body_mb", "普通请求体大小上限（MB，重启生效）", "Max request body size in MB (restart required)", FieldValueKind::Usize),
-    ("max_upload_mb", "媒体与音乐上传大小上限（MB，重启生效）", "Max media/music upload size in MB (restart required)", FieldValueKind::Usize),
-    ("enable_html_minify", "启用 HTML 响应压缩（true / false，重启生效）", "Enable HTML minification (restart required)", FieldValueKind::Bool),
-    ("enable_compression", "启用 Brotli / Gzip 文本压缩（true / false，重启生效）", "Enable Brotli / Gzip compression (restart required)", FieldValueKind::Bool),
-    ("ddos_enabled", "启用应用层反 DDoS 限流保护（true / false，重启生效）", "Enable application-layer anti-DDoS rate limiting (restart required)", FieldValueKind::Bool),
-    ("ddos_max_concurrent", "全局非 WebSocket 最大并发请求数（重启生效）", "Max global concurrent non-WS requests (restart required)", FieldValueKind::Usize),
-    ("ddos_global_max_req", "单 IP 全局限流窗口内最大请求数（重启生效）", "Max global requests per IP per window (restart required)", FieldValueKind::U64),
-    ("ddos_global_window_secs", "单 IP 全局限流窗口时长（秒，重启生效）", "Global rate-limit window in seconds (restart required)", FieldValueKind::U64),
-    ("ddos_auth_max_req", "单 IP 认证接口窗口内最大请求数（重启生效）", "Max auth requests per IP per window (restart required)", FieldValueKind::U64),
-    ("ddos_auth_window_secs", "单 IP 认证接口限流窗口时长（秒，重启生效）", "Auth rate-limit window in seconds (restart required)", FieldValueKind::U64),
-    ("ddos_write_max_req", "单 IP 写入/上传接口窗口内最大请求数（重启生效）", "Max write/upload requests per IP per window (restart required)", FieldValueKind::U64),
-    ("ddos_write_window_secs", "单 IP 写入/上传限流窗口时长（秒，重启生效）", "Write/upload rate-limit window in seconds (restart required)", FieldValueKind::U64),
-    ("ddos_ban_strikes", "连续超限触发短期封禁的次数（重启生效）", "Consecutive strikes before temp ban (restart required)", FieldValueKind::U8),
-    ("ddos_ban_secs", "反 DDoS 短期封禁时长（秒，重启生效）", "Temporary ban duration in seconds (restart required)", FieldValueKind::U64),
-    ("spam_max_per_min", "访客反刷屏：1 分钟最大发言条数（<=0 关闭）", "Anti-spam: max posts per minute (<=0 disables)", FieldValueKind::I64),
-    ("spam_max_per_5min", "访客反刷屏：5 分钟最大发言条数（<=0 关闭）", "Anti-spam: max posts per 5 minutes (<=0 disables)", FieldValueKind::I64),
-    ("spam_mute_secs", "访客触发反刷屏后的自动禁言时长（秒）", "Anti-spam auto-mute duration in seconds", FieldValueKind::I64),
-    ("ntp_servers", "NTP 校时服务器列表（每行一个地址）", "NTP server list (one host per line)", FieldValueKind::StringList),
-    ("ntp_sync_interval_secs", "NTP 校时轮询间隔（秒，最小 60）", "NTP sync interval in seconds (min 60)", FieldValueKind::U64),
-    ("ext_img_allowed_hosts", "外链图片代理白名单域名（每行一个，.开头为后缀匹配）", "Allowed external image proxy hosts (one per line; leading . = suffix)", FieldValueKind::StringList),
-    ("live_rtmp_port", "OBS RTMP 推流监听端口（0 禁用，重启生效）", "OBS RTMP ingest port (0 disables, restart required)", FieldValueKind::U16),
-    ("live_srt_port", "OBS SRT (UDP) 推流监听端口（0 禁用，重启生效）", "OBS SRT (UDP) ingest port (0 disables, restart required)", FieldValueKind::U16),
-    ("live_stream_key", "OBS RTMP / SRT 推流密钥（留空回退 owner_secret）", "OBS RTMP/SRT stream key (empty = owner_secret)", FieldValueKind::String),
-    ("supabase_url", "Supabase 项目地址（用于 X OAuth，留空关闭）", "Supabase project URL for X OAuth (empty disables)", FieldValueKind::String),
-    ("supabase_publishable_key", "Supabase Publishable Key（留空关闭）", "Supabase Publishable Key (empty disables)", FieldValueKind::String),
-    ("x_username", "博主 X (Twitter) 用户名", "Owner X (Twitter) username", FieldValueKind::String),
-    ("x_bearer_token", "X API Bearer Token", "X API Bearer Token", FieldValueKind::String),
-    ("x_rss_url", "X RSS 同步地址", "X RSS feed URL", FieldValueKind::String),
-    ("x_max_results", "单次 X 同步最大条数（0 不限，负数关闭）", "Max X items per sync (0 = unlimited, <0 disables)", FieldValueKind::I64),
-    ("x_since_date", "X 同步起始日期（YYYYMMDD）", "X sync start date (YYYYMMDD)", FieldValueKind::String),
-    ("x_sync_interval_secs", "X 自动同步间隔（秒，最小 10）", "X auto-sync interval in seconds (min 10)", FieldValueKind::U64),
-    ("qq_number", "QQ 空间同步账号", "QZone sync QQ account", FieldValueKind::String),
-    ("qq_password", "QQ 空间同步密码", "QZone sync password", FieldValueKind::String),
-    ("qzone_chromium_path", "QQ 空间同步 Chromium 路径（留空自动探测）", "Chromium binary path for QZone sync (empty = auto)", FieldValueKind::String),
-    ("qzone_base_url", "QQ 空间基础 URL", "QZone base URL", FieldValueKind::String),
-    ("qzone_moments_max", "QQ 空间说说同步上限（0 不限，负数关闭）", "Max QZone moments per sync (0 = unlimited, <0 disables)", FieldValueKind::I64),
-    ("qzone_diaries_max", "QQ 空间日志同步上限（0 不限，负数关闭）", "Max QZone diaries per sync (0 = unlimited, <0 disables)", FieldValueKind::I64),
-    ("qzone_albums_max", "QQ 空间相册同步上限（0 不限，负数关闭）", "Max QZone albums per sync (0 = unlimited, <0 disables)", FieldValueKind::I64),
-    ("qzone_since_date", "QQ 空间同步起始日期（YYYYMMDD）", "QZone sync start date (YYYYMMDD)", FieldValueKind::String),
-    ("qzone_media_album_name", "QQ 空间私密媒体相册名称", "QZone private media album name", FieldValueKind::String),
-    ("qzone_sync_interval_secs", "QQ 空间自动同步间隔（秒，最小 60）", "QZone auto-sync interval in seconds (min 60)", FieldValueKind::U64),
+    (
+        "language",
+        "界面与命令行显示语言（auto 跟随系统 / zh 中文 / en English）",
+        "UI & CLI display language (auto / zh / en)",
+        FieldValueKind::String,
+    ),
+    (
+        "site_url",
+        "站点规范公开地址（留空则按请求 Host 动态推导）",
+        "Canonical public site URL (empty = infer from Host)",
+        FieldValueKind::String,
+    ),
+    (
+        "style_pack",
+        "网页 .style 样式组件包名称（位于 styles/ 目录，修改后需重启生效）",
+        "Web .style pack name under styles/ (restart required)",
+        FieldValueKind::String,
+    ),
+    (
+        "server_host",
+        "IPv4 服务监听地址（修改后需重启生效）",
+        "IPv4 listen address (restart required)",
+        FieldValueKind::String,
+    ),
+    (
+        "server_port",
+        "HTTP / HTTPS 监听端口（修改后需重启生效）",
+        "HTTP / HTTPS listen port (restart required)",
+        FieldValueKind::U16,
+    ),
+    (
+        "enable_ipv6",
+        "启用 IPv6 双栈监听（true / false，重启生效）",
+        "Enable IPv6 dual-stack listening (restart required)",
+        FieldValueKind::Bool,
+    ),
+    (
+        "enable_music",
+        "启用音乐曲库与播放功能（true / false，重启生效）",
+        "Enable music library and streaming (restart required)",
+        FieldValueKind::Bool,
+    ),
+    (
+        "enable_sync",
+        "启用 X / QQ 空间同步功能（true / false，重启生效）",
+        "Enable X / QZone sync loops (restart required)",
+        FieldValueKind::Bool,
+    ),
+    (
+        "enable_x_login",
+        "启用通过 X (Supabase OAuth) 登录与绑定（true / false）",
+        "Enable X (Supabase OAuth) login and binding",
+        FieldValueKind::Bool,
+    ),
+    (
+        "owner_username",
+        "博主登录用户名（修改后需重启生效）",
+        "Owner login username (restart required)",
+        FieldValueKind::String,
+    ),
+    (
+        "owner_secret",
+        "管理与推流鉴权密钥（修改后需重启生效）",
+        "Admin & stream authentication secret (restart required)",
+        FieldValueKind::String,
+    ),
+    (
+        "tls_cert_path",
+        "TLS 证书 PEM 文件路径（与私钥同时填写启用 HTTPS）",
+        "TLS certificate PEM path (enables HTTPS with key)",
+        FieldValueKind::String,
+    ),
+    (
+        "tls_key_path",
+        "TLS 私钥 PEM 文件路径（修改后需重启生效）",
+        "TLS private key PEM path (restart required)",
+        FieldValueKind::String,
+    ),
+    (
+        "max_body_mb",
+        "普通请求体大小上限（MB，重启生效）",
+        "Max request body size in MB (restart required)",
+        FieldValueKind::Usize,
+    ),
+    (
+        "max_upload_mb",
+        "媒体与音乐上传大小上限（MB，重启生效）",
+        "Max media/music upload size in MB (restart required)",
+        FieldValueKind::Usize,
+    ),
+    (
+        "enable_html_minify",
+        "启用 HTML 响应压缩（true / false，重启生效）",
+        "Enable HTML minification (restart required)",
+        FieldValueKind::Bool,
+    ),
+    (
+        "enable_compression",
+        "启用 Brotli / Gzip 文本压缩（true / false，重启生效）",
+        "Enable Brotli / Gzip compression (restart required)",
+        FieldValueKind::Bool,
+    ),
+    (
+        "ddos_enabled",
+        "启用应用层反 DDoS 限流保护（true / false，重启生效）",
+        "Enable application-layer anti-DDoS rate limiting (restart required)",
+        FieldValueKind::Bool,
+    ),
+    (
+        "ddos_max_concurrent",
+        "全局非 WebSocket 最大并发请求数（重启生效）",
+        "Max global concurrent non-WS requests (restart required)",
+        FieldValueKind::Usize,
+    ),
+    (
+        "ddos_global_max_req",
+        "单 IP 全局限流窗口内最大请求数（重启生效）",
+        "Max global requests per IP per window (restart required)",
+        FieldValueKind::U64,
+    ),
+    (
+        "ddos_global_window_secs",
+        "单 IP 全局限流窗口时长（秒，重启生效）",
+        "Global rate-limit window in seconds (restart required)",
+        FieldValueKind::U64,
+    ),
+    (
+        "ddos_auth_max_req",
+        "单 IP 认证接口窗口内最大请求数（重启生效）",
+        "Max auth requests per IP per window (restart required)",
+        FieldValueKind::U64,
+    ),
+    (
+        "ddos_auth_window_secs",
+        "单 IP 认证接口限流窗口时长（秒，重启生效）",
+        "Auth rate-limit window in seconds (restart required)",
+        FieldValueKind::U64,
+    ),
+    (
+        "ddos_write_max_req",
+        "单 IP 写入/上传接口窗口内最大请求数（重启生效）",
+        "Max write/upload requests per IP per window (restart required)",
+        FieldValueKind::U64,
+    ),
+    (
+        "ddos_write_window_secs",
+        "单 IP 写入/上传限流窗口时长（秒，重启生效）",
+        "Write/upload rate-limit window in seconds (restart required)",
+        FieldValueKind::U64,
+    ),
+    (
+        "ddos_ban_strikes",
+        "连续超限触发短期封禁的次数（重启生效）",
+        "Consecutive strikes before temp ban (restart required)",
+        FieldValueKind::U8,
+    ),
+    (
+        "ddos_ban_secs",
+        "反 DDoS 短期封禁时长（秒，重启生效）",
+        "Temporary ban duration in seconds (restart required)",
+        FieldValueKind::U64,
+    ),
+    (
+        "spam_max_per_min",
+        "访客反刷屏：1 分钟最大发言条数（<=0 关闭）",
+        "Anti-spam: max posts per minute (<=0 disables)",
+        FieldValueKind::I64,
+    ),
+    (
+        "spam_max_per_5min",
+        "访客反刷屏：5 分钟最大发言条数（<=0 关闭）",
+        "Anti-spam: max posts per 5 minutes (<=0 disables)",
+        FieldValueKind::I64,
+    ),
+    (
+        "spam_mute_secs",
+        "访客触发反刷屏后的自动禁言时长（秒）",
+        "Anti-spam auto-mute duration in seconds",
+        FieldValueKind::I64,
+    ),
+    (
+        "ntp_servers",
+        "NTP 校时服务器列表（每行一个地址）",
+        "NTP server list (one host per line)",
+        FieldValueKind::StringList,
+    ),
+    (
+        "ntp_sync_interval_secs",
+        "NTP 校时轮询间隔（秒，最小 60）",
+        "NTP sync interval in seconds (min 60)",
+        FieldValueKind::U64,
+    ),
+    (
+        "ext_img_allowed_hosts",
+        "外链图片代理白名单域名（每行一个，.开头为后缀匹配）",
+        "Allowed external image proxy hosts (one per line; leading . = suffix)",
+        FieldValueKind::StringList,
+    ),
+    (
+        "live_rtmp_port",
+        "OBS RTMP 推流监听端口（0 禁用，重启生效）",
+        "OBS RTMP ingest port (0 disables, restart required)",
+        FieldValueKind::U16,
+    ),
+    (
+        "live_srt_port",
+        "OBS SRT (UDP) 推流监听端口（0 禁用，重启生效）",
+        "OBS SRT (UDP) ingest port (0 disables, restart required)",
+        FieldValueKind::U16,
+    ),
+    (
+        "live_stream_key",
+        "OBS RTMP / SRT 推流密钥（留空回退 owner_secret）",
+        "OBS RTMP/SRT stream key (empty = owner_secret)",
+        FieldValueKind::String,
+    ),
+    (
+        "supabase_url",
+        "Supabase 项目地址（用于 X OAuth，留空关闭）",
+        "Supabase project URL for X OAuth (empty disables)",
+        FieldValueKind::String,
+    ),
+    (
+        "supabase_publishable_key",
+        "Supabase Publishable Key（留空关闭）",
+        "Supabase Publishable Key (empty disables)",
+        FieldValueKind::String,
+    ),
+    (
+        "x_username",
+        "博主 X (Twitter) 用户名",
+        "Owner X (Twitter) username",
+        FieldValueKind::String,
+    ),
+    (
+        "x_bearer_token",
+        "X API Bearer Token",
+        "X API Bearer Token",
+        FieldValueKind::String,
+    ),
+    (
+        "x_rss_url",
+        "X RSS 同步地址",
+        "X RSS feed URL",
+        FieldValueKind::String,
+    ),
+    (
+        "x_max_results",
+        "单次 X 同步最大条数（0 不限，负数关闭）",
+        "Max X items per sync (0 = unlimited, <0 disables)",
+        FieldValueKind::I64,
+    ),
+    (
+        "x_since_date",
+        "X 同步起始日期（YYYYMMDD）",
+        "X sync start date (YYYYMMDD)",
+        FieldValueKind::String,
+    ),
+    (
+        "x_sync_interval_secs",
+        "X 自动同步间隔（秒，最小 10）",
+        "X auto-sync interval in seconds (min 10)",
+        FieldValueKind::U64,
+    ),
+    (
+        "qq_number",
+        "QQ 空间同步账号",
+        "QZone sync QQ account",
+        FieldValueKind::String,
+    ),
+    (
+        "qq_password",
+        "QQ 空间同步密码",
+        "QZone sync password",
+        FieldValueKind::String,
+    ),
+    (
+        "qzone_chromium_path",
+        "QQ 空间同步 Chromium 路径（留空自动探测）",
+        "Chromium binary path for QZone sync (empty = auto)",
+        FieldValueKind::String,
+    ),
+    (
+        "qzone_base_url",
+        "QQ 空间基础 URL",
+        "QZone base URL",
+        FieldValueKind::String,
+    ),
+    (
+        "qzone_moments_max",
+        "QQ 空间说说同步上限（0 不限，负数关闭）",
+        "Max QZone moments per sync (0 = unlimited, <0 disables)",
+        FieldValueKind::I64,
+    ),
+    (
+        "qzone_diaries_max",
+        "QQ 空间日志同步上限（0 不限，负数关闭）",
+        "Max QZone diaries per sync (0 = unlimited, <0 disables)",
+        FieldValueKind::I64,
+    ),
+    (
+        "qzone_albums_max",
+        "QQ 空间相册同步上限（0 不限，负数关闭）",
+        "Max QZone albums per sync (0 = unlimited, <0 disables)",
+        FieldValueKind::I64,
+    ),
+    (
+        "qzone_since_date",
+        "QQ 空间同步起始日期（YYYYMMDD）",
+        "QZone sync start date (YYYYMMDD)",
+        FieldValueKind::String,
+    ),
+    (
+        "qzone_media_album_name",
+        "QQ 空间私密媒体相册名称",
+        "QZone private media album name",
+        FieldValueKind::String,
+    ),
+    (
+        "qzone_sync_interval_secs",
+        "QQ 空间自动同步间隔（秒，最小 60）",
+        "QZone auto-sync interval in seconds (min 60)",
+        FieldValueKind::U64,
+    ),
 ];
 
 fn load_app_setting_fields() -> Vec<ConfigField> {
@@ -968,7 +1258,12 @@ fn save_app_setting_fields(fields: &[ConfigField]) -> Result<(), String> {
                 let b = match trimmed.to_ascii_lowercase().as_str() {
                     "true" | "1" | "yes" | "on" => true,
                     "false" | "0" | "no" | "off" => false,
-                    _ => return Err(format!("setting.json -> `{}` 需要布尔值 true / false", f.key)),
+                    _ => {
+                        return Err(format!(
+                            "setting.json -> `{}` 需要布尔值 true / false",
+                            f.key
+                        ));
+                    }
                 };
                 serde_json::Value::Bool(b)
             }
@@ -1020,8 +1315,8 @@ fn save_app_setting_fields(fields: &[ConfigField]) -> Result<(), String> {
     }
 
     let obj = serde_json::Value::Object(map);
-    let _validated: AppSetting = serde_json::from_value(obj.clone())
-        .map_err(|e| format!("setting.json 校验失败: {}", e))?;
+    let _validated: AppSetting =
+        serde_json::from_value(obj.clone()).map_err(|e| format!("setting.json 校验失败: {}", e))?;
     let pretty = serde_json::to_string_pretty(&obj)
         .map_err(|e| format!("序列化 setting.json 失败: {}", e))?;
     let path = config::setting_json_path();
@@ -1237,7 +1532,10 @@ impl SanctuaryGuiApp {
         };
 
         Self {
-            applied_theme_key: ((init_dark_t * 1000.0) as i32, gui_setting.hue.round() as i32),
+            applied_theme_key: (
+                (init_dark_t * 1000.0) as i32,
+                gui_setting.hue.round() as i32,
+            ),
             applied_os_dark: None,
             last_surface: palette.surface,
             dark_t: init_dark_t,
@@ -1303,7 +1601,8 @@ impl SanctuaryGuiApp {
         const THEME_ANIM_DURATION_SECS: f32 = 0.38;
         let target = if self.gui_setting.dark { 1.0 } else { 0.0 };
         let animating = if let Some(started) = self.dark_anim_start {
-            let linear = (started.elapsed().as_secs_f32() / THEME_ANIM_DURATION_SECS).clamp(0.0, 1.0);
+            let linear =
+                (started.elapsed().as_secs_f32() / THEME_ANIM_DURATION_SECS).clamp(0.0, 1.0);
             let smooth = linear * linear * (3.0 - 2.0 * linear);
             self.dark_t = self.dark_anim_from + (target - self.dark_anim_from) * smooth;
             if linear >= 1.0 {
@@ -1328,7 +1627,10 @@ impl SanctuaryGuiApp {
             self.macos_dock_named = macos_native::set_dock_display_name("Sanctuary Core");
         }
 
-        let key = ((self.dark_t * 1000.0).round() as i32, self.gui_setting.hue.round() as i32);
+        let key = (
+            (self.dark_t * 1000.0).round() as i32,
+            self.gui_setting.hue.round() as i32,
+        );
         if key != self.applied_theme_key {
             apply_m3_theme(ctx, &p);
             self.applied_theme_key = key;
@@ -1336,7 +1638,9 @@ impl SanctuaryGuiApp {
 
         // 仅在首次启动或日夜渐变完全结束后同步原生窗口外观与底色（macOS NSWindow / Windows DWM），
         // 避免动画期间触发系统窗口同步重绘导致掉帧卡顿。
-        if !animating && (self.applied_os_dark != Some(self.gui_setting.dark) || !self.macos_window_synced) {
+        if !animating
+            && (self.applied_os_dark != Some(self.gui_setting.dark) || !self.macos_window_synced)
+        {
             let sys_theme = if self.gui_setting.dark {
                 egui::SystemTheme::Dark
             } else {
@@ -1376,9 +1680,19 @@ impl SanctuaryGuiApp {
             ui.set_width(ui.available_width());
             self.nav_item(ui, p, NavTab::Logs, if is_zh { "日志" } else { "Logs" });
             ui.add_space(6.0);
-            self.nav_item(ui, p, NavTab::Browser, if is_zh { "浏览器" } else { "Browser" });
+            self.nav_item(
+                ui,
+                p,
+                NavTab::Browser,
+                if is_zh { "浏览器" } else { "Browser" },
+            );
             ui.add_space(6.0);
-            self.nav_item(ui, p, NavTab::Settings, if is_zh { "设置" } else { "Settings" });
+            self.nav_item(
+                ui,
+                p,
+                NavTab::Settings,
+                if is_zh { "设置" } else { "Settings" },
+            );
             ui.add_space(6.0);
             self.nav_item(ui, p, NavTab::About, if is_zh { "关于" } else { "About" });
         });
@@ -1461,8 +1775,7 @@ impl SanctuaryGuiApp {
         );
 
         // 当 QZone Sync 等待扫码/登录验证时，在「浏览器」导航项右侧显示醒目提示圆点
-        if tab == NavTab::Browser
-            && crate::sync::qzone_sync::chromium_status_snapshot().needs_login
+        if tab == NavTab::Browser && crate::sync::qzone_sync::chromium_status_snapshot().needs_login
         {
             painter.circle_filled(
                 Pos2::new(rect.right() - 16.0, rect.center().y),
@@ -1476,9 +1789,13 @@ impl SanctuaryGuiApp {
         let is_zh = self.is_zh();
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new(if is_zh { "运行日志" } else { "Runtime Logs" })
-                    .font(font_medium(21.0))
-                    .color(p.on_surface),
+                RichText::new(if is_zh {
+                    "运行日志"
+                } else {
+                    "Runtime Logs"
+                })
+                .font(font_medium(21.0))
+                .color(p.on_surface),
             );
             ui.add_space(6.0);
             let count_badge = if is_zh {
@@ -1627,11 +1944,7 @@ impl SanctuaryGuiApp {
             Color32::from_rgb(13, 15, 20),
             p.dark_t,
         );
-        let log_border = lerp_color(
-            Color32::from_rgb(46, 51, 64),
-            p.outline_variant,
-            p.dark_t,
-        );
+        let log_border = lerp_color(Color32::from_rgb(46, 51, 64), p.outline_variant, p.dark_t);
         let log_rect = ui.available_rect_before_wrap();
         ui.painter().rect(
             log_rect,
@@ -1657,9 +1970,13 @@ impl SanctuaryGuiApp {
                     let font_size = self.gui_setting.log_font_size;
                     if filtered.is_empty() {
                         ui.label(
-                            RichText::new(if is_zh { "暂无匹配的运行日志" } else { "No matching logs" })
-                                .font(font_regular(font_size + 1.0))
-                                .color(Color32::from_rgb(142, 150, 166)),
+                            RichText::new(if is_zh {
+                                "暂无匹配的运行日志"
+                            } else {
+                                "No matching logs"
+                            })
+                            .font(font_regular(font_size + 1.0))
+                            .color(Color32::from_rgb(142, 150, 166)),
                         );
                         return;
                     }
@@ -1667,9 +1984,7 @@ impl SanctuaryGuiApp {
                         let color = terminal_log_color_for(&entry.level);
                         let line = entry.formatted_line();
                         let mut label = egui::Label::new(
-                            RichText::new(line)
-                                .font(font_mono(font_size))
-                                .color(color),
+                            RichText::new(line).font(font_mono(font_size)).color(color),
                         )
                         .selectable(true);
                         if self.gui_setting.log_wrap {
@@ -1698,8 +2013,18 @@ impl SanctuaryGuiApp {
                 "settings_sub_tab",
                 &mut self.settings_sub,
                 &[
-                    (SettingsSubTab::Appearance, if is_zh { "界面设置" } else { "Appearance" }),
-                    (SettingsSubTab::Config, if is_zh { "配置设置" } else { "Configuration" }),
+                    (
+                        SettingsSubTab::Appearance,
+                        if is_zh { "界面设置" } else { "Appearance" },
+                    ),
+                    (
+                        SettingsSubTab::Config,
+                        if is_zh {
+                            "配置设置"
+                        } else {
+                            "Configuration"
+                        },
+                    ),
                 ],
             );
         });
@@ -1731,9 +2056,13 @@ impl SanctuaryGuiApp {
                     ui.add_space(10.0);
                     ui.horizontal_wrapped(|ui| {
                         ui.label(
-                            RichText::new(if is_zh { "界面与命令行语言" } else { "Interface & CLI Language" })
-                                .font(font_regular(14.0))
-                                .color(p.on_surface),
+                            RichText::new(if is_zh {
+                                "界面与命令行语言"
+                            } else {
+                                "Interface & CLI Language"
+                            })
+                            .font(font_regular(14.0))
+                            .color(p.on_surface),
                         );
                         ui.add_space(10.0);
                         let auto_label = if is_zh { "跟随系统" } else { "Auto" };
@@ -1750,9 +2079,14 @@ impl SanctuaryGuiApp {
                         ) {
                             let val = self.language_choice.as_setting();
                             if let Err(err) = config::set_setting_language(val) {
-                                logger::tagged_error("Config", format!("保存语言设置失败: {}", err));
+                                logger::tagged_error(
+                                    "Config",
+                                    format!("保存语言设置失败: {}", err),
+                                );
                             } else {
-                                if let Some(field) = self.app_fields.iter_mut().find(|f| f.key == "language") {
+                                if let Some(field) =
+                                    self.app_fields.iter_mut().find(|f| f.key == "language")
+                                {
                                     field.value = val.to_string();
                                 }
                             }
@@ -1766,9 +2100,13 @@ impl SanctuaryGuiApp {
                 m3_card(p).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.label(
-                        RichText::new(if is_zh { "外观与色调" } else { "Appearance & Accent" })
-                            .font(font_medium(16.0))
-                            .color(p.on_surface),
+                        RichText::new(if is_zh {
+                            "外观与色调"
+                        } else {
+                            "Appearance & Accent"
+                        })
+                        .font(font_medium(16.0))
+                        .color(p.on_surface),
                     );
                     ui.add_space(14.0);
 
@@ -1779,11 +2117,7 @@ impl SanctuaryGuiApp {
                                 .color(p.on_surface),
                         );
                         ui.add_space(6.0);
-                        draw_m3_badge(
-                            ui,
-                            p,
-                            &format!("{}°", self.gui_setting.hue.round() as i32),
-                        );
+                        draw_m3_badge(ui, p, &format!("{}°", self.gui_setting.hue.round() as i32));
                     });
 
                     ui.add_space(12.0);
@@ -1816,7 +2150,10 @@ impl SanctuaryGuiApp {
                                     );
                                 }
                             }
-                            if resp.on_hover_text(hue_preset_display(name, is_zh)).clicked() {
+                            if resp
+                                .on_hover_text(hue_preset_display(name, is_zh))
+                                .clicked()
+                            {
                                 self.gui_setting.hue = h;
                                 changed = true;
                             }
@@ -1838,7 +2175,7 @@ impl SanctuaryGuiApp {
                             ButtonVariant::Tonal,
                             32.0,
                         )
-                            .clicked()
+                        .clicked()
                         {
                             self.gui_setting.hue = DEFAULT_HUE;
                             changed = true;
@@ -1859,8 +2196,7 @@ impl SanctuaryGuiApp {
                         );
                         ui.add_space(10.0);
                         let line_w = ui.available_width().max(20.0);
-                        let (r, _) =
-                            ui.allocate_exact_size(Vec2::new(line_w, 1.0), Sense::hover());
+                        let (r, _) = ui.allocate_exact_size(Vec2::new(line_w, 1.0), Sense::hover());
                         ui.painter().line_segment(
                             [r.left_center(), r.right_center()],
                             Stroke::new(1.0_f32, p.outline_variant),
@@ -1875,9 +2211,13 @@ impl SanctuaryGuiApp {
                             Layout::left_to_right(Align::Center),
                             |ui| {
                                 ui.label(
-                                    RichText::new(if is_zh { "日志字号" } else { "Log Font Size" })
-                                        .font(font_regular(14.0))
-                                        .color(p.on_surface),
+                                    RichText::new(if is_zh {
+                                        "日志字号"
+                                    } else {
+                                        "Log Font Size"
+                                    })
+                                    .font(font_regular(14.0))
+                                    .color(p.on_surface),
                                 );
                             },
                         );
@@ -2071,92 +2411,98 @@ impl SanctuaryGuiApp {
     fn draw_about_page(&mut self, ui: &mut Ui, p: &M3Palette) {
         let is_zh = self.is_zh();
         ui.add_space(6.0);
-        m3_card(p)
-            .inner_margin(Margin::same(26.0))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width().min(540.0));
+        m3_card(p).inner_margin(Margin::same(26.0)).show(ui, |ui| {
+            ui.set_width(ui.available_width().min(540.0));
 
-                ui.label(
-                    RichText::new(format!("Sanctuary Core ({})", platform_label()))
-                        .font(font_medium(23.0))
-                        .color(p.on_surface),
-                );
-                ui.add_space(12.0);
-
-                ui.label(
-                    RichText::new(if is_zh {
-                        format!("版本: {}", env!("CARGO_PKG_VERSION"))
-                    } else {
-                        format!("Version: {}", env!("CARGO_PKG_VERSION"))
-                    })
-                    .font(font_regular(14.5))
+            ui.label(
+                RichText::new(format!("Sanctuary Core ({})", platform_label()))
+                    .font(font_medium(23.0))
                     .color(p.on_surface),
-                );
-                ui.add_space(8.0);
+            );
+            ui.add_space(12.0);
 
-                ui.label(
-                    RichText::new(if is_zh {
-                        "版权所有 © 2025-2026 Sanctuary Project (BSD-3-Clause)"
+            ui.label(
+                RichText::new(if is_zh {
+                    format!("版本: {}", env!("CARGO_PKG_VERSION"))
+                } else {
+                    format!("Version: {}", env!("CARGO_PKG_VERSION"))
+                })
+                .font(font_regular(14.5))
+                .color(p.on_surface),
+            );
+            ui.add_space(8.0);
+
+            ui.label(
+                RichText::new(if is_zh {
+                    "版权所有 © 2025-2026 Sanctuary Project (BSD-3-Clause)"
+                } else {
+                    "Copyright © 2025-2026 Sanctuary Project (BSD-3-Clause)"
+                })
+                .font(font_regular(13.5))
+                .color(p.on_surface_variant),
+            );
+
+            ui.add_space(22.0);
+
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(10.0, 10.0);
+
+                if draw_m3_external_link_button(
+                    ui,
+                    p,
+                    if is_zh {
+                        "前往 GitHub 仓库"
                     } else {
-                        "Copyright © 2025-2026 Sanctuary Project (BSD-3-Clause)"
-                    })
-                    .font(font_regular(13.5))
-                    .color(p.on_surface_variant),
-                );
-
-                ui.add_space(22.0);
-
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = Vec2::new(10.0, 10.0);
-
-                    if draw_m3_external_link_button(
-                        ui,
-                        p,
-                        if is_zh { "前往 GitHub 仓库" } else { "Open GitHub Repository" },
-                    )
-                    .clicked()
-                    {
-                        match open_url_in_browser(GITHUB_REPO_URL) {
-                            Ok(_) => {
-                                self.about_notice = Some(StatusNotice::Ok(if is_zh {
-                                    format!("已在浏览器打开 {}", GITHUB_REPO_URL)
-                                } else {
-                                    format!("Opened {} in browser", GITHUB_REPO_URL)
-                                }));
-                            }
-                            Err(e) => {
-                                logger::tagged_error("GUI", format!("打开浏览器失败: {}", e));
-                                self.about_notice = Some(StatusNotice::Err(if is_zh {
-                                    format!("无法打开浏览器: {}", e)
-                                } else {
-                                    format!("Failed to open browser: {}", e)
-                                }));
-                            }
+                        "Open GitHub Repository"
+                    },
+                )
+                .clicked()
+                {
+                    match open_url_in_browser(GITHUB_REPO_URL) {
+                        Ok(_) => {
+                            self.about_notice = Some(StatusNotice::Ok(if is_zh {
+                                format!("已在浏览器打开 {}", GITHUB_REPO_URL)
+                            } else {
+                                format!("Opened {} in browser", GITHUB_REPO_URL)
+                            }));
+                        }
+                        Err(e) => {
+                            logger::tagged_error("GUI", format!("打开浏览器失败: {}", e));
+                            self.about_notice = Some(StatusNotice::Err(if is_zh {
+                                format!("无法打开浏览器: {}", e)
+                            } else {
+                                format!("Failed to open browser: {}", e)
+                            }));
                         }
                     }
+                }
 
-                    if draw_m3_pill_button(
-                        ui,
-                        p,
-                        if is_zh { "提交反馈" } else { "Send Feedback" },
-                        ButtonVariant::Tonal,
-                        40.0,
-                    )
-                    .clicked()
-                    {
-                        self.feedback_dialog_open = true;
-                    }
-                });
-
-                if let Some(notice) = &self.about_notice {
-                    ui.add_space(10.0);
-                    let (txt, color) = match notice {
-                        StatusNotice::Ok(m) => (m.as_str(), p.log_info),
-                        StatusNotice::Err(m) => (m.as_str(), p.log_exception),
-                    };
-                    ui.label(RichText::new(txt).font(font_regular(12.5)).color(color));
+                if draw_m3_pill_button(
+                    ui,
+                    p,
+                    if is_zh {
+                        "提交反馈"
+                    } else {
+                        "Send Feedback"
+                    },
+                    ButtonVariant::Tonal,
+                    40.0,
+                )
+                .clicked()
+                {
+                    self.feedback_dialog_open = true;
                 }
             });
+
+            if let Some(notice) = &self.about_notice {
+                ui.add_space(10.0);
+                let (txt, color) = match notice {
+                    StatusNotice::Ok(m) => (m.as_str(), p.log_info),
+                    StatusNotice::Err(m) => (m.as_str(), p.log_exception),
+                };
+                ui.label(RichText::new(txt).font(font_regular(12.5)).color(color));
+            }
+        });
     }
 
     fn draw_feedback_modal(&mut self, ctx: &Context, p: &M3Palette) {
@@ -2196,9 +2542,13 @@ impl SanctuaryGuiApp {
                         ui.set_width(340.0);
 
                         ui.label(
-                            RichText::new(if is_zh { "提交反馈" } else { "Send Feedback" })
-                                .font(font_medium(18.0))
-                                .color(p.on_surface),
+                            RichText::new(if is_zh {
+                                "提交反馈"
+                            } else {
+                                "Send Feedback"
+                            })
+                            .font(font_medium(18.0))
+                            .color(p.on_surface),
                         );
                         ui.add_space(10.0);
                         ui.label(
@@ -2336,9 +2686,13 @@ impl SanctuaryGuiApp {
 
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new(if is_zh { "Chromium 浏览器" } else { "Chromium Browser" })
-                    .font(font_medium(21.0))
-                    .color(p.on_surface),
+                RichText::new(if is_zh {
+                    "Chromium 浏览器"
+                } else {
+                    "Chromium Browser"
+                })
+                .font(font_medium(21.0))
+                .color(p.on_surface),
             );
             ui.add_space(6.0);
             let badge_text = if status.needs_login {
@@ -2399,11 +2753,7 @@ impl SanctuaryGuiApp {
                     .clicked()
                     {
                         let u = self.browser_url_input.trim().to_string();
-                        let target = if u.is_empty() {
-                            None
-                        } else {
-                            Some(u.clone())
-                        };
+                        let target = if u.is_empty() { None } else { Some(u.clone()) };
                         if status.running {
                             if let Some(go) = target {
                                 let _ = self.browser_cmd_tx.send(BrowserCommand::Navigate(go));
@@ -2442,7 +2792,11 @@ impl SanctuaryGuiApp {
                     } else if draw_m3_pill_button(
                         ui,
                         p,
-                        if is_zh { "启动浏览器" } else { "Launch Browser" },
+                        if is_zh {
+                            "启动浏览器"
+                        } else {
+                            "Launch Browser"
+                        },
                         ButtonVariant::Filled,
                         32.0,
                     )
@@ -2473,8 +2827,8 @@ impl SanctuaryGuiApp {
                             },
                             input_w,
                         );
-                        let send_enter = text_resp.lost_focus()
-                            && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        let send_enter =
+                            text_resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                         if send_enter
                             || draw_m3_pill_button(
                                 ui,
@@ -2678,27 +3032,27 @@ fn spawn_browser_worker() -> (
             else {
                 return;
             };
-            let capture_and_send = |rt: &tokio::runtime::Runtime,
-                                    evt_tx: &std::sync::mpsc::Sender<BrowserEvent>| {
-                match rt.block_on(crate::sync::qzone_sync::chromium_capture_jpeg()) {
-                    Ok(jpeg) => {
-                        if let Ok(dyn_img) = image::load_from_memory(&jpeg) {
-                            let rgba = dyn_img.to_rgba8();
-                            let (w, h) = rgba.dimensions();
-                            let color_img = egui::ColorImage::from_rgba_unmultiplied(
-                                [w as usize, h as usize],
-                                rgba.as_raw(),
-                            );
-                            let _ = evt_tx.send(BrowserEvent::Frame(color_img, w, h));
-                            return;
+            let capture_and_send =
+                |rt: &tokio::runtime::Runtime, evt_tx: &std::sync::mpsc::Sender<BrowserEvent>| {
+                    match rt.block_on(crate::sync::qzone_sync::chromium_capture_jpeg()) {
+                        Ok(jpeg) => {
+                            if let Ok(dyn_img) = image::load_from_memory(&jpeg) {
+                                let rgba = dyn_img.to_rgba8();
+                                let (w, h) = rgba.dimensions();
+                                let color_img = egui::ColorImage::from_rgba_unmultiplied(
+                                    [w as usize, h as usize],
+                                    rgba.as_raw(),
+                                );
+                                let _ = evt_tx.send(BrowserEvent::Frame(color_img, w, h));
+                                return;
+                            }
+                            let _ = evt_tx.send(BrowserEvent::CaptureDone);
                         }
-                        let _ = evt_tx.send(BrowserEvent::CaptureDone);
+                        Err(_) => {
+                            let _ = evt_tx.send(BrowserEvent::CaptureDone);
+                        }
                     }
-                    Err(_) => {
-                        let _ = evt_tx.send(BrowserEvent::CaptureDone);
-                    }
-                }
-            };
+                };
 
             while let Ok(cmd) = cmd_rx.recv() {
                 match cmd {
@@ -2879,14 +3233,12 @@ impl eframe::App for SanctuaryGuiApp {
             });
 
         egui::CentralPanel::default()
-            .frame(
-                Frame::none().fill(panel_fill).inner_margin(Margin {
-                    left: 14.0,
-                    right: 20.0,
-                    top: 18.0,
-                    bottom: 20.0,
-                }),
-            )
+            .frame(Frame::none().fill(panel_fill).inner_margin(Margin {
+                left: 14.0,
+                right: 20.0,
+                top: 18.0,
+                bottom: 20.0,
+            }))
             .show(ctx, |ui| {
                 // 右侧内容区顶部窄条同样支持拖拽移动窗口与双击最大化；Windows / Linux 下避开右上角控制按钮区域
                 let right_reserved = if cfg!(not(target_os = "macos")) {
@@ -2894,7 +3246,11 @@ impl eframe::App for SanctuaryGuiApp {
                 } else {
                     0.0
                 };
-                let drag_h = if cfg!(not(target_os = "macos")) { 28.0 } else { 16.0 };
+                let drag_h = if cfg!(not(target_os = "macos")) {
+                    28.0
+                } else {
+                    16.0
+                };
                 let top_drag = Rect::from_min_size(
                     Pos2::new(ui.max_rect().left(), 0.0),
                     Vec2::new((ui.max_rect().width() - right_reserved).max(0.0), drag_h),
@@ -3041,10 +3397,7 @@ fn paint_copy_icon(painter: &egui::Painter, c: Pos2, size: f32, color: Color32) 
     let w = size * 0.54;
     let h = size * 0.64;
     // 前层矩形（右下偏移）
-    let front = Rect::from_min_size(
-        Pos2::new(c.x - w * 0.30, c.y - h * 0.34),
-        Vec2::new(w, h),
-    );
+    let front = Rect::from_min_size(Pos2::new(c.x - w * 0.30, c.y - h * 0.34), Vec2::new(w, h));
     painter.rect_stroke(front, Rounding::same(2.0), s);
     // 后层轮廓（左上偏移的 L 形边）
     let bx = front.left() - size * 0.18;
@@ -3069,7 +3422,10 @@ fn paint_trash_icon(painter: &egui::Painter, c: Pos2, size: f32, color: Color32)
     let bot_y = c.y + size * 0.38;
     // 桶盖与提手
     painter.line_segment(
-        [Pos2::new(c.x - half_w - 1.5, top_y), Pos2::new(c.x + half_w + 1.5, top_y)],
+        [
+            Pos2::new(c.x - half_w - 1.5, top_y),
+            Pos2::new(c.x + half_w + 1.5, top_y),
+        ],
         s,
     );
     painter.line_segment(
@@ -3089,11 +3445,17 @@ fn paint_trash_icon(painter: &egui::Painter, c: Pos2, size: f32, color: Color32)
     let inner_top = top_y + size * 0.16;
     let inner_bot = bot_y - size * 0.14;
     painter.line_segment(
-        [Pos2::new(c.x - size * 0.12, inner_top), Pos2::new(c.x - size * 0.12, inner_bot)],
+        [
+            Pos2::new(c.x - size * 0.12, inner_top),
+            Pos2::new(c.x - size * 0.12, inner_bot),
+        ],
         Stroke::new(1.2_f32, color),
     );
     painter.line_segment(
-        [Pos2::new(c.x + size * 0.12, inner_top), Pos2::new(c.x + size * 0.12, inner_bot)],
+        [
+            Pos2::new(c.x + size * 0.12, inner_top),
+            Pos2::new(c.x + size * 0.12, inner_bot),
+        ],
         Stroke::new(1.2_f32, color),
     );
 }
@@ -3133,9 +3495,18 @@ fn draw_m3_external_link_button(ui: &mut Ui, p: &M3Palette, label: &str) -> Resp
     let ax = rect.right() - 21.0;
     let ay = rect.center().y;
     let s = Stroke::new(1.7_f32, p.on_primary);
-    painter.line_segment([Pos2::new(ax - 4.0, ay + 4.0), Pos2::new(ax + 4.0, ay - 4.0)], s);
-    painter.line_segment([Pos2::new(ax - 1.5, ay - 4.0), Pos2::new(ax + 4.0, ay - 4.0)], s);
-    painter.line_segment([Pos2::new(ax + 4.0, ay - 4.0), Pos2::new(ax + 4.0, ay + 1.5)], s);
+    painter.line_segment(
+        [Pos2::new(ax - 4.0, ay + 4.0), Pos2::new(ax + 4.0, ay - 4.0)],
+        s,
+    );
+    painter.line_segment(
+        [Pos2::new(ax - 1.5, ay - 4.0), Pos2::new(ax + 4.0, ay - 4.0)],
+        s,
+    );
+    painter.line_segment(
+        [Pos2::new(ax + 4.0, ay - 4.0), Pos2::new(ax + 4.0, ay + 1.5)],
+        s,
+    );
 
     resp
 }
@@ -3239,7 +3610,11 @@ fn draw_m3_toggle_pill(
 
     let painter = ui.painter();
     painter.rect_filled(rect, Rounding::same(16.0), fill);
-    painter.circle_filled(Pos2::new(rect.left() + 13.0, rect.center().y), 3.6, dot_color);
+    painter.circle_filled(
+        Pos2::new(rect.left() + 13.0, rect.center().y),
+        3.6,
+        dot_color,
+    );
     painter.text(
         Pos2::new(rect.left() + 22.0, rect.center().y),
         Align2::LEFT_CENTER,
@@ -3253,9 +3628,9 @@ fn draw_m3_toggle_pill(
 /// 轻量 M3 信息徽章（用于日志总数、色相角度等）。
 pub(crate) fn draw_m3_badge(ui: &mut Ui, p: &M3Palette, text: &str) {
     let font = font_medium(12.0);
-    let galley = ui
-        .painter()
-        .layout_no_wrap(text.to_string(), font.clone(), p.on_secondary_container);
+    let galley =
+        ui.painter()
+            .layout_no_wrap(text.to_string(), font.clone(), p.on_secondary_container);
     let desired = Vec2::new(galley.size().x + 16.0, 22.0);
     let (rect, _) = ui.allocate_exact_size(desired, Sense::hover());
     ui.painter()
@@ -3270,13 +3645,7 @@ pub(crate) fn draw_m3_badge(ui: &mut Ui, p: &M3Palette, text: &str) {
 }
 
 /// M3 圆角胶囊搜索框（统一 32px 高度，带放大镜图标与一键清空）。
-fn draw_m3_search_box(
-    ui: &mut Ui,
-    p: &M3Palette,
-    query: &mut String,
-    hint: &str,
-    width: f32,
-) {
+fn draw_m3_search_box(ui: &mut Ui, p: &M3Palette, query: &mut String, hint: &str, width: f32) {
     let height = 32.0;
     Frame::none()
         .fill(p.surface)
@@ -3294,7 +3663,10 @@ fn draw_m3_search_box(
                 let s = Stroke::new(1.4_f32, p.on_surface_variant);
                 ui.painter().circle_stroke(c, 4.3, s);
                 ui.painter().line_segment(
-                    [Pos2::new(c.x + 3.1, c.y + 3.1), Pos2::new(c.x + 6.4, c.y + 6.4)],
+                    [
+                        Pos2::new(c.x + 3.1, c.y + 3.1),
+                        Pos2::new(c.x + 6.4, c.y + 6.4),
+                    ],
                     s,
                 );
 
@@ -3314,11 +3686,17 @@ fn draw_m3_search_box(
                     let cs = Stroke::new(1.5_f32, p.on_surface_variant);
                     let cc = cr.center();
                     ui.painter().line_segment(
-                        [Pos2::new(cc.x - 3.5, cc.y - 3.5), Pos2::new(cc.x + 3.5, cc.y + 3.5)],
+                        [
+                            Pos2::new(cc.x - 3.5, cc.y - 3.5),
+                            Pos2::new(cc.x + 3.5, cc.y + 3.5),
+                        ],
                         cs,
                     );
                     ui.painter().line_segment(
-                        [Pos2::new(cc.x + 3.5, cc.y - 3.5), Pos2::new(cc.x - 3.5, cc.y + 3.5)],
+                        [
+                            Pos2::new(cc.x + 3.5, cc.y - 3.5),
+                            Pos2::new(cc.x - 3.5, cc.y + 3.5),
+                        ],
                         cs,
                     );
                     if cresp.clicked() {
@@ -3536,11 +3914,9 @@ fn draw_m3_segmented<T: Copy + PartialEq>(
         Stroke::new(1.0_f32, p.outline_variant),
     );
 
-    let anim_idx = ui.ctx().animate_value_with_time(
-        ui.make_persistent_id(id_salt),
-        active_idx as f32,
-        0.16,
-    );
+    let anim_idx =
+        ui.ctx()
+            .animate_value_with_time(ui.make_persistent_id(id_salt), active_idx as f32, 0.16);
     let indicator_x = outer_rect.left() + pad + anim_idx * seg_w;
     let indicator_rect = Rect::from_min_size(
         Pos2::new(indicator_x, outer_rect.top() + pad),
@@ -3550,11 +3926,18 @@ fn draw_m3_segmented<T: Copy + PartialEq>(
 
     for (idx, &(val, label)) in options.iter().enumerate() {
         let seg_rect = Rect::from_min_size(
-            Pos2::new(outer_rect.left() + pad + idx as f32 * seg_w, outer_rect.top() + pad),
+            Pos2::new(
+                outer_rect.left() + pad + idx as f32 * seg_w,
+                outer_rect.top() + pad,
+            ),
             Vec2::new(seg_w, seg_h),
         );
         let resp = ui
-            .interact(seg_rect, ui.make_persistent_id((id_salt, idx)), Sense::click())
+            .interact(
+                seg_rect,
+                ui.make_persistent_id((id_salt, idx)),
+                Sense::click(),
+            )
             .on_hover_cursor(CursorIcon::PointingHand);
 
         let is_active = idx == active_idx;
@@ -3583,7 +3966,13 @@ fn draw_m3_segmented<T: Copy + PartialEq>(
         } else {
             font_regular(13.0)
         };
-        painter.text(seg_rect.center(), Align2::CENTER_CENTER, label, label_font, fg);
+        painter.text(
+            seg_rect.center(),
+            Align2::CENTER_CENTER,
+            label,
+            label_font,
+            fg,
+        );
     }
 
     changed
@@ -3592,7 +3981,8 @@ fn draw_m3_segmented<T: Copy + PartialEq>(
 /// 彩虹色相滑块（中间透明圆环滑钮，可透出所选色调）。
 fn draw_hue_slider(ui: &mut Ui, hue: &mut f32, width: f32) -> Response {
     let height = 32.0;
-    let (rect, mut resp) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click_and_drag());
+    let (rect, mut resp) =
+        ui.allocate_exact_size(Vec2::new(width, height), Sense::click_and_drag());
     resp = resp.on_hover_cursor(CursorIcon::PointingHand);
 
     if resp.dragged() || resp.clicked() {
@@ -3646,7 +4036,11 @@ fn draw_hue_slider(ui: &mut Ui, hue: &mut f32, width: f32) -> Response {
     }
 
     // 透明中空圆环滑钮（可看到下方彩虹颜色）
-    painter.circle_stroke(center, 11.0, Stroke::new(1.5_f32, Color32::from_black_alpha(110)));
+    painter.circle_stroke(
+        center,
+        11.0,
+        Stroke::new(1.5_f32, Color32::from_black_alpha(110)),
+    );
     painter.circle_stroke(center, 9.2, Stroke::new(2.8_f32, Color32::WHITE));
 
     resp
@@ -3662,7 +4056,8 @@ fn draw_tick_slider(
     width: f32,
 ) -> Response {
     let height = 34.0;
-    let (rect, mut resp) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click_and_drag());
+    let (rect, mut resp) =
+        ui.allocate_exact_size(Vec2::new(width, height), Sense::click_and_drag());
     resp = resp.on_hover_cursor(CursorIcon::PointingHand);
 
     let track_left = rect.left() + 12.0;
@@ -3715,7 +4110,11 @@ fn draw_tick_slider(
     painter.rect_filled(shadow, Rounding::same(8.0), Color32::from_black_alpha(28));
     let knob = Rect::from_center_size(Pos2::new(knob_x, track_y), Vec2::new(22.0, 16.0));
     painter.rect_filled(knob, Rounding::same(8.0), Color32::WHITE);
-    painter.rect_stroke(knob, Rounding::same(8.0), Stroke::new(1.0_f32, Color32::from_black_alpha(38)));
+    painter.rect_stroke(
+        knob,
+        Rounding::same(8.0),
+        Stroke::new(1.0_f32, Color32::from_black_alpha(38)),
+    );
 
     resp
 }
@@ -3826,7 +4225,10 @@ fn paint_globe_icon(painter: &egui::Painter, center: Pos2, size: f32, color: Col
     painter.circle_stroke(center, r, stroke);
     // 赤道横线
     painter.line_segment(
-        [Pos2::new(center.x - r, center.y), Pos2::new(center.x + r, center.y)],
+        [
+            Pos2::new(center.x - r, center.y),
+            Pos2::new(center.x + r, center.y),
+        ],
         Stroke::new(1.25_f32, color),
     );
     // 经线椭圆（用左右弧线近似）
@@ -3915,10 +4317,7 @@ fn draw_theme_orb_button(ui: &mut Ui, p: &M3Palette, is_dark: bool, is_zh: bool)
     painter.circle_filled(center, disc_r, icon_color);
 
     if t > 0.05 {
-        let cut_offset = Vec2::new(
-            egui::lerp(11.5..=3.3, t),
-            egui::lerp(-11.5..=-2.7, t),
-        );
+        let cut_offset = Vec2::new(egui::lerp(11.5..=3.3, t), egui::lerp(-11.5..=-2.7, t));
         let cut_r = egui::lerp(3.0..=6.2, t);
         painter.circle_filled(center + cut_offset, cut_r, fill);
     }
@@ -3967,15 +4366,27 @@ fn draw_window_controls(ui: &mut Ui) {
     let max_rect = Rect::from_center_size(max_c, Vec2::splat(btn_r * 2.0 + 4.0));
 
     let close_resp = ui
-        .interact(close_rect, ui.make_persistent_id("win_btn_close"), Sense::click())
+        .interact(
+            close_rect,
+            ui.make_persistent_id("win_btn_close"),
+            Sense::click(),
+        )
         .on_hover_cursor(CursorIcon::PointingHand)
         .on_hover_text("关闭窗口");
     let min_resp = ui
-        .interact(min_rect, ui.make_persistent_id("win_btn_min"), Sense::click())
+        .interact(
+            min_rect,
+            ui.make_persistent_id("win_btn_min"),
+            Sense::click(),
+        )
         .on_hover_cursor(CursorIcon::PointingHand)
         .on_hover_text("最小化");
     let max_resp = ui
-        .interact(max_rect, ui.make_persistent_id("win_btn_max"), Sense::click())
+        .interact(
+            max_rect,
+            ui.make_persistent_id("win_btn_max"),
+            Sense::click(),
+        )
         .on_hover_cursor(CursorIcon::PointingHand)
         .on_hover_text("最大化 / 还原");
 
@@ -4202,10 +4613,8 @@ fn draw_windows_caption_buttons(ctx: &Context, p: &M3Palette) {
                 let stroke = Stroke::new(1.25_f32, p.on_surface);
                 if is_max {
                     // 还原双叠框
-                    let front = Rect::from_center_size(
-                        Pos2::new(xc.x - 1.2, xc.y + 1.2),
-                        Vec2::splat(8.2),
-                    );
+                    let front =
+                        Rect::from_center_size(Pos2::new(xc.x - 1.2, xc.y + 1.2), Vec2::splat(8.2));
                     ui.painter().rect_stroke(front, Rounding::same(1.5), stroke);
                     let back_top_left = Pos2::new(front.left() + 2.2, front.top() - 2.2);
                     let back_top_right = Pos2::new(front.right() + 2.2, front.top() - 2.2);
@@ -4253,11 +4662,17 @@ fn draw_windows_caption_buttons(ctx: &Context, p: &M3Palette) {
                 };
                 let cs = Stroke::new(1.35_f32, close_fg);
                 ui.painter().line_segment(
-                    [Pos2::new(cc.x - 4.8, cc.y - 4.8), Pos2::new(cc.x + 4.8, cc.y + 4.8)],
+                    [
+                        Pos2::new(cc.x - 4.8, cc.y - 4.8),
+                        Pos2::new(cc.x + 4.8, cc.y + 4.8),
+                    ],
                     cs,
                 );
                 ui.painter().line_segment(
-                    [Pos2::new(cc.x + 4.8, cc.y - 4.8), Pos2::new(cc.x - 4.8, cc.y + 4.8)],
+                    [
+                        Pos2::new(cc.x + 4.8, cc.y - 4.8),
+                        Pos2::new(cc.x - 4.8, cc.y + 4.8),
+                    ],
                     cs,
                 );
                 if close_resp.clicked() {
@@ -4273,7 +4688,9 @@ fn draw_windows_caption_buttons(_ctx: &Context, _p: &M3Palette) {}
 /// 对 `project_icon.jpg` 按主体区域居中裁切为正方形并高质量缩放。
 fn crop_project_icon_square(img: &image::DynamicImage, target: u32) -> image::RgbaImage {
     let (w, h) = (img.width(), img.height());
-    let side = ((w.min(h) as f32) * 0.88).round().clamp(1.0, w.min(h) as f32) as u32;
+    let side = ((w.min(h) as f32) * 0.88)
+        .round()
+        .clamp(1.0, w.min(h) as f32) as u32;
     let cx = (w as f32 * 0.48).round() as i32;
     let cy = (h as f32 * 0.44).round() as i32;
     let x0 = (cx - (side as i32) / 2).clamp(0, (w - side) as i32) as u32;
@@ -4406,7 +4823,8 @@ mod macos_native {
     type Msg1Usize = unsafe extern "C" fn(*mut c_void, *mut c_void, usize) -> *mut c_void;
     type MsgUsize = unsafe extern "C" fn(*mut c_void, *mut c_void) -> usize;
     type MsgBool1 = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> bool;
-    type Msg4F64 = unsafe extern "C" fn(*mut c_void, *mut c_void, f64, f64, f64, f64) -> *mut c_void;
+    type Msg4F64 =
+        unsafe extern "C" fn(*mut c_void, *mut c_void, f64, f64, f64, f64) -> *mut c_void;
     type Msg1CStr = unsafe extern "C" fn(*mut c_void, *mut c_void, *const c_char) -> *mut c_void;
     type MsgCStr = unsafe extern "C" fn(*mut c_void, *mut c_void) -> *const c_char;
 
@@ -4424,7 +4842,11 @@ mod macos_native {
         };
         unsafe {
             let f: Msg1CStr = std::mem::transmute(objc_msgSend as *const ());
-            f(cls(b"NSString\0"), sel(b"stringWithUTF8String:\0"), cstr.as_ptr())
+            f(
+                cls(b"NSString\0"),
+                sel(b"stringWithUTF8String:\0"),
+                cstr.as_ptr(),
+            )
         }
     }
 
@@ -4722,9 +5144,8 @@ mod windows_native {
         let dark_val: i32 = if dark { 1 } else { 0 };
         let corner_val: u32 = DWMWCP_ROUND;
         // Win32 COLORREF 为 0x00BBGGRR
-        let colorref: u32 = (surface.r() as u32)
-            | ((surface.g() as u32) << 8)
-            | ((surface.b() as u32) << 16);
+        let colorref: u32 =
+            (surface.r() as u32) | ((surface.g() as u32) << 8) | ((surface.b() as u32) << 16);
         let margins = Margins {
             cx_left_width: 1,
             cx_right_width: 1,
@@ -4786,21 +5207,45 @@ fn handle_frameless_window_resize(ctx: &Context) {
     let near_bottom = pos.y >= rect.bottom() - corner;
 
     let dir = if (top && near_left) || (left && near_top) {
-        Some((egui::ResizeDirection::NorthWest, egui::CursorIcon::ResizeNwSe))
+        Some((
+            egui::ResizeDirection::NorthWest,
+            egui::CursorIcon::ResizeNwSe,
+        ))
     } else if (top && near_right) || (right && near_top) {
-        Some((egui::ResizeDirection::NorthEast, egui::CursorIcon::ResizeNeSw))
+        Some((
+            egui::ResizeDirection::NorthEast,
+            egui::CursorIcon::ResizeNeSw,
+        ))
     } else if (bottom && near_left) || (left && near_bottom) {
-        Some((egui::ResizeDirection::SouthWest, egui::CursorIcon::ResizeNeSw))
+        Some((
+            egui::ResizeDirection::SouthWest,
+            egui::CursorIcon::ResizeNeSw,
+        ))
     } else if (bottom && near_right) || (right && near_bottom) {
-        Some((egui::ResizeDirection::SouthEast, egui::CursorIcon::ResizeNwSe))
+        Some((
+            egui::ResizeDirection::SouthEast,
+            egui::CursorIcon::ResizeNwSe,
+        ))
     } else if left {
-        Some((egui::ResizeDirection::West, egui::CursorIcon::ResizeHorizontal))
+        Some((
+            egui::ResizeDirection::West,
+            egui::CursorIcon::ResizeHorizontal,
+        ))
     } else if right {
-        Some((egui::ResizeDirection::East, egui::CursorIcon::ResizeHorizontal))
+        Some((
+            egui::ResizeDirection::East,
+            egui::CursorIcon::ResizeHorizontal,
+        ))
     } else if top {
-        Some((egui::ResizeDirection::North, egui::CursorIcon::ResizeVertical))
+        Some((
+            egui::ResizeDirection::North,
+            egui::CursorIcon::ResizeVertical,
+        ))
     } else if bottom {
-        Some((egui::ResizeDirection::South, egui::CursorIcon::ResizeVertical))
+        Some((
+            egui::ResizeDirection::South,
+            egui::CursorIcon::ResizeVertical,
+        ))
     } else {
         None
     };

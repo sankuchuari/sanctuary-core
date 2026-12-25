@@ -1,26 +1,15 @@
 //! 说说时间线页（`/moments`）与说说分页接口（`/api/moments`）。
 
 #[allow(unused_imports)]
-use crate::{
-    AppState,
-    config::load_zone_setting,
-    content_db, db,
-    live::LiveSession,
-};
+use super::{cards::*, common::*, markdown::*, shell::*, shell_css_asset, shell_js_asset};
+#[allow(unused_imports)]
+use crate::{AppState, config::load_zone_setting, content_db, db, live::LiveSession};
 #[allow(unused_imports)]
 use axum::{
     Json,
     extract::{Path, Query, State},
     http::{HeaderMap, header},
     response::{Html, IntoResponse, Redirect, Response},
-};
-#[allow(unused_imports)]
-use super::{
-    cards::*,
-    common::*,
-    markdown::*,
-    shell::*,
-    shell_css_asset, shell_js_asset,
 };
 
 #[allow(unused_imports)]
@@ -56,7 +45,8 @@ pub async fn api_moments_page(
     let mut jumped = false;
     if let Some(ym) = q.ym.as_deref() {
         if let Some(ym_end_ts) = utc8_ym_end_ts(ym) {
-            let after_cnt = content_db::count_moments_after_ts(&state.content_pool, ym_end_ts - 1).await;
+            let after_cnt =
+                content_db::count_moments_after_ts(&state.content_pool, ym_end_ts - 1).await;
             if q.jump == Some(1) {
                 offset = after_cnt.max(0);
                 limit = q.limit.unwrap_or(FEED_PAGE_SIZE).clamp(1, 50);
@@ -73,7 +63,8 @@ pub async fn api_moments_page(
     let views_map = content_db::list_moment_views_map(&state.content_pool).await;
     let mut html = String::new();
     for m in &moments {
-        let comments = content_db::list_comments_with_activity(&state.content_pool, "moment", m.id).await;
+        let comments =
+            content_db::list_comments_with_activity(&state.content_pool, "moment", m.id).await;
         let liked = if let Some(u) = &current_user {
             content_db::has_user_liked(&state.content_pool, &u.id, "moment", m.id).await
         } else {
@@ -191,7 +182,8 @@ pub async fn moments_page(State(state): State<AppState>, headers: HeaderMap) -> 
     }
 
     for m in &moments {
-        let comments = content_db::list_comments_with_activity(&state.content_pool, "moment", m.id).await;
+        let comments =
+            content_db::list_comments_with_activity(&state.content_pool, "moment", m.id).await;
         let liked = if let Some(u) = &current_user {
             content_db::has_user_liked(&state.content_pool, &u.id, "moment", m.id).await
         } else {
@@ -237,7 +229,11 @@ pub async fn moments_page(State(state): State<AppState>, headers: HeaderMap) -> 
             year = year
         ));
         for (m_idx, month) in months.iter().enumerate() {
-            let m_active_cls = if y_idx == 0 && m_idx == 0 { " active" } else { "" };
+            let m_active_cls = if y_idx == 0 && m_idx == 0 {
+                " active"
+            } else {
+                ""
+            };
             timeline_html.push_str(&format!(
                 r#"<button type="button" class="moments-tl-month{m_active_cls}" data-ym="{year:04}-{month:02}" data-year="{year}" onclick="scrollToMomentYm('{year:04}-{month:02}', this)"><span class="moments-tl-num">{month}</span><span class="moments-tl-unit">月</span></button>"#,
                 m_active_cls = m_active_cls,
@@ -393,7 +389,10 @@ pub async fn moments_page(State(state): State<AppState>, headers: HeaderMap) -> 
     };
 
     let viewer_json = serde_json::to_string(
-        current_user.as_ref().map(|u| u.username.as_str()).unwrap_or(""),
+        current_user
+            .as_ref()
+            .map(|u| u.username.as_str())
+            .unwrap_or(""),
     )
     .unwrap_or_default();
     let style_json = serde_json::to_string(card_style).unwrap_or_default();

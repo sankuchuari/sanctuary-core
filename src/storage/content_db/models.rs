@@ -39,7 +39,7 @@ pub struct ActivityFeedItem {
     pub created_at: i64,
     pub updated_at: Option<i64>, // None 表示未修改，Some(ts) 表示修改时间戳
     pub views: i64,              // 浏览次数
-    pub tags: Vec<String>,           // 补上这一行（注意类型与你代码里的用法一致）
+    pub tags: Vec<String>,       // 补上这一行（注意类型与你代码里的用法一致）
     pub preview_images: Vec<String>, // 补上这一行
 }
 

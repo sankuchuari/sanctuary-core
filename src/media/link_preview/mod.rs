@@ -26,7 +26,9 @@ mod html_net;
 mod platforms;
 mod snapshot;
 
-pub use html_net::{classify_platform, decode_html_entities, extract_host_and_path, format_cn_followers};
+pub use html_net::{
+    classify_platform, decode_html_entities, extract_host_and_path, format_cn_followers,
+};
 pub use snapshot::crop_snapshot_bytes;
 
 use html_net::*;
@@ -145,7 +147,6 @@ fn preview_img_dir() -> PathBuf {
         .join("link_previews")
         .join("img")
 }
-
 
 async fn resolve_link_preview(raw_url: &str) -> Option<LinkPreviewData> {
     let trimmed = raw_url.trim();
@@ -303,12 +304,8 @@ pub async fn api_link_preview_img(Path(name): Path<String>, headers: HeaderMap) 
         return StatusCode::BAD_REQUEST.into_response();
     }
     let file_path = preview_img_dir().join(&name);
-    crate::serve_static_file_with_cache(
-        file_path,
-        &headers,
-        "public, max-age=31536000, immutable",
-    )
-    .await
+    crate::serve_static_file_with_cache(file_path, &headers, "public, max-age=31536000, immutable")
+        .await
 }
 
 #[cfg(test)]
@@ -318,7 +315,10 @@ mod tests {
     #[test]
     fn test_classify_platforms() {
         assert_eq!(
-            classify_platform(&https_url_labels(&["www", "bilibili", "com"], "/video/BV1xx411c7mD")),
+            classify_platform(&https_url_labels(
+                &["www", "bilibili", "com"],
+                "/video/BV1xx411c7mD"
+            )),
             "bilibili_video"
         );
         assert_eq!(
@@ -326,11 +326,17 @@ mod tests {
             "bilibili_profile"
         );
         assert_eq!(
-            classify_platform(&https_url_labels(&["music", "163", "com"], "/#/song?id=12345")),
+            classify_platform(&https_url_labels(
+                &["music", "163", "com"],
+                "/#/song?id=12345"
+            )),
             "music"
         );
         assert_eq!(
-            classify_platform(&https_url_labels(&["y", "qq", "com"], "/n/ryqq/songDetail/001")),
+            classify_platform(&https_url_labels(
+                &["y", "qq", "com"],
+                "/n/ryqq/songDetail/001"
+            )),
             "music"
         );
         assert_eq!(
@@ -338,7 +344,10 @@ mod tests {
             "music"
         );
         assert_eq!(
-            classify_platform(&https_url_labels(&["www", "xiaohongshu", "com"], "/explore/12345")),
+            classify_platform(&https_url_labels(
+                &["www", "xiaohongshu", "com"],
+                "/explore/12345"
+            )),
             "xiaohongshu"
         );
         assert_eq!(
@@ -346,7 +355,10 @@ mod tests {
             "x"
         );
         assert_eq!(
-            classify_platform(&https_url_labels(&["www", "youtube", "com"], "/watch?v=dQw4w9WgXcQ")),
+            classify_platform(&https_url_labels(
+                &["www", "youtube", "com"],
+                "/watch?v=dQw4w9WgXcQ"
+            )),
             "youtube"
         );
         assert_eq!(

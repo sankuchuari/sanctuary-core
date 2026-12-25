@@ -1,9 +1,7 @@
 //! 日志（Diaries）标题摘要提取、创建、更新与删除操作。
 
 use super::{
-    activities::record_activity,
-    models::DiaryRecord,
-    new_uid, now_secs, write_empty_comments_json,
+    activities::record_activity, models::DiaryRecord, new_uid, now_secs, write_empty_comments_json,
 };
 use crate::config::ZONE_SOURCE_DIR;
 use sqlx::SqlitePool;
@@ -40,10 +38,17 @@ pub(super) fn extract_diary_title_and_summary(markdown: &str) -> (String, String
         let mut summary_lines = Vec::new();
         for raw_line in body.lines() {
             let line = raw_line.trim();
-            if line.is_empty() || line.starts_with('<') || line.starts_with("![") || line.starts_with("```") {
+            if line.is_empty()
+                || line.starts_with('<')
+                || line.starts_with("![")
+                || line.starts_with("```")
+            {
                 continue;
             }
-            let clean = line.trim_start_matches('#').trim_start_matches(['-', '*', '>']).trim();
+            let clean = line
+                .trim_start_matches('#')
+                .trim_start_matches(['-', '*', '>'])
+                .trim();
             if clean.is_empty() {
                 continue;
             }
@@ -141,13 +146,13 @@ pub async fn update_diary(pool: &SqlitePool, id: i64, markdown: &str) -> Result<
         "UPDATE activities SET title = ?1, summary = ?2, updated_at = ?3
          WHERE target_type = 'diary' AND target_id = ?4",
     )
-        .bind(&title)
-        .bind(&summary)
-        .bind(now)
-        .bind(id)
-        .execute(pool)
-        .await
-        .ok();
+    .bind(&title)
+    .bind(&summary)
+    .bind(now)
+    .bind(id)
+    .execute(pool)
+    .await
+    .ok();
 
     Ok(())
 }
@@ -177,10 +182,10 @@ pub async fn delete_diary_by_id(pool: &SqlitePool, diary_id: i64) -> Result<(), 
              SELECT id FROM activities WHERE target_type = 'diary' AND target_id = ?1
          ))",
     )
-        .bind(diary_id)
-        .execute(pool)
-        .await
-        .ok();
+    .bind(diary_id)
+    .execute(pool)
+    .await
+    .ok();
 
     sqlx::query("DELETE FROM activities WHERE target_type = 'diary' AND target_id = ?1")
         .bind(diary_id)
@@ -209,7 +214,8 @@ mod tests {
             ("春日笔记".to_string(), "记录一次长途骑行".to_string())
         );
 
-        let no_fm = "\n<div>skip html</div>\n![img](/a.png)\n```rust\n# 标题行\n> 第一段摘要\n第二段摘要";
+        let no_fm =
+            "\n<div>skip html</div>\n![img](/a.png)\n```rust\n# 标题行\n> 第一段摘要\n第二段摘要";
         assert_eq!(
             extract_diary_title_and_summary(no_fm),
             ("标题行".to_string(), "第一段摘要 第二段摘要".to_string())

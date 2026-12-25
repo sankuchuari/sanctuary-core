@@ -230,8 +230,7 @@ fn main() -> ExitCode {
             (dir, raw.trim_end_matches(".style").to_string())
         };
         return match sanctuary_core::web::style_pack::scaffold_minimal_style_pack(
-            &pack_dir,
-            &pack_name,
+            &pack_dir, &pack_name,
         ) {
             Ok(files) => {
                 println!("已生成最小 .style 主题包骨架: {}", pack_dir.display());
@@ -423,7 +422,10 @@ fn main() -> ExitCode {
                     Ok(rt) => rt.block_on(async {
                         tokio::spawn(async {
                             wait_for_shutdown_signal().await;
-                            logger::tagged_info("main", "收到退出信号，正在安全关闭后台 Chromium...");
+                            logger::tagged_info(
+                                "main",
+                                "收到退出信号，正在安全关闭后台 Chromium...",
+                            );
                             sanctuary_core::qzone_sync::shutdown_all_chromium();
                             std::process::exit(0);
                         });

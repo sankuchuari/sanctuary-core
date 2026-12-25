@@ -226,10 +226,9 @@ pub fn decode_html_entities(input: &str) -> String {
                                 .ok()
                                 .and_then(char::from_u32)
                         }
-                        _ if entity.starts_with('#') => entity[1..]
-                            .parse::<u32>()
-                            .ok()
-                            .and_then(char::from_u32),
+                        _ if entity.starts_with('#') => {
+                            entity[1..].parse::<u32>().ok().and_then(char::from_u32)
+                        }
                         _ => None,
                     };
                     if let Some(ch) = decoded {
@@ -444,7 +443,11 @@ pub(super) fn curl_resolve_final_url(raw_url: &str) -> Option<String> {
     Some(effective)
 }
 
-pub(super) fn curl_fetch_text(url: &str, referer: Option<&str>, max_bytes: usize) -> Option<String> {
+pub(super) fn curl_fetch_text(
+    url: &str,
+    referer: Option<&str>,
+    max_bytes: usize,
+) -> Option<String> {
     if !crate::is_safe_public_url(url) {
         return None;
     }
@@ -484,7 +487,11 @@ pub(super) fn curl_fetch_text(url: &str, referer: Option<&str>, max_bytes: usize
     Some(String::from_utf8_lossy(slice).into_owned())
 }
 
-pub(super) fn curl_fetch_json(url: &str, referer: Option<&str>, extra_headers: &[&str]) -> Option<serde_json::Value> {
+pub(super) fn curl_fetch_json(
+    url: &str,
+    referer: Option<&str>,
+    extra_headers: &[&str],
+) -> Option<serde_json::Value> {
     if !crate::is_safe_public_url(url) {
         return None;
     }
@@ -582,4 +589,3 @@ pub(super) fn cache_remote_image(img_url: &str, referer: Option<&str>) -> String
     let _ = std::fs::remove_file(&tmp_path);
     String::new()
 }
-

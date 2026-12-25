@@ -2,8 +2,8 @@
 
 use crate::config::ZONE_SOURCE_DIR;
 use sqlx::{
-    sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous},
     SqlitePool,
+    sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous},
 };
 use std::{path::PathBuf, time::Duration};
 use tokio::fs;
@@ -45,9 +45,9 @@ pub async fn init_content_db() -> SqlitePool {
         );
         "#,
     )
-        .execute(&pool)
-        .await
-        .expect("创建 moments 表失败");
+    .execute(&pool)
+    .await
+    .expect("创建 moments 表失败");
     let _ = sqlx::query("ALTER TABLE moments ADD COLUMN source TEXT NOT NULL DEFAULT ''")
         .execute(&pool)
         .await;
@@ -78,9 +78,9 @@ pub async fn init_content_db() -> SqlitePool {
         );
         "#,
     )
-        .execute(&pool)
-        .await
-        .expect("创建 diaries 表失败");
+    .execute(&pool)
+    .await
+    .expect("创建 diaries 表失败");
 
     // 自动迁移旧版 diaries 表（兼容旧表 title NOT NULL 且缺少 markdown / updated_at）
     let cols: Vec<(i64, String, String, i64, Option<String>, i64)> =
@@ -109,16 +109,16 @@ pub async fn init_content_db() -> SqlitePool {
             );
             "#,
         )
-            .execute(&pool)
-            .await
-            .expect("重建 diaries 表失败");
+        .execute(&pool)
+        .await
+        .expect("重建 diaries 表失败");
 
         let old_rows: Vec<(i64, String, String, i64, String, i64)> = sqlx::query_as(
             "SELECT id, ts_dir, md_url, likes, comments_json_url, created_at FROM diaries_old",
         )
-            .fetch_all(&pool)
-            .await
-            .unwrap_or_default();
+        .fetch_all(&pool)
+        .await
+        .unwrap_or_default();
 
         for (id, ts_dir, md_url, likes, comments_json_url, created_at) in old_rows {
             let md_path = PathBuf::from(ZONE_SOURCE_DIR)
@@ -167,9 +167,9 @@ pub async fn init_content_db() -> SqlitePool {
         );
         "#,
     )
-        .execute(&pool)
-        .await
-        .expect("创建 albums 表失败");
+    .execute(&pool)
+    .await
+    .expect("创建 albums 表失败");
 
     // 4. 评论总表
     sqlx::query(
@@ -188,9 +188,9 @@ pub async fn init_content_db() -> SqlitePool {
         );
         "#,
     )
-        .execute(&pool)
-        .await
-        .expect("创建 comments 表失败");
+    .execute(&pool)
+    .await
+    .expect("创建 comments 表失败");
 
     // 5. 主页动态流总表（合并 updated_at 与 views）
     sqlx::query(
@@ -209,9 +209,9 @@ pub async fn init_content_db() -> SqlitePool {
         );
         "#,
     )
-        .execute(&pool)
-        .await
-        .expect("创建 activities 表失败");
+    .execute(&pool)
+    .await
+    .expect("创建 activities 表失败");
 
     // 6. 点赞记录表
     sqlx::query(
@@ -225,9 +225,9 @@ pub async fn init_content_db() -> SqlitePool {
         );
         "#,
     )
-        .execute(&pool)
-        .await
-        .expect("创建 likes 表失败");
+    .execute(&pool)
+    .await
+    .expect("创建 likes 表失败");
 
     // 7. 同步状态表（记录 X 最新已同步推文 ID 等）
     sqlx::query(
@@ -238,9 +238,9 @@ pub async fn init_content_db() -> SqlitePool {
         );
         "#,
     )
-        .execute(&pool)
-        .await
-        .expect("创建 sync_state 表失败");
+    .execute(&pool)
+    .await
+    .expect("创建 sync_state 表失败");
 
     sqlx::query(
         r#"
@@ -258,19 +258,23 @@ pub async fn init_content_db() -> SqlitePool {
         );
         "#,
     )
-        .execute(&pool)
-        .await
-        .expect("创建 ama_questions 表失败");
+    .execute(&pool)
+    .await
+    .expect("创建 ama_questions 表失败");
 
     // 常用查询索引
-    sqlx::query("CREATE INDEX IF NOT EXISTS idx_comments_target ON comments(target_type, target_id);")
-        .execute(&pool)
-        .await
-        .ok();
-    sqlx::query("CREATE INDEX IF NOT EXISTS idx_activities_target ON activities(target_type, target_id);")
-        .execute(&pool)
-        .await
-        .ok();
+    sqlx::query(
+        "CREATE INDEX IF NOT EXISTS idx_comments_target ON comments(target_type, target_id);",
+    )
+    .execute(&pool)
+    .await
+    .ok();
+    sqlx::query(
+        "CREATE INDEX IF NOT EXISTS idx_activities_target ON activities(target_type, target_id);",
+    )
+    .execute(&pool)
+    .await
+    .ok();
     // 兼容旧版 moments / comments / likes 表缺少列
     let _ = sqlx::query("ALTER TABLE moments ADD COLUMN updated_at INTEGER;")
         .execute(&pool)
@@ -317,8 +321,6 @@ pub async fn init_content_db() -> SqlitePool {
         .execute(&pool)
         .await
         .ok();
-
-
 
     pool
 }

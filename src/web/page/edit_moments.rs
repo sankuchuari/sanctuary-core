@@ -1,26 +1,15 @@
 //! 博主说说发布与编辑页（`/edit/moments`）。
 
 #[allow(unused_imports)]
-use crate::{
-    AppState,
-    config::load_zone_setting,
-    content_db, db,
-    live::LiveSession,
-};
+use super::{cards::*, common::*, markdown::*, shell::*, shell_css_asset, shell_js_asset};
+#[allow(unused_imports)]
+use crate::{AppState, config::load_zone_setting, content_db, db, live::LiveSession};
 #[allow(unused_imports)]
 use axum::{
     Json,
     extract::{Path, Query, State},
     http::{HeaderMap, header},
     response::{Html, IntoResponse, Redirect, Response},
-};
-#[allow(unused_imports)]
-use super::{
-    cards::*,
-    common::*,
-    markdown::*,
-    shell::*,
-    shell_css_asset, shell_js_asset,
 };
 
 /// 8. 全屏写说说 / 编辑说说 / 管理说说页面 `/edit/moments`
@@ -45,9 +34,19 @@ pub async fn edit_moments_page(
         } else {
             None
         };
-        let page_title = if target_moment.is_some() { "编辑说说" } else { "写说说" };
-        let btn_label = if target_moment.is_some() { "保存" } else { "发表" };
-        let init_text = target_moment.map(|m| escape_html(&m.text)).unwrap_or_default();
+        let page_title = if target_moment.is_some() {
+            "编辑说说"
+        } else {
+            "写说说"
+        };
+        let btn_label = if target_moment.is_some() {
+            "保存"
+        } else {
+            "发表"
+        };
+        let init_text = target_moment
+            .map(|m| escape_html(&m.text))
+            .unwrap_or_default();
         let init_images_json = target_moment
             .map(|m| serde_json::to_string(&m.images).unwrap_or_else(|_| "[]".into()))
             .unwrap_or_else(|| "[]".into());
@@ -331,9 +330,13 @@ pub async fn edit_moments_page(
         let img_hint = if m.images.is_empty() {
             String::new()
         } else {
-            format!(r#"<span style="font-size:12px;color:var(--md-sys-color-outline);">（含 {} 张配图）</span>"#, m.images.len())
+            format!(
+                r#"<span style="font-size:12px;color:var(--md-sys-color-outline);">（含 {} 张配图）</span>"#,
+                m.images.len()
+            )
         };
-        let imgs_json = escape_html(&serde_json::to_string(&m.images).unwrap_or_else(|_| "[]".into()));
+        let imgs_json =
+            escape_html(&serde_json::to_string(&m.images).unwrap_or_else(|_| "[]".into()));
         let thumbs_html: String = m
             .images
             .iter()
@@ -496,5 +499,5 @@ pub async fn edit_moments_page(
         &action_btn,
         &body,
     ))
-        .into_response()
+    .into_response()
 }

@@ -374,7 +374,9 @@ fn is_css_length_or_pct(tok: &str, allow_sign: bool) -> bool {
         return false;
     }
     let s = if allow_sign {
-        tok.strip_prefix('+').or_else(|| tok.strip_prefix('-')).unwrap_or(tok)
+        tok.strip_prefix('+')
+            .or_else(|| tok.strip_prefix('-'))
+            .unwrap_or(tok)
     } else {
         tok
     };
@@ -393,8 +395,26 @@ fn is_css_length_or_pct(tok: &str, allow_sign: bool) -> bool {
     }
     matches!(
         unit,
-        "px" | "%" | "em" | "rem" | "vw" | "vh" | "vmin" | "vmax" | "svw" | "svh" | "lvw" | "lvh"
-            | "dvw" | "dvh" | "cm" | "mm" | "in" | "pt" | "pc" | "ch" | "ex"
+        "px" | "%"
+            | "em"
+            | "rem"
+            | "vw"
+            | "vh"
+            | "vmin"
+            | "vmax"
+            | "svw"
+            | "svh"
+            | "lvw"
+            | "lvh"
+            | "dvw"
+            | "dvh"
+            | "cm"
+            | "mm"
+            | "in"
+            | "pt"
+            | "pc"
+            | "ch"
+            | "ex"
     )
 }
 
@@ -442,28 +462,154 @@ pub fn is_safe_css_background_position(val: &str) -> bool {
 
 /// 标准 CSS Color Module Level 4 命名颜色白名单（按字典序排列以便二分查找）。
 const CSS_NAMED_COLORS: &[&str] = &[
-    "aliceblue", "antiquewhite", "aqua", "aquamarine", "azure", "beige", "bisque", "black",
-    "blanchedalmond", "blue", "blueviolet", "brown", "burlywood", "cadetblue", "chartreuse",
-    "chocolate", "coral", "cornflowerblue", "cornsilk", "crimson", "cyan", "darkblue", "darkcyan",
-    "darkgoldenrod", "darkgray", "darkgreen", "darkgrey", "darkkhaki", "darkmagenta",
-    "darkolivegreen", "darkorange", "darkorchid", "darkred", "darksalmon", "darkseagreen",
-    "darkslateblue", "darkslategray", "darkslategrey", "darkturquoise", "darkviolet", "deeppink",
-    "deepskyblue", "dimgray", "dimgrey", "dodgerblue", "firebrick", "floralwhite", "forestgreen",
-    "fuchsia", "gainsboro", "ghostwhite", "gold", "goldenrod", "gray", "green", "greenyellow",
-    "grey", "honeydew", "hotpink", "indianred", "indigo", "ivory", "khaki", "lavender",
-    "lavenderblush", "lawngreen", "lemonchiffon", "lightblue", "lightcoral", "lightcyan",
-    "lightgoldenrodyellow", "lightgray", "lightgreen", "lightgrey", "lightpink", "lightsalmon",
-    "lightseagreen", "lightskyblue", "lightslategray", "lightslategrey", "lightsteelblue",
-    "lightyellow", "lime", "limegreen", "linen", "magenta", "maroon", "mediumaquamarine",
-    "mediumblue", "mediumorchid", "mediumpurple", "mediumseagreen", "mediumslateblue",
-    "mediumspringgreen", "mediumturquoise", "mediumvioletred", "midnightblue", "mintcream",
-    "mistyrose", "moccasin", "navajowhite", "navy", "oldlace", "olive", "olivedrab", "orange",
-    "orangered", "orchid", "palegoldenrod", "palegreen", "paleturquoise", "palevioletred",
-    "papayawhip", "peachpuff", "peru", "pink", "plum", "powderblue", "purple", "rebeccapurple",
-    "red", "rosybrown", "royalblue", "saddlebrown", "salmon", "sandybrown", "seagreen", "seashell",
-    "sienna", "silver", "skyblue", "slateblue", "slategray", "slategrey", "snow", "springgreen",
-    "steelblue", "tan", "teal", "thistle", "tomato", "turquoise", "violet", "wheat", "white",
-    "whitesmoke", "yellow", "yellowgreen",
+    "aliceblue",
+    "antiquewhite",
+    "aqua",
+    "aquamarine",
+    "azure",
+    "beige",
+    "bisque",
+    "black",
+    "blanchedalmond",
+    "blue",
+    "blueviolet",
+    "brown",
+    "burlywood",
+    "cadetblue",
+    "chartreuse",
+    "chocolate",
+    "coral",
+    "cornflowerblue",
+    "cornsilk",
+    "crimson",
+    "cyan",
+    "darkblue",
+    "darkcyan",
+    "darkgoldenrod",
+    "darkgray",
+    "darkgreen",
+    "darkgrey",
+    "darkkhaki",
+    "darkmagenta",
+    "darkolivegreen",
+    "darkorange",
+    "darkorchid",
+    "darkred",
+    "darksalmon",
+    "darkseagreen",
+    "darkslateblue",
+    "darkslategray",
+    "darkslategrey",
+    "darkturquoise",
+    "darkviolet",
+    "deeppink",
+    "deepskyblue",
+    "dimgray",
+    "dimgrey",
+    "dodgerblue",
+    "firebrick",
+    "floralwhite",
+    "forestgreen",
+    "fuchsia",
+    "gainsboro",
+    "ghostwhite",
+    "gold",
+    "goldenrod",
+    "gray",
+    "green",
+    "greenyellow",
+    "grey",
+    "honeydew",
+    "hotpink",
+    "indianred",
+    "indigo",
+    "ivory",
+    "khaki",
+    "lavender",
+    "lavenderblush",
+    "lawngreen",
+    "lemonchiffon",
+    "lightblue",
+    "lightcoral",
+    "lightcyan",
+    "lightgoldenrodyellow",
+    "lightgray",
+    "lightgreen",
+    "lightgrey",
+    "lightpink",
+    "lightsalmon",
+    "lightseagreen",
+    "lightskyblue",
+    "lightslategray",
+    "lightslategrey",
+    "lightsteelblue",
+    "lightyellow",
+    "lime",
+    "limegreen",
+    "linen",
+    "magenta",
+    "maroon",
+    "mediumaquamarine",
+    "mediumblue",
+    "mediumorchid",
+    "mediumpurple",
+    "mediumseagreen",
+    "mediumslateblue",
+    "mediumspringgreen",
+    "mediumturquoise",
+    "mediumvioletred",
+    "midnightblue",
+    "mintcream",
+    "mistyrose",
+    "moccasin",
+    "navajowhite",
+    "navy",
+    "oldlace",
+    "olive",
+    "olivedrab",
+    "orange",
+    "orangered",
+    "orchid",
+    "palegoldenrod",
+    "palegreen",
+    "paleturquoise",
+    "palevioletred",
+    "papayawhip",
+    "peachpuff",
+    "peru",
+    "pink",
+    "plum",
+    "powderblue",
+    "purple",
+    "rebeccapurple",
+    "red",
+    "rosybrown",
+    "royalblue",
+    "saddlebrown",
+    "salmon",
+    "sandybrown",
+    "seagreen",
+    "seashell",
+    "sienna",
+    "silver",
+    "skyblue",
+    "slateblue",
+    "slategray",
+    "slategrey",
+    "snow",
+    "springgreen",
+    "steelblue",
+    "tan",
+    "teal",
+    "thistle",
+    "tomato",
+    "turquoise",
+    "violet",
+    "wheat",
+    "white",
+    "whitesmoke",
+    "yellow",
+    "yellowgreen",
 ];
 
 /// 校验 CSS 颜色值是否合法（支持 hex、`transparent`、`currentcolor`、148 个标准 CSS 命名颜色与标准颜色函数）。
@@ -486,7 +632,16 @@ pub fn is_safe_css_color(val: &str) -> bool {
         return true;
     }
     let allowed_fns = [
-        "rgb(", "rgba(", "hsl(", "hsla(", "hwb(", "lab(", "lch(", "oklab(", "oklch(", "color(",
+        "rgb(",
+        "rgba(",
+        "hsl(",
+        "hsla(",
+        "hwb(",
+        "lab(",
+        "lch(",
+        "oklab(",
+        "oklch(",
+        "color(",
         "color-mix(",
     ];
     if allowed_fns.iter().any(|prefix| lower.starts_with(prefix)) && lower.ends_with(')') {
@@ -566,12 +721,12 @@ pub fn normalize_style_pack_dir_name(name: &str) -> String {
         trimmed
     };
     let clean = base.trim_end_matches(".style");
-    let safe = if is_safe_relative_asset_path(clean) && !clean.contains('/') && !clean.contains('\\')
-    {
-        clean
-    } else {
-        DEFAULT_STYLE_PACK
-    };
+    let safe =
+        if is_safe_relative_asset_path(clean) && !clean.contains('/') && !clean.contains('\\') {
+            clean
+        } else {
+            DEFAULT_STYLE_PACK
+        };
     format!("{}.style", safe)
 }
 
@@ -693,24 +848,149 @@ pub fn build_theme_override_css(manifest: &StylePackManifest) -> String {
     out
 }
 
+/// `manifest.json` 的最大读取字节数（1 MiB）。
+pub const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
+
+/// 单个主题 CSS/JS 文本文件的最大读取字节数（4 MiB），防止异常超大文本耗尽内存。
+pub const MAX_PACK_TEXT_BYTES: u64 = 4 * 1024 * 1024;
+
+/// 清单中 `styles` 与 `scripts` 允许声明的资源条目总数上限。
+pub const MAX_MANIFEST_ENTRIES: usize = 64;
+
+/// 单个主题包拼装后的原始 CSS 总字节数上限（8 MiB）。
+pub const MAX_PACK_CSS_BYTES: usize = 8 * 1024 * 1024;
+
+/// 单个主题包拼装后的原始 JS 总字节数上限（8 MiB）。
+pub const MAX_PACK_JS_BYTES: usize = 8 * 1024 * 1024;
+
+/// 安全读取 `manifest.json` 时的失败原因分类。
+pub(crate) enum ManifestReadError {
+    Missing,
+    TooLarge { limit: u64 },
+    UnsafeOrUnreadable,
+    InvalidUtf8,
+    ParseError(String),
+}
+
+/// 通过安全文件句柄读取并解析 `manifest.json`，同时施加 [`MAX_MANIFEST_BYTES`] 字节上限。
+pub(crate) fn read_pack_manifest_safe(
+    pack_dir: &Path,
+) -> Result<StylePackManifest, ManifestReadError> {
+    use std::io::Read as _;
+
+    let Some((file, _)) = open_file_within_pack_dir(pack_dir, "manifest.json") else {
+        return if is_cleanly_absent_on_disk(pack_dir, "manifest.json") {
+            Err(ManifestReadError::Missing)
+        } else {
+            Err(ManifestReadError::UnsafeOrUnreadable)
+        };
+    };
+    let meta = file
+        .metadata()
+        .map_err(|_| ManifestReadError::UnsafeOrUnreadable)?;
+    if !meta.is_file() {
+        return Err(ManifestReadError::UnsafeOrUnreadable);
+    }
+    if meta.len() > MAX_MANIFEST_BYTES {
+        return Err(ManifestReadError::TooLarge {
+            limit: MAX_MANIFEST_BYTES,
+        });
+    }
+    let mut buf = Vec::with_capacity((meta.len().min(MAX_MANIFEST_BYTES)) as usize);
+    file.take(MAX_MANIFEST_BYTES + 1)
+        .read_to_end(&mut buf)
+        .map_err(|_| ManifestReadError::UnsafeOrUnreadable)?;
+    if buf.len() as u64 > MAX_MANIFEST_BYTES {
+        return Err(ManifestReadError::TooLarge {
+            limit: MAX_MANIFEST_BYTES,
+        });
+    }
+    let raw = String::from_utf8(buf).map_err(|_| ManifestReadError::InvalidUtf8)?;
+    serde_json::from_str::<StylePackManifest>(&raw)
+        .map_err(|e| ManifestReadError::ParseError(e.to_string()))
+}
+
+/// 返回内置兜底 CSS/JS 资源的静态字节长度（非内置资源返回 `None`）。
+pub(crate) fn embedded_fallback_asset_len(rel: &str) -> Option<usize> {
+    match rel.trim() {
+        "styles/base.css" => Some(EMBEDDED_BASE_CSS.len()),
+        "styles/background.css" => Some(EMBEDDED_BACKGROUND_CSS.len()),
+        "styles/cards.css" => Some(EMBEDDED_CARDS_CSS.len()),
+        "styles/cursor.css" => Some(EMBEDDED_CURSOR_CSS.len()),
+        "scripts/core.js" => Some(EMBEDDED_CORE_JS.len()),
+        "scripts/background.js" => Some(EMBEDDED_BACKGROUND_JS.len()),
+        "scripts/cursor.js" => Some(EMBEDDED_CURSOR_JS.len()),
+        _ => None,
+    }
+}
+
+/// 检查 `pack_dir` 下相对路径 `rel` 是否因文件/目录确实不存在而缺失（且沿途不存在符号链接）。
+///
+/// 仅在磁盘文件确实不存在时允许回退至内嵌默认样式；若沿途存在符号链接或目标文件存在但被安全句柄打开拒绝，
+/// 则返回 `false`，阻止静默回退或绕过检查。
+pub(crate) fn is_cleanly_absent_on_disk(pack_dir: &Path, rel: &str) -> bool {
+    let mut cur = pack_dir.to_path_buf();
+    let mut normals: Vec<&std::ffi::OsStr> = Vec::new();
+    for comp in Path::new(rel).components() {
+        match comp {
+            Component::Normal(seg) => normals.push(seg),
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => return false,
+        }
+    }
+    if normals.is_empty() {
+        return false;
+    }
+    for (idx, seg) in normals.iter().enumerate() {
+        cur.push(seg);
+        match std::fs::symlink_metadata(&cur) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() {
+                    return false;
+                }
+                if idx + 1 < normals.len() {
+                    if !meta.is_dir() {
+                        return false;
+                    }
+                } else {
+                    return false;
+                }
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return true,
+            Err(_) => return false,
+        }
+    }
+    false
+}
+
 fn read_pack_text(
     pack_dir: Option<&Path>,
     rel: &str,
     expected_dir: &str,
     expected_ext: &str,
 ) -> Option<String> {
+    use std::io::Read as _;
+
     if !is_allowed_runtime_asset_path(rel, expected_dir, expected_ext) {
         return None;
     }
     if let Some(dir) = pack_dir {
-        let full = dir.join(rel);
-        if full.symlink_metadata().is_ok() {
-            let canon_dir = dir.canonicalize().ok()?;
-            let canon_full = full.canonicalize().ok()?;
-            if !canon_full.starts_with(&canon_dir) || !canon_full.is_file() {
+        if let Some((file, _)) = open_file_within_pack_dir(dir, rel) {
+            let meta = file.metadata().ok()?;
+            if !meta.is_file() || meta.len() > MAX_PACK_TEXT_BYTES {
                 return None;
             }
-            return std::fs::read_to_string(&canon_full).ok();
+            let mut buf = Vec::with_capacity((meta.len().min(MAX_PACK_TEXT_BYTES)) as usize);
+            file.take(MAX_PACK_TEXT_BYTES + 1)
+                .read_to_end(&mut buf)
+                .ok()?;
+            if buf.len() as u64 > MAX_PACK_TEXT_BYTES {
+                return None;
+            }
+            return String::from_utf8(buf).ok();
+        }
+        if !is_cleanly_absent_on_disk(dir, rel) {
+            return None;
         }
     }
     match rel.trim() {
@@ -725,47 +1005,39 @@ fn read_pack_text(
     }
 }
 
-/// 从指定运行根目录加载并拼装压缩样式包（若磁盘不存在则自动回退到编译期内嵌样式包）。
-///
-/// 加载磁盘样式包时会同步执行 [`validate_style_pack`]，将检出的错误记录到
-/// [`LoadedStylePack::validation_errors`] 并输出日志，避免非法配置被静默跳过。
-pub fn load_style_pack(base_dir: &Path, pack_name: &str) -> LoadedStylePack {
-    let candidate_dir = style_pack_dir_in(base_dir, pack_name);
-    let manifest_path = candidate_dir.join("manifest.json");
-    let mut validation_errors = Vec::new();
-    let (pack_dir, manifest) = if manifest_path.is_file() {
-        let report = validate_style_pack(&candidate_dir);
-        validation_errors = report.errors().cloned().collect();
-        if !validation_errors.is_empty() {
-            eprintln!(
-                "[sanctuary-style] 主题包 '{}' 校验发现 {} 个错误:\n{}",
-                pack_name,
-                validation_errors.len(),
-                report.format_text()
-            );
-        }
-        match std::fs::read_to_string(&manifest_path)
-            .ok()
-            .and_then(|raw| serde_json::from_str::<StylePackManifest>(&raw).ok())
-        {
-            Some(m) => (Some(candidate_dir), m),
-            None => (None, StylePackManifest::default()),
-        }
-    } else {
-        (None, StylePackManifest::default())
-    };
-
+fn assemble_style_pack(
+    pack_dir: Option<PathBuf>,
+    manifest: StylePackManifest,
+    validation_errors: Vec<ValidationIssue>,
+) -> Result<LoadedStylePack, ValidationIssue> {
     let mut raw_css = String::new();
     for rel in &manifest.styles {
         if !manifest.effects.enable_custom_cursor && rel.ends_with("cursor.css") {
             continue;
         }
         if let Some(chunk) = read_pack_text(pack_dir.as_deref(), rel, "styles", ".css") {
+            if raw_css.len().saturating_add(chunk.len()).saturating_add(1) > MAX_PACK_CSS_BYTES {
+                return Err(ValidationIssue {
+                    severity: ValidationSeverity::Error,
+                    code: "PACK_CSS_TOO_LARGE",
+                    path: "styles".to_string(),
+                    message: format!("主题包 CSS 拼装总大小超过上限 {} 字节", MAX_PACK_CSS_BYTES),
+                });
+            }
             raw_css.push_str(&chunk);
             raw_css.push('\n');
         }
     }
-    raw_css.push_str(&build_theme_override_css(&manifest));
+    let override_css = build_theme_override_css(&manifest);
+    if raw_css.len().saturating_add(override_css.len()) > MAX_PACK_CSS_BYTES {
+        return Err(ValidationIssue {
+            severity: ValidationSeverity::Error,
+            code: "PACK_CSS_TOO_LARGE",
+            path: "styles".to_string(),
+            message: format!("主题包 CSS 拼装总大小超过上限 {} 字节", MAX_PACK_CSS_BYTES),
+        });
+    }
+    raw_css.push_str(&override_css);
 
     let mut raw_js = String::new();
     for rel in &manifest.scripts {
@@ -776,6 +1048,14 @@ pub fn load_style_pack(base_dir: &Path, pack_name: &str) -> LoadedStylePack {
             continue;
         }
         if let Some(chunk) = read_pack_text(pack_dir.as_deref(), rel, "scripts", ".js") {
+            if raw_js.len().saturating_add(chunk.len()).saturating_add(1) > MAX_PACK_JS_BYTES {
+                return Err(ValidationIssue {
+                    severity: ValidationSeverity::Error,
+                    code: "PACK_JS_TOO_LARGE",
+                    path: "scripts".to_string(),
+                    message: format!("主题包 JS 拼装总大小超过上限 {} 字节", MAX_PACK_JS_BYTES),
+                });
+            }
             raw_js.push_str(&chunk);
             raw_js.push('\n');
         }
@@ -786,7 +1066,7 @@ pub fn load_style_pack(base_dir: &Path, pack_name: &str) -> LoadedStylePack {
     let js_body = minify::minify_js_safe(&raw_js);
     let js_hash = sha256_hex32(js_body.as_bytes());
 
-    LoadedStylePack {
+    Ok(LoadedStylePack {
         css_hash,
         css_body,
         js_hash,
@@ -795,13 +1075,58 @@ pub fn load_style_pack(base_dir: &Path, pack_name: &str) -> LoadedStylePack {
         motion: manifest.motion,
         accessibility: manifest.accessibility,
         validation_errors,
+    })
+}
+
+/// 从指定运行根目录加载并拼装压缩样式包（若磁盘不存在则自动回退到编译期内嵌样式包）。
+///
+/// 加载策略与 [`validate_style_pack`] 的阻断语义保持严格一致，且与校验器复用同一份安全读取的
+/// `manifest.json` 解析结果（不重复打开文件）：
+/// - **存在 `Error`（`!report.is_valid()`）或拼装总大小超限**：拒绝整个磁盘主题包并回退到编译期内嵌默认主题，
+///   同时在 [`LoadedStylePack::validation_errors`] 中保留完整错误诊断；
+/// - **仅存在 `Warning` 或无问题（`report.is_valid()`）**：允许正常加载磁盘主题包。
+pub fn load_style_pack(base_dir: &Path, pack_name: &str) -> LoadedStylePack {
+    let candidate_dir = style_pack_dir_in(base_dir, pack_name);
+    let mut validation_errors = Vec::new();
+    let (pack_dir, manifest) = if candidate_dir.symlink_metadata().is_ok() {
+        let report = validate_style_pack(&candidate_dir);
+        validation_errors = report.errors().cloned().collect();
+        if !report.is_valid() {
+            eprintln!(
+                "[sanctuary-style] 主题包 '{}' 校验存在 {} 个阻断性错误，已拒绝加载并回退至内置默认主题:\n{}",
+                pack_name,
+                validation_errors.len(),
+                report.format_text()
+            );
+            (None, StylePackManifest::default())
+        } else {
+            match report.manifest {
+                Some(m) => (Some(candidate_dir), m),
+                None => (None, StylePackManifest::default()),
+            }
+        }
+    } else {
+        (None, StylePackManifest::default())
+    };
+
+    match assemble_style_pack(pack_dir.clone(), manifest, validation_errors.clone()) {
+        Ok(pack) => pack,
+        Err(size_err) => {
+            eprintln!(
+                "[sanctuary-style] 主题包 '{}' 拼装超限，已拒绝加载并回退至内置默认主题: {}",
+                pack_name, size_err.message
+            );
+            validation_errors.push(size_err);
+            assemble_style_pack(None, StylePackManifest::default(), validation_errors)
+                .expect("embedded default style pack must always stay within bundle limits")
+        }
     }
 }
 
 pub(crate) fn has_hidden_segment(rel: &str) -> bool {
-    Path::new(rel).components().any(|comp| {
-        matches!(comp, Component::Normal(seg) if seg.to_string_lossy().starts_with('.'))
-    })
+    Path::new(rel).components().any(
+        |comp| matches!(comp, Component::Normal(seg) if seg.to_string_lossy().starts_with('.')),
+    )
 }
 
 /// 安全解析样式包内允许对外分发的静态资源文件绝对路径（支持 `backgrounds/` 与 `assets/`）。
@@ -860,9 +1185,12 @@ pub fn resolve_style_asset(pack_dir: &Path, rel_path: &str) -> Option<PathBuf> {
 ///   若旧内核或 seccomp 返回 `ENOSYS`/`EPERM` 则回退到逐级 `openat(O_DIRECTORY | O_NOFOLLOW)`；
 /// - **其他 Unix（macOS / BSD 等）**：基于目录文件描述符逐级 `openat(O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)`，
 ///   叶子节点使用 `O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK` 打开并通过 `fstat` 确认常规文件；
-/// - **Windows**：校验中间目录非重解析点，叶子节点以 `FILE_FLAG_OPEN_REPARSE_POINT` 打开句柄，
-///   并对已打开句柄检查 `FILE_ATTRIBUTE_REPARSE_POINT` 与规范路径边界。
-fn open_file_within_pack_dir(pack_dir: &Path, rel: &str) -> Option<(std::fs::File, PathBuf)> {
+/// - **Windows**：打开 `pack_dir` 句柄并校验中间目录非重解析点，叶子节点以 `FILE_FLAG_OPEN_REPARSE_POINT` 打开句柄，
+///   直接对已打开句柄检查 `FILE_ATTRIBUTE_REPARSE_POINT` 并调用 `GetFinalPathNameByHandleW` 与目录句柄规范路径逐段比对。
+pub(crate) fn open_file_within_pack_dir(
+    pack_dir: &Path,
+    rel: &str,
+) -> Option<(std::fs::File, PathBuf)> {
     let mut segments: Vec<&str> = Vec::new();
     for comp in Path::new(rel).components() {
         match comp {
@@ -873,6 +1201,19 @@ fn open_file_within_pack_dir(pack_dir: &Path, rel: &str) -> Option<(std::fs::Fil
     }
     if segments.is_empty() {
         return None;
+    }
+    // 拒绝 pack_dir 自身为符号链接或非目录，加固根目录句柄建立过程。
+    let pack_meta = pack_dir.symlink_metadata().ok()?;
+    if !pack_meta.is_dir() || pack_meta.file_type().is_symlink() {
+        return None;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
+        if (pack_meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+            return None;
+        }
     }
     let canon_pack = pack_dir.canonicalize().ok()?;
 
@@ -886,13 +1227,19 @@ fn open_file_within_pack_dir(pack_dir: &Path, rel: &str) -> Option<(std::fs::Fil
         let root_raw = unsafe {
             libc::open(
                 pack_cstr.as_ptr(),
-                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
+                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW,
             )
         };
         if root_raw < 0 {
             return None;
         }
         let root_fd = unsafe { OwnedFd::from_raw_fd(root_raw) };
+        let mut root_stat: libc::stat = unsafe { std::mem::zeroed() };
+        if unsafe { libc::fstat(root_fd.as_raw_fd(), &mut root_stat) } != 0
+            || (root_stat.st_mode & libc::S_IFMT) != libc::S_IFDIR
+        {
+            return None;
+        }
 
         #[cfg(target_os = "linux")]
         {
@@ -902,14 +1249,14 @@ fn open_file_within_pack_dir(pack_dir: &Path, rel: &str) -> Option<(std::fs::Fil
                 mode: u64,
                 resolve: u64,
             }
+            const RESOLVE_NO_SYMLINKS: u64 = 0x04;
             const RESOLVE_BENEATH: u64 = 0x08;
-            const RESOLVE_NO_SYMLINKS: u64 = 0x10;
 
             let joined = segments.join("/");
             let rel_cstr = CString::new(joined.as_bytes()).ok()?;
             let how = OpenHow {
                 flags: (libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK)
-                    as u64,
+                    as u32 as u64,
                 mode: 0,
                 resolve: RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS,
             };
@@ -982,15 +1329,67 @@ fn open_file_within_pack_dir(pack_dir: &Path, rel: &str) -> Option<(std::fs::Fil
 
     #[cfg(windows)]
     {
+        use std::ffi::OsString;
+        use std::os::windows::ffi::OsStringExt;
         use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+        use std::os::windows::io::AsRawHandle;
+
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetFinalPathNameByHandleW(
+                hFile: *mut core::ffi::c_void,
+                lpszFilePath: *mut u16,
+                cchFilePath: u32,
+                dwFlags: u32,
+            ) -> u32;
+        }
+
+        fn final_path_by_handle(file: &std::fs::File) -> Option<PathBuf> {
+            const FILE_NAME_NORMALIZED: u32 = 0x0;
+            const VOLUME_NAME_DOS: u32 = 0x0;
+            let handle = file.as_raw_handle();
+            let flags = FILE_NAME_NORMALIZED | VOLUME_NAME_DOS;
+            let required =
+                unsafe { GetFinalPathNameByHandleW(handle, std::ptr::null_mut(), 0, flags) };
+            if required == 0 {
+                return None;
+            }
+            let mut buf = vec![0u16; required as usize];
+            let written = unsafe {
+                GetFinalPathNameByHandleW(handle, buf.as_mut_ptr(), buf.len() as u32, flags)
+            };
+            if written == 0 || written as usize >= buf.len() {
+                return None;
+            }
+            buf.truncate(written as usize);
+            Some(PathBuf::from(OsString::from_wide(&buf)))
+        }
+
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
         const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
         const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
+        const FILE_SHARE_ALL: u32 = 0x0000_0001 | 0x0000_0002 | 0x0000_0004;
+
+        // 先以不跟随重解析点方式打开 pack_dir 自身句柄，并验证句柄确为非重解析点目录。
+        let root_handle = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_ALL)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(&canon_pack)
+            .ok()?;
+        let root_meta = root_handle.metadata().ok()?;
+        if !root_meta.is_dir() || (root_meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
+        {
+            return None;
+        }
+        let root_final = final_path_by_handle(&root_handle)?;
 
         let mut cur = canon_pack.clone();
         for seg in &segments[..segments.len() - 1] {
             cur.push(seg);
             let dir_meta = std::fs::symlink_metadata(&cur).ok()?;
-            if !dir_meta.is_dir() || (dir_meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
+            if !dir_meta.is_dir()
+                || (dir_meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
             {
                 return None;
             }
@@ -998,6 +1397,7 @@ fn open_file_within_pack_dir(pack_dir: &Path, rel: &str) -> Option<(std::fs::Fil
         cur.push(segments[segments.len() - 1]);
         let file = std::fs::OpenOptions::new()
             .read(true)
+            .share_mode(FILE_SHARE_ALL)
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
             .open(&cur)
             .ok()?;
@@ -1007,11 +1407,25 @@ fn open_file_within_pack_dir(pack_dir: &Path, rel: &str) -> Option<(std::fs::Fil
         {
             return None;
         }
-        let canon_target = cur.canonicalize().ok()?;
-        if !canon_target.starts_with(&canon_pack) {
+        // 直接对已打开的文件句柄调用 GetFinalPathNameByHandleW，消除父目录竞态替换窗口。
+        let file_final = final_path_by_handle(&file)?;
+        let rel_from_root = file_final.strip_prefix(&root_final).ok()?;
+        let actual_segs: Vec<String> = rel_from_root
+            .components()
+            .filter_map(|c| match c {
+                Component::Normal(s) => s.to_str().map(|v| v.to_ascii_lowercase()),
+                _ => None,
+            })
+            .collect();
+        if actual_segs.len() != segments.len()
+            || !actual_segs
+                .iter()
+                .zip(segments.iter())
+                .all(|(a, b)| a == &b.to_ascii_lowercase())
+        {
             return None;
         }
-        Some((file, canon_target))
+        Some((file, file_final))
     }
 
     #[cfg(not(any(unix, windows)))]
@@ -1133,8 +1547,7 @@ mod tests {
         m.accessibility.high_contrast = true;
         m.tokens
             .insert("--sc-nav-height".to_string(), "60px".to_string());
-        m.tokens
-            .insert("bad-name".to_string(), "10px".to_string());
+        m.tokens.insert("bad-name".to_string(), "10px".to_string());
         m.tokens.insert(
             "--sc-evil".to_string(),
             "red; } body { display:none".to_string(),
@@ -1229,7 +1642,11 @@ mod tests {
             report.format_text()
         );
         // Built-in fallback assets trigger informational warnings only, never errors
-        assert!(report.warnings().any(|w| w.code == "EMBEDDED_FALLBACK_USED"));
+        assert!(
+            report
+                .warnings()
+                .any(|w| w.code == "EMBEDDED_FALLBACK_USED")
+        );
 
         // Refuses to overwrite existing manifest.json
         assert!(scaffold_minimal_style_pack(&pack_dir, "Ocean-Breeze").is_err());
@@ -1274,8 +1691,8 @@ mod tests {
 
     #[test]
     fn validate_builtin_material_design_3_pack_has_zero_errors() {
-        let builtin = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../styles/Material-Design-3.style");
+        let builtin =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../styles/Material-Design-3.style");
         let report = validate_style_pack(&builtin);
         assert!(
             report.is_valid(),
@@ -1297,7 +1714,7 @@ mod tests {
         std::fs::write(&outside_css, b"body{content:'LEAKED'}").unwrap();
         std::fs::write(
             pack_dir.join("manifest.json"),
-            r#"{"name":"My-Theme","styles":["styles/escaped.css"],"scripts":[]}"#, 
+            r#"{"name":"My-Theme","styles":["styles/escaped.css"],"scripts":[]}"#,
         )
         .unwrap();
 
@@ -1366,7 +1783,7 @@ mod tests {
     "overlay_scrim_light": "red; } body {}",
     "overlay_scrim_dark": "url(evil.png)"
   }
-}"#, 
+}"#,
         )
         .unwrap();
         let report = validate_style_pack(&dir);
@@ -1396,7 +1813,7 @@ mod tests {
   "version": "1.0.0",
   "styles": ["assets/something.svg", "styles/not_css.txt"],
   "scripts": ["scripts/not_js.json"]
-}"#, 
+}"#,
         )
         .unwrap();
 
@@ -1437,7 +1854,7 @@ mod tests {
   "version": "1.0.0",
   "styles": ["styles/.hidden/secret.css"],
   "scripts": ["scripts/.secret.js"]
-}"#, 
+}"#,
         )
         .unwrap();
 
@@ -1491,16 +1908,12 @@ mod tests {
   "styles": ["styles/nonexistent.css", "../escape.css"],
   "scripts": ["assets/evil.js"],
   "background": { "overlay_scrim_light": "notarealcolor" }
-}"#, 
+}"#,
         )
         .unwrap();
 
         let loaded = load_style_pack(&root, "Broken-Runtime");
-        let err_codes: Vec<&str> = loaded
-            .validation_errors()
-            .iter()
-            .map(|e| e.code)
-            .collect();
+        let err_codes: Vec<&str> = loaded.validation_errors().iter().map(|e| e.code).collect();
         assert!(
             !err_codes.is_empty(),
             "load_style_pack must run validate_style_pack and expose validation_errors"
@@ -1557,6 +1970,326 @@ mod tests {
 
         // 中间目录符号链接必须被原子拦截
         assert!(open_style_asset(&pack_dir, "assets/linked/secret.png").is_none());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn read_pack_text_uses_safe_handle_and_rejects_symlink_dirs() {
+        let root = unique_temp_dir("sanctuary-style-text-handle");
+        let pack_dir = root.join("styles/Text-Safe.style");
+        let outside_dir = root.join("outside-css");
+        std::fs::create_dir_all(pack_dir.join("styles")).unwrap();
+        std::fs::create_dir_all(pack_dir.join("scripts")).unwrap();
+        std::fs::create_dir_all(&outside_dir).unwrap();
+
+        std::fs::write(pack_dir.join("styles/local.css"), b"body{--ok-local:1}").unwrap();
+        std::fs::write(outside_dir.join("evil.css"), b"body{--evil-dir:1}").unwrap();
+        std::fs::write(outside_dir.join("evil.js"), b"window.__EVIL_DIR__=1;").unwrap();
+
+        let linked_styles = pack_dir.join("styles/linked");
+        let linked_scripts = pack_dir.join("scripts/linked");
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&outside_dir, &linked_styles).unwrap();
+            std::os::unix::fs::symlink(&outside_dir, &linked_scripts).unwrap();
+        }
+        #[cfg(windows)]
+        {
+            if std::os::windows::fs::symlink_dir(&outside_dir, &linked_styles).is_err()
+                || std::os::windows::fs::symlink_dir(&outside_dir, &linked_scripts).is_err()
+            {
+                let _ = std::fs::remove_dir_all(&root);
+                return;
+            }
+        }
+
+        // 1. 合法本地文件可通过安全句柄读取
+        let local_css = read_pack_text(Some(&pack_dir), "styles/local.css", "styles", ".css")
+            .expect("valid local CSS should read via safe handle");
+        assert!(local_css.contains("--ok-local:1"));
+        // 2. 磁盘上干净缺失的内置文件允许回退内嵌默认样式
+        assert!(read_pack_text(Some(&pack_dir), "styles/base.css", "styles", ".css").is_some());
+        // 3. 通过目录符号链接逃逸的 CSS/JS 必须被直接拒绝
+        assert!(
+            read_pack_text(Some(&pack_dir), "styles/linked/evil.css", "styles", ".css").is_none()
+        );
+        assert!(
+            read_pack_text(Some(&pack_dir), "scripts/linked/evil.js", "scripts", ".js").is_none()
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn load_style_pack_rejects_errors_and_allows_warnings_only() {
+        let root = unique_temp_dir("sanctuary-style-error-policy");
+
+        // 场景 A：包含阻断性 Error -> 拒绝整个主题包，回退至内置默认主题
+        let broken_dir = root.join("styles/Error-Pack.style");
+        std::fs::create_dir_all(broken_dir.join("styles")).unwrap();
+        std::fs::write(
+            broken_dir.join("styles/custom.css"),
+            b"body{--should-not-load:1}",
+        )
+        .unwrap();
+        std::fs::write(
+            broken_dir.join("manifest.json"),
+            r#"{
+  "name": "Error-Pack",
+  "version": "1.0.0",
+  "styles": ["styles/custom.css", "styles/missing.css"],
+  "scripts": []
+}"#,
+        )
+        .unwrap();
+
+        let rejected = load_style_pack(&root, "Error-Pack");
+        assert!(
+            rejected.pack_dir().is_none(),
+            "pack with validation errors must fall back to embedded default"
+        );
+        assert!(!rejected.validation_errors().is_empty());
+        assert!(!rejected.css_asset().1.contains("--should-not-load"));
+
+        // 场景 B：仅存在 Warning（如回退内嵌默认文件）-> 允许正常加载磁盘主题包
+        let warn_dir = root.join("styles/Warn-Only.style");
+        std::fs::create_dir_all(warn_dir.join("styles")).unwrap();
+        std::fs::write(
+            warn_dir.join("styles/custom.css"),
+            b"body{--warning-pack-ok:1}",
+        )
+        .unwrap();
+        std::fs::write(
+            warn_dir.join("manifest.json"),
+            r#"{
+  "name": "Warn-Only",
+  "version": "1.0.0",
+  "styles": ["styles/base.css", "styles/custom.css"],
+  "scripts": ["scripts/core.js"]
+}"#,
+        )
+        .unwrap();
+
+        let report = validate_style_pack(&warn_dir);
+        assert!(report.is_valid());
+        assert!(
+            report
+                .warnings()
+                .any(|w| w.code == "EMBEDDED_FALLBACK_USED")
+        );
+
+        let accepted = load_style_pack(&root, "Warn-Only");
+        assert!(accepted.pack_dir().is_some());
+        assert!(accepted.validation_errors().is_empty());
+        assert!(accepted.css_asset().1.contains("--warning-pack-ok:1"));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn open_style_asset_concurrent_parent_dir_swap_never_escapes() {
+        use std::io::Read as _;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let root = unique_temp_dir("sanctuary-style-concurrent-swap");
+        let pack_dir = root.join("styles/Race-Pack.style");
+        let outside_dir = root.join("outside");
+        let safe_sub = pack_dir.join("assets/sub");
+        let backup_sub = pack_dir.join("assets/sub_backup");
+        std::fs::create_dir_all(&safe_sub).unwrap();
+        std::fs::create_dir_all(&outside_dir).unwrap();
+        std::fs::write(safe_sub.join("target.png"), b"SAFE_INSIDE").unwrap();
+        std::fs::write(outside_dir.join("target.png"), b"SECRET_OUTSIDE").unwrap();
+
+        // 先探测当前运行环境是否允许创建目录符号链接（Windows 非管理员环境可能无权限）
+        let probe_link = pack_dir.join("assets/probe_link");
+        #[cfg(unix)]
+        let can_symlink_dir = std::os::unix::fs::symlink(&outside_dir, &probe_link).is_ok();
+        #[cfg(windows)]
+        let can_symlink_dir = std::os::windows::fs::symlink_dir(&outside_dir, &probe_link).is_ok();
+        #[cfg(not(any(unix, windows)))]
+        let can_symlink_dir = false;
+        let _ = std::fs::remove_file(&probe_link);
+        let _ = std::fs::remove_dir(&probe_link);
+        if !can_symlink_dir {
+            let _ = std::fs::remove_dir_all(&root);
+            return;
+        }
+
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_bg = Arc::clone(&stop);
+        let safe_sub_bg = safe_sub.clone();
+        let backup_sub_bg = backup_sub.clone();
+        let outside_bg = outside_dir.clone();
+
+        let swapper = std::thread::spawn(move || {
+            while !stop_bg.load(Ordering::Relaxed) {
+                if std::fs::rename(&safe_sub_bg, &backup_sub_bg).is_ok() {
+                    #[cfg(unix)]
+                    let _ = std::os::unix::fs::symlink(&outside_bg, &safe_sub_bg);
+                    #[cfg(windows)]
+                    let _ = std::os::windows::fs::symlink_dir(&outside_bg, &safe_sub_bg);
+                    std::thread::yield_now();
+                    #[cfg(unix)]
+                    let _ = std::fs::remove_file(&safe_sub_bg);
+                    #[cfg(windows)]
+                    let _ = std::fs::remove_dir(&safe_sub_bg);
+                    let _ = std::fs::rename(&backup_sub_bg, &safe_sub_bg);
+                }
+                std::thread::yield_now();
+            }
+        });
+
+        for _ in 0..400 {
+            if let Some((mut file, _)) = open_style_asset(&pack_dir, "assets/sub/target.png") {
+                let mut buf = Vec::new();
+                file.read_to_end(&mut buf).unwrap();
+                assert_eq!(
+                    buf, b"SAFE_INSIDE",
+                    "concurrent parent-dir swap must never escape pack_dir"
+                );
+            }
+        }
+
+        stop.store(true, Ordering::Relaxed);
+        let _ = swapper.join();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn manifest_rejects_symlink_and_oversized_file() {
+        let root = unique_temp_dir("sanctuary-style-manifest-guard");
+
+        // 1. manifest.json 为符号链接 -> 校验报错并回退内置主题
+        let sym_pack = root.join("styles/Sym-Manifest.style");
+        std::fs::create_dir_all(&sym_pack).unwrap();
+        let outside_manifest = root.join("outside-manifest.json");
+        std::fs::write(
+            &outside_manifest,
+            r#"{"name":"Sym-Manifest","version":"1.0.0","styles":[],"scripts":[]}"#,
+        )
+        .unwrap();
+        let link_manifest = sym_pack.join("manifest.json");
+        #[cfg(unix)]
+        let sym_ok = std::os::unix::fs::symlink(&outside_manifest, &link_manifest).is_ok();
+        #[cfg(windows)]
+        let sym_ok = std::os::windows::fs::symlink_file(&outside_manifest, &link_manifest).is_ok();
+        #[cfg(not(any(unix, windows)))]
+        let sym_ok = false;
+        if sym_ok {
+            let report = validate_style_pack(&sym_pack);
+            assert!(!report.is_valid());
+            assert!(
+                report
+                    .errors()
+                    .any(|e| e.code == "MANIFEST_UNSAFE_OR_UNREADABLE")
+            );
+            let loaded = load_style_pack(&root, "Sym-Manifest");
+            assert!(loaded.pack_dir().is_none());
+            assert!(
+                loaded
+                    .validation_errors()
+                    .iter()
+                    .any(|e| e.code == "MANIFEST_UNSAFE_OR_UNREADABLE")
+            );
+        }
+
+        // 2. manifest.json 超出 MAX_MANIFEST_BYTES -> 校验报错并回退内置主题
+        let huge_pack = root.join("styles/Huge-Manifest.style");
+        std::fs::create_dir_all(&huge_pack).unwrap();
+        let pad = "a".repeat((MAX_MANIFEST_BYTES + 128) as usize);
+        let huge_json = format!(
+            r#"{{"name":"Huge-Manifest","version":"1.0.0","description":"{}","styles":[],"scripts":[]}}"#,
+            pad
+        );
+        std::fs::write(huge_pack.join("manifest.json"), huge_json).unwrap();
+        let report = validate_style_pack(&huge_pack);
+        assert!(!report.is_valid());
+        assert!(report.errors().any(|e| e.code == "MANIFEST_TOO_LARGE"));
+        let loaded = load_style_pack(&root, "Huge-Manifest");
+        assert!(loaded.pack_dir().is_none());
+        assert!(
+            loaded
+                .validation_errors()
+                .iter()
+                .any(|e| e.code == "MANIFEST_TOO_LARGE")
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rejects_pack_exceeding_entry_count_and_total_bundle_limits() {
+        let root = unique_temp_dir("sanctuary-style-bundle-limits");
+
+        // 1. styles + scripts 条目总数超过 MAX_MANIFEST_ENTRIES
+        let many_pack = root.join("styles/Many-Entries.style");
+        std::fs::create_dir_all(many_pack.join("styles")).unwrap();
+        let mut style_entries = Vec::new();
+        for idx in 0..=MAX_MANIFEST_ENTRIES {
+            let rel = format!("styles/s{idx}.css");
+            std::fs::write(many_pack.join(&rel), b"body{}").unwrap();
+            style_entries.push(format!("\"{rel}\""));
+        }
+        std::fs::write(
+            many_pack.join("manifest.json"),
+            format!(
+                r#"{{"name":"Many-Entries","version":"1.0.0","styles":[{}],"scripts":[]}}"#,
+                style_entries.join(",")
+            ),
+        )
+        .unwrap();
+        let report = validate_style_pack(&many_pack);
+        assert!(!report.is_valid());
+        assert!(
+            report
+                .errors()
+                .any(|e| e.code == "TOO_MANY_MANIFEST_ENTRIES")
+        );
+        let loaded = load_style_pack(&root, "Many-Entries");
+        assert!(loaded.pack_dir().is_none());
+
+        // 2. 单文件均 <= 4 MiB，但拼装总大小超过 MAX_PACK_CSS_BYTES (8 MiB)
+        let big_pack = root.join("styles/Big-Css.style");
+        std::fs::create_dir_all(big_pack.join("styles")).unwrap();
+        let chunk = format!("body{{content:'{}'}}", "x".repeat(3 * 1024 * 1024));
+        for i in 0..3 {
+            std::fs::write(big_pack.join(format!("styles/p{i}.css")), &chunk).unwrap();
+        }
+        std::fs::write(
+            big_pack.join("manifest.json"),
+            r#"{"name":"Big-Css","version":"1.0.0","styles":["styles/p0.css","styles/p1.css","styles/p2.css"],"scripts":[]}"#, 
+        )
+        .unwrap();
+        let report = validate_style_pack(&big_pack);
+        assert!(!report.is_valid());
+        assert!(report.errors().any(|e| e.code == "PACK_CSS_TOO_LARGE"));
+        let loaded = load_style_pack(&root, "Big-Css");
+        assert!(loaded.pack_dir().is_none());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn open_style_asset_rejects_symlinked_pack_dir_root() {
+        let root = unique_temp_dir("sanctuary-style-root-symlink");
+        let real_pack = root.join("real.style");
+        let linked_pack = root.join("linked.style");
+        std::fs::create_dir_all(real_pack.join("assets")).unwrap();
+        std::fs::write(real_pack.join("assets/ok.png"), b"PNG").unwrap();
+
+        #[cfg(unix)]
+        let ok = std::os::unix::fs::symlink(&real_pack, &linked_pack).is_ok();
+        #[cfg(windows)]
+        let ok = std::os::windows::fs::symlink_dir(&real_pack, &linked_pack).is_ok();
+        #[cfg(not(any(unix, windows)))]
+        let ok = false;
+        if ok {
+            assert!(open_style_asset(&real_pack, "assets/ok.png").is_some());
+            assert!(open_style_asset(&linked_pack, "assets/ok.png").is_none());
+        }
 
         let _ = std::fs::remove_dir_all(&root);
     }

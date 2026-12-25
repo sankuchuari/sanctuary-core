@@ -364,9 +364,18 @@ async fn ssr_pages_security_headers_and_dom_contract_e2e() {
         );
 
         let html = resp.text();
-        assert!(html.contains("data-sc-container"), "GET {path} 缺少 data-sc-container");
-        assert!(html.contains("data-sc-nav=\"topbar\""), "GET {path} 缺少 data-sc-nav=\"topbar\"");
-        assert!(html.contains("data-sc-toast-host"), "GET {path} 缺少 data-sc-toast-host");
+        assert!(
+            html.contains("data-sc-container"),
+            "GET {path} 缺少 data-sc-container"
+        );
+        assert!(
+            html.contains("data-sc-nav=\"topbar\""),
+            "GET {path} 缺少 data-sc-nav=\"topbar\""
+        );
+        assert!(
+            html.contains("data-sc-toast-host"),
+            "GET {path} 缺少 data-sc-toast-host"
+        );
     }
 
     // 日志详情页应渲染阅读器语义钩子与正文
@@ -539,7 +548,8 @@ async fn auth_lifecycle_guestbook_comments_likes_and_ama_e2e() {
     assert_eq!(like_off.json()["liked"], serde_json::json!(false));
 
     // 4. 评论创建与跨用户删除权限隔离
-    let comment_payload = r#"{"target_type":"diary","target_id":1,"content":"E2E 评论内容"}"#.as_bytes();
+    let comment_payload =
+        r#"{"target_type":"diary","target_id":1,"content":"E2E 评论内容"}"#.as_bytes();
     let anon_comment = send_http(
         &server,
         "POST",
@@ -649,14 +659,7 @@ async fn auth_lifecycle_guestbook_comments_likes_and_ama_e2e() {
     assert_eq!(guest_answer.status, 403);
 
     // 6. 登出返回重定向并清除 Cookie
-    let logout = send_http(
-        &server,
-        "GET",
-        "/logout",
-        &[("Cookie", &alice_cookie)],
-        &[],
-    )
-    .await;
+    let logout = send_http(&server, "GET", "/logout", &[("Cookie", &alice_cookie)], &[]).await;
     assert_eq!(logout.status, 303);
     assert!(
         logout
@@ -673,9 +676,17 @@ async fn owner_auth_boundaries_and_ama_moderation_e2e() {
     // 未认证访问博主写接口均返回 403
     for (method, path, body) in [
         ("POST", "/api/owner/moment", r#"{"text":"unauth"}"#),
-        ("POST", "/api/owner/diary", r#"{"title":"t","markdown":"m"}"#),
+        (
+            "POST",
+            "/api/owner/diary",
+            r#"{"title":"t","markdown":"m"}"#,
+        ),
         ("POST", "/api/owner/album", r#"{"album_name":"a"}"#),
-        ("DELETE", "/api/owner/activity/1", r#"{"delete_media":false}"#),
+        (
+            "DELETE",
+            "/api/owner/activity/1",
+            r#"{"delete_media":false}"#,
+        ),
     ] {
         let resp = send_http(
             &server,
@@ -877,15 +888,9 @@ async fn static_assets_etag_seo_and_security_rejection_e2e() {
         404
     );
     assert_eq!(
-        send_http(
-            &server,
-            "GET",
-            "/owner_source/zone_setting.toml",
-            &[],
-            &[]
-        )
-        .await
-        .status,
+        send_http(&server, "GET", "/owner_source/zone_setting.toml", &[], &[])
+            .await
+            .status,
         400
     );
     assert_eq!(
@@ -902,9 +907,7 @@ async fn static_assets_etag_seo_and_security_rejection_e2e() {
     );
     let ssrf_target = format!("{}://{}/secret.png", "http", "127.0.0.1");
     let ssrf_path = format!("/api/ext_img?url={ssrf_target}");
-    let ssrf_status = send_http(&server, "GET", &ssrf_path, &[], &[])
-        .await
-        .status;
+    let ssrf_status = send_http(&server, "GET", &ssrf_path, &[], &[]).await.status;
     assert!(
         ssrf_status == 400 || ssrf_status == 403,
         "内网 SSRF URL 应被拒绝，实际状态码: {ssrf_status}"
@@ -957,7 +960,10 @@ async fn muted_user_blocked_on_write_routes_e2e() {
     )
     .await;
     assert_eq!(comment_resp.status, 403);
-    assert_eq!(comment_resp.json()["muted_until"], serde_json::json!(future_ts));
+    assert_eq!(
+        comment_resp.json()["muted_until"],
+        serde_json::json!(future_ts)
+    );
 
     let gb_resp = send_http(
         &server,

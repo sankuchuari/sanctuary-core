@@ -1,12 +1,9 @@
 //! 首页（`/`）、首页信息流分页接口（`/api/home_feed`）与动态详情页（`/activity/:id`）。
 
 #[allow(unused_imports)]
-use crate::{
-    AppState,
-    config::load_zone_setting,
-    content_db, db,
-    live::LiveSession,
-};
+use super::{cards::*, common::*, markdown::*, shell::*, shell_css_asset, shell_js_asset};
+#[allow(unused_imports)]
+use crate::{AppState, config::load_zone_setting, content_db, db, live::LiveSession};
 #[allow(unused_imports)]
 use axum::{
     Json,
@@ -14,18 +11,9 @@ use axum::{
     http::{HeaderMap, header},
     response::{Html, IntoResponse, Redirect, Response},
 };
-#[allow(unused_imports)]
-use super::{
-    cards::*,
-    common::*,
-    markdown::*,
-    shell::*,
-    shell_css_asset, shell_js_asset,
-};
 
 pub(super) const FEED_PAGE_SIZE: i64 = 20;
 const HOME_LIVE_PREVIEW_JS: &str = include_str!("assets/home_live_preview.js");
-
 
 #[derive(serde::Deserialize)]
 pub struct FeedPageQuery {
@@ -62,8 +50,18 @@ async fn render_home_feed_cards(
                     false
                 };
                 let like_btn = render_like_pill_btn("diary", d.id, d.likes, liked);
-                let comments = content_db::list_comments_with_activity(&state.content_pool, "diary", d.id).await;
-                let comments_html = render_comments_section("diary", d.id, &comments, can_comment, current_username, current_user_id, is_owner);
+                let comments =
+                    content_db::list_comments_with_activity(&state.content_pool, "diary", d.id)
+                        .await;
+                let comments_html = render_comments_section(
+                    "diary",
+                    d.id,
+                    &comments,
+                    can_comment,
+                    current_username,
+                    current_user_id,
+                    is_owner,
+                );
                 let interaction = format!(
                     r#"<div style="display:flex;align-items:center;justify-content:flex-end;margin-top:10px;">{like_btn}</div>{comments_html}"#
                 );
@@ -82,8 +80,18 @@ async fn render_home_feed_cards(
                     false
                 };
                 let like_btn = render_like_pill_btn("moment", m.id, m.likes, liked);
-                let comments = content_db::list_comments_with_activity(&state.content_pool, "moment", m.id).await;
-                let comments_html = render_comments_section("moment", m.id, &comments, can_comment, current_username, current_user_id, is_owner);
+                let comments =
+                    content_db::list_comments_with_activity(&state.content_pool, "moment", m.id)
+                        .await;
+                let comments_html = render_comments_section(
+                    "moment",
+                    m.id,
+                    &comments,
+                    can_comment,
+                    current_username,
+                    current_user_id,
+                    is_owner,
+                );
 
                 let x_origin_btn = if m.source == "qzone" {
                     qzone_origin_btn_html(&m.source, &m.external_id)
@@ -162,7 +170,8 @@ async fn render_home_feed_cards(
                 )
             }
             content_db::HomeFeedKey::AlbumActivity(id) => {
-                let Some(act) = content_db::get_activity_by_id(&state.content_pool, *id).await else {
+                let Some(act) = content_db::get_activity_by_id(&state.content_pool, *id).await
+                else {
                     continue;
                 };
                 let time_str = format_cn_full_date(act.created_at);
@@ -173,9 +182,13 @@ async fn render_home_feed_cards(
                     for (idx, url) in act.preview_images.iter().enumerate() {
                         let esc_url = escape_html(url);
                         let thumb_media = if is_video_url(url) {
-                            format!(r#"<video src="{esc_url}#t=0.1" muted playsinline preload="metadata" style="width:100%;height:100%;object-fit:cover;display:block;background:#000;"></video>"#)
+                            format!(
+                                r#"<video src="{esc_url}#t=0.1" muted playsinline preload="metadata" style="width:100%;height:100%;object-fit:cover;display:block;background:#000;"></video>"#
+                            )
                         } else {
-                            format!(r#"<img src="{esc_url}" alt="相册封面" width="320" height="240" loading="lazy" decoding="async" style="width:100%;height:100%;object-fit:cover;display:block;">"#)
+                            format!(
+                                r#"<img src="{esc_url}" alt="相册封面" width="320" height="240" loading="lazy" decoding="async" style="width:100%;height:100%;object-fit:cover;display:block;">"#
+                            )
                         };
                         edit_items.push_str(&format!(
                             r#"
@@ -224,7 +237,15 @@ async fn render_home_feed_cards(
                     false
                 };
                 let like_btn = render_like_pill_btn("activity", act.id, act.likes, liked);
-                let interaction_html = render_comments_section("activity", act.id, &act.comments, can_comment, current_username, current_user_id, is_owner);
+                let interaction_html = render_comments_section(
+                    "activity",
+                    act.id,
+                    &act.comments,
+                    can_comment,
+                    current_username,
+                    current_user_id,
+                    is_owner,
+                );
 
                 let owner_btns = if is_owner {
                     format!(
@@ -355,7 +376,10 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
     let badge_html = if zone.badge.trim().is_empty() {
         String::new()
     } else {
-        format!(r#"<span class="owner-badge">{}</span>"#, escape_html(zone.badge.trim()))
+        format!(
+            r#"<span class="owner-badge">{}</span>"#,
+            escape_html(zone.badge.trim())
+        )
     };
 
     let socials_html: String = zone
@@ -419,7 +443,8 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
     };
 
     let feed_html = if feed_keys.is_empty() {
-        r#"<section class="m3-card empty-meteor">这里还没有动态，去逛逛留言板吧～✨</section>"#.to_string()
+        r#"<section class="m3-card empty-meteor">这里还没有动态，去逛逛留言板吧～✨</section>"#
+            .to_string()
     } else {
         render_home_feed_cards(
             &state,
@@ -494,11 +519,7 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
         String::new()
     };
 
-    let owner_script = if is_owner {
-        home_activity_script()
-    } else {
-        ""
-    };
+    let owner_script = if is_owner { home_activity_script() } else { "" };
 
     let live_session_opt: Option<LiveSession> = state.live.current.read().await.clone();
     let live_viewers = state.live.viewer_count();
@@ -646,12 +667,29 @@ pub async fn activity_detail_page(
     let body = match content_db::get_activity_and_inc_view(&state.content_pool, id).await {
         Some(act) => {
             let liked = if let Some(u) = &current_user {
-                content_db::has_user_liked(&state.content_pool, &u.id, &act.target_type, act.target_id).await
+                content_db::has_user_liked(
+                    &state.content_pool,
+                    &u.id,
+                    &act.target_type,
+                    act.target_id,
+                )
+                .await
             } else {
                 false
             };
-            let card = render_activity_card(&act, can_comment, is_owner, current_username, current_user_id, liked);
-            let del_modal = if is_owner { owner_delete_modal_html() } else { "" };
+            let card = render_activity_card(
+                &act,
+                can_comment,
+                is_owner,
+                current_username,
+                current_user_id,
+                liked,
+            );
+            let del_modal = if is_owner {
+                owner_delete_modal_html()
+            } else {
+                ""
+            };
             format!(
                 r#"
                 <div class="subpage-header">
@@ -671,7 +709,7 @@ pub async fn activity_detail_page(
               该动态不存在或已被删除～✨
             </section>
             "#
-            .to_string(),
+        .to_string(),
     };
 
     Html(m3_shell(

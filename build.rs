@@ -81,7 +81,10 @@ fn embed_windows_icon() {
                 .map(|s| s.success())
                 .unwrap_or(false);
             if ok && res_path.exists() {
-                println!("cargo:rustc-link-arg-bin=sanctuary-core={}", res_path.display());
+                println!(
+                    "cargo:rustc-link-arg-bin=sanctuary-core={}",
+                    res_path.display()
+                );
                 return;
             }
         }
@@ -98,7 +101,10 @@ fn embed_windows_icon() {
             .map(|s| s.success())
             .unwrap_or(false);
         if ok && obj_path.exists() {
-            println!("cargo:rustc-link-arg-bin=sanctuary-core={}", obj_path.display());
+            println!(
+                "cargo:rustc-link-arg-bin=sanctuary-core={}",
+                obj_path.display()
+            );
         }
     }
 }

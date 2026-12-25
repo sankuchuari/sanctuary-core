@@ -479,8 +479,14 @@ pub fn ensure_default_config_files() {
             let _ = std::fs::create_dir_all(parent);
         }
         match std::fs::write(&setting_path, DEFAULT_SETTING_JSON) {
-            Ok(_) => println!("[Config] 未检测到 setting.json，已自动生成默认配置: {:?}", setting_path),
-            Err(e) => eprintln!("[Config] 自动生成 setting.json 失败 ({:?}): {}", setting_path, e),
+            Ok(_) => println!(
+                "[Config] 未检测到 setting.json，已自动生成默认配置: {:?}",
+                setting_path
+            ),
+            Err(e) => eprintln!(
+                "[Config] 自动生成 setting.json 失败 ({:?}): {}",
+                setting_path, e
+            ),
         }
     }
 
@@ -490,8 +496,14 @@ pub fn ensure_default_config_files() {
             let _ = std::fs::create_dir_all(parent);
         }
         match std::fs::write(&zone_path, DEFAULT_ZONE_SETTING_TOML) {
-            Ok(_) => println!("[Config] 未检测到 zone_setting.toml，已自动生成默认配置: {:?}", zone_path),
-            Err(e) => eprintln!("[Config] 自动生成 zone_setting.toml 失败 ({:?}): {}", zone_path, e),
+            Ok(_) => println!(
+                "[Config] 未检测到 zone_setting.toml，已自动生成默认配置: {:?}",
+                zone_path
+            ),
+            Err(e) => eprintln!(
+                "[Config] 自动生成 zone_setting.toml 失败 ({:?}): {}",
+                zone_path, e
+            ),
         }
     }
 }
@@ -507,7 +519,10 @@ pub fn load_app_setting_fresh() -> AppSetting {
             }
         },
         Err(e) => {
-            eprintln!("[Config] 读取 {:?} 失败（请确认根目录存在 setting.json）: {}", path, e);
+            eprintln!(
+                "[Config] 读取 {:?} 失败（请确认根目录存在 setting.json）: {}",
+                path, e
+            );
             AppSetting::default()
         }
     }
@@ -557,7 +572,9 @@ pub fn detect_system_ui_lang() -> UiLang {
             if out.status.success() {
                 let text = String::from_utf8_lossy(&out.stdout);
                 for line in text.lines() {
-                    let trimmed = line.trim().trim_matches(|c| c == '"' || c == ',' || c == '(' || c == ')');
+                    let trimmed = line
+                        .trim()
+                        .trim_matches(|c| c == '"' || c == ',' || c == '(' || c == ')');
                     if trimmed.is_empty() {
                         continue;
                     }
@@ -570,7 +587,13 @@ pub fn detect_system_ui_lang() -> UiLang {
             }
         }
     }
-    for key in ["SANCTUARY_LANG", "LC_ALL", "LC_MESSAGES", "LANG", "LANGUAGE"] {
+    for key in [
+        "SANCTUARY_LANG",
+        "LC_ALL",
+        "LC_MESSAGES",
+        "LANG",
+        "LANGUAGE",
+    ] {
         if let Ok(val) = std::env::var(key) {
             let low = val.trim().to_ascii_lowercase();
             if low.is_empty() || low == "c" || low == "posix" {
@@ -625,13 +648,13 @@ pub fn set_setting_language(raw: &str) -> Result<String, String> {
     let normalized = normalize_language_setting(raw).to_string();
     ensure_default_config_files();
     let path = setting_json_path();
-    let text = std::fs::read_to_string(&path)
-        .unwrap_or_else(|_| DEFAULT_SETTING_JSON.to_string());
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|_| DEFAULT_SETTING_JSON.to_string());
     let mut root: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&text)
-        .unwrap_or_else(|_| {
-            serde_json::from_str(DEFAULT_SETTING_JSON).unwrap_or_default()
-        });
-    root.insert("language".to_string(), serde_json::Value::String(normalized.clone()));
+        .unwrap_or_else(|_| serde_json::from_str(DEFAULT_SETTING_JSON).unwrap_or_default());
+    root.insert(
+        "language".to_string(),
+        serde_json::Value::String(normalized.clone()),
+    );
     let pretty = serde_json::to_string_pretty(&serde_json::Value::Object(root))
         .map_err(|e| format!("序列化 setting.json 失败: {}", e))?;
     if let Some(parent) = path.parent() {
@@ -692,17 +715,15 @@ pub fn canonical_host() -> Option<String> {
 /// 当 `site_url` 主机名以 `www.` 开头时，返回需要 301 重定向到规范域名的裸域。
 pub fn apex_redirect_host() -> Option<String> {
     let host = canonical_host()?;
-    host.strip_prefix("www.").filter(|h| !h.is_empty()).map(str::to_string)
+    host.strip_prefix("www.")
+        .filter(|h| !h.is_empty())
+        .map(str::to_string)
 }
 
 /// 返回配置的博主用户名（留空时回退为 `"owner"`）。
 pub fn owner_username() -> &'static str {
     let name = app_setting().owner_username.trim();
-    if name.is_empty() {
-        "owner"
-    } else {
-        name
-    }
+    if name.is_empty() { "owner" } else { name }
 }
 
 pub fn is_owner_username(name: &str) -> bool {
@@ -758,7 +779,10 @@ pub fn parse_yyyymmdd_to_ts(raw: &str) -> Option<i64> {
     let date = chrono::NaiveDate::from_ymd_opt(y, m, d)?;
     let dt = date.and_hms_opt(0, 0, 0)?;
     let offset = chrono::FixedOffset::east_opt(8 * 3600)?;
-    offset.from_local_datetime(&dt).single().map(|x| x.timestamp())
+    offset
+        .from_local_datetime(&dt)
+        .single()
+        .map(|x| x.timestamp())
 }
 
 /// 单次获取推文上限条数（默认 1，0 表示无上限，负数如 -1 表示不抓取）
@@ -799,7 +823,10 @@ pub fn qzone_since_ts() -> Option<i64> {
 
 /// 存放说说与日志媒体（含视频、原图）的私密相册名称（支持在 setting.json 随时修改）
 pub fn qzone_media_album_name() -> String {
-    let s = load_app_setting_fresh().qzone_media_album_name.trim().to_string();
+    let s = load_app_setting_fresh()
+        .qzone_media_album_name
+        .trim()
+        .to_string();
     if s.is_empty() {
         "说说和日志相册".to_string()
     } else {
@@ -816,7 +843,10 @@ pub fn qq_password() -> String {
 }
 
 pub fn qzone_chromium_path() -> String {
-    load_app_setting_fresh().qzone_chromium_path.trim().to_string()
+    load_app_setting_fresh()
+        .qzone_chromium_path
+        .trim()
+        .to_string()
 }
 
 pub fn qzone_base_url() -> String {
@@ -924,7 +954,10 @@ pub fn max_body_bytes() -> usize {
 
 /// 返回媒体/音乐/后台文件上传字节上限（至少 1 MiB）。
 pub fn max_upload_bytes() -> usize {
-    app_setting().max_upload_mb.max(1).saturating_mul(1024 * 1024)
+    app_setting()
+        .max_upload_mb
+        .max(1)
+        .saturating_mul(1024 * 1024)
 }
 
 /// 返回是否启用 HTML 响应压缩。
@@ -950,7 +983,10 @@ pub fn ddos_max_concurrent() -> usize {
 /// 返回单 IP 全局分桶限流规则 `(max_req, window_secs)`。
 pub fn ddos_global_rule() -> (u32, u64) {
     let s = app_setting();
-    (s.ddos_global_max_req.max(1), s.ddos_global_window_secs.max(1))
+    (
+        s.ddos_global_max_req.max(1),
+        s.ddos_global_window_secs.max(1),
+    )
 }
 
 /// 返回单 IP 认证接口分桶限流规则 `(max_req, window_secs)`。
@@ -1077,21 +1113,51 @@ pub fn resolve_social_name_from_url(raw_url: &str) -> String {
     let parts: Vec<&str> = host.split('.').filter(|p| !p.is_empty()).collect();
 
     // 精确子域 / 复合平台优先匹配
-    if parts.contains(&"music") && parts.contains(&"163") { return "网易云音乐".into(); }
-    if parts.contains(&"y") && parts.contains(&"qq") { return "QQ音乐".into(); }
-    if parts.contains(&"qzone") && parts.contains(&"qq") { return "QQ空间".into(); }
-    if parts.contains(&"mail") && parts.contains(&"qq") { return "QQ邮箱".into(); }
-    if parts.contains(&"music") && parts.contains(&"apple") { return "Apple Music".into(); }
-    if parts.contains(&"huggingface") { return "Hugging Face".into(); }
-    if parts.contains(&"stackoverflow") { return "StackOverflow".into(); }
-    if parts.contains(&"oschina") { return "OSChina".into(); }
-    if parts.contains(&"leetcode") { return "LeetCode".into(); }
-    if parts.contains(&"codeforces") { return "Codeforces".into(); }
-    if parts.contains(&"atcoder") { return "AtCoder".into(); }
-    if parts.contains(&"steampowered") || parts.contains(&"steamcommunity") { return "Steam".into(); }
-    if parts.contains(&"mihoyo") || parts.contains(&"miyoushe") { return "米游社".into(); }
-    if parts.contains(&"soundcloud") { return "SoundCloud".into(); }
-    if parts.contains(&"wordpress") { return "WordPress".into(); }
+    if parts.contains(&"music") && parts.contains(&"163") {
+        return "网易云音乐".into();
+    }
+    if parts.contains(&"y") && parts.contains(&"qq") {
+        return "QQ音乐".into();
+    }
+    if parts.contains(&"qzone") && parts.contains(&"qq") {
+        return "QQ空间".into();
+    }
+    if parts.contains(&"mail") && parts.contains(&"qq") {
+        return "QQ邮箱".into();
+    }
+    if parts.contains(&"music") && parts.contains(&"apple") {
+        return "Apple Music".into();
+    }
+    if parts.contains(&"huggingface") {
+        return "Hugging Face".into();
+    }
+    if parts.contains(&"stackoverflow") {
+        return "StackOverflow".into();
+    }
+    if parts.contains(&"oschina") {
+        return "OSChina".into();
+    }
+    if parts.contains(&"leetcode") {
+        return "LeetCode".into();
+    }
+    if parts.contains(&"codeforces") {
+        return "Codeforces".into();
+    }
+    if parts.contains(&"atcoder") {
+        return "AtCoder".into();
+    }
+    if parts.contains(&"steampowered") || parts.contains(&"steamcommunity") {
+        return "Steam".into();
+    }
+    if parts.contains(&"mihoyo") || parts.contains(&"miyoushe") {
+        return "米游社".into();
+    }
+    if parts.contains(&"soundcloud") {
+        return "SoundCloud".into();
+    }
+    if parts.contains(&"wordpress") {
+        return "WordPress".into();
+    }
 
     // 常用平台标准大小写字典
     const KNOWN: &[(&str, &str)] = &[
@@ -1371,8 +1437,14 @@ mod tests {
         let host = ["www", "example", "com"].join(".");
         let bare = ["example", "com"].join(".");
         assert_eq!(normalize_site_url(""), "");
-        assert_eq!(normalize_site_url(&make_url(&host, "/")), make_url(&host, ""));
-        assert_eq!(normalize_site_url(&format!("{}/", bare)), make_url(&bare, ""));
+        assert_eq!(
+            normalize_site_url(&make_url(&host, "/")),
+            make_url(&host, "")
+        );
+        assert_eq!(
+            normalize_site_url(&format!("{}/", bare)),
+            make_url(&bare, "")
+        );
         assert_eq!(
             extract_host_from_url(&make_url(&format!("{}:8443", host.to_uppercase()), "/path")),
             Some(host)
@@ -1387,12 +1459,27 @@ mod tests {
         let netease = ["music", "163", "com"].join(".");
         let tg = ["t", "me"].join(".");
         let org = ["example", "org"].join(".");
-        assert_eq!(resolve_social_name_from_url(&make_url(&gh, "/rust-lang")), "GitHub");
-        assert_eq!(resolve_social_name_from_url(&make_url(&xh, "/rustlang")), "X");
-        assert_eq!(resolve_social_name_from_url(&make_url(&netease, "/#/user")), "网易云音乐");
+        assert_eq!(
+            resolve_social_name_from_url(&make_url(&gh, "/rust-lang")),
+            "GitHub"
+        );
+        assert_eq!(
+            resolve_social_name_from_url(&make_url(&xh, "/rustlang")),
+            "X"
+        );
+        assert_eq!(
+            resolve_social_name_from_url(&make_url(&netease, "/#/user")),
+            "网易云音乐"
+        );
         assert_eq!(resolve_social_name_from_url("mailto:hi@example"), "Email");
-        assert_eq!(resolve_social_name_from_url(&make_url(&tg, "/channel")), "Telegram");
-        assert_eq!(resolve_social_name_from_url(&make_url(&org, "/feed.xml")), "RSS");
+        assert_eq!(
+            resolve_social_name_from_url(&make_url(&tg, "/channel")),
+            "Telegram"
+        );
+        assert_eq!(
+            resolve_social_name_from_url(&make_url(&org, "/feed.xml")),
+            "RSS"
+        );
     }
 
     #[test]

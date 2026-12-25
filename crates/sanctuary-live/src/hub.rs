@@ -3,7 +3,9 @@
 //! 提供 [`LiveHub`] 状态管理、内置纯 Rust WebRTC WHEP 超低延迟分发、
 //! fMP4/WebM 分片缓存、HTTP-FLV GOP 缓存、LL-HLS 滑动窗口以及实时弹幕防刷屏。
 
-use crate::runtime::{DefaultLiveHooks, LivePublicNet, LiveRuntimeHooks, new_background_tokio_command};
+use crate::runtime::{
+    DefaultLiveHooks, LivePublicNet, LiveRuntimeHooks, new_background_tokio_command,
+};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -32,8 +34,7 @@ use webrtc::{
     ice_transport::ice_connection_state::RTCIceConnectionState,
     interceptor::registry::Registry,
     peer_connection::{
-        RTCPeerConnection,
-        configuration::RTCConfiguration,
+        RTCPeerConnection, configuration::RTCConfiguration,
         peer_connection_state::RTCPeerConnectionState,
         sdp::session_description::RTCSessionDescription,
     },
@@ -121,9 +122,6 @@ pub struct LiveChatMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
 }
-
-
-
 
 /// 输出端与服务端的公网 IPv4 / IPv6 探测及直连能力快照（供 `/api/live/status` 下发给浏览器智能选路）。
 #[derive(Clone, Debug, Default, Serialize)]
@@ -362,7 +360,12 @@ impl FlvAssemblyState {
         self.gop_bytes = 0;
     }
 
-    fn push_tag(&mut self, tag_type: u8, encoded_tag: Vec<u8>, payload: &[u8]) -> Option<SequencedFlvTag> {
+    fn push_tag(
+        &mut self,
+        tag_type: u8,
+        encoded_tag: Vec<u8>,
+        payload: &[u8],
+    ) -> Option<SequencedFlvTag> {
         if encoded_tag.len() < 15 {
             return None;
         }
@@ -614,7 +617,11 @@ impl StreamAssemblyState {
             let show_parts = idx + 3 >= seg_count;
             if show_parts {
                 for p in &seg.parts {
-                    let ind = if p.independent { ",INDEPENDENT=YES" } else { "" };
+                    let ind = if p.independent {
+                        ",INDEPENDENT=YES"
+                    } else {
+                        ""
+                    };
                     out.push_str(&format!(
                         "#EXT-X-PART:DURATION={:.3},URI=\"/api/live/hls/part_{}.m4s\"{}\n",
                         p.duration, p.seq, ind
@@ -640,7 +647,10 @@ impl StreamAssemblyState {
             }
             return None;
         }
-        if let Some(msn_str) = name.strip_prefix("seg_").and_then(|s| s.strip_suffix(".m4s")) {
+        if let Some(msn_str) = name
+            .strip_prefix("seg_")
+            .and_then(|s| s.strip_suffix(".m4s"))
+        {
             let msn = msn_str.parse::<u64>().ok()?;
             let seg = self.llhls_segments.iter().find(|s| s.msn == msn)?;
             if let Some(ref full) = seg.full_data {
@@ -653,7 +663,10 @@ impl StreamAssemblyState {
             }
             return Some((buf, "video/iso.segment"));
         }
-        if let Some(seq_str) = name.strip_prefix("part_").and_then(|s| s.strip_suffix(".m4s")) {
+        if let Some(seq_str) = name
+            .strip_prefix("part_")
+            .and_then(|s| s.strip_suffix(".m4s"))
+        {
             let seq = seq_str.parse::<u64>().ok()?;
             for seg in self.llhls_segments.iter().rev() {
                 if let Some(p) = seg.parts.iter().find(|p| p.seq == seq) {
@@ -827,7 +840,6 @@ pub const LIVE_SPAM_LIMIT_2M: usize = 25;
 pub const LIVE_SPAM_LIMIT_5M: usize = 40;
 /// 触发直播间刷屏规则后的全站禁言时长（2 小时 = 7200 秒）。
 pub const LIVE_SPAM_MUTE_SECS: i64 = 7200;
-
 
 #[derive(Default)]
 struct LiveChatSpamGuard {
@@ -1032,7 +1044,8 @@ fn mp4_moof_is_video_keyframe(moof: &[u8]) -> Option<bool> {
             let mut o = p + 8;
             let end = p + sz;
             while o + 8 <= end {
-                let csz = u32::from_be_bytes([moof[o], moof[o + 1], moof[o + 2], moof[o + 3]]) as usize;
+                let csz =
+                    u32::from_be_bytes([moof[o], moof[o + 1], moof[o + 2], moof[o + 3]]) as usize;
                 if csz < 8 || o + csz > end {
                     break;
                 }
@@ -1042,19 +1055,30 @@ fn mp4_moof_is_video_keyframe(moof: &[u8]) -> Option<bool> {
                     let fl = ((b[1] as u32) << 16) | ((b[2] as u32) << 8) | (b[3] as u32);
                     track_id = Some(u32::from_be_bytes([b[4], b[5], b[6], b[7]]));
                     let mut k = 8usize;
-                    if fl & 0x01 != 0 { k += 8; }
-                    if fl & 0x02 != 0 { k += 4; }
-                    if fl & 0x08 != 0 { k += 4; }
-                    if fl & 0x10 != 0 { k += 4; }
+                    if fl & 0x01 != 0 {
+                        k += 8;
+                    }
+                    if fl & 0x02 != 0 {
+                        k += 4;
+                    }
+                    if fl & 0x08 != 0 {
+                        k += 4;
+                    }
+                    if fl & 0x10 != 0 {
+                        k += 4;
+                    }
                     if fl & 0x20 != 0 && k + 4 <= b.len() {
                         default_flags = u32::from_be_bytes([b[k], b[k + 1], b[k + 2], b[k + 3]]);
                     }
                 } else if ctp == b"trun" && b.len() >= 8 {
                     let fl = ((b[1] as u32) << 16) | ((b[2] as u32) << 8) | (b[3] as u32);
                     let mut k = 8usize;
-                    if fl & 0x01 != 0 { k += 4; }
+                    if fl & 0x01 != 0 {
+                        k += 4;
+                    }
                     if fl & 0x04 != 0 && k + 4 <= b.len() {
-                        first_sample_flags = Some(u32::from_be_bytes([b[k], b[k + 1], b[k + 2], b[k + 3]]));
+                        first_sample_flags =
+                            Some(u32::from_be_bytes([b[k], b[k + 1], b[k + 2], b[k + 3]]));
                     }
                 }
                 o += csz;
@@ -1099,7 +1123,9 @@ impl LiveHub {
             media: Arc::new(StdRwLock::new(StreamAssemblyState::default())),
             webrtc_video,
             webrtc_audio,
-            video_rtp_norm: Arc::new(std::sync::Mutex::new(RtpTrackNormalizer::new(90_000, 3_000))),
+            video_rtp_norm: Arc::new(std::sync::Mutex::new(RtpTrackNormalizer::new(
+                90_000, 3_000,
+            ))),
             audio_rtp_norm: Arc::new(std::sync::Mutex::new(RtpTrackNormalizer::new(48_000, 960))),
             webrtc_active: Arc::new(AtomicBool::new(false)),
             webrtc_video_pkts: Arc::new(AtomicU64::new(0)),
@@ -1312,7 +1338,10 @@ impl LiveHub {
     }
 
     /// 注册当前活跃 `/ws/deck` 连接的自适应画质调节指令发送端。
-    pub async fn register_deck_quality_sender(&self, tx: mpsc::UnboundedSender<(Option<u32>, u32)>) {
+    pub async fn register_deck_quality_sender(
+        &self,
+        tx: mpsc::UnboundedSender<(Option<u32>, u32)>,
+    ) {
         *self.deck_quality_tx.lock().await = Some(tx);
     }
 
@@ -1334,7 +1363,11 @@ impl LiveHub {
         };
         // OBS RTMP/SRT 外部推流不支持服务端反向切档，严禁清空已缓存的 FLV/fMP4 序列头与分片
         if session.ingest_source != "deck" {
-            let fps = if session.source_fps == 0 { 30 } else { session.source_fps };
+            let fps = if session.source_fps == 0 {
+                30
+            } else {
+                session.source_fps
+            };
             return Ok((None, fps));
         }
         let effective_height = if session.source_height > 0 && session.source_height < 480 {
@@ -1345,7 +1378,8 @@ impl LiveHub {
                 other => other,
             }
         };
-        let changed = session.target_max_height != effective_height || session.target_fps != normalized_fps;
+        let changed =
+            session.target_max_height != effective_height || session.target_fps != normalized_fps;
         session.target_max_height = effective_height;
         session.target_fps = normalized_fps;
         drop(cur);
@@ -1397,12 +1431,18 @@ impl LiveHub {
         if !ready {
             return Err((503, "输出端直连节点未就绪".into()));
         }
-        let sender = self.deck_whep_tx.lock().await.clone().ok_or_else(|| {
-            (503, "输出端未连接".into())
-        })?;
+        let sender = self
+            .deck_whep_tx
+            .lock()
+            .await
+            .clone()
+            .ok_or_else(|| (503, "输出端未连接".into()))?;
         let req_id = format!("w{}", self.next_whep_req_id.fetch_add(1, Ordering::Relaxed));
         let (tx, rx) = oneshot::channel();
-        self.pending_deck_whep.lock().await.insert(req_id.clone(), tx);
+        self.pending_deck_whep
+            .lock()
+            .await
+            .insert(req_id.clone(), tx);
         if sender.send((req_id.clone(), offer_sdp)).is_err() {
             self.pending_deck_whep.lock().await.remove(&req_id);
             return Err((502, "向输出端发送 WHEP 信令失败".into()));
@@ -1642,7 +1682,8 @@ impl LiveHub {
         }
         let Some(ffmpeg_bin) = self.hooks.find_ffmpeg() else {
             self.set_origin_relay_status("服务端未找到 ffmpeg");
-            self.hooks.log_warn("[OriginRelay] 未找到 ffmpeg，无法启用 30087 源站穿透兜底流".to_string());
+            self.hooks
+                .log_warn("[OriginRelay] 未找到 ffmpeg，无法启用 30087 源站穿透兜底流".to_string());
             return;
         };
         let hub = self.clone();
@@ -1663,10 +1704,8 @@ impl LiveHub {
         }
         let handle = tokio::spawn(async move {
             let mut gen_rx = hub.subscribe_session_gen();
-            let sdp_path = std::env::temp_dir().join(format!(
-                "sanctuary-origin-relay-{}.sdp",
-                std::process::id()
-            ));
+            let sdp_path = std::env::temp_dir()
+                .join(format!("sanctuary-origin-relay-{}.sdp", std::process::id()));
             let mut prefer_h264_pipe = false;
             loop {
                 let cur_sess = { hub.current.read().await.clone() };
@@ -1695,7 +1734,11 @@ impl LiveHub {
                     let video_ready = cur_sess.has_video && s.is_some() && p.is_some();
                     let audio_ready = cur_sess.has_audio && a_pkts > 0;
                     if video_ready {
-                        if prefer_h264_pipe || !cur_sess.has_audio || audio_ready || waited_after_sps_ms >= 500 {
+                        if prefer_h264_pipe
+                            || !cur_sess.has_audio
+                            || audio_ready
+                            || waited_after_sps_ms >= 500
+                        {
                             break (s, p, vp, ap, true, audio_ready && !prefer_h264_pipe);
                         }
                         waited_after_sps_ms += 100;
@@ -1842,24 +1885,46 @@ impl LiveHub {
                                 let _ = tokio::time::timeout(Duration::from_millis(200), t).await;
                             }
                             if hub.current.read().await.is_some() {
-                                let detail = last_err.read().ok().map(|g| g.clone()).unwrap_or_default();
-                                let fed = hub.origin_relay_feeder.read().map(|f| f.pipe_bytes.load(Ordering::Relaxed)).unwrap_or(0);
-                                let code_str = status.and_then(|s| s.code()).map(|c| c.to_string()).unwrap_or_else(|| "?".to_string());
+                                let detail =
+                                    last_err.read().ok().map(|g| g.clone()).unwrap_or_default();
+                                let fed = hub
+                                    .origin_relay_feeder
+                                    .read()
+                                    .map(|f| f.pipe_bytes.load(Ordering::Relaxed))
+                                    .unwrap_or(0);
+                                let code_str = status
+                                    .and_then(|s| s.code())
+                                    .map(|c| c.to_string())
+                                    .unwrap_or_else(|| "?".to_string());
                                 if timed_out {
-                                    hub.set_origin_relay_status(format!("零UDP管道首帧超时(已喂{}B): {}", fed, detail.chars().take(60).collect::<String>()));
+                                    hub.set_origin_relay_status(format!(
+                                        "零UDP管道首帧超时(已喂{}B): {}",
+                                        fed,
+                                        detail.chars().take(60).collect::<String>()
+                                    ));
                                     hub.hooks().log_warn(format!("[OriginRelay] 零UDP管道 6 秒未出首帧 (fed={}B, err={})，重试中", fed, detail));
                                 } else if detail.is_empty() {
-                                    hub.set_origin_relay_status(format!("零UDP管道退出(code={}, {}B)", code_str, total_bytes));
+                                    hub.set_origin_relay_status(format!(
+                                        "零UDP管道退出(code={}, {}B)",
+                                        code_str, total_bytes
+                                    ));
                                     hub.hooks().log_warn(format!("[OriginRelay] 零UDP管道 ffmpeg 已退出 (status={}, bytes={}, fed={}B)", code_str, total_bytes, fed));
                                 } else {
-                                    hub.set_origin_relay_status(format!("零UDP管道错误({}): {}", code_str, detail.chars().take(72).collect::<String>()));
+                                    hub.set_origin_relay_status(format!(
+                                        "零UDP管道错误({}): {}",
+                                        code_str,
+                                        detail.chars().take(72).collect::<String>()
+                                    ));
                                     hub.hooks().log_warn(format!("[OriginRelay] 零UDP管道 ffmpeg 退出 (status={}, bytes={}, fed={}B): {}", code_str, total_bytes, fed, detail));
                                 }
                             }
                         }
                         Err(e) => {
                             hub.set_origin_relay_status(format!("启动 ffmpeg 失败: {}", e));
-                            hub.hooks().log_warn(format!("[OriginRelay] 启动零UDP管道 ffmpeg 失败: {}", e));
+                            hub.hooks().log_warn(format!(
+                                "[OriginRelay] 启动零UDP管道 ffmpeg 失败: {}",
+                                e
+                            ));
                         }
                     }
                     if hub.current.read().await.is_none() {
@@ -1873,8 +1938,16 @@ impl LiveHub {
                 }
 
                 // 阶段 1：分配本机回环偶数 UDP 端口并写入携带真实 sprop-parameter-sets 的临时 SDP
-                let v_port = if use_video { pick_even_udp_port(None) } else { None };
-                let a_port = if use_audio { pick_even_udp_port(v_port) } else { None };
+                let v_port = if use_video {
+                    pick_even_udp_port(None)
+                } else {
+                    None
+                };
+                let a_port = if use_audio {
+                    pick_even_udp_port(v_port)
+                } else {
+                    None
+                };
                 if (use_video && v_port.is_none()) || (use_audio && a_port.is_none()) {
                     if use_video {
                         prefer_h264_pipe = true;
@@ -2012,10 +2085,12 @@ impl LiveHub {
                         let (fwd_v, fwd_a) = hub
                             .origin_relay_feeder
                             .read()
-                            .map(|f| (
-                                f.fwd_video_pkts.load(Ordering::Relaxed),
-                                f.fwd_audio_pkts.load(Ordering::Relaxed),
-                            ))
+                            .map(|f| {
+                                (
+                                    f.fwd_video_pkts.load(Ordering::Relaxed),
+                                    f.fwd_audio_pkts.load(Ordering::Relaxed),
+                                )
+                            })
                             .unwrap_or((0, 0));
                         if let Ok(mut f) = hub.origin_relay_feeder.write() {
                             f.video_target = None;
@@ -2026,11 +2101,8 @@ impl LiveHub {
                             let _ = tokio::time::timeout(Duration::from_millis(200), t).await;
                         }
                         if hub.current.read().await.is_some() {
-                            let detail = last_err
-                                .read()
-                                .ok()
-                                .map(|g| g.clone())
-                                .unwrap_or_default();
+                            let detail =
+                                last_err.read().ok().map(|g| g.clone()).unwrap_or_default();
                             let code_str = status
                                 .and_then(|s| s.code())
                                 .map(|c| c.to_string())
@@ -2068,7 +2140,8 @@ impl LiveHub {
                     }
                     Err(e) => {
                         hub.set_origin_relay_status(format!("启动 ffmpeg 失败: {}", e));
-                        hub.hooks().log_warn(format!("[OriginRelay] 启动 ffmpeg 失败: {}", e));
+                        hub.hooks()
+                            .log_warn(format!("[OriginRelay] 启动 ffmpeg 失败: {}", e));
                     }
                 }
                 if hub.current.read().await.is_none() {
@@ -2251,7 +2324,8 @@ impl LiveHub {
                     Ok(_) => {}
                     Err(e) => {
                         if n == 0 || n % 200 == 0 {
-                            self.hooks.log_warn(format!("[WebRTC] 写入视频 RTP 失败: {}", e));
+                            self.hooks
+                                .log_warn(format!("[WebRTC] 写入视频 RTP 失败: {}", e));
                         }
                     }
                 }
@@ -2268,7 +2342,8 @@ impl LiveHub {
                     Ok(_) => {}
                     Err(e) => {
                         if n == 0 || n % 200 == 0 {
-                            self.hooks.log_warn(format!("[WebRTC] 写入音频 RTP 失败: {}", e));
+                            self.hooks
+                                .log_warn(format!("[WebRTC] 写入音频 RTP 失败: {}", e));
                         }
                     }
                 }
@@ -2296,7 +2371,8 @@ impl LiveHub {
             let mut pkt = match RtpPacket::unmarshal(&mut cursor) {
                 Ok(p) => p,
                 Err(e) => {
-                    self.hooks.log_warn(format!("[WebRTC] 解析 RTP 包失败: {}", e));
+                    self.hooks
+                        .log_warn(format!("[WebRTC] 解析 RTP 包失败: {}", e));
                     return;
                 }
             };
@@ -2313,7 +2389,8 @@ impl LiveHub {
                         Ok(_) => {}
                         Err(e) => {
                             if n == 0 || n % 200 == 0 {
-                                self.hooks.log_warn(format!("[WebRTC] 写入视频 RTP 失败: {}", e));
+                                self.hooks
+                                    .log_warn(format!("[WebRTC] 写入视频 RTP 失败: {}", e));
                             }
                         }
                     }
@@ -2330,7 +2407,8 @@ impl LiveHub {
                         Ok(_) => {}
                         Err(e) => {
                             if n == 0 || n % 200 == 0 {
-                                self.hooks.log_warn(format!("[WebRTC] 写入音频 RTP 失败: {}", e));
+                                self.hooks
+                                    .log_warn(format!("[WebRTC] 写入音频 RTP 失败: {}", e));
                             }
                         }
                     }
@@ -2393,7 +2471,8 @@ impl LiveHub {
                             }
                             b"moov" => {
                                 if !st.fmp4_ftyp.is_empty()
-                                    && st.fmp4_ftyp.len() + box_bytes.len() <= MAX_INIT_SEGMENT_BYTES
+                                    && st.fmp4_ftyp.len() + box_bytes.len()
+                                        <= MAX_INIT_SEGMENT_BYTES
                                 {
                                     let mut init = std::mem::take(&mut st.fmp4_ftyp);
                                     init.extend_from_slice(&box_bytes);
@@ -2408,7 +2487,8 @@ impl LiveHub {
                             }
                             b"mdat" => {
                                 if st.init_ready && !st.fmp4_moof.is_empty() {
-                                    let is_kf = mp4_moof_is_video_keyframe(&st.fmp4_moof) == Some(true);
+                                    let is_kf =
+                                        mp4_moof_is_video_keyframe(&st.fmp4_moof) == Some(true);
                                     if is_kf {
                                         st.recent_clusters.clear();
                                         st.recent_bytes = 0;
@@ -2433,7 +2513,9 @@ impl LiveHub {
                 }
                 StreamContainer::Webm => {
                     if st.init_ready {
-                        if let Some(ebml_pos) = find_magic(&st.pending, WEBM_CLUSTER_ID.len(), &WEBM_EBML_ID) {
+                        if let Some(ebml_pos) =
+                            find_magic(&st.pending, WEBM_CLUSTER_ID.len(), &WEBM_EBML_ID)
+                        {
                             let tail = st.pending.split_off(ebml_pos);
                             st.reset_keep_seq();
                             st.container = StreamContainer::Webm;
@@ -2454,7 +2536,9 @@ impl LiveHub {
                         }
                     }
                     if st.init_ready {
-                        while let Some(next_pos) = find_webm_cluster(&st.pending, WEBM_CLUSTER_ID.len()) {
+                        while let Some(next_pos) =
+                            find_webm_cluster(&st.pending, WEBM_CLUSTER_ID.len())
+                        {
                             let tail = st.pending.split_off(next_pos);
                             let complete_cluster = std::mem::replace(&mut st.pending, tail);
                             st.push_complete_segment(
@@ -2670,7 +2754,11 @@ impl LiveHub {
     }
 
     /// 获取 LL-HLS 播放列表（支持 RFC 8216bis `_HLS_msn` + `_HLS_part` 阻塞式重载）。
-    pub async fn llhls_playlist(&self, req_msn: Option<u64>, req_part: Option<usize>) -> Option<String> {
+    pub async fn llhls_playlist(
+        &self,
+        req_msn: Option<u64>,
+        req_part: Option<usize>,
+    ) -> Option<String> {
         let deadline = Instant::now() + Duration::from_millis(2500);
         loop {
             let (ready, playlist) = if let Ok(st) = self.media.read() {
@@ -2710,7 +2798,9 @@ impl LiveHub {
                     .strip_prefix("part_")
                     .and_then(|s| s.strip_suffix(".m4s"))
                     .and_then(|s| s.parse::<u64>().ok())
-                    .is_some_and(|seq| seq >= st.llhls_next_part_seq && seq <= st.llhls_next_part_seq + 2);
+                    .is_some_and(|seq| {
+                        seq >= st.llhls_next_part_seq && seq <= st.llhls_next_part_seq + 2
+                    });
                 if !is_future_part {
                     return None;
                 }
@@ -2776,7 +2866,11 @@ impl LiveHub {
         }
         let clean_user = {
             let u = username.trim().chars().take(40).collect::<String>();
-            if u.is_empty() { "匿名观众".to_string() } else { u }
+            if u.is_empty() {
+                "匿名观众".to_string()
+            } else {
+                u
+            }
         };
         let clean_color = sanitize_chat_color(color.as_deref());
         let ts = SystemTime::now()
@@ -2840,7 +2934,10 @@ impl LiveHub {
         let route_key = route.unwrap_or("auto").trim();
         if route_key == "deck_direct" {
             let ans = self.request_deck_whep(offer_sdp).await?;
-            let cands = ans.lines().filter(|l| l.starts_with("a=candidate:")).count();
+            let cands = ans
+                .lines()
+                .filter(|l| l.starts_with("a=candidate:"))
+                .count();
             self.hooks.log_info(format!(
                 "[DirectDeck] WHEP 协商成功 (SDP={}B, 候选={})",
                 ans.len(),
@@ -2850,26 +2947,15 @@ impl LiveHub {
         }
 
         if route_key == "server_frp" {
-            return Err((
-                503,
-                "服务端未启用独立内网穿透通道".into(),
-            ));
+            return Err((503, "服务端未启用独立内网穿透通道".into()));
         }
 
         let mut media_engine = MediaEngine::default();
-        register_live_codecs(&mut media_engine).map_err(|e| {
-            (
-                500,
-                format!("注册 WebRTC 编解码器失败: {}", e),
-            )
-        })?;
+        register_live_codecs(&mut media_engine)
+            .map_err(|e| (500, format!("注册 WebRTC 编解码器失败: {}", e)))?;
         let registry = Registry::new();
-        let registry = register_default_interceptors(registry, &mut media_engine).map_err(|_| {
-            (
-                500,
-                "初始化 WebRTC 拦截器失败".into(),
-            )
-        })?;
+        let registry = register_default_interceptors(registry, &mut media_engine)
+            .map_err(|_| (500, "初始化 WebRTC 拦截器失败".into()))?;
         let setting_engine = build_live_setting_engine(cfg!(test));
         let api = APIBuilder::new()
             .with_media_engine(media_engine)
@@ -2880,12 +2966,7 @@ impl LiveHub {
         let pc = Arc::new(
             api.new_peer_connection(RTCConfiguration::default())
                 .await
-                .map_err(|e| {
-                    (
-                        500,
-                        format!("创建 PeerConnection 失败: {}", e),
-                    )
-                })?,
+                .map_err(|e| (500, format!("创建 PeerConnection 失败: {}", e)))?,
         );
 
         if let Ok(mut g) = self.webrtc_server_ice.write() {
@@ -2910,7 +2991,8 @@ impl LiveHub {
                     });
                 }
                 Err(e) => {
-                    self.hooks.log_warn(format!("[WebRTC] 绑定视频轨道失败: {}", e));
+                    self.hooks
+                        .log_warn(format!("[WebRTC] 绑定视频轨道失败: {}", e));
                 }
             }
         }
@@ -2926,7 +3008,8 @@ impl LiveHub {
                     });
                 }
                 Err(e) => {
-                    self.hooks.log_warn(format!("[WebRTC] 绑定音频轨道失败: {}", e));
+                    self.hooks
+                        .log_warn(format!("[WebRTC] 绑定音频轨道失败: {}", e));
                 }
             }
         }
@@ -2992,7 +3075,8 @@ impl LiveHub {
                     hooks.log_warn(format!("[WebRTC] PeerConnection 状态 -> {}", label));
                     if let Some(p) = pc_w.upgrade() {
                         tokio::spawn(async move {
-                            let _ = tokio::time::timeout(Duration::from_millis(500), p.close()).await;
+                            let _ =
+                                tokio::time::timeout(Duration::from_millis(500), p.close()).await;
                         });
                     }
                 } else {
@@ -3001,46 +3085,30 @@ impl LiveHub {
             })
         }));
 
-        let offer = RTCSessionDescription::offer(offer_sdp).map_err(|e| {
-            (
-                400,
-                format!("无效的 SDP Offer: {}", e),
-            )
-        })?;
+        let offer = RTCSessionDescription::offer(offer_sdp)
+            .map_err(|e| (400, format!("无效的 SDP Offer: {}", e)))?;
         if let Err(e) = pc.set_remote_description(offer).await {
             let _ = pc.close().await;
-            return Err((
-                400,
-                format!("设置远端 SDP 失败: {}", e),
-            ));
+            return Err((400, format!("设置远端 SDP 失败: {}", e)));
         }
 
         let answer = match pc.create_answer(None).await {
             Ok(a) => a,
             Err(e) => {
                 let _ = pc.close().await;
-                return Err((
-                    500,
-                    format!("生成 SDP Answer 失败: {}", e),
-                ));
+                return Err((500, format!("生成 SDP Answer 失败: {}", e)));
             }
         };
         let mut gather_complete = pc.gathering_complete_promise().await;
         if let Err(e) = pc.set_local_description(answer).await {
             let _ = pc.close().await;
-            return Err((
-                500,
-                format!("设置本地 SDP 失败: {}", e),
-            ));
+            return Err((500, format!("设置本地 SDP 失败: {}", e)));
         }
         let _ = tokio::time::timeout(Duration::from_millis(600), gather_complete.recv()).await;
 
         let Some(local_desc) = pc.local_description().await else {
             let _ = pc.close().await;
-            return Err((
-                500,
-                "无法获取本地 ICE SDP".into(),
-            ));
+            return Err((500, "无法获取本地 ICE SDP".into()));
         };
 
         {
@@ -3120,7 +3188,11 @@ fn pick_even_udp_port(exclude: Option<u16>) -> Option<u16> {
         let probe = UdpSocket::bind("127.0.0.1:0").ok()?;
         let raw = probe.local_addr().ok()?.port();
         drop(probe);
-        let even = if raw % 2 == 0 { raw } else { raw.saturating_add(1) };
+        let even = if raw % 2 == 0 {
+            raw
+        } else {
+            raw.saturating_add(1)
+        };
         if even < 1024 || even >= 65534 {
             continue;
         }
@@ -3330,12 +3402,9 @@ impl FlvByteStreamParser {
                 return tags;
             }
             if &self.buf[0..3] == b"FLV" {
-                let data_offset = u32::from_be_bytes([
-                    self.buf[5],
-                    self.buf[6],
-                    self.buf[7],
-                    self.buf[8],
-                ]) as usize;
+                let data_offset =
+                    u32::from_be_bytes([self.buf[5], self.buf[6], self.buf[7], self.buf[8]])
+                        as usize;
                 let skip = data_offset.saturating_add(4);
                 if self.buf.len() < skip {
                     return tags;
@@ -3363,9 +3432,8 @@ impl FlvByteStreamParser {
             if self.buf.len() < total {
                 break;
             }
-            let ts_low = ((self.buf[4] as u32) << 16)
-                | ((self.buf[5] as u32) << 8)
-                | (self.buf[6] as u32);
+            let ts_low =
+                ((self.buf[4] as u32) << 16) | ((self.buf[5] as u32) << 8) | (self.buf[6] as u32);
             let ts_ext = (self.buf[7] as u32) << 24;
             let ts_ms = ts_low | ts_ext;
             let payload = self.buf[11..11 + data_size].to_vec();
@@ -3385,15 +3453,28 @@ mod tests {
         let mut depay = H264RtpDepayloader::default();
         let hdr = |seq: u16| -> Vec<u8> {
             vec![
-                0x80, 96, (seq >> 8) as u8, (seq & 0xFF) as u8,
-                0, 0, 0, 1, 0, 0, 0, 1,
+                0x80,
+                96,
+                (seq >> 8) as u8,
+                (seq & 0xFF) as u8,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                1,
             ]
         };
 
         // 1. Single NAL (SPS)
         let mut p1 = hdr(1);
         p1.extend_from_slice(&[0x67, 0x42, 0xC0, 0x1F]);
-        assert_eq!(depay.push_rtp(&p1), vec![0, 0, 0, 1, 0x67, 0x42, 0xC0, 0x1F]);
+        assert_eq!(
+            depay.push_rtp(&p1),
+            vec![0, 0, 0, 1, 0x67, 0x42, 0xC0, 0x1F]
+        );
 
         // 2. STAP-A (SPS + PPS)
         let mut p2 = hdr(2);
@@ -3433,7 +3514,10 @@ mod tests {
     #[test]
     fn origin_relay_h264_pipe_args_use_wallclock_and_zero_udp() {
         let args = build_origin_relay_h264_pipe_args();
-        assert!(args.windows(2).any(|w| w == ["-use_wallclock_as_timestamps", "1"]));
+        assert!(
+            args.windows(2)
+                .any(|w| w == ["-use_wallclock_as_timestamps", "1"])
+        );
         assert!(args.windows(2).any(|w| w == ["-f", "h264"]));
         assert!(args.windows(2).any(|w| w == ["-i", "pipe:0"]));
         assert!(args.windows(2).any(|w| w == ["-c:v", "copy"]));
@@ -3477,7 +3561,10 @@ mod tests {
             111,
         );
         assert!(sdp.contains("m=video 50004 RTP/AVP 96"));
-        assert!(sdp.contains("sprop-parameter-sets=Z0LAH0,aM48gA==") || sdp.contains("sprop-parameter-sets="));
+        assert!(
+            sdp.contains("sprop-parameter-sets=Z0LAH0,aM48gA==")
+                || sdp.contains("sprop-parameter-sets=")
+        );
         assert!(sdp.contains("m=audio 50006 RTP/AVP 111"));
         let video_only = build_origin_relay_sdp(Some(50004), 96, None, None, None, 111);
         assert!(!video_only.contains("m=audio"));
@@ -3486,10 +3573,19 @@ mod tests {
     #[test]
     fn origin_relay_ffmpeg_args_copy_video_and_transcode_audio_to_fmp4() {
         let args = build_origin_relay_ffmpeg_args("/tmp/relay.sdp", true, true);
-        assert!(args.windows(2).any(|w| w == ["-protocol_whitelist", "file,udp,rtp"]));
+        assert!(
+            args.windows(2)
+                .any(|w| w == ["-protocol_whitelist", "file,udp,rtp"])
+        );
         assert!(args.windows(2).any(|w| w == ["-i", "/tmp/relay.sdp"]));
-        assert!(args.windows(2).any(|w| w == ["-fflags", "+genpts+discardcorrupt"]));
-        assert!(args.windows(2).any(|w| w == ["-movflags", "empty_moov+default_base_moof+delay_moov"]));
+        assert!(
+            args.windows(2)
+                .any(|w| w == ["-fflags", "+genpts+discardcorrupt"])
+        );
+        assert!(
+            args.windows(2)
+                .any(|w| w == ["-movflags", "empty_moov+default_base_moof+delay_moov"])
+        );
         assert!(args.windows(2).any(|w| w == ["-c:v", "copy"]));
         assert!(args.windows(2).any(|w| w == ["-c:a", "aac"]));
         assert!(args.windows(2).any(|w| w == ["-f", "mp4"]));
@@ -3533,8 +3629,7 @@ mod tests {
         use webrtc::{
             api::media_engine::MIME_TYPE_VP8,
             rtp_transceiver::{
-                RTCRtpTransceiverInit,
-                rtp_transceiver_direction::RTCRtpTransceiverDirection,
+                RTCRtpTransceiverInit, rtp_transceiver_direction::RTCRtpTransceiverDirection,
             },
         };
 
@@ -3636,7 +3731,10 @@ mod tests {
             .await
             .unwrap();
         let offer = client_pc.create_offer(None).await.unwrap();
-        client_pc.set_local_description(offer.clone()).await.unwrap();
+        client_pc
+            .set_local_description(offer.clone())
+            .await
+            .unwrap();
 
         let answer_sdp = hub
             .negotiate_whep_offer(offer.sdp, true, true)
@@ -3701,18 +3799,23 @@ mod tests {
             "2409:8907:1d3c:383:149e:15b:16ce:7531".parse().unwrap(),
             false
         ));
-        assert!(is_allowed_ice_ip("fd12:3456:789a::1".parse().unwrap(), false));
+        assert!(is_allowed_ice_ip(
+            "fd12:3456:789a::1".parse().unwrap(),
+            false
+        ));
         assert!(!is_allowed_ice_ip("fe80::1".parse().unwrap(), false));
         assert!(!is_allowed_ice_ip("::1".parse().unwrap(), false));
         assert!(is_allowed_ice_ip("::1".parse().unwrap(), true));
-        assert!(!is_allowed_ice_ip("::ffff:192.168.1.1".parse().unwrap(), false));
+        assert!(!is_allowed_ice_ip(
+            "::ffff:192.168.1.1".parse().unwrap(),
+            false
+        ));
     }
 
     #[tokio::test]
     async fn whep_end_to_end_prflx_dtls_srtp_delivers_h264_rtp_packets() {
         use webrtc::rtp_transceiver::{
-            RTCRtpTransceiverInit,
-            rtp_transceiver_direction::RTCRtpTransceiverDirection,
+            RTCRtpTransceiverInit, rtp_transceiver_direction::RTCRtpTransceiverDirection,
         };
 
         if std::net::UdpSocket::bind("127.0.0.1:0").is_err() {
@@ -3754,7 +3857,10 @@ mod tests {
         }));
 
         let offer = client_pc.create_offer(None).await.unwrap();
-        client_pc.set_local_description(offer.clone()).await.unwrap();
+        client_pc
+            .set_local_description(offer.clone())
+            .await
+            .unwrap();
 
         // 剥离 Offer 中的全部 a=candidate 行，模拟 HTTP 页面下浏览器只给 mDNS 候选导致服务端必须走 prflx 的真实场景
         let offer_no_cands: String = offer
@@ -3873,7 +3979,10 @@ mod tests {
         hub.push_chunk(p2);
 
         let (init, cluster) = hub.bootstrap_media_chunks();
-        assert_eq!(init.as_deref(), Some(&[0x1A, 0x45, 0xDF, 0xA3, 0x01, 0x02][..]));
+        assert_eq!(
+            init.as_deref(),
+            Some(&[0x1A, 0x45, 0xDF, 0xA3, 0x01, 0x02][..])
+        );
         assert_eq!(
             cluster.as_deref(),
             Some(&[0x1F, 0x43, 0xB6, 0x75, 0xAA, 0xBB, 0xCC][..])
@@ -3956,7 +4065,10 @@ mod tests {
 
     #[test]
     fn sanitize_chat_color_validates_hex_only() {
-        assert_eq!(sanitize_chat_color(Some(" #ff6B6b ")), Some("#ff6b6b".into()));
+        assert_eq!(
+            sanitize_chat_color(Some(" #ff6B6b ")),
+            Some("#ff6b6b".into())
+        );
         assert_eq!(sanitize_chat_color(Some("#ABC")), Some("#abc".into()));
         assert_eq!(sanitize_chat_color(Some("red")), None);
         assert_eq!(sanitize_chat_color(Some("#12345")), None);
@@ -3970,14 +4082,22 @@ mod tests {
         hub.start_with_tracks_and_desc("直播标题".into(), "初始简介".into(), None, true, true)
             .await;
         assert_eq!(
-            hub.current.read().await.as_ref().map(|s| s.description.clone()),
+            hub.current
+                .read()
+                .await
+                .as_ref()
+                .map(|s| s.description.clone()),
             Some("初始简介".into())
         );
 
         let updated = hub.update_description("  新的直播简介 🎉  ".into()).await;
         assert_eq!(updated, Some("新的直播简介 🎉".into()));
         assert_eq!(
-            hub.current.read().await.as_ref().map(|s| s.description.clone()),
+            hub.current
+                .read()
+                .await
+                .as_ref()
+                .map(|s| s.description.clone()),
             Some("新的直播简介 🎉".into())
         );
 
@@ -3988,7 +4108,11 @@ mod tests {
         assert_eq!(msg.color.as_deref(), Some("#4dabf7"));
 
         let bad_color_msg = hub
-            .push_chat_with_color("观众B".into(), "测试".into(), Some("javascript:alert(1)".into()))
+            .push_chat_with_color(
+                "观众B".into(),
+                "测试".into(),
+                Some("javascript:alert(1)".into()),
+            )
             .await
             .expect("chat message with invalid color should still be accepted");
         assert_eq!(bad_color_msg.color, None);
@@ -4048,7 +4172,11 @@ mod tests {
         hub.start_external_ingest("obs_rtmp", "OBS 直播".into(), String::new(), true, true)
             .await;
         // 写入 FLV AVC/AAC 序列头与 fMP4 init segment
-        hub.push_flv_tag(9, 0, &[0x17, 0x00, 0x00, 0x00, 0x00, 0x01, 0x64, 0x00, 0x28]);
+        hub.push_flv_tag(
+            9,
+            0,
+            &[0x17, 0x00, 0x00, 0x00, 0x00, 0x01, 0x64, 0x00, 0x28],
+        );
         hub.push_flv_tag(8, 0, &[0xAF, 0x00, 0x12, 0x10]);
         let mut fmp4 = make_mp4_box(b"ftyp", b"iso5\x00\x00\x00\x01");
         fmp4.extend_from_slice(&make_mp4_box(b"moov", b"avc1mp4a"));
@@ -4070,33 +4198,49 @@ mod tests {
         p1.header.sequence_number = 5000;
         p1.header.timestamp = 900_000;
         norm.normalize(&mut p1);
-        assert_eq!((p1.header.sequence_number, p1.header.timestamp), (5000, 900_000));
+        assert_eq!(
+            (p1.header.sequence_number, p1.header.timestamp),
+            (5000, 900_000)
+        );
 
         let mut p2 = RtpPacket::default();
         p2.header.sequence_number = 5001;
         p2.header.timestamp = 903_000;
         norm.normalize(&mut p2);
-        assert_eq!((p2.header.sequence_number, p2.header.timestamp), (5001, 903_000));
+        assert_eq!(
+            (p2.header.sequence_number, p2.header.timestamp),
+            (5001, 903_000)
+        );
 
         // 模拟清晰度切换重启 FFmpeg 后随机新序号/时间戳
         let mut p3 = RtpPacket::default();
         p3.header.sequence_number = 123;
         p3.header.timestamp = 12_345;
         norm.normalize(&mut p3);
-        assert_eq!((p3.header.sequence_number, p3.header.timestamp), (5002, 906_000));
+        assert_eq!(
+            (p3.header.sequence_number, p3.header.timestamp),
+            (5002, 906_000)
+        );
 
         let mut p4 = RtpPacket::default();
         p4.header.sequence_number = 124;
         p4.header.timestamp = 15_345;
         norm.normalize(&mut p4);
-        assert_eq!((p4.header.sequence_number, p4.header.timestamp), (5003, 909_000));
+        assert_eq!(
+            (p4.header.sequence_number, p4.header.timestamp),
+            (5003, 909_000)
+        );
     }
 
     #[test]
     fn flv_assembly_caches_seq_headers_resets_on_keyframe_and_roundtrips_parser() {
         let hub = LiveHub::new();
         // 写入 AVC 序列头与 AAC 序列头
-        hub.push_flv_tag(9, 0, &[0x17, 0x00, 0x00, 0x00, 0x00, 0x01, 0x42, 0xC0, 0x1F]);
+        hub.push_flv_tag(
+            9,
+            0,
+            &[0x17, 0x00, 0x00, 0x00, 0x00, 0x01, 0x42, 0xC0, 0x1F],
+        );
         hub.push_flv_tag(8, 0, &[0xAF, 0x00, 0x12, 0x10]);
         // 第一个 GOP（关键帧 + P 帧）
         hub.push_flv_tag(9, 33, &[0x17, 0x01, 0x00, 0x00, 0x00, 0xAA, 0xBB]);
@@ -4156,40 +4300,69 @@ mod tests {
 
         // 规则 1：每分钟 15 条触发 2 小时禁言
         for i in 0..14 {
-            assert!(hub.check_and_record_chat_at("u:a", Some("10.0.0.1"), t0 + i).is_ok());
+            assert!(
+                hub.check_and_record_chat_at("u:a", Some("10.0.0.1"), t0 + i)
+                    .is_ok()
+            );
         }
-        let err1 = hub.check_and_record_chat_at("u:a", Some("10.0.0.1"), t0 + 14).unwrap_err();
+        let err1 = hub
+            .check_and_record_chat_at("u:a", Some("10.0.0.1"), t0 + 14)
+            .unwrap_err();
         assert_eq!(err1, (t0 + 14 + LIVE_SPAM_MUTE_SECS, true));
         // 禁言期内继续发言返回已禁言且不再重复触发
-        let err1_again = hub.check_and_record_chat_at("u:a", Some("10.0.0.1"), t0 + 20).unwrap_err();
+        let err1_again = hub
+            .check_and_record_chat_at("u:a", Some("10.0.0.1"), t0 + 20)
+            .unwrap_err();
         assert_eq!(err1_again, (t0 + 14 + LIVE_SPAM_MUTE_SECS, false));
 
         // 规则 2：每 2 分钟 25 条触发（分布使任意 1 分钟内 <= 14 条）
         for i in 0..14 {
-            assert!(hub.check_and_record_chat_at("u:b", Some("10.0.0.2"), t0 + i).is_ok());
+            assert!(
+                hub.check_and_record_chat_at("u:b", Some("10.0.0.2"), t0 + i)
+                    .is_ok()
+            );
         }
         for i in 0..10 {
-            assert!(hub.check_and_record_chat_at("u:b", Some("10.0.0.2"), t0 + 80 + i).is_ok());
+            assert!(
+                hub.check_and_record_chat_at("u:b", Some("10.0.0.2"), t0 + 80 + i)
+                    .is_ok()
+            );
         }
-        let err2 = hub.check_and_record_chat_at("u:b", Some("10.0.0.2"), t0 + 90).unwrap_err();
+        let err2 = hub
+            .check_and_record_chat_at("u:b", Some("10.0.0.2"), t0 + 90)
+            .unwrap_err();
         assert_eq!(err2, (t0 + 90 + LIVE_SPAM_MUTE_SECS, true));
 
         // 规则 3：每 5 分钟 40 条触发（每分钟 10 条，2 分钟 20 条，第 4 个分钟第 10 条即总计第 40 条触发）
         for m in 0..3 {
             for i in 0..10 {
-                assert!(hub.check_and_record_chat_at("u:c", Some("10.0.0.3"), t0 + m * 70 + i).is_ok());
+                assert!(
+                    hub.check_and_record_chat_at("u:c", Some("10.0.0.3"), t0 + m * 70 + i)
+                        .is_ok()
+                );
             }
         }
         for i in 0..9 {
-            assert!(hub.check_and_record_chat_at("u:c", Some("10.0.0.3"), t0 + 210 + i).is_ok());
+            assert!(
+                hub.check_and_record_chat_at("u:c", Some("10.0.0.3"), t0 + 210 + i)
+                    .is_ok()
+            );
         }
-        let err3 = hub.check_and_record_chat_at("u:c", Some("10.0.0.3"), t0 + 219).unwrap_err();
+        let err3 = hub
+            .check_and_record_chat_at("u:c", Some("10.0.0.3"), t0 + 219)
+            .unwrap_err();
         assert_eq!(err3, (t0 + 219 + LIVE_SPAM_MUTE_SECS, true));
 
         // 窗口过期后恢复正常计数
         for i in 0..14 {
-            assert!(hub.check_and_record_chat_at("u:d", Some("10.0.0.4"), t0 + i).is_ok());
+            assert!(
+                hub.check_and_record_chat_at("u:d", Some("10.0.0.4"), t0 + i)
+                    .is_ok()
+            );
         }
-        assert!(hub.check_and_record_chat_at("u:d", Some("10.0.0.4"), t0 + 350).is_ok());
+        assert!(
+            hub.check_and_record_chat_at("u:d", Some("10.0.0.4"), t0 + 350)
+                .is_ok()
+        );
     }
 }

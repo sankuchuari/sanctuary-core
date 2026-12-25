@@ -30,10 +30,7 @@ const DEFAULT_STUN_V4: &[&str] = &[
 ];
 
 /// 默认 IPv6 STUN 数值端点（不走 DNS，避免 Clash Fake-IP 污染）。
-const DEFAULT_STUN_V6: &[&str] = &[
-    "[2001:4860:4864:5::81]:19302",
-    "[2606:4700:f1::1]:3478",
-];
+const DEFAULT_STUN_V6: &[&str] = &["[2001:4860:4864:5::81]:19302", "[2606:4700:f1::1]:3478"];
 
 /// 外界 Ping 探针的阶段性判定结果。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -190,7 +187,9 @@ pub fn parse_stun_binding_response(packet: &[u8], expected_tx_id: &[u8; 12]) -> 
                 }
                 return Some(IpAddr::V6(Ipv6Addr::from(octets)));
             }
-        } else if attr_type == STUN_ATTR_MAPPED_ADDRESS && val.len() >= 8 && fallback_mapped.is_none()
+        } else if attr_type == STUN_ATTR_MAPPED_ADDRESS
+            && val.len() >= 8
+            && fallback_mapped.is_none()
         {
             let family = val[1];
             if family == 0x01 && val.len() >= 8 {
@@ -349,10 +348,7 @@ async fn external_ping_via_globalping(ip: IpAddr) -> Option<bool> {
 }
 
 async fn external_ping_via_check_host(ip: IpAddr) -> Option<bool> {
-    let url = format!(
-        "https://check-host.net/check-ping?host={}&max_nodes=3",
-        ip
-    );
+    let url = format!("https://check-host.net/check-ping?host={}&max_nodes=3", ip);
     let init_resp = curl_http_request("GET", &url, None, true).await?;
     let req_id = serde_json::from_str::<serde_json::Value>(&init_resp)
         .ok()?
@@ -497,9 +493,13 @@ fn probe_interface_public_ips() -> (Option<Ipv4Addr>, Option<Ipv6Addr>) {
     let mut found_v6: Option<Ipv6Addr> = None;
 
     #[cfg(not(windows))]
-    let output = crate::core::new_background_command("ifconfig").output().ok();
+    let output = crate::core::new_background_command("ifconfig")
+        .output()
+        .ok();
     #[cfg(windows)]
-    let output = crate::core::new_background_command("ipconfig").output().ok();
+    let output = crate::core::new_background_command("ipconfig")
+        .output()
+        .ok();
 
     let Some(out) = output else {
         return (None, None);
@@ -511,7 +511,12 @@ fn probe_interface_public_ips() -> (Option<Ipv4Addr>, Option<Ipv6Addr>) {
         let mut cur_iface = String::new();
         for line in text.lines() {
             if !line.starts_with(char::is_whitespace) && !line.trim().is_empty() {
-                cur_iface = line.split(':').next().unwrap_or("").trim().to_ascii_lowercase();
+                cur_iface = line
+                    .split(':')
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .to_ascii_lowercase();
                 continue;
             }
             if cur_iface.starts_with("utun")
@@ -640,7 +645,10 @@ async fn detect_ipv4(override_env: &str, iface_v4: Option<Ipv4Addr>) -> Option<S
 
     let v4 = candidate?;
     if verify_external_ping_reachable(IpAddr::V4(v4)).await {
-        crate::logger::info(format!("[NetProbe] 公网 IPv4 {} 外界 Ping 可达，已启用", v4));
+        crate::logger::info(format!(
+            "[NetProbe] 公网 IPv4 {} 外界 Ping 可达，已启用",
+            v4
+        ));
         Some(v4.to_string())
     } else {
         crate::logger::warn(format!(
@@ -671,7 +679,10 @@ async fn detect_ipv6(override_env: &str, iface_v6: Option<Ipv6Addr>) -> Option<S
 
     let v6 = candidate?;
     if verify_external_ping_reachable(IpAddr::V6(v6)).await {
-        crate::logger::info(format!("[NetProbe] 公网 IPv6 {} 外界 Ping 可达，已启用", v6));
+        crate::logger::info(format!(
+            "[NetProbe] 公网 IPv6 {} 外界 Ping 可达，已启用",
+            v6
+        ));
         Some(v6.to_string())
     } else {
         crate::logger::warn(format!(
@@ -810,7 +821,8 @@ mod tests {
             ExternalPingVerdict::Unreachable
         );
 
-        let pending_json = r#"{"us1.node.check-host.net":[[["TIMEOUT",3.0]]],"pt1.node.check-host.net":null}"#;
+        let pending_json =
+            r#"{"us1.node.check-host.net":[[["TIMEOUT",3.0]]],"pt1.node.check-host.net":null}"#;
         assert_eq!(
             parse_check_host_ping_result(pending_json),
             ExternalPingVerdict::Pending

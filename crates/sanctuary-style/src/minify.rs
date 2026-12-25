@@ -453,7 +453,15 @@ pub fn minify_js_safe(input: &str) -> String {
                             | b'\n'
                     ) || matches!(
                         last_word.as_str(),
-                        "return" | "case" | "throw" | "typeof" | "void" | "delete" | "in" | "of" | "new"
+                        "return"
+                            | "case"
+                            | "throw"
+                            | "typeof"
+                            | "void"
+                            | "delete"
+                            | "in"
+                            | "of"
+                            | "new"
                     );
                     if prev_starts_regex {
                         mode = Mode::Regex;
@@ -628,4 +636,3 @@ mod tests {
         assert!(out.contains("`hello ${a}`"));
     }
 }
-
