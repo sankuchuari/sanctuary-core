@@ -210,7 +210,10 @@ fn validate_asset_list(
                 issues,
                 "UNSAFE_PATH",
                 loc,
-                format!("不安全的相对路径 `{}`（禁止绝对路径、.. 与隐藏路径段）", rel),
+                format!(
+                    "不安全的相对路径 `{}`（禁止绝对路径、.. 与隐藏路径段）",
+                    rel
+                ),
             );
             continue;
         }
@@ -241,7 +244,10 @@ fn validate_asset_list(
                 issues,
                 "DISALLOWED_ASSET_DIR",
                 loc.clone(),
-                format!("资源 `{}` 必须位于 `{}/` 目录下", trimmed, spec.expected_dir),
+                format!(
+                    "资源 `{}` 必须位于 `{}/` 目录下",
+                    trimmed, spec.expected_dir
+                ),
             );
             invalid_target = true;
         }
@@ -268,7 +274,10 @@ fn validate_asset_list(
                 issues,
                 "SYMLINK_ESCAPE",
                 loc,
-                format!("资源 `{}` 通过符号链接逃逸主题包目录边界或不是常规文件", trimmed),
+                format!(
+                    "资源 `{}` 通过符号链接逃逸主题包目录边界或不是常规文件",
+                    trimmed
+                ),
             );
         } else if is_embedded_fallback_asset(trimmed) {
             if let Some(len) = embedded_fallback_asset_len(trimmed) {
@@ -423,7 +432,10 @@ pub fn validate_style_pack(pack_dir: &Path) -> StylePackValidationReport {
             &mut issues,
             "NON_SEMVER_VERSION",
             "version",
-            format!("建议使用语义化版本号（如 1.0.0），当前为 `{}`", manifest.version),
+            format!(
+                "建议使用语义化版本号（如 1.0.0），当前为 `{}`",
+                manifest.version
+            ),
         );
     }
 
@@ -475,8 +487,14 @@ pub fn validate_style_pack(pack_dir: &Path) -> StylePackValidationReport {
 
     // 3. 背景图路径与数值边界校验
     for (field, img_val) in [
-        ("background.image_light", manifest.background.image_light.trim()),
-        ("background.image_dark", manifest.background.image_dark.trim()),
+        (
+            "background.image_light",
+            manifest.background.image_light.trim(),
+        ),
+        (
+            "background.image_dark",
+            manifest.background.image_dark.trim(),
+        ),
     ] {
         if img_val.is_empty() {
             continue;
@@ -563,7 +581,10 @@ pub fn validate_style_pack(pack_dir: &Path) -> StylePackValidationReport {
                 &mut issues,
                 "UNSAFE_BACKGROUND_SCRIM",
                 field,
-                format!("{} 必须是合法 CSS 颜色值（禁止分号、花括号、url() 或注入载荷）", field),
+                format!(
+                    "{} 必须是合法 CSS 颜色值（禁止分号、花括号、url() 或注入载荷）",
+                    field
+                ),
             );
         }
     }

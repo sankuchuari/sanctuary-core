@@ -374,7 +374,9 @@ fn is_css_length_or_pct(tok: &str, allow_sign: bool) -> bool {
         return false;
     }
     let s = if allow_sign {
-        tok.strip_prefix('+').or_else(|| tok.strip_prefix('-')).unwrap_or(tok)
+        tok.strip_prefix('+')
+            .or_else(|| tok.strip_prefix('-'))
+            .unwrap_or(tok)
     } else {
         tok
     };
@@ -393,8 +395,26 @@ fn is_css_length_or_pct(tok: &str, allow_sign: bool) -> bool {
     }
     matches!(
         unit,
-        "px" | "%" | "em" | "rem" | "vw" | "vh" | "vmin" | "vmax" | "svw" | "svh" | "lvw" | "lvh"
-            | "dvw" | "dvh" | "cm" | "mm" | "in" | "pt" | "pc" | "ch" | "ex"
+        "px" | "%"
+            | "em"
+            | "rem"
+            | "vw"
+            | "vh"
+            | "vmin"
+            | "vmax"
+            | "svw"
+            | "svh"
+            | "lvw"
+            | "lvh"
+            | "dvw"
+            | "dvh"
+            | "cm"
+            | "mm"
+            | "in"
+            | "pt"
+            | "pc"
+            | "ch"
+            | "ex"
     )
 }
 
@@ -442,28 +462,154 @@ pub fn is_safe_css_background_position(val: &str) -> bool {
 
 /// 标准 CSS Color Module Level 4 命名颜色白名单（按字典序排列以便二分查找）。
 const CSS_NAMED_COLORS: &[&str] = &[
-    "aliceblue", "antiquewhite", "aqua", "aquamarine", "azure", "beige", "bisque", "black",
-    "blanchedalmond", "blue", "blueviolet", "brown", "burlywood", "cadetblue", "chartreuse",
-    "chocolate", "coral", "cornflowerblue", "cornsilk", "crimson", "cyan", "darkblue", "darkcyan",
-    "darkgoldenrod", "darkgray", "darkgreen", "darkgrey", "darkkhaki", "darkmagenta",
-    "darkolivegreen", "darkorange", "darkorchid", "darkred", "darksalmon", "darkseagreen",
-    "darkslateblue", "darkslategray", "darkslategrey", "darkturquoise", "darkviolet", "deeppink",
-    "deepskyblue", "dimgray", "dimgrey", "dodgerblue", "firebrick", "floralwhite", "forestgreen",
-    "fuchsia", "gainsboro", "ghostwhite", "gold", "goldenrod", "gray", "green", "greenyellow",
-    "grey", "honeydew", "hotpink", "indianred", "indigo", "ivory", "khaki", "lavender",
-    "lavenderblush", "lawngreen", "lemonchiffon", "lightblue", "lightcoral", "lightcyan",
-    "lightgoldenrodyellow", "lightgray", "lightgreen", "lightgrey", "lightpink", "lightsalmon",
-    "lightseagreen", "lightskyblue", "lightslategray", "lightslategrey", "lightsteelblue",
-    "lightyellow", "lime", "limegreen", "linen", "magenta", "maroon", "mediumaquamarine",
-    "mediumblue", "mediumorchid", "mediumpurple", "mediumseagreen", "mediumslateblue",
-    "mediumspringgreen", "mediumturquoise", "mediumvioletred", "midnightblue", "mintcream",
-    "mistyrose", "moccasin", "navajowhite", "navy", "oldlace", "olive", "olivedrab", "orange",
-    "orangered", "orchid", "palegoldenrod", "palegreen", "paleturquoise", "palevioletred",
-    "papayawhip", "peachpuff", "peru", "pink", "plum", "powderblue", "purple", "rebeccapurple",
-    "red", "rosybrown", "royalblue", "saddlebrown", "salmon", "sandybrown", "seagreen", "seashell",
-    "sienna", "silver", "skyblue", "slateblue", "slategray", "slategrey", "snow", "springgreen",
-    "steelblue", "tan", "teal", "thistle", "tomato", "turquoise", "violet", "wheat", "white",
-    "whitesmoke", "yellow", "yellowgreen",
+    "aliceblue",
+    "antiquewhite",
+    "aqua",
+    "aquamarine",
+    "azure",
+    "beige",
+    "bisque",
+    "black",
+    "blanchedalmond",
+    "blue",
+    "blueviolet",
+    "brown",
+    "burlywood",
+    "cadetblue",
+    "chartreuse",
+    "chocolate",
+    "coral",
+    "cornflowerblue",
+    "cornsilk",
+    "crimson",
+    "cyan",
+    "darkblue",
+    "darkcyan",
+    "darkgoldenrod",
+    "darkgray",
+    "darkgreen",
+    "darkgrey",
+    "darkkhaki",
+    "darkmagenta",
+    "darkolivegreen",
+    "darkorange",
+    "darkorchid",
+    "darkred",
+    "darksalmon",
+    "darkseagreen",
+    "darkslateblue",
+    "darkslategray",
+    "darkslategrey",
+    "darkturquoise",
+    "darkviolet",
+    "deeppink",
+    "deepskyblue",
+    "dimgray",
+    "dimgrey",
+    "dodgerblue",
+    "firebrick",
+    "floralwhite",
+    "forestgreen",
+    "fuchsia",
+    "gainsboro",
+    "ghostwhite",
+    "gold",
+    "goldenrod",
+    "gray",
+    "green",
+    "greenyellow",
+    "grey",
+    "honeydew",
+    "hotpink",
+    "indianred",
+    "indigo",
+    "ivory",
+    "khaki",
+    "lavender",
+    "lavenderblush",
+    "lawngreen",
+    "lemonchiffon",
+    "lightblue",
+    "lightcoral",
+    "lightcyan",
+    "lightgoldenrodyellow",
+    "lightgray",
+    "lightgreen",
+    "lightgrey",
+    "lightpink",
+    "lightsalmon",
+    "lightseagreen",
+    "lightskyblue",
+    "lightslategray",
+    "lightslategrey",
+    "lightsteelblue",
+    "lightyellow",
+    "lime",
+    "limegreen",
+    "linen",
+    "magenta",
+    "maroon",
+    "mediumaquamarine",
+    "mediumblue",
+    "mediumorchid",
+    "mediumpurple",
+    "mediumseagreen",
+    "mediumslateblue",
+    "mediumspringgreen",
+    "mediumturquoise",
+    "mediumvioletred",
+    "midnightblue",
+    "mintcream",
+    "mistyrose",
+    "moccasin",
+    "navajowhite",
+    "navy",
+    "oldlace",
+    "olive",
+    "olivedrab",
+    "orange",
+    "orangered",
+    "orchid",
+    "palegoldenrod",
+    "palegreen",
+    "paleturquoise",
+    "palevioletred",
+    "papayawhip",
+    "peachpuff",
+    "peru",
+    "pink",
+    "plum",
+    "powderblue",
+    "purple",
+    "rebeccapurple",
+    "red",
+    "rosybrown",
+    "royalblue",
+    "saddlebrown",
+    "salmon",
+    "sandybrown",
+    "seagreen",
+    "seashell",
+    "sienna",
+    "silver",
+    "skyblue",
+    "slateblue",
+    "slategray",
+    "slategrey",
+    "snow",
+    "springgreen",
+    "steelblue",
+    "tan",
+    "teal",
+    "thistle",
+    "tomato",
+    "turquoise",
+    "violet",
+    "wheat",
+    "white",
+    "whitesmoke",
+    "yellow",
+    "yellowgreen",
 ];
 
 /// 校验 CSS 颜色值是否合法（支持 hex、`transparent`、`currentcolor`、148 个标准 CSS 命名颜色与标准颜色函数）。
@@ -486,7 +632,16 @@ pub fn is_safe_css_color(val: &str) -> bool {
         return true;
     }
     let allowed_fns = [
-        "rgb(", "rgba(", "hsl(", "hsla(", "hwb(", "lab(", "lch(", "oklab(", "oklch(", "color(",
+        "rgb(",
+        "rgba(",
+        "hsl(",
+        "hsla(",
+        "hwb(",
+        "lab(",
+        "lch(",
+        "oklab(",
+        "oklch(",
+        "color(",
         "color-mix(",
     ];
     if allowed_fns.iter().any(|prefix| lower.starts_with(prefix)) && lower.ends_with(')') {
@@ -566,12 +721,12 @@ pub fn normalize_style_pack_dir_name(name: &str) -> String {
         trimmed
     };
     let clean = base.trim_end_matches(".style");
-    let safe = if is_safe_relative_asset_path(clean) && !clean.contains('/') && !clean.contains('\\')
-    {
-        clean
-    } else {
-        DEFAULT_STYLE_PACK
-    };
+    let safe =
+        if is_safe_relative_asset_path(clean) && !clean.contains('/') && !clean.contains('\\') {
+            clean
+        } else {
+            DEFAULT_STYLE_PACK
+        };
     format!("{}.style", safe)
 }
 
@@ -718,7 +873,9 @@ pub(crate) enum ManifestReadError {
 }
 
 /// 通过安全文件句柄读取并解析 `manifest.json`，同时施加 [`MAX_MANIFEST_BYTES`] 字节上限。
-pub(crate) fn read_pack_manifest_safe(pack_dir: &Path) -> Result<StylePackManifest, ManifestReadError> {
+pub(crate) fn read_pack_manifest_safe(
+    pack_dir: &Path,
+) -> Result<StylePackManifest, ManifestReadError> {
     use std::io::Read as _;
 
     let Some((file, _)) = open_file_within_pack_dir(pack_dir, "manifest.json") else {
@@ -864,10 +1021,7 @@ fn assemble_style_pack(
                     severity: ValidationSeverity::Error,
                     code: "PACK_CSS_TOO_LARGE",
                     path: "styles".to_string(),
-                    message: format!(
-                        "主题包 CSS 拼装总大小超过上限 {} 字节",
-                        MAX_PACK_CSS_BYTES
-                    ),
+                    message: format!("主题包 CSS 拼装总大小超过上限 {} 字节", MAX_PACK_CSS_BYTES),
                 });
             }
             raw_css.push_str(&chunk);
@@ -880,10 +1034,7 @@ fn assemble_style_pack(
             severity: ValidationSeverity::Error,
             code: "PACK_CSS_TOO_LARGE",
             path: "styles".to_string(),
-            message: format!(
-                "主题包 CSS 拼装总大小超过上限 {} 字节",
-                MAX_PACK_CSS_BYTES
-            ),
+            message: format!("主题包 CSS 拼装总大小超过上限 {} 字节", MAX_PACK_CSS_BYTES),
         });
     }
     raw_css.push_str(&override_css);
@@ -902,10 +1053,7 @@ fn assemble_style_pack(
                     severity: ValidationSeverity::Error,
                     code: "PACK_JS_TOO_LARGE",
                     path: "scripts".to_string(),
-                    message: format!(
-                        "主题包 JS 拼装总大小超过上限 {} 字节",
-                        MAX_PACK_JS_BYTES
-                    ),
+                    message: format!("主题包 JS 拼装总大小超过上限 {} 字节", MAX_PACK_JS_BYTES),
                 });
             }
             raw_js.push_str(&chunk);
@@ -976,9 +1124,9 @@ pub fn load_style_pack(base_dir: &Path, pack_name: &str) -> LoadedStylePack {
 }
 
 pub(crate) fn has_hidden_segment(rel: &str) -> bool {
-    Path::new(rel).components().any(|comp| {
-        matches!(comp, Component::Normal(seg) if seg.to_string_lossy().starts_with('.'))
-    })
+    Path::new(rel).components().any(
+        |comp| matches!(comp, Component::Normal(seg) if seg.to_string_lossy().starts_with('.')),
+    )
 }
 
 /// 安全解析样式包内允许对外分发的静态资源文件绝对路径（支持 `backgrounds/` 与 `assets/`）。
@@ -1201,9 +1349,8 @@ pub(crate) fn open_file_within_pack_dir(
             const VOLUME_NAME_DOS: u32 = 0x0;
             let handle = file.as_raw_handle();
             let flags = FILE_NAME_NORMALIZED | VOLUME_NAME_DOS;
-            let required = unsafe {
-                GetFinalPathNameByHandleW(handle, std::ptr::null_mut(), 0, flags)
-            };
+            let required =
+                unsafe { GetFinalPathNameByHandleW(handle, std::ptr::null_mut(), 0, flags) };
             if required == 0 {
                 return None;
             }
@@ -1231,8 +1378,7 @@ pub(crate) fn open_file_within_pack_dir(
             .open(&canon_pack)
             .ok()?;
         let root_meta = root_handle.metadata().ok()?;
-        if !root_meta.is_dir()
-            || (root_meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
+        if !root_meta.is_dir() || (root_meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
         {
             return None;
         }
@@ -1242,7 +1388,8 @@ pub(crate) fn open_file_within_pack_dir(
         for seg in &segments[..segments.len() - 1] {
             cur.push(seg);
             let dir_meta = std::fs::symlink_metadata(&cur).ok()?;
-            if !dir_meta.is_dir() || (dir_meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
+            if !dir_meta.is_dir()
+                || (dir_meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
             {
                 return None;
             }
@@ -1400,8 +1547,7 @@ mod tests {
         m.accessibility.high_contrast = true;
         m.tokens
             .insert("--sc-nav-height".to_string(), "60px".to_string());
-        m.tokens
-            .insert("bad-name".to_string(), "10px".to_string());
+        m.tokens.insert("bad-name".to_string(), "10px".to_string());
         m.tokens.insert(
             "--sc-evil".to_string(),
             "red; } body { display:none".to_string(),
@@ -1496,7 +1642,11 @@ mod tests {
             report.format_text()
         );
         // Built-in fallback assets trigger informational warnings only, never errors
-        assert!(report.warnings().any(|w| w.code == "EMBEDDED_FALLBACK_USED"));
+        assert!(
+            report
+                .warnings()
+                .any(|w| w.code == "EMBEDDED_FALLBACK_USED")
+        );
 
         // Refuses to overwrite existing manifest.json
         assert!(scaffold_minimal_style_pack(&pack_dir, "Ocean-Breeze").is_err());
@@ -1541,8 +1691,8 @@ mod tests {
 
     #[test]
     fn validate_builtin_material_design_3_pack_has_zero_errors() {
-        let builtin = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../styles/Material-Design-3.style");
+        let builtin =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../styles/Material-Design-3.style");
         let report = validate_style_pack(&builtin);
         assert!(
             report.is_valid(),
@@ -1564,7 +1714,7 @@ mod tests {
         std::fs::write(&outside_css, b"body{content:'LEAKED'}").unwrap();
         std::fs::write(
             pack_dir.join("manifest.json"),
-            r#"{"name":"My-Theme","styles":["styles/escaped.css"],"scripts":[]}"#, 
+            r#"{"name":"My-Theme","styles":["styles/escaped.css"],"scripts":[]}"#,
         )
         .unwrap();
 
@@ -1633,7 +1783,7 @@ mod tests {
     "overlay_scrim_light": "red; } body {}",
     "overlay_scrim_dark": "url(evil.png)"
   }
-}"#, 
+}"#,
         )
         .unwrap();
         let report = validate_style_pack(&dir);
@@ -1663,7 +1813,7 @@ mod tests {
   "version": "1.0.0",
   "styles": ["assets/something.svg", "styles/not_css.txt"],
   "scripts": ["scripts/not_js.json"]
-}"#, 
+}"#,
         )
         .unwrap();
 
@@ -1704,7 +1854,7 @@ mod tests {
   "version": "1.0.0",
   "styles": ["styles/.hidden/secret.css"],
   "scripts": ["scripts/.secret.js"]
-}"#, 
+}"#,
         )
         .unwrap();
 
@@ -1758,16 +1908,12 @@ mod tests {
   "styles": ["styles/nonexistent.css", "../escape.css"],
   "scripts": ["assets/evil.js"],
   "background": { "overlay_scrim_light": "notarealcolor" }
-}"#, 
+}"#,
         )
         .unwrap();
 
         let loaded = load_style_pack(&root, "Broken-Runtime");
-        let err_codes: Vec<&str> = loaded
-            .validation_errors()
-            .iter()
-            .map(|e| e.code)
-            .collect();
+        let err_codes: Vec<&str> = loaded.validation_errors().iter().map(|e| e.code).collect();
         assert!(
             !err_codes.is_empty(),
             "load_style_pack must run validate_style_pack and expose validation_errors"
@@ -1865,8 +2011,12 @@ mod tests {
         // 2. 磁盘上干净缺失的内置文件允许回退内嵌默认样式
         assert!(read_pack_text(Some(&pack_dir), "styles/base.css", "styles", ".css").is_some());
         // 3. 通过目录符号链接逃逸的 CSS/JS 必须被直接拒绝
-        assert!(read_pack_text(Some(&pack_dir), "styles/linked/evil.css", "styles", ".css").is_none());
-        assert!(read_pack_text(Some(&pack_dir), "scripts/linked/evil.js", "scripts", ".js").is_none());
+        assert!(
+            read_pack_text(Some(&pack_dir), "styles/linked/evil.css", "styles", ".css").is_none()
+        );
+        assert!(
+            read_pack_text(Some(&pack_dir), "scripts/linked/evil.js", "scripts", ".js").is_none()
+        );
 
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -1890,7 +2040,7 @@ mod tests {
   "version": "1.0.0",
   "styles": ["styles/custom.css", "styles/missing.css"],
   "scripts": []
-}"#, 
+}"#,
         )
         .unwrap();
 
@@ -1917,13 +2067,17 @@ mod tests {
   "version": "1.0.0",
   "styles": ["styles/base.css", "styles/custom.css"],
   "scripts": ["scripts/core.js"]
-}"#, 
+}"#,
         )
         .unwrap();
 
         let report = validate_style_pack(&warn_dir);
         assert!(report.is_valid());
-        assert!(report.warnings().any(|w| w.code == "EMBEDDED_FALLBACK_USED"));
+        assert!(
+            report
+                .warnings()
+                .any(|w| w.code == "EMBEDDED_FALLBACK_USED")
+        );
 
         let accepted = load_style_pack(&root, "Warn-Only");
         assert!(accepted.pack_dir().is_some());
@@ -2014,7 +2168,7 @@ mod tests {
         let outside_manifest = root.join("outside-manifest.json");
         std::fs::write(
             &outside_manifest,
-            r#"{"name":"Sym-Manifest","version":"1.0.0","styles":[],"scripts":[]}"#, 
+            r#"{"name":"Sym-Manifest","version":"1.0.0","styles":[],"scripts":[]}"#,
         )
         .unwrap();
         let link_manifest = sym_pack.join("manifest.json");
@@ -2027,7 +2181,11 @@ mod tests {
         if sym_ok {
             let report = validate_style_pack(&sym_pack);
             assert!(!report.is_valid());
-            assert!(report.errors().any(|e| e.code == "MANIFEST_UNSAFE_OR_UNREADABLE"));
+            assert!(
+                report
+                    .errors()
+                    .any(|e| e.code == "MANIFEST_UNSAFE_OR_UNREADABLE")
+            );
             let loaded = load_style_pack(&root, "Sym-Manifest");
             assert!(loaded.pack_dir().is_none());
             assert!(
@@ -2043,7 +2201,7 @@ mod tests {
         std::fs::create_dir_all(&huge_pack).unwrap();
         let pad = "a".repeat((MAX_MANIFEST_BYTES + 128) as usize);
         let huge_json = format!(
-            r#"{{"name":"Huge-Manifest","version":"1.0.0","description":"{}","styles":[],"scripts":[]}}"#, 
+            r#"{{"name":"Huge-Manifest","version":"1.0.0","description":"{}","styles":[],"scripts":[]}}"#,
             pad
         );
         std::fs::write(huge_pack.join("manifest.json"), huge_json).unwrap();
@@ -2078,14 +2236,18 @@ mod tests {
         std::fs::write(
             many_pack.join("manifest.json"),
             format!(
-                r#"{{"name":"Many-Entries","version":"1.0.0","styles":[{}],"scripts":[]}}"#, 
+                r#"{{"name":"Many-Entries","version":"1.0.0","styles":[{}],"scripts":[]}}"#,
                 style_entries.join(",")
             ),
         )
         .unwrap();
         let report = validate_style_pack(&many_pack);
         assert!(!report.is_valid());
-        assert!(report.errors().any(|e| e.code == "TOO_MANY_MANIFEST_ENTRIES"));
+        assert!(
+            report
+                .errors()
+                .any(|e| e.code == "TOO_MANY_MANIFEST_ENTRIES")
+        );
         let loaded = load_style_pack(&root, "Many-Entries");
         assert!(loaded.pack_dir().is_none());
 
