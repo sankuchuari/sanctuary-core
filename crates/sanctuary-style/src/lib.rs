@@ -855,23 +855,221 @@ pub fn resolve_style_asset(pack_dir: &Path, rel_path: &str) -> Option<PathBuf> {
     }
 }
 
-/// 校验并直接打开样式包内允许对外分发的静态资源文件句柄，尽量缩短路径校验与读取间的 TOCTOU 窗口。
-pub fn open_style_asset(pack_dir: &Path, rel_path: &str) -> Option<(std::fs::File, PathBuf)> {
-    let canon_path = resolve_style_asset(pack_dir, rel_path)?;
-    let file = std::fs::File::open(&canon_path).ok()?;
-    let file_meta = file.metadata().ok()?;
-    if !file_meta.is_file() {
-        return None;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let path_meta = std::fs::metadata(&canon_path).ok()?;
-        if file_meta.dev() != path_meta.dev() || file_meta.ino() != path_meta.ino() {
-            return None;
+/// 使用平台原生无竞争窗口文件描述符/句柄机制，在 `pack_dir` 内安全打开相对路径 `rel` 对应的常规文件：
+/// - **Linux**：优先使用 `openat2(RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS)` 原子解析并打开，
+///   若旧内核或 seccomp 返回 `ENOSYS`/`EPERM` 则回退到逐级 `openat(O_DIRECTORY | O_NOFOLLOW)`；
+/// - **其他 Unix（macOS / BSD 等）**：基于目录文件描述符逐级 `openat(O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)`，
+///   叶子节点使用 `O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK` 打开并通过 `fstat` 确认常规文件；
+/// - **Windows**：校验中间目录非重解析点，叶子节点以 `FILE_FLAG_OPEN_REPARSE_POINT` 打开句柄，
+///   并对已打开句柄检查 `FILE_ATTRIBUTE_REPARSE_POINT` 与规范路径边界。
+fn open_file_within_pack_dir(pack_dir: &Path, rel: &str) -> Option<(std::fs::File, PathBuf)> {
+    let mut segments: Vec<&str> = Vec::new();
+    for comp in Path::new(rel).components() {
+        match comp {
+            Component::Normal(seg) => segments.push(seg.to_str()?),
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => return None,
         }
     }
-    Some((file, canon_path))
+    if segments.is_empty() {
+        return None;
+    }
+    let canon_pack = pack_dir.canonicalize().ok()?;
+
+    #[cfg(unix)]
+    {
+        use std::ffi::CString;
+        use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+        use std::os::unix::ffi::OsStrExt;
+
+        let pack_cstr = CString::new(canon_pack.as_os_str().as_bytes()).ok()?;
+        let root_raw = unsafe {
+            libc::open(
+                pack_cstr.as_ptr(),
+                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
+            )
+        };
+        if root_raw < 0 {
+            return None;
+        }
+        let root_fd = unsafe { OwnedFd::from_raw_fd(root_raw) };
+
+        #[cfg(target_os = "linux")]
+        {
+            #[repr(C)]
+            struct OpenHow {
+                flags: u64,
+                mode: u64,
+                resolve: u64,
+            }
+            const RESOLVE_BENEATH: u64 = 0x08;
+            const RESOLVE_NO_SYMLINKS: u64 = 0x10;
+
+            let joined = segments.join("/");
+            let rel_cstr = CString::new(joined.as_bytes()).ok()?;
+            let how = OpenHow {
+                flags: (libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK)
+                    as u64,
+                mode: 0,
+                resolve: RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS,
+            };
+            let res = unsafe {
+                libc::syscall(
+                    libc::SYS_openat2,
+                    root_fd.as_raw_fd(),
+                    rel_cstr.as_ptr(),
+                    &how as *const OpenHow,
+                    std::mem::size_of::<OpenHow>(),
+                )
+            };
+            if res >= 0 {
+                let file = unsafe { std::fs::File::from_raw_fd(res as libc::c_int) };
+                let meta = file.metadata().ok()?;
+                if !meta.is_file() {
+                    return None;
+                }
+                let mut out_path = canon_pack;
+                for seg in &segments {
+                    out_path.push(seg);
+                }
+                return Some((file, out_path));
+            }
+            let errno = std::io::Error::last_os_error().raw_os_error();
+            if !matches!(errno, Some(libc::ENOSYS) | Some(libc::EPERM)) {
+                return None;
+            }
+        }
+
+        let mut cur_dir = root_fd;
+        for seg in &segments[..segments.len() - 1] {
+            let seg_cstr = CString::new(seg.as_bytes()).ok()?;
+            let next_raw = unsafe {
+                libc::openat(
+                    cur_dir.as_raw_fd(),
+                    seg_cstr.as_ptr(),
+                    libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                )
+            };
+            if next_raw < 0 {
+                return None;
+            }
+            cur_dir = unsafe { OwnedFd::from_raw_fd(next_raw) };
+        }
+
+        let leaf = segments[segments.len() - 1];
+        let leaf_cstr = CString::new(leaf.as_bytes()).ok()?;
+        let file_raw = unsafe {
+            libc::openat(
+                cur_dir.as_raw_fd(),
+                leaf_cstr.as_ptr(),
+                libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK,
+            )
+        };
+        if file_raw < 0 {
+            return None;
+        }
+        let file = unsafe { std::fs::File::from_raw_fd(file_raw) };
+        let meta = file.metadata().ok()?;
+        if !meta.is_file() {
+            return None;
+        }
+        let mut out_path = canon_pack;
+        for seg in &segments {
+            out_path.push(seg);
+        }
+        Some((file, out_path))
+    }
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
+
+        let mut cur = canon_pack.clone();
+        for seg in &segments[..segments.len() - 1] {
+            cur.push(seg);
+            let dir_meta = std::fs::symlink_metadata(&cur).ok()?;
+            if !dir_meta.is_dir() || (dir_meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
+            {
+                return None;
+            }
+        }
+        cur.push(segments[segments.len() - 1]);
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(&cur)
+            .ok()?;
+        let handle_meta = file.metadata().ok()?;
+        if !handle_meta.is_file()
+            || (handle_meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
+        {
+            return None;
+        }
+        let canon_target = cur.canonicalize().ok()?;
+        if !canon_target.starts_with(&canon_pack) {
+            return None;
+        }
+        Some((file, canon_target))
+    }
+
+    #[cfg(not(any(unix, windows)))]
+    {
+        let mut cur = canon_pack.clone();
+        for seg in &segments {
+            cur.push(seg);
+        }
+        let canon_target = cur.canonicalize().ok()?;
+        if !canon_target.starts_with(&canon_pack) {
+            return None;
+        }
+        let file = std::fs::File::open(&canon_target).ok()?;
+        if !file.metadata().ok()?.is_file() {
+            return None;
+        }
+        Some((file, canon_target))
+    }
+}
+
+/// 校验并直接打开样式包内允许对外分发的静态资源文件句柄，消除路径校验与读取间的 TOCTOU 竞争窗口。
+pub fn open_style_asset(pack_dir: &Path, rel_path: &str) -> Option<(std::fs::File, PathBuf)> {
+    let rel = rel_path.trim().trim_start_matches('/');
+    if !is_safe_relative_asset_path(rel) || has_hidden_segment(rel) {
+        return None;
+    }
+    let ext = Path::new(rel)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())?;
+    let allowed = if rel.starts_with("backgrounds/") {
+        matches!(
+            ext.as_str(),
+            "jpg" | "jpeg" | "png" | "webp" | "avif" | "gif" | "svg"
+        )
+    } else if rel.starts_with("assets/") {
+        matches!(
+            ext.as_str(),
+            "jpg"
+                | "jpeg"
+                | "png"
+                | "webp"
+                | "avif"
+                | "gif"
+                | "svg"
+                | "ico"
+                | "woff2"
+                | "woff"
+                | "ttf"
+                | "otf"
+        )
+    } else {
+        false
+    };
+    if !allowed {
+        return None;
+    }
+    open_file_within_pack_dir(pack_dir, rel)
 }
 
 /// 安全解析样式包 `backgrounds/` 下的图片文件绝对路径（向后兼容入口）。
@@ -1328,5 +1526,38 @@ mod tests {
         assert!(!is_safe_css_color("notacolor"));
         assert!(!is_safe_css_color("foobarbaz"));
         assert!(!is_safe_css_color("expression"));
+    }
+
+    #[test]
+    fn open_style_asset_rejects_symlink_dir_and_reads_valid_file() {
+        let root = unique_temp_dir("sanctuary-style-dirfd");
+        let pack_dir = root.join("styles/Safe-Pack.style");
+        let outside_dir = root.join("outside");
+        std::fs::create_dir_all(pack_dir.join("assets/icons")).unwrap();
+        std::fs::create_dir_all(&outside_dir).unwrap();
+        std::fs::write(pack_dir.join("assets/icons/ok.png"), b"PNG_OK").unwrap();
+        std::fs::write(outside_dir.join("secret.png"), b"SECRET").unwrap();
+
+        let linked_dir = pack_dir.join("assets/linked");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside_dir, &linked_dir).unwrap();
+        #[cfg(windows)]
+        if std::os::windows::fs::symlink_dir(&outside_dir, &linked_dir).is_err() {
+            let _ = std::fs::remove_dir_all(&root);
+            return;
+        }
+
+        // 合法嵌套文件可通过 dirfd/openat2 句柄打开并读取
+        let (mut file, resolved) = open_style_asset(&pack_dir, "assets/icons/ok.png")
+            .expect("valid nested asset should open");
+        assert!(resolved.ends_with("assets/icons/ok.png"));
+        let mut buf = Vec::new();
+        std::io::Read::read_to_end(&mut file, &mut buf).unwrap();
+        assert_eq!(buf, b"PNG_OK");
+
+        // 中间目录符号链接必须被原子拦截
+        assert!(open_style_asset(&pack_dir, "assets/linked/secret.png").is_none());
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -160,7 +160,7 @@ The HTML shell (`src/web/page/shell.rs`) renders two stacked background layers:
    ```
 4. **Activate & restart to reload**:
    - Set `"style_pack": "My-Custom-Theme"` in `setting.json` (or via **Settings → Configuration** in the GUI; omit the `.style` suffix).
-   - Save and **restart the Sanctuary Core process**, then refresh your browser.
+   - After editing theme files or `manifest.json`, **restart the Sanctuary Core service** to reload the style pack configuration and assets, then refresh your browser.
 
 ---
 

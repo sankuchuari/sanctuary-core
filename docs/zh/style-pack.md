@@ -161,7 +161,7 @@ styles/
    ```
 4. **启用并重启生效**：
    - 在 `setting.json`（或桌面端 **设置 → 配置设置**）中将 `style_pack` 修改为 `"My-Custom-Theme"`（无需写 `.style` 后缀）。
-   - 保存配置后**重启 Sanctuary Core 进程**并刷新浏览器即可看到新样式生效。
+   - 修改主题包文件或 `manifest.json` 后，需要**重启 Sanctuary Core 服务**，才能重新加载主题配置和资源（重启后再刷新浏览器查看新样式）。
 
 ---
 
