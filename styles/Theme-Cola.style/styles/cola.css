@@ -920,6 +920,7 @@ html.cola-hide-sidebars .container {
 @media (max-width: 1023px) {
   .top-bar {
     height: 64px !important;
+    min-height: 64px !important;
     align-items: center !important;
   }
 
@@ -936,8 +937,9 @@ html.cola-hide-sidebars .container {
     display: none !important;
   }
 
-  .container {
-    padding: 76px 12px 40px !important;
+  .container,
+  html.cola-hide-sidebars .container {
+    padding: 78px 12px 40px !important;
   }
 
   .top-bar .blog-title {
@@ -945,6 +947,6 @@ html.cola-hide-sidebars .container {
   }
 
   .top-bar #themePopover {
-    top: 54px !important;
+    top: 58px !important;
   }
 }
