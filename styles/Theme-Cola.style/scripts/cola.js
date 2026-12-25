@@ -334,8 +334,8 @@
       '</div>' +
       '<div class="cola-block cola-right-site">' +
         '<div class="cola-right-power">' +
-          '<span>Power By <a href="/">Sanctuary</a></span>' +
-          '<span>Theme：Cola</span>' +
+          '<span>Power By <a href="https://github.com/sankuchuari/sanctuary-core/" target="_blank" rel="noopener noreferrer">Sanctuary</a></span>' +
+          '<span>Theme：<a href="https://github.com/sankuchuari/sanctuary-core/tree/main/styles/Theme-Cola.style" target="_blank" rel="noopener noreferrer">Cola</a></span>' +
         '</div>' +
         '<p class="cola-right-refer">Inspired by hexo-theme-cola</p>' +
       '</div>';
