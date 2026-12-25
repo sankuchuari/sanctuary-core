@@ -176,6 +176,7 @@ fn default_styles_list() -> Vec<String> {
         "styles/background.css".to_string(),
         "styles/cards.css".to_string(),
         "styles/cursor.css".to_string(),
+        "styles/profile.css".to_string(),
     ]
 }
 fn default_scripts_list() -> Vec<String> {
@@ -183,6 +184,7 @@ fn default_scripts_list() -> Vec<String> {
         "scripts/core.js".to_string(),
         "scripts/background.js".to_string(),
         "scripts/cursor.js".to_string(),
+        "scripts/profile.js".to_string(),
     ]
 }
 
@@ -258,12 +260,16 @@ const EMBEDDED_CARDS_CSS: &str =
     include_str!("../../../styles/Material-Design-3.style/styles/cards.css");
 const EMBEDDED_CURSOR_CSS: &str =
     include_str!("../../../styles/Material-Design-3.style/styles/cursor.css");
+const EMBEDDED_PROFILE_CSS: &str =
+    include_str!("../../../styles/Material-Design-3.style/styles/profile.css");
 const EMBEDDED_CORE_JS: &str =
     include_str!("../../../styles/Material-Design-3.style/scripts/core.js");
 const EMBEDDED_BACKGROUND_JS: &str =
     include_str!("../../../styles/Material-Design-3.style/scripts/background.js");
 const EMBEDDED_CURSOR_JS: &str =
     include_str!("../../../styles/Material-Design-3.style/scripts/cursor.js");
+const EMBEDDED_PROFILE_JS: &str =
+    include_str!("../../../styles/Material-Design-3.style/scripts/profile.js");
 
 /// 已拼装并压缩完成的样式包资源缓存。
 #[derive(Debug, Clone)]
@@ -706,9 +712,11 @@ pub(crate) fn is_embedded_fallback_asset(rel: &str) -> bool {
             | "styles/background.css"
             | "styles/cards.css"
             | "styles/cursor.css"
+            | "styles/profile.css"
             | "scripts/core.js"
             | "scripts/background.js"
             | "scripts/cursor.js"
+            | "scripts/profile.js"
     )
 }
 
@@ -917,9 +925,11 @@ pub(crate) fn embedded_fallback_asset_len(rel: &str) -> Option<usize> {
         "styles/background.css" => Some(EMBEDDED_BACKGROUND_CSS.len()),
         "styles/cards.css" => Some(EMBEDDED_CARDS_CSS.len()),
         "styles/cursor.css" => Some(EMBEDDED_CURSOR_CSS.len()),
+        "styles/profile.css" => Some(EMBEDDED_PROFILE_CSS.len()),
         "scripts/core.js" => Some(EMBEDDED_CORE_JS.len()),
         "scripts/background.js" => Some(EMBEDDED_BACKGROUND_JS.len()),
         "scripts/cursor.js" => Some(EMBEDDED_CURSOR_JS.len()),
+        "scripts/profile.js" => Some(EMBEDDED_PROFILE_JS.len()),
         _ => None,
     }
 }
@@ -998,9 +1008,11 @@ fn read_pack_text(
         "styles/background.css" => Some(EMBEDDED_BACKGROUND_CSS.to_string()),
         "styles/cards.css" => Some(EMBEDDED_CARDS_CSS.to_string()),
         "styles/cursor.css" => Some(EMBEDDED_CURSOR_CSS.to_string()),
+        "styles/profile.css" => Some(EMBEDDED_PROFILE_CSS.to_string()),
         "scripts/core.js" => Some(EMBEDDED_CORE_JS.to_string()),
         "scripts/background.js" => Some(EMBEDDED_BACKGROUND_JS.to_string()),
         "scripts/cursor.js" => Some(EMBEDDED_CURSOR_JS.to_string()),
+        "scripts/profile.js" => Some(EMBEDDED_PROFILE_JS.to_string()),
         _ => None,
     }
 }
@@ -1518,8 +1530,8 @@ mod tests {
         assert!(!m.accessibility.high_contrast);
         assert!(m.accessibility.respect_reduced_motion);
         assert!(m.tokens.is_empty());
-        assert_eq!(m.styles.len(), 4);
-        assert_eq!(m.scripts.len(), 3);
+        assert_eq!(m.styles.len(), 5);
+        assert_eq!(m.scripts.len(), 4);
     }
 
     #[test]
