@@ -1,0 +1,987 @@
+//! 路由级端到端 HTTP 集成测试套件
+//!
+//! 通过 `tower::ServiceExt::oneshot` 直接驱动真实 `build_router` 与完整中间件栈
+//!（安全响应头、HTML 压缩、反 DDoS、Cookie 会话鉴权、SQLite 持久化），
+//! 无需绑定系统端口，端到端验证 SSR 页面、用户注册/登录/登出、留言/点赞/评论/AMA、
+//! 站长鉴权边界、禁言拦截、SEO 与静态资源 ETag/安全拒绝路径。
+
+use axum::{
+    Router,
+    body::Body,
+    extract::ConnectInfo,
+    http::{Method, Request},
+};
+use sanctuary_core::{AppState, build_router, config, page};
+use sqlx::{SqlitePool, sqlite::SqlitePoolOptions};
+use std::{
+    collections::HashMap,
+    net::{IpAddr, Ipv4Addr, SocketAddr},
+    sync::atomic::{AtomicU8, Ordering},
+    time::{SystemTime, UNIX_EPOCH},
+};
+use tower::ServiceExt;
+
+static NEXT_CLIENT_OCTET: AtomicU8 = AtomicU8::new(10);
+
+struct TestServer {
+    app: Router,
+    state: AppState,
+    client_addr: SocketAddr,
+}
+
+struct HttpResp {
+    status: u16,
+    headers: HashMap<String, Vec<String>>,
+    body: Vec<u8>,
+}
+
+impl HttpResp {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .get(&name.to_ascii_lowercase())
+            .and_then(|v| v.first())
+            .map(String::as_str)
+    }
+
+    fn text(&self) -> String {
+        String::from_utf8_lossy(&self.body).into_owned()
+    }
+
+    fn json(&self) -> serde_json::Value {
+        serde_json::from_slice(&self.body).unwrap_or_else(|e| {
+            panic!("响应非合法 JSON ({e}): {}", self.text());
+        })
+    }
+
+    fn session_cookie(&self) -> Option<String> {
+        let set_cookies = self.headers.get("set-cookie")?;
+        for sc in set_cookies {
+            if let Some(pair) = sc.split(';').next() {
+                if pair.trim().starts_with("sanctuary_session=") {
+                    return Some(pair.trim().to_string());
+                }
+            }
+        }
+        None
+    }
+}
+
+async fn init_test_user_pool() -> SqlitePool {
+    let pool = SqlitePoolOptions::new()
+        .max_connections(4)
+        .connect("sqlite::memory:")
+        .await
+        .expect("connect in-memory users db failed");
+
+    sqlx::query(
+        r#"
+        CREATE TABLE users (
+            id TEXT PRIMARY KEY,
+            username TEXT NOT NULL UNIQUE,
+            password TEXT NOT NULL,
+            avatar_url TEXT NOT NULL DEFAULT '',
+            muted_until INTEGER NOT NULL DEFAULT 0,
+            x_uid TEXT NOT NULL DEFAULT '',
+            x_handle TEXT NOT NULL DEFAULT ''
+        );
+        CREATE TABLE sessions (
+            token TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL
+        );
+        CREATE TABLE guestbook (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id TEXT NOT NULL,
+            username TEXT NOT NULL,
+            avatar_url TEXT NOT NULL DEFAULT '',
+            content TEXT NOT NULL,
+            is_pinned INTEGER NOT NULL DEFAULT 1,
+            created_at INTEGER NOT NULL
+        );
+        "#,
+    )
+    .execute(&pool)
+    .await
+    .expect("init users schema failed");
+
+    pool
+}
+
+async fn init_test_content_pool() -> SqlitePool {
+    let pool = SqlitePoolOptions::new()
+        .max_connections(4)
+        .connect("sqlite::memory:")
+        .await
+        .expect("connect in-memory content db failed");
+
+    sqlx::query(
+        r#"
+        CREATE TABLE moments (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            ts_dir TEXT NOT NULL,
+            txt_url TEXT NOT NULL,
+            images_json TEXT NOT NULL DEFAULT '[]',
+            likes INTEGER NOT NULL DEFAULT 0,
+            comments_json_url TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER,
+            source TEXT NOT NULL DEFAULT '',
+            external_id TEXT NOT NULL DEFAULT '',
+            quoted_json TEXT NOT NULL DEFAULT ''
+        );
+        CREATE TABLE diaries (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            markdown TEXT NOT NULL DEFAULT '',
+            ts_dir TEXT NOT NULL,
+            md_url TEXT NOT NULL,
+            likes INTEGER NOT NULL DEFAULT 0,
+            comments_json_url TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL DEFAULT 0,
+            source TEXT NOT NULL DEFAULT '',
+            external_id TEXT NOT NULL DEFAULT ''
+        );
+        CREATE TABLE albums (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            album_name TEXT NOT NULL,
+            description TEXT NOT NULL DEFAULT '',
+            ts_dir TEXT NOT NULL,
+            album_url TEXT NOT NULL,
+            image_count INTEGER NOT NULL DEFAULT 0,
+            images_json TEXT NOT NULL DEFAULT '[]',
+            photo_meta_json TEXT NOT NULL DEFAULT '{}',
+            likes INTEGER NOT NULL DEFAULT 0,
+            comments_json_url TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            last_upload_at INTEGER NOT NULL DEFAULT 0,
+            deleted_at INTEGER,
+            source TEXT NOT NULL DEFAULT '',
+            external_id TEXT NOT NULL DEFAULT ''
+        );
+        CREATE TABLE comments (
+            comment_uid TEXT PRIMARY KEY,
+            target_type TEXT NOT NULL,
+            target_id INTEGER NOT NULL,
+            user_id TEXT NOT NULL DEFAULT '',
+            username TEXT NOT NULL,
+            avatar_url TEXT NOT NULL DEFAULT '',
+            content TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            parent_id TEXT,
+            reply_to TEXT
+        );
+        CREATE TABLE activities (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            kind TEXT NOT NULL,
+            target_type TEXT NOT NULL,
+            target_id INTEGER NOT NULL,
+            title TEXT NOT NULL DEFAULT '',
+            summary TEXT NOT NULL DEFAULT '',
+            images_json TEXT NOT NULL DEFAULT '[]',
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER,
+            views INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE likes (
+            user_id TEXT NOT NULL,
+            username TEXT NOT NULL DEFAULT '',
+            target_type TEXT NOT NULL,
+            target_id INTEGER NOT NULL,
+            PRIMARY KEY (user_id, target_type, target_id)
+        );
+        CREATE TABLE sync_state (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL DEFAULT ''
+        );
+        CREATE TABLE ama_questions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id TEXT NOT NULL DEFAULT '',
+            question TEXT NOT NULL,
+            answer TEXT NOT NULL DEFAULT '',
+            card_style TEXT NOT NULL DEFAULT 'default',
+            avatar_bg TEXT NOT NULL DEFAULT '#7C6FE6',
+            views INTEGER NOT NULL DEFAULT 0,
+            likes INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL,
+            answered_at INTEGER NOT NULL DEFAULT 0
+        );
+        "#,
+    )
+    .execute(&pool)
+    .await
+    .expect("init content schema failed");
+
+    pool
+}
+
+async fn spawn_test_server() -> TestServer {
+    let pool = init_test_user_pool().await;
+    let content_pool = init_test_content_pool().await;
+    let state = AppState {
+        pool,
+        content_pool,
+        live: sanctuary_core::live::new_live_hub(),
+    };
+    let app = build_router(state.clone());
+    let oct = NEXT_CLIENT_OCTET.fetch_add(1, Ordering::Relaxed);
+    let client_addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(198, 51, 100, oct)), 40000);
+    TestServer {
+        app,
+        state,
+        client_addr,
+    }
+}
+
+async fn send_http(
+    server: &TestServer,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: &[u8],
+) -> HttpResp {
+    let mut builder = Request::builder()
+        .method(Method::from_bytes(method.as_bytes()).expect("valid method"))
+        .uri(path)
+        .header("host", "127.0.0.1:8080")
+        .header("accept-encoding", "identity");
+
+    for (k, v) in headers {
+        builder = builder.header(*k, *v);
+    }
+
+    let mut req = builder
+        .body(Body::from(body.to_vec()))
+        .expect("build request failed");
+    req.extensions_mut().insert(ConnectInfo(server.client_addr));
+
+    let resp = server
+        .app
+        .clone()
+        .oneshot(req)
+        .await
+        .expect("router oneshot failed");
+
+    let status = resp.status().as_u16();
+    let mut resp_headers: HashMap<String, Vec<String>> = HashMap::new();
+    for (k, v) in resp.headers() {
+        if let Ok(val) = v.to_str() {
+            resp_headers
+                .entry(k.as_str().to_ascii_lowercase())
+                .or_default()
+                .push(val.to_string());
+        }
+    }
+    let body_bytes = axum::body::to_bytes(resp.into_body(), 8 * 1024 * 1024)
+        .await
+        .expect("read response body failed");
+
+    HttpResp {
+        status,
+        headers: resp_headers,
+        body: body_bytes.to_vec(),
+    }
+}
+
+fn build_multipart_form(boundary: &str, fields: &[(&str, &str)]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (name, value) in fields {
+        out.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+        out.extend_from_slice(
+            format!("Content-Disposition: form-data; name=\"{name}\"\r\n\r\n").as_bytes(),
+        );
+        out.extend_from_slice(value.as_bytes());
+        out.extend_from_slice(b"\r\n");
+    }
+    out.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+    out
+}
+
+async fn seed_sample_content(content_pool: &SqlitePool) {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64;
+
+    sqlx::query(
+        "INSERT INTO diaries (id, markdown, ts_dir, md_url, likes, comments_json_url, created_at, updated_at)
+         VALUES (1, '# E2E 测试日志\n\n## 第一节\n\n这是路由端到端测试正文。', '20260101', '/zone_source/diary/20260101/content.md', 0, '/zone_source/diary/20260101/comments.json', ?1, ?1)",
+    )
+    .bind(now)
+    .execute(content_pool)
+    .await
+    .expect("seed diary failed");
+
+    sqlx::query(
+        "INSERT INTO albums (id, album_name, description, ts_dir, album_url, image_count, images_json, photo_meta_json, likes, comments_json_url, created_at, last_upload_at, deleted_at)
+         VALUES (1, '公开相册', 'E2E 相册', '20260101', '/zone_source/image/20260101', 0, '[]', '{}', 0, '/zone_source/image/20260101/comments.json', ?1, ?1, NULL),
+                (2, '回收站相册', '已软删除', '20260102', '/zone_source/image/20260102', 0, '[]', '{}', 0, '/zone_source/image/20260102/comments.json', ?1, ?1, ?1)",
+    )
+    .bind(now)
+    .execute(content_pool)
+    .await
+    .expect("seed albums failed");
+
+    sqlx::query(
+        "INSERT INTO activities (id, kind, target_type, target_id, title, summary, images_json, created_at, updated_at, views)
+         VALUES (1, 'diary', 'diary', 1, 'E2E 测试日志', '这是路由端到端测试正文。', '[]', ?1, ?1, 3)",
+    )
+    .bind(now)
+    .execute(content_pool)
+    .await
+    .expect("seed activity failed");
+}
+
+#[tokio::test]
+async fn ssr_pages_security_headers_and_dom_contract_e2e() {
+    let server = spawn_test_server().await;
+    seed_sample_content(&server.state.content_pool).await;
+
+    for path in [
+        "/",
+        "/moments",
+        "/logs",
+        "/albums",
+        "/ama",
+        "/guestbook",
+        "/live",
+        "/login",
+        "/log/1",
+    ] {
+        let resp = send_http(&server, "GET", path, &[], &[]).await;
+        assert_eq!(resp.status, 200, "GET {path} 应返回 200");
+        assert_eq!(
+            resp.header("x-content-type-options"),
+            Some("nosniff"),
+            "GET {path} 缺少 nosniff 安全头"
+        );
+        assert_eq!(
+            resp.header("x-frame-options"),
+            Some("SAMEORIGIN"),
+            "GET {path} 缺少 X-Frame-Options"
+        );
+        assert!(
+            resp.header("content-security-policy").is_some(),
+            "GET {path} 缺少 CSP 响应头"
+        );
+
+        let html = resp.text();
+        assert!(html.contains("data-sc-container"), "GET {path} 缺少 data-sc-container");
+        assert!(html.contains("data-sc-nav=\"topbar\""), "GET {path} 缺少 data-sc-nav=\"topbar\"");
+        assert!(html.contains("data-sc-toast-host"), "GET {path} 缺少 data-sc-toast-host");
+    }
+
+    // 日志详情页应渲染阅读器语义钩子与正文
+    let log_html = send_http(&server, "GET", "/log/1", &[], &[]).await.text();
+    assert!(log_html.contains("data-sc-reader-layout"));
+    assert!(log_html.contains("data-sc-reader=\"article\""));
+    assert!(log_html.contains("data-sc-reader-body"));
+    assert!(log_html.contains("E2E 测试日志"));
+
+    // 公共 JSON API 冒烟验证
+    let time_resp = send_http(&server, "GET", "/api/time", &[], &[]).await;
+    assert_eq!(time_resp.status, 200);
+    assert!(time_resp.json()["server_utc_ms"].as_i64().unwrap_or(0) > 0);
+
+    let live_resp = send_http(&server, "GET", "/api/live/status", &[], &[]).await;
+    assert_eq!(live_resp.status, 200);
+    assert_eq!(live_resp.json()["active"], serde_json::json!(false));
+
+    let feed_resp = send_http(&server, "GET", "/api/home_feed", &[], &[]).await;
+    assert_eq!(feed_resp.status, 200);
+    assert!(feed_resp.json().get("html").is_some());
+
+    let moments_resp = send_http(&server, "GET", "/api/moments", &[], &[]).await;
+    assert_eq!(moments_resp.status, 200);
+    assert!(moments_resp.json().get("html").is_some());
+}
+
+#[tokio::test]
+async fn auth_lifecycle_guestbook_comments_likes_and_ama_e2e() {
+    let server = spawn_test_server().await;
+    seed_sample_content(&server.state.content_pool).await;
+
+    // 1. 用户名查重与注册校验
+    let check_before = send_http(
+        &server,
+        "GET",
+        "/api/check_username?username=e2e_alice",
+        &[],
+        &[],
+    )
+    .await;
+    assert_eq!(check_before.status, 200);
+    assert_eq!(check_before.json()["exists"], serde_json::json!(false));
+
+    // 弱密码注册应返回 400
+    let boundary = "SanctuaryE2EBoundary01";
+    let weak_body = build_multipart_form(
+        boundary,
+        &[
+            ("mode", "register"),
+            ("username", "e2e_alice"),
+            ("password", "weak123"),
+        ],
+    );
+    let ct = format!("multipart/form-data; boundary={boundary}");
+    let weak_resp = send_http(
+        &server,
+        "POST",
+        "/login",
+        &[("Content-Type", &ct)],
+        &weak_body,
+    )
+    .await;
+    assert_eq!(weak_resp.status, 400);
+
+    // 强密码注册成功并签发 HttpOnly Cookie
+    let reg_body = build_multipart_form(
+        boundary,
+        &[
+            ("mode", "register"),
+            ("username", "e2e_alice"),
+            ("password", "S@nk749!Qz"),
+        ],
+    );
+    let reg_resp = send_http(
+        &server,
+        "POST",
+        "/login",
+        &[("Content-Type", &ct)],
+        &reg_body,
+    )
+    .await;
+    assert_eq!(reg_resp.status, 200);
+    let alice_cookie = reg_resp
+        .session_cookie()
+        .expect("注册成功应返回 sanctuary_session Cookie");
+
+    let check_after = send_http(
+        &server,
+        "GET",
+        "/api/check_username?username=e2e_alice",
+        &[],
+        &[],
+    )
+    .await;
+    assert_eq!(check_after.json()["exists"], serde_json::json!(true));
+
+    // 2. 留言板：未登录 401，登录后 200 并持久化展示
+    let anon_gb = send_http(
+        &server,
+        "POST",
+        "/guestbook",
+        &[
+            ("Content-Type", "application/x-www-form-urlencoded"),
+            ("Accept", "application/json"),
+        ],
+        b"content=hello+guestbook",
+    )
+    .await;
+    assert_eq!(anon_gb.status, 401);
+
+    let ok_gb = send_http(
+        &server,
+        "POST",
+        "/guestbook",
+        &[
+            ("Content-Type", "application/x-www-form-urlencoded"),
+            ("Accept", "application/json"),
+            ("Cookie", &alice_cookie),
+        ],
+        b"content=hello+e2e+guestbook",
+    )
+    .await;
+    assert_eq!(ok_gb.status, 200);
+    assert_eq!(ok_gb.json()["ok"], serde_json::json!(true));
+
+    let gb_page = send_http(&server, "GET", "/guestbook", &[], &[]).await;
+    assert!(gb_page.text().contains("hello e2e guestbook"));
+
+    // 3. 点赞切换：未登录 401，登录后点赞/取消点赞往返
+    let like_payload = br#"{"target_type":"diary","target_id":1}"#;
+    let anon_like = send_http(
+        &server,
+        "POST",
+        "/api/like",
+        &[("Content-Type", "application/json")],
+        like_payload,
+    )
+    .await;
+    assert_eq!(anon_like.status, 401);
+
+    let like_on = send_http(
+        &server,
+        "POST",
+        "/api/like",
+        &[
+            ("Content-Type", "application/json"),
+            ("Cookie", &alice_cookie),
+        ],
+        like_payload,
+    )
+    .await;
+    assert_eq!(like_on.status, 200);
+    assert_eq!(like_on.json()["likes"], serde_json::json!(1));
+    assert_eq!(like_on.json()["liked"], serde_json::json!(true));
+
+    let like_off = send_http(
+        &server,
+        "POST",
+        "/api/like",
+        &[
+            ("Content-Type", "application/json"),
+            ("Cookie", &alice_cookie),
+        ],
+        like_payload,
+    )
+    .await;
+    assert_eq!(like_off.status, 200);
+    assert_eq!(like_off.json()["likes"], serde_json::json!(0));
+    assert_eq!(like_off.json()["liked"], serde_json::json!(false));
+
+    // 4. 评论创建与跨用户删除权限隔离
+    let comment_payload = r#"{"target_type":"diary","target_id":1,"content":"E2E 评论内容"}"#.as_bytes();
+    let anon_comment = send_http(
+        &server,
+        "POST",
+        "/api/comment",
+        &[("Content-Type", "application/json")],
+        comment_payload,
+    )
+    .await;
+    assert_eq!(anon_comment.status, 401);
+
+    let created_comment = send_http(
+        &server,
+        "POST",
+        "/api/comment",
+        &[
+            ("Content-Type", "application/json"),
+            ("Cookie", &alice_cookie),
+        ],
+        comment_payload,
+    )
+    .await;
+    assert_eq!(created_comment.status, 200);
+    let comment_uid = created_comment.json()["comment_uid"]
+        .as_str()
+        .expect("应返回 comment_uid")
+        .to_string();
+
+    // 注册第二个普通访客 e2e_bob，不能删除 e2e_alice 的评论
+    let bob_body = build_multipart_form(
+        boundary,
+        &[
+            ("mode", "register"),
+            ("username", "e2e_bob"),
+            ("password", "B@b852!Mk"),
+        ],
+    );
+    let bob_cookie = send_http(
+        &server,
+        "POST",
+        "/login",
+        &[("Content-Type", &ct)],
+        &bob_body,
+    )
+    .await
+    .session_cookie()
+    .expect("bob 注册应返回 Cookie");
+
+    let bob_del = send_http(
+        &server,
+        "DELETE",
+        &format!("/api/comment/{comment_uid}"),
+        &[("Cookie", &bob_cookie)],
+        &[],
+    )
+    .await;
+    assert_eq!(bob_del.status, 403);
+
+    // 原作者 e2e_alice 可正常删除自己的评论
+    let alice_del = send_http(
+        &server,
+        "DELETE",
+        &format!("/api/comment/{comment_uid}"),
+        &[("Cookie", &alice_cookie)],
+        &[],
+    )
+    .await;
+    assert_eq!(alice_del.status, 200);
+    assert_eq!(alice_del.json()["ok"], serde_json::json!(true));
+
+    // 5. AMA 提问：未登录 401，登录后 200，访客不可调用博主回答/删除接口
+    let ama_payload = r#"{"question":"E2E 匿问测试？","card_style":"default"}"#.as_bytes();
+    let anon_ama = send_http(
+        &server,
+        "POST",
+        "/api/ama",
+        &[("Content-Type", "application/json")],
+        ama_payload,
+    )
+    .await;
+    assert_eq!(anon_ama.status, 401);
+
+    let created_ama = send_http(
+        &server,
+        "POST",
+        "/api/ama",
+        &[
+            ("Content-Type", "application/json"),
+            ("Cookie", &alice_cookie),
+        ],
+        ama_payload,
+    )
+    .await;
+    assert_eq!(created_ama.status, 200);
+    let ama_id = created_ama.json()["id"].as_i64().expect("应返回 ama id");
+
+    let guest_answer = send_http(
+        &server,
+        "POST",
+        &format!("/api/owner/ama/{ama_id}/answer"),
+        &[
+            ("Content-Type", "application/json"),
+            ("Cookie", &alice_cookie),
+        ],
+        r#"{"answer":"越权回答"}"#.as_bytes(),
+    )
+    .await;
+    assert_eq!(guest_answer.status, 403);
+
+    // 6. 登出返回重定向并清除 Cookie
+    let logout = send_http(
+        &server,
+        "GET",
+        "/logout",
+        &[("Cookie", &alice_cookie)],
+        &[],
+    )
+    .await;
+    assert_eq!(logout.status, 303);
+    assert!(
+        logout
+            .header("set-cookie")
+            .unwrap_or("")
+            .contains("Max-Age=0")
+    );
+}
+
+#[tokio::test]
+async fn owner_auth_boundaries_and_ama_moderation_e2e() {
+    let server = spawn_test_server().await;
+
+    // 未认证访问博主写接口均返回 403
+    for (method, path, body) in [
+        ("POST", "/api/owner/moment", r#"{"text":"unauth"}"#),
+        ("POST", "/api/owner/diary", r#"{"title":"t","markdown":"m"}"#),
+        ("POST", "/api/owner/album", r#"{"album_name":"a"}"#),
+        ("DELETE", "/api/owner/activity/1", r#"{"delete_media":false}"#),
+    ] {
+        let resp = send_http(
+            &server,
+            method,
+            path,
+            &[("Content-Type", "application/json")],
+            body.as_bytes(),
+        )
+        .await;
+        assert_eq!(resp.status, 403, "{method} {path} 未认证应返回 403");
+    }
+
+    // 博主编辑页对未登录访问应拦截（重定向到 /login 或返回无权限页面）
+    let edit_moments = send_http(&server, "GET", "/edit/moments", &[], &[]).await;
+    assert_eq!(edit_moments.status, 303);
+    assert_eq!(edit_moments.header("location"), Some("/login"));
+    for edit_path in ["/edit/diaries", "/edit/albums"] {
+        let resp = send_http(&server, "GET", edit_path, &[], &[]).await;
+        assert!(
+            (resp.status == 303 && resp.header("location") == Some("/login"))
+                || (resp.status == 200 && resp.text().contains("仅博主账号可访问编辑页面")),
+            "GET {edit_path} 未登录未被正确拦截: status={}",
+            resp.status
+        );
+    }
+
+    // 先以访客身份创建一条 AMA，再由携带正确 X-Owner-Secret 的博主完成回答与删除
+    let boundary = "SanctuaryOwnerE2E";
+    let ct = format!("multipart/form-data; boundary={boundary}");
+    let reg_body = build_multipart_form(
+        boundary,
+        &[
+            ("mode", "register"),
+            ("username", "e2e_asker"),
+            ("password", "A@sk749!Qz"),
+        ],
+    );
+    let asker_cookie = send_http(
+        &server,
+        "POST",
+        "/login",
+        &[("Content-Type", &ct)],
+        &reg_body,
+    )
+    .await
+    .session_cookie()
+    .expect("asker cookie");
+
+    let ama_id = send_http(
+        &server,
+        "POST",
+        "/api/ama",
+        &[
+            ("Content-Type", "application/json"),
+            ("Cookie", &asker_cookie),
+        ],
+        r#"{"question":"站长在吗？"}"#.as_bytes(),
+    )
+    .await
+    .json()["id"]
+        .as_i64()
+        .expect("ama id");
+
+    // 错误的 X-Owner-Secret 始终应被拒绝
+    let wrong_secret_resp = send_http(
+        &server,
+        "POST",
+        &format!("/api/owner/ama/{ama_id}/answer"),
+        &[
+            ("Content-Type", "application/json"),
+            (config::OWNER_HEADER, "definitely-wrong-secret"),
+        ],
+        r#"{"answer":"错误密钥尝试"}"#.as_bytes(),
+    )
+    .await;
+    assert_eq!(wrong_secret_resp.status, 403);
+
+    let secret = config::owner_secret();
+    let answer_resp = send_http(
+        &server,
+        "POST",
+        &format!("/api/owner/ama/{ama_id}/answer"),
+        &[
+            ("Content-Type", "application/json"),
+            (config::OWNER_HEADER, &secret),
+        ],
+        r#"{"answer":"在的，欢迎测试！"}"#.as_bytes(),
+    )
+    .await;
+
+    if secret.is_empty() {
+        // 未配置 setting.json（例如离线/CI 环境）时，verify_owner_headers 必须 fail-closed 拒绝空密钥
+        assert_eq!(answer_resp.status, 403);
+        let del_resp = send_http(
+            &server,
+            "DELETE",
+            &format!("/api/owner/ama/{ama_id}"),
+            &[(config::OWNER_HEADER, &secret)],
+            &[],
+        )
+        .await;
+        assert_eq!(del_resp.status, 403);
+    } else {
+        assert_eq!(answer_resp.status, 200);
+        assert_eq!(answer_resp.json()["ok"], serde_json::json!(true));
+
+        let ama_html = send_http(&server, "GET", "/ama", &[], &[]).await.text();
+        assert!(ama_html.contains("在的，欢迎测试！"));
+
+        let del_resp = send_http(
+            &server,
+            "DELETE",
+            &format!("/api/owner/ama/{ama_id}"),
+            &[(config::OWNER_HEADER, &secret)],
+            &[],
+        )
+        .await;
+        assert_eq!(del_resp.status, 200);
+        assert_eq!(del_resp.json()["ok"], serde_json::json!(true));
+    }
+}
+
+#[tokio::test]
+async fn static_assets_etag_seo_and_security_rejection_e2e() {
+    let server = spawn_test_server().await;
+    seed_sample_content(&server.state.content_pool).await;
+
+    // 1. robots.txt 与 sitemap.xml
+    let robots = send_http(&server, "GET", "/robots.txt", &[], &[]).await;
+    assert_eq!(robots.status, 200);
+    let robots_txt = robots.text();
+    assert!(robots_txt.contains("Disallow: /api/"));
+    assert!(robots_txt.contains("Sitemap:"));
+
+    let sitemap = send_http(&server, "GET", "/sitemap.xml", &[], &[]).await;
+    assert_eq!(sitemap.status, 200);
+    let xml = sitemap.text();
+    assert!(xml.contains("/log/1</loc>"));
+    assert!(xml.contains("/album/1</loc>"));
+    assert!(
+        !xml.contains("/album/2</loc>"),
+        "软删除的回收站相册不应出现在 sitemap.xml"
+    );
+
+    // 2. Shell CSS / JS 强缓存与 ETag 304 协商
+    let (css_hash, _) = page::shell_css_asset();
+    let css_path = format!("/static/shell-css/{css_hash}.css");
+    let css_resp = send_http(&server, "GET", &css_path, &[], &[]).await;
+    assert_eq!(css_resp.status, 200);
+    let css_etag = css_resp
+        .header("etag")
+        .expect("shell css 应返回 ETag")
+        .to_string();
+    assert!(
+        css_resp
+            .header("cache-control")
+            .unwrap_or("")
+            .contains("immutable")
+    );
+    let css_304 = send_http(
+        &server,
+        "GET",
+        &css_path,
+        &[("If-None-Match", &css_etag)],
+        &[],
+    )
+    .await;
+    assert_eq!(css_304.status, 304);
+
+    let (js_hash, _) = page::shell_js_asset();
+    let js_path = format!("/static/shell-js/{js_hash}.js");
+    let js_resp = send_http(&server, "GET", &js_path, &[], &[]).await;
+    assert_eq!(js_resp.status, 200);
+    let js_etag = js_resp
+        .header("etag")
+        .expect("shell js 应返回 ETag")
+        .to_string();
+    let js_304 = send_http(
+        &server,
+        "GET",
+        &js_path,
+        &[("If-None-Match", &js_etag)],
+        &[],
+    )
+    .await;
+    assert_eq!(js_304.status, 304);
+
+    // 3. 安全拒绝边界：style-assets 白名单、owner_source 拒绝 .toml、zone_source 类型白名单、ext_img SSRF 防护
+    assert_eq!(
+        send_http(&server, "GET", "/style-assets/manifest.json", &[], &[])
+            .await
+            .status,
+        404
+    );
+    assert_eq!(
+        send_http(&server, "GET", "/style-assets/scripts/core.js", &[], &[])
+            .await
+            .status,
+        404
+    );
+    assert_eq!(
+        send_http(
+            &server,
+            "GET",
+            "/owner_source/zone_setting.toml",
+            &[],
+            &[]
+        )
+        .await
+        .status,
+        400
+    );
+    assert_eq!(
+        send_http(
+            &server,
+            "GET",
+            "/zone_source/invalid_kind/123/a.jpg",
+            &[],
+            &[]
+        )
+        .await
+        .status,
+        400
+    );
+    let ssrf_target = format!("{}://{}/secret.png", "http", "127.0.0.1");
+    let ssrf_path = format!("/api/ext_img?url={ssrf_target}");
+    let ssrf_status = send_http(&server, "GET", &ssrf_path, &[], &[])
+        .await
+        .status;
+    assert!(
+        ssrf_status == 400 || ssrf_status == 403,
+        "内网 SSRF URL 应被拒绝，实际状态码: {ssrf_status}"
+    );
+}
+
+#[tokio::test]
+async fn muted_user_blocked_on_write_routes_e2e() {
+    let server = spawn_test_server().await;
+    seed_sample_content(&server.state.content_pool).await;
+
+    let boundary = "SanctuaryMuteE2E";
+    let ct = format!("multipart/form-data; boundary={boundary}");
+    let reg_body = build_multipart_form(
+        boundary,
+        &[
+            ("mode", "register"),
+            ("username", "e2e_muted"),
+            ("password", "M@te749!Qz"),
+        ],
+    );
+    let cookie = send_http(
+        &server,
+        "POST",
+        "/login",
+        &[("Content-Type", &ct)],
+        &reg_body,
+    )
+    .await
+    .session_cookie()
+    .expect("muted user cookie");
+
+    let future_ts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64
+        + 600;
+    sqlx::query("UPDATE users SET muted_until = ?1 WHERE username = 'e2e_muted'")
+        .bind(future_ts)
+        .execute(&server.state.pool)
+        .await
+        .expect("set muted_until failed");
+
+    let comment_resp = send_http(
+        &server,
+        "POST",
+        "/api/comment",
+        &[("Content-Type", "application/json"), ("Cookie", &cookie)],
+        r#"{"target_type":"diary","target_id":1,"content":"禁言期间评论"}"#.as_bytes(),
+    )
+    .await;
+    assert_eq!(comment_resp.status, 403);
+    assert_eq!(comment_resp.json()["muted_until"], serde_json::json!(future_ts));
+
+    let gb_resp = send_http(
+        &server,
+        "POST",
+        "/guestbook",
+        &[
+            ("Content-Type", "application/x-www-form-urlencoded"),
+            ("Accept", "application/json"),
+            ("Cookie", &cookie),
+        ],
+        b"content=muted+guestbook",
+    )
+    .await;
+    assert_eq!(gb_resp.status, 403);
+    assert_eq!(gb_resp.json()["muted_until"], serde_json::json!(future_ts));
+
+    let ama_resp = send_http(
+        &server,
+        "POST",
+        "/api/ama",
+        &[("Content-Type", "application/json"), ("Cookie", &cookie)],
+        r#"{"question":"禁言期间提问"}"#.as_bytes(),
+    )
+    .await;
+    assert_eq!(ama_resp.status, 403);
+    assert_eq!(ama_resp.json()["muted_until"], serde_json::json!(future_ts));
+}

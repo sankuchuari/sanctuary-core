@@ -171,7 +171,7 @@ pub(crate) async fn current_user(state: &AppState, headers: &HeaderMap) -> Optio
 }
 
 /// 组装主站全部 HTTP / WebSocket 路由与全局中间件栈。
-pub(crate) fn build_router(state: AppState) -> Router {
+pub fn build_router(state: AppState) -> Router {
     let control_ws_routes = Router::new()
         .route("/ws/deck", get(control_ws::deck_ws_handler))
         .route_layer(axum::middleware::from_fn(core_auth::require_owner));

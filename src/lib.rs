@@ -40,7 +40,7 @@ pub use web::{minify, page, style_pack};
 
 #[cfg(feature = "music")]
 pub(crate) use routes::verify_web_owner;
-pub use routes::format_hhmmss;
+pub use routes::{build_router, format_hhmmss};
 pub(crate) use routes::media_assets::is_safe_public_url;
 pub use routes::media_assets::{
     is_allowed_ext_img_host, is_allowed_ext_img_url, is_disallowed_ip, sniff_image_ext,
