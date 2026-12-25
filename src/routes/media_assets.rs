@@ -776,6 +776,9 @@ pub fn is_disallowed_ip(ip: std::net::IpAddr) -> bool {
 
 pub(crate) fn is_safe_public_url(target: &str) -> bool {
     use std::net::ToSocketAddrs;
+    if target.chars().any(|c| c.is_control()) {
+        return false;
+    }
     let Some((scheme, rest)) = target.split_once("://") else {
         return false;
     };

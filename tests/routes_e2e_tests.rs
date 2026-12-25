@@ -1173,3 +1173,92 @@ async fn dom_contract_all_pages() {
     .text();
     assert!(gb_auth.contains("id=\"gbBottomBar\""));
 }
+
+#[tokio::test]
+async fn link_preview_ssrf_and_sync_music_boundaries_e2e() {
+    let server = spawn_test_server().await;
+
+    // 1. /api/link_preview SSRF 边界：回环、私网、云元数据、IPv6 映射、非 HTTP(S) 协议与凭证 URL 均应返回 400
+    let mut blocked_targets = vec![
+        format!("{}:///etc/passwd", "file"),
+        format!("{}://{}/", "https", "user:pass@1.1.1.1"),
+    ];
+    for (host, path) in [
+        ("127.0.0.1:8080", "/"),
+        ("localhost", "/admin"),
+        ("10.0.0.1", "/internal"),
+        ("169.254.169.254", "/latest/meta-data/"),
+        ("[::1]", "/"),
+        ("[::ffff:127.0.0.1]", "/"),
+    ] {
+        blocked_targets.push(format!("{}://{}{}", "http", host, path));
+    }
+
+    for target in &blocked_targets {
+        let resp = send_http(
+            &server,
+            "GET",
+            &format!("/api/link_preview?url={target}"),
+            &[],
+            &[],
+        )
+        .await;
+        assert_eq!(
+            resp.status, 400,
+            "link_preview 必须拒绝非公网或非法 URL: {target}"
+        );
+        assert_eq!(resp.json()["ok"], serde_json::json!(false));
+    }
+
+    // 2. /api/link_preview/img/:name 路径穿越拦截
+    let bad_preview_img = send_http(
+        &server,
+        "GET",
+        "/api/link_preview/img/..%2Fsecret.png",
+        &[],
+        &[],
+    )
+    .await;
+    assert!(
+        bad_preview_img.status == 400 || bad_preview_img.status == 404,
+        "link_preview 图片路径穿越应被拒绝，实际状态码: {}",
+        bad_preview_img.status
+    );
+
+    // 3. Sync 管理端点未认证拦截（仅 sync 特性启用时）
+    #[cfg(feature = "sync")]
+    {
+        for (method, path) in [
+            ("GET", "/api/owner/sync/providers"),
+            ("POST", "/api/owner/sync/trigger/x"),
+            ("POST", "/api/owner/sync/rescan"),
+        ] {
+            let resp = send_http(&server, method, path, &[], &[]).await;
+            assert!(
+                resp.status == 401 || resp.status == 403,
+                "{method} {path} 未认证应返回 401/403，实际状态码: {}",
+                resp.status
+            );
+        }
+    }
+
+    // 4. Music 端点健康检查与路径穿越拦截（仅 music 特性启用时）
+    #[cfg(feature = "music")]
+    {
+        let list_resp = send_http(&server, "GET", "/api/music/list", &[], &[]).await;
+        assert_eq!(list_resp.status, 200);
+        let bad_stream = send_http(
+            &server,
+            "GET",
+            "/api/music/stream/..%2Fsetting.json",
+            &[],
+            &[],
+        )
+        .await;
+        assert!(
+            bad_stream.status == 400 || bad_stream.status == 404,
+            "音乐流路径穿越应被拒绝，实际状态码: {}",
+            bad_stream.status
+        );
+    }
+}

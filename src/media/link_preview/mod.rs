@@ -425,4 +425,49 @@ mod tests {
         assert_eq!(decoded.width(), SNAPSHOT_TARGET_W);
         assert_eq!(decoded.height(), SNAPSHOT_TARGET_H);
     }
+
+    #[tokio::test]
+    async fn test_link_preview_ssrf_boundaries_reject_non_public_and_malformed_urls() {
+        let mut blocked_urls = vec![
+            String::new(),
+            "   ".to_string(),
+            "javascript:alert(1)".to_string(),
+            format!("{}:///etc/passwd", "file"),
+            format!("{}://{}/resource", "ftp", "1.1.1.1"),
+            format!("{}://{}/creds", "https", "user:pass@1.1.1.1"),
+            format!("{}://{}/has\nnewline", "https", "1.1.1.1"),
+        ];
+        for (host, path) in [
+            ("localhost", "/admin"),
+            ("127.0.0.1:8080", "/internal"),
+            ("0.0.0.0", "/"),
+            ("10.0.0.1", "/secret"),
+            ("172.16.0.1", "/secret"),
+            ("192.168.1.1", "/secret"),
+            ("100.64.0.1", "/cgnat"),
+            ("169.254.169.254", "/latest/meta-data/"),
+            ("[::1]", "/admin"),
+            ("[::ffff:127.0.0.1]", "/admin"),
+            ("[::ffff:169.254.169.254]", "/latest/meta-data/"),
+            ("[fc00::1]", "/ula"),
+            ("[fe80::1]", "/link-local"),
+        ] {
+            blocked_urls.push(format!("{}://{}{}", "http", host, path));
+        }
+
+        for bad in &blocked_urls {
+            assert!(
+                resolve_link_preview(bad).await.is_none(),
+                "SSRF / 非法 URL 必须被 resolve_link_preview 拒绝: {bad:?}"
+            );
+        }
+
+        let oversized = format!("{}://{}/{}", "https", "1.1.1.1", "a".repeat(2050));
+        assert!(resolve_link_preview(&oversized).await.is_none());
+
+        // api_link_preview_img 拒绝路径穿越与非法文件名
+        let bad_img =
+            api_link_preview_img(Path("../secret.png".to_string()), HeaderMap::new()).await;
+        assert_eq!(bad_img.status(), StatusCode::BAD_REQUEST);
+    }
 }
