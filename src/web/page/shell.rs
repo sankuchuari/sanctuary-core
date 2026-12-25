@@ -30,7 +30,9 @@ pub(super) struct ArticleSeoMeta<'a> {
     pub(super) modified_iso: &'a str,
 }
 
-/// 生成 `<head>` 主题/动效/无障碍初始化脚本，明确优先级：用户手动设置 > 主题默认配置 > 操作系统偏好。
+/// 生成 `<head>` 主题/动效/无障碍初始化脚本。
+///
+/// 动效优先级：主题强制总开关（`motion.enabled = false`） > 用户手动设置（`sanctuary_motion`） > 操作系统偏好（受 `respect_reduced_motion` 控制）。
 fn build_theme_policy_init_script(
     motion: &crate::style_pack::StyleMotionConfig,
     a11y: &crate::style_pack::StyleAccessibilityConfig,
@@ -59,11 +61,13 @@ fn build_theme_policy_init_script(
     if (savedHue) {{
       document.documentElement.style.setProperty('--brand-hue', savedHue);
     }}
-    const isReducedMotion = savedMotion === 'reduced'
+    const isReducedMotion = !policy.motionEnabled
       ? true
-      : savedMotion === 'normal'
-        ? false
-        : (!policy.motionEnabled || (policy.respectReducedMotion && prefersReducedMotion));
+      : savedMotion === 'reduced'
+        ? true
+        : savedMotion === 'normal'
+          ? false
+          : (policy.respectReducedMotion && prefersReducedMotion);
     if (isReducedMotion) {{
       document.documentElement.setAttribute('data-motion', 'reduced');
     }}
@@ -890,5 +894,66 @@ mod tests {
             "(window.__isSanctuaryMotionReduced && window.__isSanctuaryMotionReduced())"
         ));
         assert!(core_js.contains("if (!document.startViewTransition || reduced)"));
+    }
+
+    #[test]
+    fn motion_disabled_stops_canvas_raf() {
+        let bg_js = include_str!("../../../styles/Material-Design-3.style/scripts/background.js");
+        assert!(bg_js.contains("window.__isSanctuaryMotionReduced"));
+        assert!(bg_js.contains("cancelAnimationFrame(bgRafId)"));
+        assert!(bg_js.contains("if (useStaticBg) {"));
+        assert!(bg_js.contains("renderFrame(0);"));
+        assert!(bg_js.contains("attributeFilter: ['data-theme', 'style', 'data-motion']"));
+    }
+
+    #[test]
+    fn motion_disabled_stops_cursor_raf() {
+        let cursor_js = include_str!("../../../styles/Material-Design-3.style/scripts/cursor.js");
+        assert!(cursor_js.contains("window.__isSanctuaryMotionReduced"));
+        assert!(cursor_js.contains("cancelAnimationFrame(cursorRafId)"));
+        assert!(cursor_js.contains("document.documentElement.classList.remove('has-custom-cursor')"));
+        assert!(cursor_js.contains("attributeFilter: ['data-motion']"));
+    }
+
+    #[test]
+    fn motion_policy_overrides_saved_normal() {
+        let motion = crate::style_pack::StyleMotionConfig {
+            enabled: false,
+            ..Default::default()
+        };
+        let a11y = crate::style_pack::StyleAccessibilityConfig::default();
+        let script = build_theme_policy_init_script(&motion, &a11y);
+        let kill_pos = script
+            .find("!policy.motionEnabled")
+            .expect("head script must check !policy.motionEnabled");
+        let saved_normal_pos = script
+            .find("savedMotion === 'normal'")
+            .expect("head script must check savedMotion === 'normal'");
+        assert!(
+            kill_pos < saved_normal_pos,
+            "theme motion.enabled=false kill-switch must take precedence over savedMotion === 'normal'"
+        );
+
+        let core_js = include_str!("../../../styles/Material-Design-3.style/scripts/core.js");
+        let core_kill_pos = core_js
+            .find("if (policy.motionEnabled === false) return true;")
+            .expect("core.js must check policy.motionEnabled === false");
+        let core_saved_pos = core_js
+            .find("if (savedMotion === 'normal') return false;")
+            .expect("core.js must check savedMotion === 'normal'");
+        assert!(
+            core_kill_pos < core_saved_pos,
+            "core.js must evaluate policy.motionEnabled === false before savedMotion === 'normal'"
+        );
+    }
+
+    #[test]
+    fn theme_switch_preserves_motion_policy() {
+        let core_js = include_str!("../../../styles/Material-Design-3.style/scripts/core.js");
+        assert!(core_js.contains("window.__syncSanctuaryMotionPolicy = () =>"));
+        assert!(
+            core_js.matches("window.__syncSanctuaryMotionPolicy()").count() >= 3,
+            "initShellDynamicParts, theme toggle, and system preference listeners must all sync motion policy"
+        );
     }
 }

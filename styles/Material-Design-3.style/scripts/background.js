@@ -1,6 +1,6 @@
 // ==========================================================================
 // Sanctuary Core - 背景动态画布脚本 (scripts/background.js)
-// 渲染 #bgTrianglesCanvas 低多边形动态几何网格，自动响应主题色相与明暗切换。
+// 渲染 #bgTrianglesCanvas 低多边形动态几何网格，自动响应主题色相、明暗与动效策略切换。
 // 配套样式见 src/assets/styles/background.css。
 // ==========================================================================
 (() => {
@@ -17,8 +17,14 @@
         const mouse = { x: -9999, y: -9999, active: false };
         const cell = 128;
         const isTouchMobile = false;
-        const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        const useStaticBg = reduced;
+        const isMotionReduced = () => {
+          if (typeof window.__isSanctuaryMotionReduced === 'function') {
+            return !!window.__isSanctuaryMotionReduced();
+          }
+          if (document.documentElement.getAttribute('data-motion') === 'reduced') return true;
+          return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+        };
+        let useStaticBg = isMotionReduced();
         let cachedHue = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--brand-hue')) || 32;
         let cachedDark = document.documentElement.getAttribute('data-theme') === 'dark';
 
@@ -56,6 +62,15 @@
                 amp: 10 + Math.random() * 14
               });
             }
+          }
+        };
+
+        let bgRafId = 0;
+
+        const stopBgLoop = () => {
+          if (bgRafId) {
+            cancelAnimationFrame(bgRafId);
+            bgRafId = 0;
           }
         };
 
@@ -124,34 +139,47 @@
           }
         };
 
-        let bgRafId = 0;
+        const syncBgMotionState = () => {
+          const nextStatic = isMotionReduced();
+          useStaticBg = nextStatic;
+          if (useStaticBg) {
+            stopBgLoop();
+            mouse.active = false;
+            renderFrame(0);
+          } else if (!document.hidden && !bgRafId) {
+            bgRafId = requestAnimationFrame(renderFrame);
+          }
+        };
+
         buildMesh(true);
         window.addEventListener('resize', () => {
           buildMesh(false);
           if (useStaticBg) renderFrame(0);
         }, { passive: true });
-        if (!useStaticBg) {
-          window.addEventListener('pointermove', (e) => { mouse.x = e.clientX; mouse.y = e.clientY; mouse.active = true; }, { passive: true });
-          window.addEventListener('pointerleave', () => { mouse.active = false; });
-          document.addEventListener('visibilitychange', () => {
-            if (document.hidden) {
-              if (bgRafId) {
-                cancelAnimationFrame(bgRafId);
-                bgRafId = 0;
-              }
-            } else if (!bgRafId) {
-              bgRafId = requestAnimationFrame(renderFrame);
-            }
-          });
-        }
+        window.addEventListener('pointermove', (e) => {
+          if (useStaticBg) return;
+          mouse.x = e.clientX;
+          mouse.y = e.clientY;
+          mouse.active = true;
+        }, { passive: true });
+        window.addEventListener('pointerleave', () => { mouse.active = false; });
+        document.addEventListener('visibilitychange', () => {
+          if (document.hidden || useStaticBg) {
+            stopBgLoop();
+          } else if (!bgRafId) {
+            bgRafId = requestAnimationFrame(renderFrame);
+          }
+        });
         if (window.MutationObserver) {
           const mo = new MutationObserver(() => {
             syncBgThemeCache();
-            if (useStaticBg) renderFrame(0);
+            syncBgMotionState();
           });
-          mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'style'] });
+          mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'style', 'data-motion'] });
         }
-        if (!document.hidden || useStaticBg) {
+        if (useStaticBg) {
+          renderFrame(0);
+        } else if (!document.hidden) {
           bgRafId = requestAnimationFrame(renderFrame);
         }
       }

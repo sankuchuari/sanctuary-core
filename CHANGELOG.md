@@ -4,6 +4,23 @@
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-25
+
+### Added
+- **`.style` 主题包完整校验器、最小骨架生成与全量 DOM 契约清单**：
+  - 在 `crates/sanctuary-style` 中落地 `validate_style_pack()`、CLI `--validate-style` 校验与最小骨架生成（`styles/Minimal-Template.style`），并在 `docs/zh/style-pack.md`、`docs/en/style-pack.md` 及 `docs/THEME_CONTRACT.md` 同步全部网页 DOM 组件钩子清单。
+  - 补齐路由级端到端集成测试（`tests/routes_e2e_tests.rs`）与 6 项 `.style` 安全/动效/运行时专项测试：`motion_disabled_stops_canvas_raf`、`motion_disabled_stops_cursor_raf`、`motion_policy_overrides_saved_normal`、`runtime_asset_handler_uses_open_file`、`invalid_runtime_pack_reports_errors` 与 `theme_switch_preserves_motion_policy`。
+
+### Changed
+- **全局动效策略统一与优先级固化**：`motion.enabled = false` 作为主题级强制总开关，优先级高于用户本地 `localStorage` 中保存的 `sanctuary_motion = normal`；`core.js`、`background.js` 与 `cursor.js` 全部统一通过 `window.__isSanctuaryMotionReduced()` 与 `window.__syncSanctuaryMotionPolicy()` 响应动效策略，关闭动效时停止 Canvas 与自定义光标的 `requestAnimationFrame` 循环并保留静态背景与原生鼠标指针，主题切换与 PJAX 局部刷新后不丢失动效策略。
+- **运行时加载器与完整校验器对齐**：`load_style_pack()` 加载磁盘主题包时自动执行 `validate_style_pack()`，通过 `LoadedStylePack::validation_errors()` 暴露全部校验错误并在运行时输出诊断日志，避免非法配置被静默跳过。
+- 统一将 Workspace 各 Crate、跨平台安装包脚本及清单版本号升级至 `1.2.0`。
+
+### Fixed
+- **静态资源文件句柄 TOCTOU 防护与符号链接逃逸拦截**：`serve_style_asset`（`/style-assets/*`）通过 `style_pack::open_style_asset_file` 直接读取已校验的 `std::fs::File` 句柄（转为 `tokio::fs::File`），消除路径校验与读取间的竞争窗口并拦截符号链接越界访问。
+- **CSS 背景配置注入校验与严格颜色白名单**：在 `build_background_override_css()` 与 `validate_style_pack()` 中对 `background.size`、`background.position`、`overlay_scrim_light`、`overlay_scrim_dark` 执行专门校验；`is_safe_css_color()` 改用 148 个标准 CSS Color Module Level 4 命名颜色二分白名单，不再放行任意 24 字符以内纯字母串。
+- **极简模式（`--no-default-features`）端到端测试编译修复**：为依赖 `live` 特性的方法补齐条件编译门控，确保禁用默认特性时 `cargo check --no-default-features --all-targets` 顺利通过。
+
 ## [1.1.0] - 2026-12-23
 
 ### Added

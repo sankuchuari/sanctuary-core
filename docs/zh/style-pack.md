@@ -100,12 +100,12 @@ styles/
 - **`background`**：静态背景图与 Canvas 动效组合控制区（详见第 3 节）。
 - **`effects.enable_custom_cursor`**：是否启用自定义跟随光标（`true` / `false`；设为 `false` 时自动跳过 `cursor.css` 与 `cursor.js`）。
 - **`motion`**：全局动效配置：
-  - `enabled`：动效总开关（`false` 时将全站动画与过渡时长压至 `0.01ms` 并关闭平滑滚动）。
+  - `enabled`：主题级强制动效总开关（`false` 时拥有最高优先级，覆盖浏览器本地 `sanctuary_motion=normal`；不仅将全站 CSS 动画与过渡时长压至 `0.01ms` 并关闭平滑滚动，还会停止 Canvas 背景与自定义光标的 `requestAnimationFrame` 循环并跳过开屏/灯箱/主题切换 JS 动画）。
   - `duration_scale`：时长倍率（有效区间 `0.25..=3.0`，默认 `1.0`；按比例缩放 `--sc-motion-fast/normal/slow`）。
   - `easing`：全局默认缓动曲线（映射至 `--sc-motion-ease`）。
 - **`accessibility`**：无障碍增强配置：
   - `high_contrast`：默认是否启用高对比度边框与焦点环增强。
-  - `respect_reduced_motion`：是否尊重系统 `prefers-reduced-motion: reduce` 偏好（默认 `true`）。
+  - `respect_reduced_motion`：当 `motion.enabled` 为 `true` 且用户未手动覆盖时，是否尊重系统 `prefers-reduced-motion: reduce` 偏好（默认 `true`）。
 - **`tokens`**：声明式 CSS 自定义属性覆写映射（无需写整套 CSS 即可覆写 `--brand-hue`、`--sc-*` 等令牌；完整 12 类令牌清单见 [`docs/THEME_CONTRACT.md`](../THEME_CONTRACT.md)）。
   - **CSS 令牌安全校验规则**：键名必须以 `--` 开头且仅含 ASCII 字母、数字、`-` 与 `_`；值长度不超过 `256` 字节，禁止空值、`;`、`{`、`}`、`/*`、`*/`、换行符，以及 `</style`、`expression(`、`javascript:` 等注入载荷。不合规条目会在构建期被过滤，并由 `--validate-style` 报出 `INVALID_TOKEN_NAME` / `UNSAFE_TOKEN_VALUE` 错误。
 

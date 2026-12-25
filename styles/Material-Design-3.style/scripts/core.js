@@ -5,15 +5,28 @@
 // 背景画布见 scripts/background.js；自定义光标见 scripts/cursor.js。
 // ==========================================================================
 
-  window.__isSanctuaryMotionReduced = () => {
-    if (document.documentElement.getAttribute('data-motion') === 'reduced') return true;
+  function resolveSanctuaryMotionReduced() {
+    const policy = window.__SANCTUARY_THEME_POLICY__ || {};
+    if (policy.motionEnabled === false) return true;
     const savedMotion = localStorage.getItem('sanctuary_motion');
     if (savedMotion === 'reduced') return true;
     if (savedMotion === 'normal') return false;
-    const policy = window.__SANCTUARY_THEME_POLICY__ || {};
-    if (policy.motionEnabled === false) return true;
     if (policy.respectReducedMotion === false) return false;
     return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  }
+
+  window.__syncSanctuaryMotionPolicy = () => {
+    const reduced = resolveSanctuaryMotionReduced();
+    if (reduced) document.documentElement.setAttribute('data-motion', 'reduced');
+    else document.documentElement.removeAttribute('data-motion');
+    return reduced;
+  };
+
+  window.__isSanctuaryMotionReduced = () => {
+    const policy = window.__SANCTUARY_THEME_POLICY__ || {};
+    if (policy.motionEnabled === false) return true;
+    if (document.documentElement.getAttribute('data-motion') === 'reduced') return true;
+    return resolveSanctuaryMotionReduced();
   };
 
 
@@ -2067,6 +2080,7 @@
         window.SanctuaryLinkPreview.observe();
       }
       syncThemeIcons();
+      window.__syncSanctuaryMotionPolicy();
       const initialHue = localStorage.getItem('sanctuary_hue') || '32';
       applyHue(initialHue);
 
@@ -2078,21 +2092,14 @@
           if (ev.matches) document.documentElement.setAttribute('data-theme', 'dark');
           else document.documentElement.removeAttribute('data-theme');
           syncThemeIcons();
+          window.__syncSanctuaryMotionPolicy();
         });
       }
       const sysMotionMq = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)');
       if (sysMotionMq && !window.__SYS_MOTION_MQ_BOUND__) {
         window.__SYS_MOTION_MQ_BOUND__ = true;
-        sysMotionMq.addEventListener('change', (ev) => {
-          if (localStorage.getItem('sanctuary_motion')) return;
-          const policy = window.__SANCTUARY_THEME_POLICY__ || {};
-          if (policy.motionEnabled === false) {
-            document.documentElement.setAttribute('data-motion', 'reduced');
-            return;
-          }
-          if (policy.respectReducedMotion === false) return;
-          if (ev.matches) document.documentElement.setAttribute('data-motion', 'reduced');
-          else document.documentElement.removeAttribute('data-motion');
+        sysMotionMq.addEventListener('change', () => {
+          window.__syncSanctuaryMotionPolicy();
         });
       }
       const sysContrastMq = window.matchMedia && window.matchMedia('(prefers-contrast: more)');
@@ -2120,6 +2127,7 @@
               localStorage.setItem('sanctuary_theme', 'dark');
             }
             syncThemeIcons();
+            window.__syncSanctuaryMotionPolicy();
           };
           const rect = themeBtn.getBoundingClientRect();
           const x = rect.left + rect.width / 2;

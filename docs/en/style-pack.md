@@ -100,12 +100,12 @@ All newer fields (`motion`, `accessibility`, `tokens`) default cleanly for full 
 - **`background`**: Controls static background images, readability scrims, and Canvas effect visibility.
 - **`effects.enable_custom_cursor`**: Enables or disables the custom cursor effect (`true` / `false`; skips `cursor.css` and `cursor.js` when `false`).
 - **`motion`**: Global motion configuration:
-  - `enabled`: Master motion toggle (`false` clamps transitions/animations to `0.01ms` and disables smooth scrolling).
+  - `enabled`: Theme-level master motion kill-switch (`false` takes highest precedence, overriding a saved `sanctuary_motion=normal` preference; it clamps CSS transitions/animations to `0.01ms`, disables smooth scrolling, stops Canvas background and custom cursor `requestAnimationFrame` loops, and skips JS splash/lightbox/theme-toggle animations).
   - `duration_scale`: Speed multiplier (`0.25..=3.0`, default `1.0`) scaling `--sc-motion-fast/normal/slow`.
   - `easing`: Default easing curve mapped to `--sc-motion-ease`.
 - **`accessibility`**: Accessibility enhancements:
   - `high_contrast`: Enables stronger outlines and focus rings by default.
-  - `respect_reduced_motion`: Honors OS `prefers-reduced-motion: reduce` (default `true`).
+  - `respect_reduced_motion`: Honors OS `prefers-reduced-motion: reduce` when `motion.enabled` is `true` and no manual user override is stored (default `true`).
 - **`tokens`**: Declarative CSS custom property overrides (`--brand-hue`, `--sc-*`, etc.; see [`docs/THEME_CONTRACT.md`](../THEME_CONTRACT.md) for all 12 token categories).
   - **CSS Token Security Validation**: Names must start with `--` and contain only ASCII alphanumeric characters, `-`, or `_`. Values must be non-empty, `<= 256` bytes, and free of `;`, `{`, `}`, `/*`, `*/`, newlines, `</style`, `expression(`, and `javascript:`. Unsafe entries are filtered at build time and reported as `INVALID_TOKEN_NAME` / `UNSAFE_TOKEN_VALUE` by `--validate-style`.
 

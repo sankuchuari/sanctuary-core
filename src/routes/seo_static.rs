@@ -689,4 +689,33 @@ mod tests {
         // 2026-01-02 00:00:00 UTC
         assert_eq!(format_lastmod(1_767_312_000), Some("2026-01-02".to_string()));
     }
+
+    #[test]
+    fn runtime_asset_handler_uses_open_file() {
+        let src = include_str!("seo_static.rs");
+        let handler_start = src
+            .find("pub(crate) async fn serve_style_asset")
+            .expect("serve_style_asset handler must exist");
+        let handler_end = src[handler_start..]
+            .find("pub(crate) async fn serve_shell_js")
+            .map(|off| handler_start + off)
+            .expect("serve_shell_js must follow serve_style_asset");
+        let handler_body = &src[handler_start..handler_end];
+        assert!(
+            handler_body.contains("style_pack::open_style_asset_file(&rel)"),
+            "serve_style_asset must open style assets via verified file handle"
+        );
+        assert!(
+            handler_body.contains("fs::File::from_std(std_file)"),
+            "serve_style_asset must read from the already-opened std::fs::File handle"
+        );
+        assert!(
+            !handler_body.contains("resolve_style_asset_file"),
+            "serve_style_asset must not re-open paths returned by resolve_style_asset_file"
+        );
+        assert!(
+            !handler_body.contains("fs::read("),
+            "serve_style_asset must not use path-based tokio::fs::read"
+        );
+    }
 }

@@ -275,6 +275,7 @@ pub struct LoadedStylePack {
     pack_dir: Option<PathBuf>,
     motion: StyleMotionConfig,
     accessibility: StyleAccessibilityConfig,
+    validation_errors: Vec<ValidationIssue>,
 }
 
 impl LoadedStylePack {
@@ -301,6 +302,11 @@ impl LoadedStylePack {
     /// 返回当前生效样式包的无障碍配置。
     pub fn accessibility_config(&self) -> &StyleAccessibilityConfig {
         &self.accessibility
+    }
+
+    /// 返回运行时加载磁盘样式包时检出的完整校验错误列表（回退内嵌包或无错误时为空）。
+    pub fn validation_errors(&self) -> &[ValidationIssue] {
+        &self.validation_errors
     }
 }
 
@@ -434,7 +440,33 @@ pub fn is_safe_css_background_position(val: &str) -> bool {
     })
 }
 
-/// 校验 CSS 颜色值是否合法（支持 hex、`transparent`、`currentcolor`、颜色关键字与标准颜色函数）。
+/// 标准 CSS Color Module Level 4 命名颜色白名单（按字典序排列以便二分查找）。
+const CSS_NAMED_COLORS: &[&str] = &[
+    "aliceblue", "antiquewhite", "aqua", "aquamarine", "azure", "beige", "bisque", "black",
+    "blanchedalmond", "blue", "blueviolet", "brown", "burlywood", "cadetblue", "chartreuse",
+    "chocolate", "coral", "cornflowerblue", "cornsilk", "crimson", "cyan", "darkblue", "darkcyan",
+    "darkgoldenrod", "darkgray", "darkgreen", "darkgrey", "darkkhaki", "darkmagenta",
+    "darkolivegreen", "darkorange", "darkorchid", "darkred", "darksalmon", "darkseagreen",
+    "darkslateblue", "darkslategray", "darkslategrey", "darkturquoise", "darkviolet", "deeppink",
+    "deepskyblue", "dimgray", "dimgrey", "dodgerblue", "firebrick", "floralwhite", "forestgreen",
+    "fuchsia", "gainsboro", "ghostwhite", "gold", "goldenrod", "gray", "green", "greenyellow",
+    "grey", "honeydew", "hotpink", "indianred", "indigo", "ivory", "khaki", "lavender",
+    "lavenderblush", "lawngreen", "lemonchiffon", "lightblue", "lightcoral", "lightcyan",
+    "lightgoldenrodyellow", "lightgray", "lightgreen", "lightgrey", "lightpink", "lightsalmon",
+    "lightseagreen", "lightskyblue", "lightslategray", "lightslategrey", "lightsteelblue",
+    "lightyellow", "lime", "limegreen", "linen", "magenta", "maroon", "mediumaquamarine",
+    "mediumblue", "mediumorchid", "mediumpurple", "mediumseagreen", "mediumslateblue",
+    "mediumspringgreen", "mediumturquoise", "mediumvioletred", "midnightblue", "mintcream",
+    "mistyrose", "moccasin", "navajowhite", "navy", "oldlace", "olive", "olivedrab", "orange",
+    "orangered", "orchid", "palegoldenrod", "palegreen", "paleturquoise", "palevioletred",
+    "papayawhip", "peachpuff", "peru", "pink", "plum", "powderblue", "purple", "rebeccapurple",
+    "red", "rosybrown", "royalblue", "saddlebrown", "salmon", "sandybrown", "seagreen", "seashell",
+    "sienna", "silver", "skyblue", "slateblue", "slategray", "slategrey", "snow", "springgreen",
+    "steelblue", "tan", "teal", "thistle", "tomato", "turquoise", "violet", "wheat", "white",
+    "whitesmoke", "yellow", "yellowgreen",
+];
+
+/// 校验 CSS 颜色值是否合法（支持 hex、`transparent`、`currentcolor`、148 个标准 CSS 命名颜色与标准颜色函数）。
 pub fn is_safe_css_color(val: &str) -> bool {
     let trimmed = val.trim();
     if !is_safe_css_value(trimmed) {
@@ -450,7 +482,7 @@ pub fn is_safe_css_color(val: &str) -> bool {
     if let Some(hex) = lower.strip_prefix('#') {
         return matches!(hex.len(), 3 | 4 | 6 | 8) && hex.bytes().all(|b| b.is_ascii_hexdigit());
     }
-    if lower.len() <= 24 && lower.bytes().all(|b| b.is_ascii_alphabetic()) {
+    if CSS_NAMED_COLORS.binary_search(&lower.as_str()).is_ok() {
         return true;
     }
     let allowed_fns = [
@@ -694,10 +726,24 @@ fn read_pack_text(
 }
 
 /// 从指定运行根目录加载并拼装压缩样式包（若磁盘不存在则自动回退到编译期内嵌样式包）。
+///
+/// 加载磁盘样式包时会同步执行 [`validate_style_pack`]，将检出的错误记录到
+/// [`LoadedStylePack::validation_errors`] 并输出日志，避免非法配置被静默跳过。
 pub fn load_style_pack(base_dir: &Path, pack_name: &str) -> LoadedStylePack {
     let candidate_dir = style_pack_dir_in(base_dir, pack_name);
     let manifest_path = candidate_dir.join("manifest.json");
+    let mut validation_errors = Vec::new();
     let (pack_dir, manifest) = if manifest_path.is_file() {
+        let report = validate_style_pack(&candidate_dir);
+        validation_errors = report.errors().cloned().collect();
+        if !validation_errors.is_empty() {
+            eprintln!(
+                "[sanctuary-style] 主题包 '{}' 校验发现 {} 个错误:\n{}",
+                pack_name,
+                validation_errors.len(),
+                report.format_text()
+            );
+        }
         match std::fs::read_to_string(&manifest_path)
             .ok()
             .and_then(|raw| serde_json::from_str::<StylePackManifest>(&raw).ok())
@@ -748,6 +794,7 @@ pub fn load_style_pack(base_dir: &Path, pack_name: &str) -> LoadedStylePack {
         pack_dir,
         motion: manifest.motion,
         accessibility: manifest.accessibility,
+        validation_errors,
     }
 }
 
@@ -1231,5 +1278,55 @@ mod tests {
         assert_ne!(first_js_hash, second.js_asset().0);
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn invalid_runtime_pack_reports_errors() {
+        let root = unique_temp_dir("sanctuary-style-runtime-err");
+        let pack_dir = root.join("styles/Broken-Runtime.style");
+        std::fs::create_dir_all(pack_dir.join("styles")).unwrap();
+        std::fs::write(
+            pack_dir.join("manifest.json"),
+            r#"{
+  "name": "Broken-Runtime",
+  "version": "1.0.0",
+  "styles": ["styles/nonexistent.css", "../escape.css"],
+  "scripts": ["assets/evil.js"],
+  "background": { "overlay_scrim_light": "notarealcolor" }
+}"#, 
+        )
+        .unwrap();
+
+        let loaded = load_style_pack(&root, "Broken-Runtime");
+        let err_codes: Vec<&str> = loaded
+            .validation_errors()
+            .iter()
+            .map(|e| e.code)
+            .collect();
+        assert!(
+            !err_codes.is_empty(),
+            "load_style_pack must run validate_style_pack and expose validation_errors"
+        );
+        assert!(err_codes.contains(&"MISSING_ASSET_FILE"));
+        assert!(err_codes.contains(&"UNSAFE_PATH"));
+        assert!(err_codes.contains(&"DISALLOWED_ASSET_DIR"));
+        assert!(err_codes.contains(&"UNSAFE_BACKGROUND_SCRIM"));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn strict_css_named_color_whitelist() {
+        assert!(CSS_NAMED_COLORS.windows(2).all(|w| w[0] < w[1]));
+        assert!(is_safe_css_color("rebeccapurple"));
+        assert!(is_safe_css_color("CornflowerBlue"));
+        assert!(is_safe_css_color("transparent"));
+        assert!(is_safe_css_color("currentColor"));
+        assert!(is_safe_css_color("#ff00aa"));
+        assert!(is_safe_css_color("rgba(12, 13, 18, 0.45)"));
+        assert!(is_safe_css_color("oklch(0.7 0.12 240 / 0.5)"));
+        assert!(!is_safe_css_color("notacolor"));
+        assert!(!is_safe_css_color("foobarbaz"));
+        assert!(!is_safe_css_color("expression"));
     }
 }
