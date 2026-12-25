@@ -1004,12 +1004,26 @@ async fn dom_contract_all_pages() {
     .await
     .expect("seed moment failed");
 
-    // 启动内存直播会话，确保 /live 渲染完整的播放器与弹幕侧栏 DOM 契约钩子
+    // 仅在启用 live 特性时启动内存直播会话，以验证直播播放器与弹幕侧栏 DOM 契约钩子
+    #[cfg(feature = "live")]
     server
         .state
         .live
         .start("E2E Live Contract".to_string(), None)
         .await;
+
+    #[cfg(feature = "live")]
+    let live_hooks: &[&str] = &[
+        "data-sc-container",
+        "data-sc-player=\"live\"",
+        "data-sc-player-controls",
+        "data-sc-player-play",
+        "data-sc-sidebar=\"expanded\"",
+        "data-sc-sidebar-kind=\"live-chat\"",
+        "id=\"liveStage\"",
+    ];
+    #[cfg(not(feature = "live"))]
+    let live_hooks: &[&str] = &["data-sc-container", "subpage-header", "empty-meteor"];
 
     let page_contracts: &[(&str, &[&str])] = &[
         (
@@ -1091,18 +1105,7 @@ async fn dom_contract_all_pages() {
                 "id=\"gbCountLabel\"",
             ],
         ),
-        (
-            "/live",
-            &[
-                "data-sc-container",
-                "data-sc-player=\"live\"",
-                "data-sc-player-controls",
-                "data-sc-player-play",
-                "data-sc-sidebar=\"expanded\"",
-                "data-sc-sidebar-kind=\"live-chat\"",
-                "id=\"liveStage\"",
-            ],
-        ),
+        ("/live", live_hooks),
         (
             "/login",
             &[
