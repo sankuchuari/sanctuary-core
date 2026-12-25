@@ -9,6 +9,7 @@
 | `Material-Design-3.style/` | 官方默认 Material Design 3 动态色相主题（支持日/夜模式、色相滑块与动态几何画布） |
 | `Minimal-Template.style/` | 最小增量覆写脚手架模板，适合作为新主题开发起点 |
 | `Neon-Nocturne.style/` | 赛博朋克霓虹主题（桌面端左侧边栏布局、移动端自动回退顶栏、日/夜双模、无外部图片依赖） |
+| `Theme-Cola.style/` | 经典三栏博客主题，致敬 [Aizener/hexo-theme-cola](https://github.com/Aizener/hexo-theme-cola)（固定横幅顶栏、左右功能侧边栏、右侧停靠音乐播放器、阅读进度条与日/夜双模） |
 
 ---
 
