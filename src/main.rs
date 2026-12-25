@@ -84,6 +84,8 @@ fn print_usage() {
              \x20 --daemon                         以后台常驻 Daemon 模式运行服务与本机控制通道\n\
              \x20 --setup-wizard                   启动 8 步初始化配置向导（配合 -nogui 或无图形环境自动使用纯命令行向导）\n\
              \x20 --print-paths                    输出当前平台解析后的配置、数据、数据库、日志与文档目录并退出\n\
+             \x20 --validate-style <PATH_OR_NAME>  校验指定 .style 主题包目录或名称的结构、白名单与安全规则并退出\n\
+             \x20 --init-style <PATH_OR_NAME>      生成最小自定义 .style 主题包骨架并退出\n\
              \x20 --init-owner-password <PASSWORD> 创建或更新当前配置博主账号的登录密码并退出\n\
              \x20 --purge-user-data                清理当前用户全部配置、数据、数据库、日志与文档（支持失败回滚）\n\
              \x20 -h, --help                       显示此帮助信息并退出\n",
@@ -101,6 +103,8 @@ fn print_usage() {
              \x20 --daemon                         Run detached background Daemon service & local control server\n\
              \x20 --setup-wizard                   Run 8-step setup wizard (uses CLI wizard with -nogui or on headless OS)\n\
              \x20 --print-paths                    Print resolved platform directories and exit\n\
+             \x20 --validate-style <PATH_OR_NAME>  Validate a .style theme pack directory or name and exit\n\
+             \x20 --init-style <PATH_OR_NAME>      Scaffold a minimal custom .style theme pack and exit\n\
              \x20 --init-owner-password <PASSWORD> Create/update owner login password and exit\n\
              \x20 --purge-user-data                Purge all user config, data, database, logs & docs (with rollback)\n\
              \x20 -h, --help                       Show this help message and exit\n",
@@ -142,6 +146,8 @@ fn main() -> ExitCode {
     let mut force_setup_wizard = false;
     let mut print_paths = false;
     let mut purge_user_data = false;
+    let mut validate_style_arg: Option<String> = None;
+    let mut init_style_arg: Option<String> = None;
     let mut init_owner_pwd: Option<String> = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -151,31 +157,97 @@ fn main() -> ExitCode {
             "--setup-wizard" => force_setup_wizard = true,
             "--print-paths" => print_paths = true,
             "--purge-user-data" => purge_user_data = true,
+            "--validate-style" => match args.next() {
+                Some(target) if !target.trim().is_empty() => validate_style_arg = Some(target),
+                _ => {
+                    eprintln!("--validate-style requires a .style directory path or pack name");
+                    return ExitCode::from(2);
+                }
+            },
+            "--init-style" => match args.next() {
+                Some(target) if !target.trim().is_empty() => init_style_arg = Some(target),
+                _ => {
+                    eprintln!("--init-style requires a target directory path or pack name");
+                    return ExitCode::from(2);
+                }
+            },
             "--init-owner-password" => match args.next() {
                 Some(pwd) if !pwd.is_empty() => init_owner_pwd = Some(pwd),
                 _ => {
-                                eprintln!("--init-owner-password requires a password argument");
+                    eprintln!("--init-owner-password requires a password argument");
                     return ExitCode::from(2);
                 }
             },
             "-h" | "--help" => {
-                        print_usage();
+                print_usage();
                 return ExitCode::SUCCESS;
             }
             other if other.starts_with("-psn_") => {
                 // macOS Finder / LaunchServices 历史启动参数，安全忽略
             }
             other => {
-                        logger::tagged_error(
+                logger::tagged_error(
                     "main",
                     format!(
-                        "未知启动参数: `{}`（支持 -nogui / --nogui / --cli / --daemon / --setup-wizard / --print-paths / --init-owner-password / --purge-user-data / --help）",
+                        "未知启动参数: `{}`（支持 -nogui / --nogui / --cli / --daemon / --setup-wizard / --print-paths / --validate-style / --init-style / --init-owner-password / --purge-user-data / --help）",
                         other
                     ),
                 );
                 return ExitCode::from(2);
             }
         }
+    }
+
+    if let Some(target) = validate_style_arg {
+        let candidate = std::path::PathBuf::from(&target);
+        let pack_dir = if candidate.exists() || target.contains('/') || target.contains('\\') {
+            candidate
+        } else {
+            sanctuary_core::web::style_pack::style_pack_dir_for(&target)
+        };
+        let report = sanctuary_core::web::style_pack::validate_style_pack(&pack_dir);
+        print!("{}", report.format_text());
+        return if report.is_valid() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
+    }
+
+    if let Some(target) = init_style_arg {
+        let raw = target.trim();
+        let (pack_dir, pack_name) = if raw.contains('/') || raw.contains('\\') {
+            let p = std::path::PathBuf::from(raw);
+            let leaf = p
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("Custom-Theme")
+                .trim_end_matches(".style")
+                .to_string();
+            (p, leaf)
+        } else {
+            let dir = sanctuary_core::web::style_pack::style_pack_dir_for(raw);
+            (dir, raw.trim_end_matches(".style").to_string())
+        };
+        return match sanctuary_core::web::style_pack::scaffold_minimal_style_pack(
+            &pack_dir, &pack_name,
+        ) {
+            Ok(files) => {
+                println!("已生成最小 .style 主题包骨架: {}", pack_dir.display());
+                for f in files {
+                    println!("  + {}", f.display());
+                }
+                println!(
+                    "下一步: 编辑 manifest.json / styles/overrides.css，然后运行 `sanctuary-core --validate-style {}` 校验。",
+                    pack_dir.display()
+                );
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("生成 .style 主题包骨架失败: {}", e);
+                ExitCode::FAILURE
+            }
+        };
     }
 
     if print_paths {
@@ -350,7 +422,10 @@ fn main() -> ExitCode {
                     Ok(rt) => rt.block_on(async {
                         tokio::spawn(async {
                             wait_for_shutdown_signal().await;
-                            logger::tagged_info("main", "收到退出信号，正在安全关闭后台 Chromium...");
+                            logger::tagged_info(
+                                "main",
+                                "收到退出信号，正在安全关闭后台 Chromium...",
+                            );
                             sanctuary_core::qzone_sync::shutdown_all_chromium();
                             std::process::exit(0);
                         });

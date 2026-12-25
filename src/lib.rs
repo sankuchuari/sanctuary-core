@@ -28,9 +28,9 @@ pub use app::gui;
 pub use app::{cli, setup_wizard};
 pub use core::{auth, config, logger, paths, protocol};
 pub use media::live::ingest as live_ingest;
-pub use media::{link_preview, live};
 #[cfg(feature = "music")]
 pub use media::music;
+pub use media::{link_preview, live};
 pub use net::{ddos, net_probe};
 pub use storage::{content_db, db};
 pub use sync::qzone_sync;
@@ -38,15 +38,15 @@ pub use sync::qzone_sync;
 pub use sync::x_sync;
 pub use web::{minify, page, style_pack};
 
-#[cfg(feature = "music")]
-pub(crate) use routes::verify_web_owner;
-pub use routes::format_hhmmss;
 pub(crate) use routes::media_assets::is_safe_public_url;
 pub use routes::media_assets::{
     is_allowed_ext_img_host, is_allowed_ext_img_url, is_disallowed_ip, sniff_image_ext,
 };
 pub(crate) use routes::seo_static::serve_static_file_with_cache;
 pub use routes::seo_static::{format_lastmod, is_safe_path_segment, parse_byte_range, xml_escape};
+#[cfg(feature = "music")]
+pub(crate) use routes::verify_web_owner;
+pub use routes::{build_router, format_hhmmss};
 
 use config::{OWNER_SOURCE_DIR, USER_SOURCE_DIR};
 use live::LiveHub;
@@ -121,7 +121,10 @@ pub async fn run() {
             loop {
                 tick.tick().await;
                 let updated = live_probe.refresh_server_public_net().await;
-                logger::info(format!("[NetProbe] 服务端公网定时刷新: {}", updated.summary()));
+                logger::info(format!(
+                    "[NetProbe] 服务端公网定时刷新: {}",
+                    updated.summary()
+                ));
             }
         });
     }
@@ -129,7 +132,9 @@ pub async fn run() {
     let app = routes::build_router(state);
 
     if config::owner_secret() == "owner-local-dev-secret" {
-        logger::warn("[Security] 检测到 owner_secret 仍为默认占位密钥，请尽快在 setting.json 中更换为高熵随机密钥");
+        logger::warn(
+            "[Security] 检测到 owner_secret 仍为默认占位密钥，请尽快在 setting.json 中更换为高熵随机密钥",
+        );
     }
 
     let port = config::server_port();
@@ -146,13 +151,18 @@ pub async fn run() {
                 ));
                 None
             } else {
-                match axum_server::tls_rustls::RustlsConfig::from_pem_file(&cert_path, &key_path).await {
+                match axum_server::tls_rustls::RustlsConfig::from_pem_file(&cert_path, &key_path)
+                    .await
+                {
                     Ok(c) => {
                         logger::info(format!("[TLS] 已加载 rustls 证书: cert={:?}", cert_path));
                         Some(c)
                     }
                     Err(e) => {
-                        logger::error(format!("[TLS] 加载 rustls 证书失败: {}，回退为 HTTP 模式", e));
+                        logger::error(format!(
+                            "[TLS] 加载 rustls 证书失败: {}，回退为 HTTP 模式",
+                            e
+                        ));
                         None
                     }
                 }
@@ -170,7 +180,13 @@ pub async fn run() {
                     return;
                 }
             };
-            logger::tagged_info("main", format!("Sanctuary Core HTTPS listening on https://{} (IPv4 only)", v4_addr));
+            logger::tagged_info(
+                "main",
+                format!(
+                    "Sanctuary Core HTTPS listening on https://{} (IPv4 only)",
+                    v4_addr
+                ),
+            );
             if let Err(e) = axum_server::from_tcp_rustls(v4_std, tls_cfg)
                 .serve(app.into_make_service_with_connect_info::<std::net::SocketAddr>())
                 .await
@@ -181,14 +197,29 @@ pub async fn run() {
         }
         match std::net::TcpListener::bind(&v6_addr) {
             Ok(v6_std) => {
-                logger::tagged_info("main", format!("Sanctuary Core HTTPS listening on https://[::1]:{} (IPv6)", port));
+                logger::tagged_info(
+                    "main",
+                    format!(
+                        "Sanctuary Core HTTPS listening on https://[::1]:{} (IPv6)",
+                        port
+                    ),
+                );
                 match std::net::TcpListener::bind(&v4_addr) {
                     Ok(v4_std) => {
-                        logger::tagged_info("main", format!("Sanctuary Core HTTPS listening on https://{} (IPv4)", v4_addr));
-                        let v6_fut = axum_server::from_tcp_rustls(v6_std, tls_cfg.clone())
-                            .serve(app.clone().into_make_service_with_connect_info::<std::net::SocketAddr>());
-                        let v4_fut = axum_server::from_tcp_rustls(v4_std, tls_cfg)
-                            .serve(app.into_make_service_with_connect_info::<std::net::SocketAddr>());
+                        logger::tagged_info(
+                            "main",
+                            format!(
+                                "Sanctuary Core HTTPS listening on https://{} (IPv4)",
+                                v4_addr
+                            ),
+                        );
+                        let v6_fut = axum_server::from_tcp_rustls(v6_std, tls_cfg.clone()).serve(
+                            app.clone()
+                                .into_make_service_with_connect_info::<std::net::SocketAddr>(),
+                        );
+                        let v4_fut = axum_server::from_tcp_rustls(v4_std, tls_cfg).serve(
+                            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+                        );
                         tokio::select! {
                             r = v6_fut => {
                                 if let Err(e) = r {
@@ -203,35 +234,63 @@ pub async fn run() {
                         }
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
-                        logger::tagged_info("main", format!("Sanctuary Core HTTPS dual-stack listening on https://{} (IPv4 + IPv6)", v6_addr));
+                        logger::tagged_info(
+                            "main",
+                            format!(
+                                "Sanctuary Core HTTPS dual-stack listening on https://{} (IPv4 + IPv6)",
+                                v6_addr
+                            ),
+                        );
                         if let Err(e) = axum_server::from_tcp_rustls(v6_std, tls_cfg)
-                            .serve(app.into_make_service_with_connect_info::<std::net::SocketAddr>())
+                            .serve(
+                                app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+                            )
                             .await
                         {
-                            logger::tagged_exception("main", format!("HTTPS 双栈服务异常退出: {}", e));
+                            logger::tagged_exception(
+                                "main",
+                                format!("HTTPS 双栈服务异常退出: {}", e),
+                            );
                         }
                     }
                     Err(e) => {
-                        logger::warn(format!("[main] IPv4 HTTPS 绑定失败 ({}), 仅使用 IPv6: {}", e, v6_addr));
+                        logger::warn(format!(
+                            "[main] IPv4 HTTPS 绑定失败 ({}), 仅使用 IPv6: {}",
+                            e, v6_addr
+                        ));
                         if let Err(e) = axum_server::from_tcp_rustls(v6_std, tls_cfg)
-                            .serve(app.into_make_service_with_connect_info::<std::net::SocketAddr>())
+                            .serve(
+                                app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+                            )
                             .await
                         {
-                            logger::tagged_exception("main", format!("IPv6 HTTPS 服务异常退出: {}", e));
+                            logger::tagged_exception(
+                                "main",
+                                format!("IPv6 HTTPS 服务异常退出: {}", e),
+                            );
                         }
                     }
                 }
             }
             Err(e) => {
-                logger::warn(format!("[main] IPv6 HTTPS 绑定不可用 ({}), 回退到 IPv4: {}", e, v4_addr));
+                logger::warn(format!(
+                    "[main] IPv6 HTTPS 绑定不可用 ({}), 回退到 IPv4: {}",
+                    e, v4_addr
+                ));
                 let v4_std = match std::net::TcpListener::bind(&v4_addr) {
                     Ok(l) => l,
                     Err(bind_err) => {
-                        logger::tagged_exception("main", format!("HTTPS 绑定 {} 失败: {}", v4_addr, bind_err));
+                        logger::tagged_exception(
+                            "main",
+                            format!("HTTPS 绑定 {} 失败: {}", v4_addr, bind_err),
+                        );
                         return;
                     }
                 };
-                logger::tagged_info("main", format!("Sanctuary Core HTTPS listening on https://{}", v4_addr));
+                logger::tagged_info(
+                    "main",
+                    format!("Sanctuary Core HTTPS listening on https://{}", v4_addr),
+                );
                 if let Err(e) = axum_server::from_tcp_rustls(v4_std, tls_cfg)
                     .serve(app.into_make_service_with_connect_info::<std::net::SocketAddr>())
                     .await
@@ -251,8 +310,16 @@ pub async fn run() {
                 return;
             }
         };
-        logger::tagged_info("main", format!("Sanctuary Core listening on http://{} (IPv4 only)", v4_addr));
-        if let Err(e) = axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).await {
+        logger::tagged_info(
+            "main",
+            format!("Sanctuary Core listening on http://{} (IPv4 only)", v4_addr),
+        );
+        if let Err(e) = axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .await
+        {
             logger::tagged_exception("main", format!("HTTP 服务异常退出: {}", e));
         }
         return;
@@ -260,10 +327,16 @@ pub async fn run() {
 
     match TcpListener::bind(&v6_addr).await {
         Ok(v6_listener) => {
-            logger::tagged_info("main", format!("Sanctuary Core listening on http://[::1]:{} (IPv6)", port));
+            logger::tagged_info(
+                "main",
+                format!("Sanctuary Core listening on http://[::1]:{} (IPv6)", port),
+            );
             match TcpListener::bind(&v4_addr).await {
                 Ok(v4_listener) => {
-                    logger::tagged_info("main", format!("Sanctuary Core listening on http://{} (IPv4)", v4_addr));
+                    logger::tagged_info(
+                        "main",
+                        format!("Sanctuary Core listening on http://{} (IPv4)", v4_addr),
+                    );
                     let app_v4 = app.clone();
                     tokio::select! {
                         r = axum::serve(v6_listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()) => {
@@ -279,33 +352,65 @@ pub async fn run() {
                     }
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
-                    logger::tagged_info("main", format!("Sanctuary Core dual-stack listening on http://{} (IPv4 + IPv6)", v6_addr));
-                    if let Err(e) = axum::serve(v6_listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).await {
+                    logger::tagged_info(
+                        "main",
+                        format!(
+                            "Sanctuary Core dual-stack listening on http://{} (IPv4 + IPv6)",
+                            v6_addr
+                        ),
+                    );
+                    if let Err(e) = axum::serve(
+                        v6_listener,
+                        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+                    )
+                    .await
+                    {
                         logger::tagged_exception("main", format!("HTTP 双栈服务异常退出: {}", e));
                     }
                 }
                 Err(e) => {
-                    logger::warn(format!("[main] IPv4 绑定失败 ({}), 仅使用 IPv6: {}", e, v6_addr));
-                    if let Err(e) = axum::serve(v6_listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).await {
+                    logger::warn(format!(
+                        "[main] IPv4 绑定失败 ({}), 仅使用 IPv6: {}",
+                        e, v6_addr
+                    ));
+                    if let Err(e) = axum::serve(
+                        v6_listener,
+                        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+                    )
+                    .await
+                    {
                         logger::tagged_exception("main", format!("IPv6 HTTP 服务异常退出: {}", e));
                     }
                 }
             }
         }
         Err(e) => {
-            logger::warn(format!("[main] IPv6 绑定不可用 ({}), 回退到 IPv4: {}", e, v4_addr));
+            logger::warn(format!(
+                "[main] IPv6 绑定不可用 ({}), 回退到 IPv4: {}",
+                e, v4_addr
+            ));
             let listener = match TcpListener::bind(&v4_addr).await {
                 Ok(l) => l,
                 Err(bind_err) => {
-                    logger::tagged_exception("main", format!("HTTP 绑定 {} 失败: {}", v4_addr, bind_err));
+                    logger::tagged_exception(
+                        "main",
+                        format!("HTTP 绑定 {} 失败: {}", v4_addr, bind_err),
+                    );
                     return;
                 }
             };
-            logger::tagged_info("main", format!("Sanctuary Core listening on http://{}", v4_addr));
-            if let Err(e) = axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).await {
+            logger::tagged_info(
+                "main",
+                format!("Sanctuary Core listening on http://{}", v4_addr),
+            );
+            if let Err(e) = axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+            )
+            .await
+            {
                 logger::tagged_exception("main", format!("HTTP 服务异常退出: {}", e));
             }
         }
     }
 }
-

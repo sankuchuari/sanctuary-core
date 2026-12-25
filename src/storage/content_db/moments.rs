@@ -39,14 +39,14 @@ pub async fn create_moment(
         "INSERT INTO moments (ts_dir, txt_url, images_json, likes, comments_json_url, created_at)
          VALUES (?1, ?2, ?3, 0, ?4, ?5)",
     )
-        .bind(&ts_dir)
-        .bind(&txt_url)
-        .bind(&images_json)
-        .bind(&comments_json_url)
-        .bind(ts)
-        .execute(pool)
-        .await
-        .map_err(|e| e.to_string())?;
+    .bind(&ts_dir)
+    .bind(&txt_url)
+    .bind(&images_json)
+    .bind(&comments_json_url)
+    .bind(ts)
+    .execute(pool)
+    .await
+    .map_err(|e| e.to_string())?;
 
     let id = res.last_insert_rowid();
     record_activity(pool, "moment", "moment", id, "", text, &images_json, ts).await;
@@ -160,18 +160,17 @@ pub async fn update_moment(
         .await
         .map_err(|e| e.to_string())?;
 
-
     sqlx::query(
         "UPDATE activities SET summary = ?1, images_json = ?2, updated_at = ?3
          WHERE target_type = 'moment' AND target_id = ?4",
     )
-        .bind(text)
-        .bind(&images_json)
-        .bind(now)
-        .bind(moment_id)
-        .execute(pool)
-        .await
-        .map_err(|e| e.to_string())?;
+    .bind(text)
+    .bind(&images_json)
+    .bind(now)
+    .bind(moment_id)
+    .execute(pool)
+    .await
+    .map_err(|e| e.to_string())?;
 
     Ok(())
 }
@@ -236,10 +235,10 @@ pub async fn delete_moment_by_id(pool: &SqlitePool, moment_id: i64) -> Result<()
              SELECT id FROM activities WHERE target_type = 'moment' AND target_id = ?1
          ))",
     )
-        .bind(moment_id)
-        .execute(pool)
-        .await
-        .ok();
+    .bind(moment_id)
+    .execute(pool)
+    .await
+    .ok();
 
     sqlx::query("DELETE FROM activities WHERE target_type = 'moment' AND target_id = ?1")
         .bind(moment_id)
@@ -294,15 +293,13 @@ pub async fn list_moments_page(pool: &SqlitePool, limit: i64, offset: i64) -> Ve
 
 /// 轻量获取所有说说的创建时间（用于侧边时间轴，不读取磁盘正文）
 pub async fn list_moment_timestamps(pool: &SqlitePool) -> Vec<i64> {
-    sqlx::query_as::<_, (i64,)>(
-        "SELECT created_at FROM moments ORDER BY created_at DESC, id DESC",
-    )
-    .fetch_all(pool)
-    .await
-    .unwrap_or_default()
-    .into_iter()
-    .map(|r| r.0)
-    .collect()
+    sqlx::query_as::<_, (i64,)>("SELECT created_at FROM moments ORDER BY created_at DESC, id DESC")
+        .fetch_all(pool)
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|r| r.0)
+        .collect()
 }
 
 /// 计算晚于指定时间戳的说说数量（用于时间轴点击跳转到未加载月份）

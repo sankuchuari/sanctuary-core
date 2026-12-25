@@ -1,25 +1,15 @@
 //! 全站 HTML 外壳与公共交互容器：Material 3 顶栏、导航栏、SEO 元数据、博主快捷按钮与全局弹窗。
 
 #[allow(unused_imports)]
-use crate::{
-    AppState,
-    config::load_zone_setting,
-    content_db, db,
-    live::LiveSession,
-};
+use super::{cards::*, common::*, markdown::*, shell_css_asset, shell_js_asset};
+#[allow(unused_imports)]
+use crate::{AppState, config::load_zone_setting, content_db, db, live::LiveSession};
 #[allow(unused_imports)]
 use axum::{
     Json,
     extract::{Path, Query, State},
     http::{HeaderMap, header},
     response::{Html, IntoResponse, Redirect, Response},
-};
-#[allow(unused_imports)]
-use super::{
-    cards::*,
-    common::*,
-    markdown::*,
-    shell_css_asset, shell_js_asset,
 };
 
 pub(super) struct ArticleSeoMeta<'a> {
@@ -30,7 +20,69 @@ pub(super) struct ArticleSeoMeta<'a> {
     pub(super) modified_iso: &'a str,
 }
 
-pub(super) fn m3_shell(page_title: &str, blog_title: &str, right_action_html: &str, body_html: &str) -> String {
+/// 生成 `<head>` 主题/动效/无障碍初始化脚本。
+///
+/// 动效优先级：主题强制总开关（`motion.enabled = false`） > 用户手动设置（`sanctuary_motion`） > 操作系统偏好（受 `respect_reduced_motion` 控制）。
+fn build_theme_policy_init_script(
+    motion: &crate::style_pack::StyleMotionConfig,
+    a11y: &crate::style_pack::StyleAccessibilityConfig,
+) -> String {
+    let motion_enabled = motion.enabled;
+    let respect_reduced_motion = a11y.respect_reduced_motion;
+    let high_contrast = a11y.high_contrast;
+    format!(
+        r#"  (() => {{
+    const policy = {{
+      motionEnabled: {motion_enabled},
+      respectReducedMotion: {respect_reduced_motion},
+      highContrast: {high_contrast}
+    }};
+    window.__SANCTUARY_THEME_POLICY__ = policy;
+    const savedTheme = localStorage.getItem('sanctuary_theme');
+    const savedHue = localStorage.getItem('sanctuary_hue');
+    const savedMotion = localStorage.getItem('sanctuary_motion');
+    const savedContrast = localStorage.getItem('sanctuary_contrast');
+    const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+    const prefersReducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const prefersMoreContrast = window.matchMedia && window.matchMedia('(prefers-contrast: more)').matches;
+    if (savedTheme === 'dark' || (!savedTheme && prefersDark)) {{
+      document.documentElement.setAttribute('data-theme', 'dark');
+    }}
+    if (savedHue) {{
+      document.documentElement.style.setProperty('--brand-hue', savedHue);
+    }}
+    const isReducedMotion = !policy.motionEnabled
+      ? true
+      : savedMotion === 'reduced'
+        ? true
+        : savedMotion === 'normal'
+          ? false
+          : (policy.respectReducedMotion && prefersReducedMotion);
+    if (isReducedMotion) {{
+      document.documentElement.setAttribute('data-motion', 'reduced');
+    }}
+    const isHighContrast = savedContrast === 'high'
+      ? true
+      : savedContrast === 'normal'
+        ? false
+        : (policy.highContrast || prefersMoreContrast);
+    if (isHighContrast) {{
+      document.documentElement.setAttribute('data-contrast', 'high');
+    }}
+    if (!isReducedMotion) {{
+      window.__SPLASH_T0__ = performance.now();
+      document.documentElement.classList.add('sanctuary-splash-active');
+    }}
+  }})();"#
+    )
+}
+
+pub(super) fn m3_shell(
+    page_title: &str,
+    blog_title: &str,
+    right_action_html: &str,
+    body_html: &str,
+) -> String {
     m3_shell_with_seo(page_title, blog_title, right_action_html, body_html, None)
 }
 
@@ -62,17 +114,51 @@ pub(super) fn m3_shell_with_seo(
     };
     let pt_trim = page_title.trim();
     let (default_canonical_path, page_desc_fallback) = if pt_trim.contains("说说") {
-        ("/moments", format!("{} 的日常说说与动态碎片，同步自 QQ空间与 X，记录生活瞬间。", owner_label))
+        (
+            "/moments",
+            format!(
+                "{} 的日常说说与动态碎片，同步自 QQ空间与 X，记录生活瞬间。",
+                owner_label
+            ),
+        )
     } else if pt_trim.contains("日志") {
-        ("/logs", format!("{} 的技术笔记、随笔与长文日志，涵盖开发实践与日常思考。", owner_label))
+        (
+            "/logs",
+            format!(
+                "{} 的技术笔记、随笔与长文日志，涵盖开发实践与日常思考。",
+                owner_label
+            ),
+        )
     } else if pt_trim.contains("相册") {
-        ("/albums", format!("{} 的个人相册与影像记录，收集生活中的照片与视频回忆。", owner_label))
+        (
+            "/albums",
+            format!(
+                "{} 的个人相册与影像记录，收集生活中的照片与视频回忆。",
+                owner_label
+            ),
+        )
     } else if pt_trim.contains("留言") {
-        ("/guestbook", format!("{} 的留言板，欢迎来访打卡、交流想法或留下脚印。", owner_label))
-    } else if pt_trim.contains("匿问") || pt_trim.contains("问答") || pt_trim.contains("提问") {
-        ("/ama", format!("向 {} 匿名提问或交流技术、生活与有趣的想法。", owner_label))
+        (
+            "/guestbook",
+            format!(
+                "{} 的留言板，欢迎来访打卡、交流想法或留下脚印。",
+                owner_label
+            ),
+        )
+    } else if pt_trim.contains("匿问") || pt_trim.contains("问答") || pt_trim.contains("提问")
+    {
+        (
+            "/ama",
+            format!("向 {} 匿名提问或交流技术、生活与有趣的想法。", owner_label),
+        )
     } else {
-        ("/", format!("{} 的个人空间：记录日常动态说说、技术随笔与长文日志、摄影相册与匿问我答。", blog_title.trim()))
+        (
+            "/",
+            format!(
+                "{} 的个人空间：记录日常动态说说、技术随笔与长文日志、摄影相册与匿问我答。",
+                blog_title.trim()
+            ),
+        )
     };
     let canonical_path = article_seo
         .as_ref()
@@ -107,7 +193,11 @@ pub(super) fn m3_shell_with_seo(
     let seo_desc = escape_html(&seo_desc_raw);
     let seo_site = escape_html(blog_title.trim());
     let seo_img = escape_html(&format!("{}/owner_source/avatar.jpg", site_origin));
-    let og_type = if article_seo.is_some() { "article" } else { "website" };
+    let og_type = if article_seo.is_some() {
+        "article"
+    } else {
+        "website"
+    };
     let schema_ctx = ["https", "://schema.org"].join("");
     let schema_json = if let Some(ref seo) = article_seo {
         serde_json::json!({
@@ -140,7 +230,13 @@ pub(super) fn m3_shell_with_seo(
                 "image": format!("{}/owner_source/avatar.jpg", site_origin)
             }
         })
-    }.to_string().replace("</", r"<\/");
+    }
+    .to_string()
+    .replace("</", r"<\/");
+    let theme_policy_init_script = build_theme_policy_init_script(
+        crate::style_pack::active_motion_config(),
+        crate::style_pack::active_accessibility_config(),
+    );
     format!(
         r#"<!DOCTYPE html>
 <html lang="zh-CN">
@@ -169,22 +265,7 @@ pub(super) fn m3_shell_with_seo(
 <meta name="twitter:image" content="{seo_img}">
 <script type="application/ld+json">{schema_json}</script>
 <script>
-  (() => {{
-    const savedTheme = localStorage.getItem('sanctuary_theme');
-    const savedHue = localStorage.getItem('sanctuary_hue');
-    const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-    const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (savedTheme === 'dark' || (!savedTheme && prefersDark)) {{
-      document.documentElement.setAttribute('data-theme', 'dark');
-    }}
-    if (savedHue) {{
-      document.documentElement.style.setProperty('--brand-hue', savedHue);
-    }}
-    if (!reducedMotion) {{
-      window.__SPLASH_T0__ = performance.now();
-      document.documentElement.classList.add('sanctuary-splash-active');
-    }}
-  }})();
+{theme_policy_init_script}
 </script>
 <noscript><style>#sanctuarySplash,#sanctuarySplashCanvas{{display:none!important;}}</style></noscript>
 </head>
@@ -208,15 +289,15 @@ pub(super) fn m3_shell_with_seo(
   <canvas id="bgTrianglesCanvas" aria-hidden="true"></canvas>
   <div id="sanctuaryCursorDot" aria-hidden="true"></div>
   <div id="sanctuaryCursorRing" aria-hidden="true"></div>
-  <div class="container">
-    <header class="top-bar">
+  <div class="container" data-sc-container>
+    <header class="top-bar" data-sc-nav="topbar">
       <div class="top-left-group">
         <a href="/" class="blog-title">{blog_title}</a>
         <span id="stdClock" class="top-clock" title="标准授时中心校准 · 本地时区">--:--:--</span>
       </div>
       <div class="top-actions">
-        <div id="musicPlayerWrap" class="mp-wrap">
-          <div class="mp-pill">
+        <div id="musicPlayerWrap" class="mp-wrap" data-sc-player="music">
+          <div class="mp-pill" data-sc-player-controls>
             <button type="button" id="mpCoverBtn" class="mp-cover-btn" title="播放 / 暂停">
               <span id="mpCoverSlot" style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
@@ -230,7 +311,7 @@ pub(super) fn m3_shell_with_seo(
                 <button type="button" id="mpPrevBtn" class="mp-icon-btn" title="上一首">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="5" width="2.5" height="14" rx="1"/><polygon points="19 5 8 12 19 19 19 5"/></svg>
                 </button>
-                <button type="button" id="mpPlayPauseBtn" class="mp-icon-btn" title="播放 / 暂停">
+                <button type="button" id="mpPlayPauseBtn" class="mp-icon-btn" data-sc-player-play title="播放 / 暂停">
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 20 12 7 20 7 4"/></svg>
                 </button>
                 <button type="button" id="mpNextBtn" class="mp-icon-btn" title="下一首">
@@ -239,7 +320,7 @@ pub(super) fn m3_shell_with_seo(
               </div>
               <div class="mp-prog-row">
                 <span id="mpTimeText" class="mp-time">0:00/0:00</span>
-                <input id="mpSeekBar" class="mp-seek" type="range" min="0" max="1000" value="0" aria-label="播放进度">
+                <input id="mpSeekBar" class="mp-seek" data-sc-player-progress type="range" min="0" max="1000" value="0" aria-label="播放进度">
               </div>
             </div>
             <button type="button" id="mpListBtn" class="mp-list-btn" title="播放列表">
@@ -267,7 +348,7 @@ pub(super) fn m3_shell_with_seo(
         {right_action_html}
       </div>
 
-      <div id="themePopover" class="theme-popover">
+      <div id="themePopover" class="theme-popover" data-sc-popover="theme">
         <div style="font-size:13px;font-weight:600;color:var(--md-sys-color-on-surface);">自定义空间色调</div>
         <div style="font-size:11px;color:var(--md-sys-color-on-surface-variant);margin-top:2px;">仅保存在你的当前浏览器中</div>
         <div class="swatch-row">
@@ -287,6 +368,8 @@ pub(super) fn m3_shell_with_seo(
 
     <main id="pjaxMain">{body_html}</main>
   </div>
+
+  <div id="sanctuaryToastHost" class="sc-toast-host" data-sc-toast-host aria-live="polite" aria-atomic="true"></div>
 
   <script defer src="https://cdn.jsdelivr.net/npm/@twemoji/api@15.1.0/dist/twemoji.min.js" crossorigin="anonymous"></script>
   <script defer src="/static/shell-js/{shell_js_hash}.js"></script>
@@ -316,7 +399,11 @@ pub(super) async fn user_action_btn(state: &AppState, headers: &HeaderMap) -> St
 }
 
 /// 仅当登录账号为博主时渲染右下角圆形 ➕ 悬浮按钮及其左上方弹出选择菜单
-pub(super) async fn owner_fab_html(state: &AppState, headers: &HeaderMap, extra_bottom_px: u32) -> String {
+pub(super) async fn owner_fab_html(
+    state: &AppState,
+    headers: &HeaderMap,
+    extra_bottom_px: u32,
+) -> String {
     if !is_owner_logged_in(state, headers).await {
         return String::new();
     }
@@ -401,20 +488,20 @@ pub(super) fn nav_grid_html(active_tab: &str) -> String {
     };
     format!(
         r#"
-        <nav class="nav-grid" aria-label="空间分区">
-          <a href="/moments" class="{c_moments}">
+        <nav class="nav-grid" data-sc-nav="tabs" aria-label="空间分区">
+          <a href="/moments" class="{c_moments}" data-sc-nav-item="moments">
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
             <span>说说</span>
           </a>
-          <a href="/logs" class="{c_logs}">
+          <a href="/logs" class="{c_logs}" data-sc-nav-item="logs">
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>
             <span>日志</span>
           </a>
-          <a href="/albums" class="{c_albums}">
+          <a href="/albums" class="{c_albums}" data-sc-nav-item="albums">
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
             <span>相册</span>
           </a>
-          <a href="/ama" class="{c_ama}">
+          <a href="/ama" class="{c_ama}" data-sc-nav-item="ama">
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" x2="12.01" y1="17" y2="17"/></svg>
             <span>匿问我答</span>
           </a>
@@ -429,9 +516,9 @@ pub(super) fn nav_grid_html(active_tab: &str) -> String {
 
 pub(super) fn global_confirm_modal_html() -> String {
     r#"
-    <div id="sanctuaryConfirmModal" onclick="if(event.target===this)closeSanctuaryDeleteModal()"
+    <div id="sanctuaryConfirmModal" data-sc-dialog="confirm" role="dialog" aria-modal="true" onclick="if(event.target===this)closeSanctuaryDeleteModal()"
          style="display:none;position:fixed;inset:0;z-index:220;background:rgba(0,0,0,0.62);backdrop-filter:blur(6px);align-items:center;justify-content:center;padding:20px;">
-      <div class="m3-card" style="width:100%;max-width:340px;margin:0;padding:24px;border-radius:28px;">
+      <div class="m3-card" data-sc-dialog-panel style="width:100%;max-width:340px;margin:0;padding:24px;border-radius:28px;">
         <div id="scModalTitle" style="font-size:18px;font-weight:700;margin-bottom:8px;">确认删除？</div>
         <p id="scModalDesc" style="font-size:13px;color:var(--md-sys-color-on-surface-variant);line-height:1.55;margin-bottom:16px;"></p>
         <label id="scModalChkRow" style="display:none;align-items:center;gap:8px;font-size:13px;margin-bottom:18px;cursor:pointer;">
@@ -515,9 +602,9 @@ pub(super) fn owner_delete_modal_html() -> &'static str {
       }
     </style>
 
-    <div id="delActivityModal" onclick="if(event.target===this)closeDeleteActivityModal()"
+    <div id="delActivityModal" data-sc-dialog="delete-activity" role="dialog" aria-modal="true" onclick="if(event.target===this)closeDeleteActivityModal()"
          style="display:none;position:fixed;inset:0;z-index:200;background:rgba(0,0,0,0.62);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);align-items:center;justify-content:center;padding:20px;">
-      <div class="m3-card" style="width:100%;max-width:320px;margin:0;padding:24px;border-radius:28px;box-shadow:0 16px 40px rgba(0,0,0,0.36);">
+      <div class="m3-card" data-sc-dialog-panel style="width:100%;max-width:320px;margin:0;padding:24px;border-radius:28px;box-shadow:0 16px 40px rgba(0,0,0,0.36);">
         <div style="font-size:18px;font-weight:700;letter-spacing:-0.2px;margin-bottom:8px;">删除这条动态？</div>
         <p style="font-size:13px;color:var(--md-sys-color-on-surface-variant);line-height:1.55;margin-bottom:18px;">
           删除后无法恢复，相关评论也会一并移除。
@@ -734,4 +821,186 @@ pub(super) fn shared_image_picker_script() -> &'static str {
 }
     </script>
     "####
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shell_embeds_core_dom_contract_hooks() {
+        let html = m3_shell("测试页", "Sanctuary", "", "<p>hello</p>");
+        for hook in [
+            "data-sc-container",
+            "data-sc-nav=\"topbar\"",
+            "data-sc-player=\"music\"",
+            "data-sc-player-controls",
+            "data-sc-player-play",
+            "data-sc-player-progress",
+            "data-sc-popover=\"theme\"",
+            "id=\"sanctuaryToastHost\"",
+            "data-sc-toast-host",
+            "data-motion",
+            "data-contrast",
+        ] {
+            assert!(html.contains(hook), "m3_shell 缺少 DOM 契约钩子: {hook}");
+        }
+    }
+
+    #[test]
+    fn nav_and_modals_embed_dom_contract_hooks() {
+        let nav = nav_grid_html("logs");
+        for hook in [
+            "data-sc-nav=\"tabs\"",
+            "data-sc-nav-item=\"moments\"",
+            "data-sc-nav-item=\"logs\"",
+            "data-sc-nav-item=\"albums\"",
+            "data-sc-nav-item=\"ama\"",
+        ] {
+            assert!(
+                nav.contains(hook),
+                "nav_grid_html 缺少 DOM 契约钩子: {hook}"
+            );
+        }
+
+        let confirm = global_confirm_modal_html();
+        assert!(confirm.contains("data-sc-dialog=\"confirm\""));
+        assert!(confirm.contains("data-sc-dialog-panel"));
+
+        let del = owner_delete_modal_html();
+        assert!(del.contains("data-sc-dialog=\"delete-activity\""));
+        assert!(del.contains("data-sc-dialog-panel"));
+    }
+
+    #[test]
+    fn toc_and_core_runtime_embed_dom_contract_hooks() {
+        let toc = build_log_toc_aside("# 标题\n## 小节\n正文");
+        assert!(toc.contains("data-sc-sidebar=\"expanded\""));
+        assert!(toc.contains("data-sc-sidebar-kind=\"toc\""));
+        assert!(toc.contains("data-sc-reader-toc"));
+
+        let core_js = include_str!("../../../styles/Material-Design-3.style/scripts/core.js");
+        for hook in [
+            "showSanctuaryToast",
+            "data-sc-dialog",
+            "data-sc-dialog-panel",
+            "data-sc-player",
+            "data-sc-player-controls",
+            "data-sc-player-play",
+            "data-sc-player-progress",
+            "prefers-contrast: more",
+            "prefers-reduced-motion: reduce",
+            "__isSanctuaryMotionReduced",
+            "__SANCTUARY_THEME_POLICY__",
+        ] {
+            assert!(core_js.contains(hook), "core.js 缺少 DOM 契约钩子: {hook}");
+        }
+    }
+
+    #[test]
+    fn respects_reduced_motion_config() {
+        let motion = crate::style_pack::StyleMotionConfig::default();
+        let a11y_off = crate::style_pack::StyleAccessibilityConfig {
+            respect_reduced_motion: false,
+            ..Default::default()
+        };
+        let script_off = build_theme_policy_init_script(&motion, &a11y_off);
+        assert!(script_off.contains("respectReducedMotion: false"));
+        assert!(script_off.contains("policy.respectReducedMotion && prefersReducedMotion"));
+
+        let a11y_on = crate::style_pack::StyleAccessibilityConfig {
+            respect_reduced_motion: true,
+            ..Default::default()
+        };
+        let script_on = build_theme_policy_init_script(&motion, &a11y_on);
+        assert!(script_on.contains("respectReducedMotion: true"));
+
+        let core_js = include_str!("../../../styles/Material-Design-3.style/scripts/core.js");
+        assert!(core_js.contains("policy.respectReducedMotion === false"));
+    }
+
+    #[test]
+    fn motion_disabled_blocks_js_animation() {
+        let motion = crate::style_pack::StyleMotionConfig {
+            enabled: false,
+            ..Default::default()
+        };
+        let a11y = crate::style_pack::StyleAccessibilityConfig::default();
+        let script = build_theme_policy_init_script(&motion, &a11y);
+        assert!(script.contains("motionEnabled: false"));
+        assert!(script.contains("!policy.motionEnabled"));
+
+        let core_js = include_str!("../../../styles/Material-Design-3.style/scripts/core.js");
+        assert!(core_js.contains("window.__isSanctuaryMotionReduced"));
+        assert!(core_js.contains(
+            "(window.__isSanctuaryMotionReduced && window.__isSanctuaryMotionReduced())"
+        ));
+        assert!(core_js.contains("if (!document.startViewTransition || reduced)"));
+    }
+
+    #[test]
+    fn motion_disabled_stops_canvas_raf() {
+        let bg_js = include_str!("../../../styles/Material-Design-3.style/scripts/background.js");
+        assert!(bg_js.contains("window.__isSanctuaryMotionReduced"));
+        assert!(bg_js.contains("cancelAnimationFrame(bgRafId)"));
+        assert!(bg_js.contains("if (useStaticBg) {"));
+        assert!(bg_js.contains("renderFrame(0);"));
+        assert!(bg_js.contains("attributeFilter: ['data-theme', 'style', 'data-motion']"));
+    }
+
+    #[test]
+    fn motion_disabled_stops_cursor_raf() {
+        let cursor_js = include_str!("../../../styles/Material-Design-3.style/scripts/cursor.js");
+        assert!(cursor_js.contains("window.__isSanctuaryMotionReduced"));
+        assert!(cursor_js.contains("cancelAnimationFrame(cursorRafId)"));
+        assert!(
+            cursor_js.contains("document.documentElement.classList.remove('has-custom-cursor')")
+        );
+        assert!(cursor_js.contains("attributeFilter: ['data-motion']"));
+    }
+
+    #[test]
+    fn motion_policy_overrides_saved_normal() {
+        let motion = crate::style_pack::StyleMotionConfig {
+            enabled: false,
+            ..Default::default()
+        };
+        let a11y = crate::style_pack::StyleAccessibilityConfig::default();
+        let script = build_theme_policy_init_script(&motion, &a11y);
+        let kill_pos = script
+            .find("!policy.motionEnabled")
+            .expect("head script must check !policy.motionEnabled");
+        let saved_normal_pos = script
+            .find("savedMotion === 'normal'")
+            .expect("head script must check savedMotion === 'normal'");
+        assert!(
+            kill_pos < saved_normal_pos,
+            "theme motion.enabled=false kill-switch must take precedence over savedMotion === 'normal'"
+        );
+
+        let core_js = include_str!("../../../styles/Material-Design-3.style/scripts/core.js");
+        let core_kill_pos = core_js
+            .find("if (policy.motionEnabled === false) return true;")
+            .expect("core.js must check policy.motionEnabled === false");
+        let core_saved_pos = core_js
+            .find("if (savedMotion === 'normal') return false;")
+            .expect("core.js must check savedMotion === 'normal'");
+        assert!(
+            core_kill_pos < core_saved_pos,
+            "core.js must evaluate policy.motionEnabled === false before savedMotion === 'normal'"
+        );
+    }
+
+    #[test]
+    fn theme_switch_preserves_motion_policy() {
+        let core_js = include_str!("../../../styles/Material-Design-3.style/scripts/core.js");
+        assert!(core_js.contains("window.__syncSanctuaryMotionPolicy = () =>"));
+        assert!(
+            core_js
+                .matches("window.__syncSanctuaryMotionPolicy()")
+                .count()
+                >= 3,
+            "initShellDynamicParts, theme toggle, and system preference listeners must all sync motion policy"
+        );
+    }
 }

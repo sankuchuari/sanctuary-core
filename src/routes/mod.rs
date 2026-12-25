@@ -33,7 +33,10 @@ async fn query_ntp_offset_ms(host: &str) -> Option<i64> {
 
     let mut pkt = [0u8; 48];
     pkt[0] = 0x1B;
-    let t1_ms = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_millis() as i64;
+    let t1_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()?
+        .as_millis() as i64;
     sock.send(&pkt).await.ok()?;
 
     let mut buf = [0u8; 48];
@@ -41,14 +44,18 @@ async fn query_ntp_offset_ms(host: &str) -> Option<i64> {
         .await
         .ok()?
         .ok()?;
-    let t4_ms = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_millis() as i64;
+    let t4_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()?
+        .as_millis() as i64;
     if len < 48 {
         return None;
     }
     const NTP_EPOCH_DIFF_SECS: i64 = 2_208_988_800;
     let to_unix_ms = |off: usize| -> i64 {
         let secs = u32::from_be_bytes([buf[off], buf[off + 1], buf[off + 2], buf[off + 3]]) as i64;
-        let frac = u32::from_be_bytes([buf[off + 4], buf[off + 5], buf[off + 6], buf[off + 7]]) as u64;
+        let frac =
+            u32::from_be_bytes([buf[off + 4], buf[off + 5], buf[off + 6], buf[off + 7]]) as u64;
         let ms = ((frac * 1000) >> 32) as i64;
         (secs - NTP_EPOCH_DIFF_SECS) * 1000 + ms
     };
@@ -83,7 +90,6 @@ pub(crate) async fn api_standard_time() -> impl IntoResponse {
     }))
 }
 
-
 /// 将非负秒数格式化为 `HH:MM:SS` 字符串（常用于禁言倒计时提示）。
 pub fn format_hhmmss(secs: i64) -> String {
     let s = secs.max(0);
@@ -94,13 +100,20 @@ pub fn format_hhmmss(secs: i64) -> String {
 }
 
 pub(crate) async fn check_user_mute(state: &AppState, uid: &str) -> Option<i64> {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64;
     let until = db::get_user_mute_until(&state.pool, uid).await;
     if until > now { Some(until) } else { None }
 }
 
 /// 综合检查账号级数据库禁言与 IP 级全站禁言，返回最晚截止时间。
-pub(crate) async fn check_effective_mute(state: &AppState, uid: Option<&str>, ip: &str) -> Option<i64> {
+pub(crate) async fn check_effective_mute(
+    state: &AppState,
+    uid: Option<&str>,
+    ip: &str,
+) -> Option<i64> {
     let db_mute = match uid {
         Some(id) => check_user_mute(state, id).await,
         None => None,
@@ -122,7 +135,10 @@ pub(crate) async fn enforce_anti_spam_after_post(state: &AppState, user: &db::Us
     if max_1m <= 0 && max_5m <= 0 {
         return None;
     }
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64;
     let (gb1, uc1, gb5, uc5) = tokio::join!(
         db::count_recent_guestbook(&state.pool, &user.id, now - 60),
         content_db::count_recent_user_content(&state.content_pool, &user.id, now - 60),
@@ -143,7 +159,6 @@ pub(crate) async fn enforce_anti_spam_after_post(state: &AppState, user: &db::Us
     None
 }
 
-
 pub(crate) fn cookie_secure_attr() -> &'static str {
     if config::tls_paths().is_some() {
         "; Secure"
@@ -151,7 +166,6 @@ pub(crate) fn cookie_secure_attr() -> &'static str {
         ""
     }
 }
-
 
 pub(crate) async fn verify_web_owner(state: &AppState, headers: &HeaderMap) -> bool {
     if core_auth::verify_owner_headers(headers) {
@@ -164,14 +178,13 @@ pub(crate) async fn verify_web_owner(state: &AppState, headers: &HeaderMap) -> b
     )
 }
 
-
 pub(crate) async fn current_user(state: &AppState, headers: &HeaderMap) -> Option<db::User> {
     let cookie = headers.get(header::COOKIE).and_then(|v| v.to_str().ok());
     db::get_user_by_cookie(&state.pool, cookie).await
 }
 
 /// 组装主站全部 HTTP / WebSocket 路由与全局中间件栈。
-pub(crate) fn build_router(state: AppState) -> Router {
+pub fn build_router(state: AppState) -> Router {
     let control_ws_routes = Router::new()
         .route("/ws/deck", get(control_ws::deck_ws_handler))
         .route_layer(axum::middleware::from_fn(core_auth::require_owner));
@@ -188,7 +201,10 @@ pub(crate) fn build_router(state: AppState) -> Router {
                 "/api/owner/sync/trigger/:id",
                 post(sync::api_owner_sync_trigger),
             )
-            .route("/api/owner/sync/rescan", post(sync::api_owner_global_rescan));
+            .route(
+                "/api/owner/sync/rescan",
+                post(sync::api_owner_global_rescan),
+            );
         #[cfg(feature = "sync")]
         {
             app = app
@@ -224,7 +240,10 @@ pub(crate) fn build_router(state: AppState) -> Router {
 
     app.route("/api/like", post(content::api_toggle_like))
         .route("/api/comment", post(content::api_add_comment))
-        .route("/api/comment/:comment_uid", delete(content::api_delete_comment))
+        .route(
+            "/api/comment/:comment_uid",
+            delete(content::api_delete_comment),
+        )
         .route("/log/:id", get(page::log_detail_page))
         .route(
             "/api/owner/album/:id/photo_desc",
@@ -234,7 +253,10 @@ pub(crate) fn build_router(state: AppState) -> Router {
             "/api/owner/album/:id",
             axum::routing::put(content::web_update_album_meta).delete(content::web_delete_album),
         )
-        .route("/api/owner/album/:id/restore", post(content::web_restore_album))
+        .route(
+            "/api/owner/album/:id/restore",
+            post(content::web_restore_album),
+        )
         .route(
             "/api/owner/album/:id/permanent",
             delete(content::web_permanent_delete_album),
@@ -247,7 +269,10 @@ pub(crate) fn build_router(state: AppState) -> Router {
             "/api/owner/moment/:id",
             axum::routing::put(content::web_update_moment).delete(content::web_delete_moment),
         )
-        .route("/api/owner/activity/:id", delete(content::web_delete_activity))
+        .route(
+            "/api/owner/activity/:id",
+            delete(content::web_delete_activity),
+        )
         .route(
             "/api/owner/album/:id/photo/remove",
             post(content::web_remove_album_photo_item),
@@ -303,7 +328,10 @@ pub(crate) fn build_router(state: AppState) -> Router {
         .route("/api/live/chat", post(live::api_live_chat))
         .route("/api/live/description", post(live::api_live_description))
         .route("/api/live/quality", post(live::api_live_quality))
-        .route("/login", get(page::login_page).post(self::auth::login_submit))
+        .route(
+            "/login",
+            get(page::login_page).post(self::auth::login_submit),
+        )
         .route("/api/auth/x", post(self::auth::api_auth_x))
         .route("/api/user/bind_x", post(self::auth::api_bind_x))
         .route("/logout", get(self::auth::logout_action))
@@ -439,24 +467,46 @@ mod tests {
         assert!(check_user_mute(&state, "u_guest").await.is_some());
         assert_eq!(check_user_mute(&state, "u_expired").await, None);
         assert_eq!(check_user_mute(&state, "u_owner").await, None);
-        assert!(check_effective_mute(&state, Some("u_guest"), "203.0.113.1").await.is_some());
-        assert_eq!(check_effective_mute(&state, None, "203.0.113.1").await, None);
+        assert!(
+            check_effective_mute(&state, Some("u_guest"), "203.0.113.1")
+                .await
+                .is_some()
+        );
+        assert_eq!(
+            check_effective_mute(&state, None, "203.0.113.1").await,
+            None
+        );
 
         // current_user 会话 Cookie 解析边界
         let empty_headers = HeaderMap::new();
         assert!(current_user(&state, &empty_headers).await.is_none());
 
         let mut bad_cookie = HeaderMap::new();
-        bad_cookie.insert(header::COOKIE, "sanctuary_session=nonexistent".parse().unwrap());
+        bad_cookie.insert(
+            header::COOKIE,
+            "sanctuary_session=nonexistent".parse().unwrap(),
+        );
         assert!(current_user(&state, &bad_cookie).await.is_none());
 
         let mut guest_headers = HeaderMap::new();
-        guest_headers.insert(header::COOKIE, "sanctuary_session=tok_guest".parse().unwrap());
-        assert_eq!(current_user(&state, &guest_headers).await.unwrap().id, "u_guest");
+        guest_headers.insert(
+            header::COOKIE,
+            "sanctuary_session=tok_guest".parse().unwrap(),
+        );
+        assert_eq!(
+            current_user(&state, &guest_headers).await.unwrap().id,
+            "u_guest"
+        );
 
         let mut owner_headers = HeaderMap::new();
-        owner_headers.insert(header::COOKIE, "sanctuary_session=tok_owner".parse().unwrap());
-        assert_eq!(current_user(&state, &owner_headers).await.unwrap().id, "u_owner");
+        owner_headers.insert(
+            header::COOKIE,
+            "sanctuary_session=tok_owner".parse().unwrap(),
+        );
+        assert_eq!(
+            current_user(&state, &owner_headers).await.unwrap().id,
+            "u_owner"
+        );
 
         // Web 站长鉴权：无 Cookie、访客 Cookie 与错误密钥均拒绝；
         // 站长 Cookie 在 setting.json 未配置 owner_username 时默认 fail-closed 拒绝
@@ -464,10 +514,16 @@ mod tests {
         assert!(!verify_web_owner(&state, &guest_headers).await);
 
         let mut bad_secret = HeaderMap::new();
-        bad_secret.insert(config::OWNER_HEADER, "definitely-wrong-secret".parse().unwrap());
+        bad_secret.insert(
+            config::OWNER_HEADER,
+            "definitely-wrong-secret".parse().unwrap(),
+        );
         assert!(!verify_web_owner(&state, &bad_secret).await);
 
         let expected_owner_ok = config::is_owner_username(&owner_name);
-        assert_eq!(verify_web_owner(&state, &owner_headers).await, expected_owner_ok);
+        assert_eq!(
+            verify_web_owner(&state, &owner_headers).await,
+            expected_owner_ok
+        );
     }
 }

@@ -1,12 +1,9 @@
 //! 博主日志 Markdown 创作与编辑页（`/edit/diaries`）。
 
 #[allow(unused_imports)]
-use crate::{
-    AppState,
-    config::load_zone_setting,
-    content_db, db,
-    live::LiveSession,
-};
+use super::{cards::*, common::*, markdown::*, shell::*, shell_css_asset, shell_js_asset};
+#[allow(unused_imports)]
+use crate::{AppState, config::load_zone_setting, content_db, db, live::LiveSession};
 #[allow(unused_imports)]
 use axum::{
     Json,
@@ -14,15 +11,6 @@ use axum::{
     http::{HeaderMap, header},
     response::{Html, IntoResponse, Redirect, Response},
 };
-#[allow(unused_imports)]
-use super::{
-    cards::*,
-    common::*,
-    markdown::*,
-    shell::*,
-    shell_css_asset, shell_js_asset,
-};
-
 
 const EDIT_DIARIES_CSS: &str = include_str!("assets/edit_diaries.css");
 const EDIT_DIARIES_JS: &str = include_str!("assets/edit_diaries.js");
@@ -56,7 +44,11 @@ pub async fn edit_diaries_page(
         .as_ref()
         .map(|d| (d.id, "", d.markdown.as_str(), &[][..]));
 
-    Html(render_edit_diaries_page(blog_title, &action_btn, existing_tuple))
+    Html(render_edit_diaries_page(
+        blog_title,
+        &action_btn,
+        existing_tuple,
+    ))
 }
 
 /// 9. 全屏写日志页面（M3 矢量图标栏 + 行号槽 + 可拖拽双栏 + 当前行高亮 + 同步滚动）`/edit/diaries`
@@ -65,30 +57,35 @@ pub fn render_edit_diaries_page(
     action_btn: &str,
     existing: Option<(i64, &str, &str, &[String])>,
 ) -> String {
-    let (page_heading, api_url, api_method, init_md, init_imgs_json) =
-        if let Some((id, title, markdown, images)) = existing {
-            let mut full_md = markdown.to_string();
-            if !full_md.trim_start().starts_with("---") && !title.trim().is_empty() {
-                full_md = format!("---\ntitle: {}\n---\n\n{}", title.trim(), full_md);
-            }
-            let imgs_json = serde_json::to_string(images).unwrap_or_else(|_| "[]".to_string());
-            (
-                "修改日志",
-                format!("/api/owner/diary/{}", id),
-                "PUT",
-                escape_html(&full_md),
-                imgs_json,
-            )
-        } else {
-            let default_tpl = "---\ntitle: 示例文档\ntags: [markdown, 工具, 效率]\n---\n\n# 欢迎使用 Sanctuary 日志编辑器\n\n支持 **YAML Front Matter**、多语言代码块高亮、实时大纲导航以及自动语法规范检查。";
-            (
-                "新建日志",
-                "/api/owner/diary".to_string(),
-                "POST",
-                escape_html(default_tpl),
-                "[]".to_string(),
-            )
-        };
+    let (page_heading, api_url, api_method, init_md, init_imgs_json) = if let Some((
+        id,
+        title,
+        markdown,
+        images,
+    )) = existing
+    {
+        let mut full_md = markdown.to_string();
+        if !full_md.trim_start().starts_with("---") && !title.trim().is_empty() {
+            full_md = format!("---\ntitle: {}\n---\n\n{}", title.trim(), full_md);
+        }
+        let imgs_json = serde_json::to_string(images).unwrap_or_else(|_| "[]".to_string());
+        (
+            "修改日志",
+            format!("/api/owner/diary/{}", id),
+            "PUT",
+            escape_html(&full_md),
+            imgs_json,
+        )
+    } else {
+        let default_tpl = "---\ntitle: 示例文档\ntags: [markdown, 工具, 效率]\n---\n\n# 欢迎使用 Sanctuary 日志编辑器\n\n支持 **YAML Front Matter**、多语言代码块高亮、实时大纲导航以及自动语法规范检查。";
+        (
+            "新建日志",
+            "/api/owner/diary".to_string(),
+            "POST",
+            escape_html(default_tpl),
+            "[]".to_string(),
+        )
+    };
 
     let helper_js = r####"
         <script>
@@ -171,7 +168,7 @@ pub fn render_edit_diaries_page(
         </div>
 
         <div class="editor-workbench">
-          <aside class="outline-sidebar">
+          <aside class="outline-sidebar" data-sc-sidebar="expanded" data-sc-sidebar-kind="editor-outline">
             <div class="outline-header">
               <span>大纲</span>
               <span id="outlineCount" style="font-size:11px;color:var(--md-sys-color-outline);">0 节</span>

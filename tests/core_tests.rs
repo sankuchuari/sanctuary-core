@@ -4,8 +4,8 @@
 
 use sanctuary_core::{
     config, db, format_hhmmss, format_lastmod, is_allowed_ext_img_host, is_allowed_ext_img_url,
-    is_disallowed_ip, is_safe_path_segment, logger, minify, parse_byte_range,
-    protocol::DeckPacket, sniff_image_ext, xml_escape,
+    is_disallowed_ip, is_safe_path_segment, logger, minify, parse_byte_range, protocol::DeckPacket,
+    sniff_image_ext, xml_escape,
 };
 use sqlx::sqlite::SqlitePoolOptions;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -22,7 +22,10 @@ fn time_and_xml_format_helpers() {
     );
 
     // 2026-01-01T00:00:00Z = 1767225600 -> UTC+8 为 2026-01-01
-    assert_eq!(format_lastmod(1_767_225_600), Some("2026-01-01".to_string()));
+    assert_eq!(
+        format_lastmod(1_767_225_600),
+        Some("2026-01-01".to_string())
+    );
     assert_eq!(format_lastmod(0), None);
 }
 
@@ -114,7 +117,10 @@ fn logger_records_and_reads_recent_entries() {
     logger::clear();
     logger::record("INFO", "integration-test-msg".to_string());
     let logs = logger::recent(10);
-    assert!(logs.iter().any(|l| l.message == "integration-test-msg" && l.level == "INFO"));
+    assert!(
+        logs.iter()
+            .any(|l| l.message == "integration-test-msg" && l.level == "INFO")
+    );
 }
 
 #[test]
@@ -155,7 +161,10 @@ async fn live_hub_lifecycle_and_chunk_broadcast() {
     stream.extend_from_slice(&cluster2);
 
     hub.push_chunk(stream);
-    assert_eq!(rx.recv().await.unwrap().data.as_slice(), cluster1.as_slice());
+    assert_eq!(
+        rx.recv().await.unwrap().data.as_slice(),
+        cluster1.as_slice()
+    );
 
     hub.stop().await;
     assert!(hub.current.read().await.is_none());
@@ -206,7 +215,11 @@ async fn sqlite_user_and_guestbook_crud() {
     assert!(db::username_exists(&pool, "alice").await);
 
     // 重复注册被拒绝
-    assert!(db::register_user(&pool, "alice", "S@nk749!Qz").await.is_err());
+    assert!(
+        db::register_user(&pool, "alice", "S@nk749!Qz")
+            .await
+            .is_err()
+    );
 
     // Cookie 解析当前登录用户
     let cookie = format!("sanctuary_session={}", token);
@@ -221,7 +234,11 @@ async fn sqlite_user_and_guestbook_crud() {
     assert!(db::login_user(&pool, "alice", "S@nk749!Qz").await.is_ok());
 
     // 留言板写入与查询
-    assert!(db::add_guestbook_entry(&pool, &uid, "alice", "", "   ").await.is_err());
+    assert!(
+        db::add_guestbook_entry(&pool, &uid, "alice", "", "   ")
+            .await
+            .is_err()
+    );
     db::add_guestbook_entry(&pool, &uid, "alice", "", "你好，Sanctuary！")
         .await
         .expect("add guestbook failed");
@@ -294,5 +311,8 @@ fn app_setting_backward_compatibility_and_custom_json() {
     assert_eq!(c2.max_upload_mb, 1024);
     assert!(!c2.ddos_enabled);
     assert_eq!(c2.ddos_ban_secs, 120);
-    assert_eq!(c2.ext_img_allowed_hosts, vec![".example.com", "img.custom.org"]);
+    assert_eq!(
+        c2.ext_img_allowed_hosts,
+        vec![".example.com", "img.custom.org"]
+    );
 }

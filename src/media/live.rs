@@ -181,7 +181,14 @@ mod enabled {
         let cookie = headers.get(header::COOKIE).and_then(|v| v.to_str().ok());
         let current_user = crate::db::get_user_by_cookie(&state.pool, cookie).await;
         ws.on_upgrade(move |socket| {
-            handle_viewer_socket(socket, state, current_user, client_ip, is_preview, chat_only)
+            handle_viewer_socket(
+                socket,
+                state,
+                current_user,
+                client_ip,
+                is_preview,
+                chat_only,
+            )
         })
     }
 
@@ -235,7 +242,11 @@ mod enabled {
                 }
                 sent_init = true;
                 for c in cached_clusters {
-                    if socket.send(Message::Binary((*c.data).clone())).await.is_err() {
+                    if socket
+                        .send(Message::Binary((*c.data).clone()))
+                        .await
+                        .is_err()
+                    {
                         if !is_preview {
                             hub.viewers.fetch_sub(1, Ordering::Relaxed);
                         }
@@ -441,7 +452,11 @@ mod enabled {
                 }
             }
             if !sent_header {
-                if tx.send(Ok(Bytes::from_static(&FLV_HEADER_BYTES))).await.is_err() {
+                if tx
+                    .send(Ok(Bytes::from_static(&FLV_HEADER_BYTES)))
+                    .await
+                    .is_err()
+                {
                     return;
                 }
             }
@@ -698,7 +713,10 @@ mod disabled {
             LivePublicNet::default()
         }
 
-        pub async fn register_deck_whep_sender(&self, _tx: mpsc::UnboundedSender<(String, String)>) {
+        pub async fn register_deck_whep_sender(
+            &self,
+            _tx: mpsc::UnboundedSender<(String, String)>,
+        ) {
         }
 
         pub async fn register_deck_quality_sender(
@@ -742,7 +760,11 @@ mod disabled {
 
         pub async fn stop(&self) {}
 
-        pub async fn push_chat(&self, _username: String, _content: String) -> Option<LiveChatMessage> {
+        pub async fn push_chat(
+            &self,
+            _username: String,
+            _content: String,
+        ) -> Option<LiveChatMessage> {
             None
         }
 

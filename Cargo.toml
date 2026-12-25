@@ -5,8 +5,9 @@ resolver = "2"
 
 [package]
 name = "sanctuary-core"
-version = "1.1.0"
+version = "1.2.0"
 edition = "2024"
+publish = false
 license = "BSD-3-Clause"
 description = "Self-hosted Rust personal space and blog engine with SSR Material 3 UI, SQLite storage, WebSocket live streaming, music player, and optional X/QZone sync."
 readme = "README.md"
@@ -47,6 +48,9 @@ bytes = "1"
 eframe = { version = "0.29", optional = true }
 egui = { version = "0.29", optional = true }
 
+[dev-dependencies]
+tower = { version = "0.5", default-features = false, features = ["util"] }
+
 [patch.crates-io]
 webrtc-ice = { path = "patches/webrtc-ice" }
 
@@ -54,7 +58,7 @@ webrtc-ice = { path = "patches/webrtc-ice" }
 name = "Sanctuary Core"
 identifier = "org.sanctuary.core"
 icon = ["assets/icon.icns"]
-version = "1.1.0"
+version = "1.2.0"
 copyright = "Copyright (c) 2025-2026 Sanctuary Project (BSD-3-Clause)"
 category = "public.app-category.utilities"
 short_description = "Sanctuary Core"

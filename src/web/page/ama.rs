@@ -1,26 +1,15 @@
 //! 匿名问答箱页（`/ama`）。
 
 #[allow(unused_imports)]
-use crate::{
-    AppState,
-    config::load_zone_setting,
-    content_db, db,
-    live::LiveSession,
-};
+use super::{cards::*, common::*, markdown::*, shell::*, shell_css_asset, shell_js_asset};
+#[allow(unused_imports)]
+use crate::{AppState, config::load_zone_setting, content_db, db, live::LiveSession};
 #[allow(unused_imports)]
 use axum::{
     Json,
     extract::{Path, Query, State},
     http::{HeaderMap, header},
     response::{Html, IntoResponse, Redirect, Response},
-};
-#[allow(unused_imports)]
-use super::{
-    cards::*,
-    common::*,
-    markdown::*,
-    shell::*,
-    shell_css_asset, shell_js_asset,
 };
 
 /// 7. 匿问我答页面 `/ama`
@@ -110,7 +99,10 @@ pub async fn ama_page(State(state): State<AppState>, headers: HeaderMap) -> Html
                 }
             } else {
                 let dbl_attr = if is_owner {
-                    format!(r#" ondblclick="editAmaAnswer({id}, this)" title="双击编辑回答" style="cursor:pointer;""#, id = q.id)
+                    format!(
+                        r#" ondblclick="editAmaAnswer({id}, this)" title="双击编辑回答" style="cursor:pointer;""#,
+                        id = q.id
+                    )
                 } else {
                     String::new()
                 };

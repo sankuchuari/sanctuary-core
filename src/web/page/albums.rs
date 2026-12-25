@@ -1,26 +1,15 @@
 //! 相册画廊页（`/albums`）与相册详情页（`/album/:id`）。
 
 #[allow(unused_imports)]
-use crate::{
-    AppState,
-    config::load_zone_setting,
-    content_db, db,
-    live::LiveSession,
-};
+use super::{cards::*, common::*, markdown::*, shell::*, shell_css_asset, shell_js_asset};
+#[allow(unused_imports)]
+use crate::{AppState, config::load_zone_setting, content_db, db, live::LiveSession};
 #[allow(unused_imports)]
 use axum::{
     Json,
     extract::{Path, Query, State},
     http::{HeaderMap, header},
     response::{Html, IntoResponse, Redirect, Response},
-};
-#[allow(unused_imports)]
-use super::{
-    cards::*,
-    common::*,
-    markdown::*,
-    shell::*,
-    shell_css_asset, shell_js_asset,
 };
 
 /// 4. 相册列表页 `/albums`（含 3 天内上传新图右上角 `New!` 角标 + 博主专属相册回收站）
@@ -210,9 +199,9 @@ pub async fn albums_page(State(state): State<AppState>, headers: HeaderMap) -> H
 
         let modal = format!(
             r#"
-            <div id="albumTrashModal" onclick="if(event.target===this)closeAlbumTrashModal()"
+            <div id="albumTrashModal" data-sc-dialog="album-trash" role="dialog" aria-modal="true" onclick="if(event.target===this)closeAlbumTrashModal()"
                  style="display:none;position:fixed;inset:0;z-index:200;background:rgba(0,0,0,0.62);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);align-items:center;justify-content:center;padding:20px;">
-              <div class="m3-card" style="width:100%;max-width:460px;max-height:80vh;display:flex;flex-direction:column;margin:0;padding:22px;border-radius:28px;box-shadow:0 16px 40px rgba(0,0,0,0.36);">
+              <div class="m3-card" data-sc-dialog-panel style="width:100%;max-width:460px;max-height:80vh;display:flex;flex-direction:column;margin:0;padding:22px;border-radius:28px;box-shadow:0 16px 40px rgba(0,0,0,0.36);">
                 <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;">
                   <div>
                     <div style="font-size:18px;font-weight:700;">相册回收站</div>
@@ -416,8 +405,15 @@ pub async fn album_detail_page(
         false
     };
     let album_like_btn = render_like_pill_btn("album", album.id, album.likes, album_liked);
-    let comments_section_html =
-        render_comments_section("album", album.id, &comments, can_comment, current_username, current_user_id, is_owner);
+    let comments_section_html = render_comments_section(
+        "album",
+        album.id,
+        &comments,
+        can_comment,
+        current_username,
+        current_user_id,
+        is_owner,
+    );
 
     // 序列化每张图片的元数据供前端灯箱使用
     let lightbox_items_json: String = {
@@ -554,12 +550,12 @@ pub async fn album_detail_page(
         </div>
 
         <!-- 图片查看灯箱 -->
-        <div id="photoLightbox" class="photo-lightbox-backdrop" onclick="if(event.target===this)closePhotoLightbox()">
+        <div id="photoLightbox" class="photo-lightbox-backdrop" data-sc-dialog="lightbox" role="dialog" aria-modal="true" onclick="if(event.target===this)closePhotoLightbox()">
           <button type="button" class="lb-close-btn" onclick="closePhotoLightbox()" aria-label="关闭">×</button>
           <button type="button" id="lbPrevBtn" class="lb-nav-btn lb-prev" onclick="stepPhotoLightbox(-1)" aria-label="上一张"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button>
           <button type="button" id="lbNextBtn" class="lb-nav-btn lb-next" onclick="stepPhotoLightbox(1)" aria-label="下一张"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
 
-          <div id="lbStageCard" class="lb-stage-card">
+          <div id="lbStageCard" class="lb-stage-card" data-sc-dialog-panel>
             <div id="lbMediaSlot"></div>
             <div class="lb-bottom-gradient"></div>
             <div id="lbDescZone" class="lb-desc-zone" title="{desc_hint}">
@@ -590,7 +586,11 @@ pub async fn album_detail_page(
         album_like_btn = album_like_btn,
         comments_section_html = comments_section_html,
         photos_html = photos_html,
-        desc_hint = if is_owner { "点击编辑图片描述" } else { "" },
+        desc_hint = if is_owner {
+            "点击编辑图片描述"
+        } else {
+            ""
+        },
         safe_lightbox_script = safe_lightbox_script,
         owner_manage_modal_and_js = owner_manage_modal_and_js,
         fab = fab,

@@ -1,11 +1,7 @@
 //! 访客注册/登录/登出、用户名查重、头像上传与 X 第三方登录绑定。
 
 use super::{cookie_secure_attr, current_user};
-use crate::{
-    AppState, config,
-    config::USER_SOURCE_DIR,
-    content_db, db,
-};
+use crate::{AppState, config, config::USER_SOURCE_DIR, content_db, db};
 use axum::{
     Json,
     extract::{Multipart, Query, State},
@@ -30,7 +26,6 @@ pub(crate) struct CheckUserResp {
     exists: bool,
 }
 
-
 pub(crate) async fn check_username_api(
     State(state): State<AppState>,
     Query(q): Query<CheckUserQuery>,
@@ -43,8 +38,11 @@ pub(crate) async fn check_username_api(
     Json(CheckUserResp { exists })
 }
 
-
-async fn save_user_avatar(pool: &SqlitePool, uid: &str, bytes: &[u8]) -> Result<String, &'static str> {
+async fn save_user_avatar(
+    pool: &SqlitePool,
+    uid: &str,
+    bytes: &[u8],
+) -> Result<String, &'static str> {
     let user_dir = PathBuf::from(USER_SOURCE_DIR).join(uid);
     fs::create_dir_all(&user_dir)
         .await
@@ -163,8 +161,10 @@ pub(crate) async fn login_submit(
                 token,
                 cookie_secure_attr()
             );
-            res.headers_mut()
-                .insert(header::SET_COOKIE, HeaderValue::from_str(&cookie_val).unwrap());
+            res.headers_mut().insert(
+                header::SET_COOKIE,
+                HeaderValue::from_str(&cookie_val).unwrap(),
+            );
             res
         }
         Err(msg) => (StatusCode::BAD_REQUEST, msg).into_response(),
@@ -177,11 +177,12 @@ pub(crate) async fn logout_action() -> Response {
         "sanctuary_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0{}",
         cookie_secure_attr()
     );
-    res.headers_mut()
-        .insert(header::SET_COOKIE, HeaderValue::from_str(&cookie_val).unwrap());
+    res.headers_mut().insert(
+        header::SET_COOKIE,
+        HeaderValue::from_str(&cookie_val).unwrap(),
+    );
     res
 }
-
 
 #[derive(Deserialize)]
 pub(crate) struct SupabaseXAuthReq {
@@ -196,127 +197,147 @@ async fn verify_supabase_x_token(
         return Err("缺少认证令牌".into());
     }
 
-    tokio::task::spawn_blocking(move || -> Result<(String, String, String, String), String> {
-        let base_url = config::supabase_url();
-        let api_key = config::supabase_publishable_key();
-        if base_url.is_empty() || api_key.is_empty() {
-            return Err("未在 setting.json 中配置 supabase_url 或 supabase_publishable_key".into());
-        }
-        let endpoint = format!("{}/auth/v1/user", base_url);
-        let auth_header = format!("Authorization: Bearer {}", token);
-        let apikey_header = format!("apikey: {}", api_key);
-        let out = crate::core::new_background_command("curl")
-            .args([
-                "-sS",
-                "--max-time",
-                "8",
-                "-H",
-                &apikey_header,
-                "-H",
-                &auth_header,
-                &endpoint,
-            ])
-            .output()
-            .map_err(|e| format!("网络校验失败: {}", e))?;
-
-        if !out.status.success() {
-            return Err("无法连接到 Supabase 认证服务".into());
-        }
-        let val: serde_json::Value =
-            serde_json::from_slice(&out.stdout).map_err(|_| "认证响应解析失败".to_string())?;
-        if let Some(err_msg) = val.get("msg").or_else(|| val.get("error_description")).or_else(|| val.get("message")).and_then(|v| v.as_str()) {
-            if val.get("id").is_none() {
-                return Err(format!("认证失败: {}", err_msg));
+    tokio::task::spawn_blocking(
+        move || -> Result<(String, String, String, String), String> {
+            let base_url = config::supabase_url();
+            let api_key = config::supabase_publishable_key();
+            if base_url.is_empty() || api_key.is_empty() {
+                return Err(
+                    "未在 setting.json 中配置 supabase_url 或 supabase_publishable_key".into(),
+                );
             }
-        }
+            let endpoint = format!("{}/auth/v1/user", base_url);
+            let auth_header = format!("Authorization: Bearer {}", token);
+            let apikey_header = format!("apikey: {}", api_key);
+            let out = crate::core::new_background_command("curl")
+                .args([
+                    "-sS",
+                    "--max-time",
+                    "8",
+                    "-H",
+                    &apikey_header,
+                    "-H",
+                    &auth_header,
+                    &endpoint,
+                ])
+                .output()
+                .map_err(|e| format!("网络校验失败: {}", e))?;
 
-        let supa_uid = val.get("id").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-        let meta = val.get("user_metadata").cloned().unwrap_or(serde_json::Value::Null);
-
-        let mut x_uid = String::new();
-        let mut screen_name = meta
-            .get("user_name")
-            .or_else(|| meta.get("preferred_username"))
-            .or_else(|| meta.get("screen_name"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .trim()
-            .trim_start_matches('@')
-            .to_string();
-        let mut display_name = meta
-            .get("full_name")
-            .or_else(|| meta.get("name"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .trim()
-            .to_string();
-        let mut photo_url = meta
-            .get("avatar_url")
-            .or_else(|| meta.get("picture"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .trim()
-            .to_string();
-
-        if let Some(identities) = val.get("identities").and_then(|v| v.as_array()) {
-            for ident in identities {
-                let provider = ident.get("provider").and_then(|v| v.as_str()).unwrap_or("");
-                if provider == "x" || provider == "twitter" {
-                    let id_data = ident.get("identity_data").cloned().unwrap_or(serde_json::Value::Null);
-                    let pid = ident
-                        .get("id")
-                        .and_then(|v| v.as_str())
-                        .or_else(|| id_data.get("provider_id").and_then(|v| v.as_str()))
-                        .or_else(|| id_data.get("sub").and_then(|v| v.as_str()))
-                        .unwrap_or("")
-                        .trim();
-                    if !pid.is_empty() {
-                        x_uid = pid.to_string();
-                    }
-                    if screen_name.is_empty() {
-                        if let Some(sn) = id_data
-                            .get("user_name")
-                            .or_else(|| id_data.get("preferred_username"))
-                            .or_else(|| id_data.get("screen_name"))
-                            .and_then(|v| v.as_str())
-                        {
-                            screen_name = sn.trim().trim_start_matches('@').to_string();
-                        }
-                    }
-                    if display_name.is_empty() {
-                        if let Some(dn) = id_data
-                            .get("full_name")
-                            .or_else(|| id_data.get("name"))
-                            .and_then(|v| v.as_str())
-                        {
-                            display_name = dn.trim().to_string();
-                        }
-                    }
-                    if photo_url.is_empty() {
-                        if let Some(pu) = id_data
-                            .get("avatar_url")
-                            .or_else(|| id_data.get("picture"))
-                            .and_then(|v| v.as_str())
-                        {
-                            photo_url = pu.trim().to_string();
-                        }
-                    }
-                    break;
+            if !out.status.success() {
+                return Err("无法连接到 Supabase 认证服务".into());
+            }
+            let val: serde_json::Value =
+                serde_json::from_slice(&out.stdout).map_err(|_| "认证响应解析失败".to_string())?;
+            if let Some(err_msg) = val
+                .get("msg")
+                .or_else(|| val.get("error_description"))
+                .or_else(|| val.get("message"))
+                .and_then(|v| v.as_str())
+            {
+                if val.get("id").is_none() {
+                    return Err(format!("认证失败: {}", err_msg));
                 }
             }
-        }
 
-        if x_uid.is_empty() {
-            x_uid = supa_uid;
-        }
-        if x_uid.is_empty() {
-            return Err("未获取到有效的 X 账号 ID".into());
-        }
-        if screen_name.is_empty() {
-            screen_name = display_name.clone();
-        }
-        Ok((x_uid, screen_name, display_name, photo_url))
-    })
+            let supa_uid = val
+                .get("id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let meta = val
+                .get("user_metadata")
+                .cloned()
+                .unwrap_or(serde_json::Value::Null);
+
+            let mut x_uid = String::new();
+            let mut screen_name = meta
+                .get("user_name")
+                .or_else(|| meta.get("preferred_username"))
+                .or_else(|| meta.get("screen_name"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .trim_start_matches('@')
+                .to_string();
+            let mut display_name = meta
+                .get("full_name")
+                .or_else(|| meta.get("name"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let mut photo_url = meta
+                .get("avatar_url")
+                .or_else(|| meta.get("picture"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+
+            if let Some(identities) = val.get("identities").and_then(|v| v.as_array()) {
+                for ident in identities {
+                    let provider = ident.get("provider").and_then(|v| v.as_str()).unwrap_or("");
+                    if provider == "x" || provider == "twitter" {
+                        let id_data = ident
+                            .get("identity_data")
+                            .cloned()
+                            .unwrap_or(serde_json::Value::Null);
+                        let pid = ident
+                            .get("id")
+                            .and_then(|v| v.as_str())
+                            .or_else(|| id_data.get("provider_id").and_then(|v| v.as_str()))
+                            .or_else(|| id_data.get("sub").and_then(|v| v.as_str()))
+                            .unwrap_or("")
+                            .trim();
+                        if !pid.is_empty() {
+                            x_uid = pid.to_string();
+                        }
+                        if screen_name.is_empty() {
+                            if let Some(sn) = id_data
+                                .get("user_name")
+                                .or_else(|| id_data.get("preferred_username"))
+                                .or_else(|| id_data.get("screen_name"))
+                                .and_then(|v| v.as_str())
+                            {
+                                screen_name = sn.trim().trim_start_matches('@').to_string();
+                            }
+                        }
+                        if display_name.is_empty() {
+                            if let Some(dn) = id_data
+                                .get("full_name")
+                                .or_else(|| id_data.get("name"))
+                                .and_then(|v| v.as_str())
+                            {
+                                display_name = dn.trim().to_string();
+                            }
+                        }
+                        if photo_url.is_empty() {
+                            if let Some(pu) = id_data
+                                .get("avatar_url")
+                                .or_else(|| id_data.get("picture"))
+                                .and_then(|v| v.as_str())
+                            {
+                                photo_url = pu.trim().to_string();
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
+
+            if x_uid.is_empty() {
+                x_uid = supa_uid;
+            }
+            if x_uid.is_empty() {
+                return Err("未获取到有效的 X 账号 ID".into());
+            }
+            if screen_name.is_empty() {
+                screen_name = display_name.clone();
+            }
+            Ok((x_uid, screen_name, display_name, photo_url))
+        },
+    )
     .await
     .map_err(|_| "校验任务异常".to_string())?
 }
@@ -334,16 +355,21 @@ pub(crate) async fn api_auth_x(
             Err(e) => return (StatusCode::BAD_REQUEST, e).into_response(),
         };
 
-    match db::login_or_register_with_x(&state.pool, &x_uid, &x_handle, &display_name, &avatar_url).await {
+    match db::login_or_register_with_x(&state.pool, &x_uid, &x_handle, &display_name, &avatar_url)
+        .await
+    {
         Ok((_uid, token, _is_new)) => {
-            let mut res = Json(serde_json::json!({ "ok": true, "x_handle": x_handle })).into_response();
+            let mut res =
+                Json(serde_json::json!({ "ok": true, "x_handle": x_handle })).into_response();
             let cookie_val = format!(
                 "sanctuary_session={}; Path=/; HttpOnly; SameSite=Lax{}",
                 token,
                 cookie_secure_attr()
             );
-            res.headers_mut()
-                .insert(header::SET_COOKIE, HeaderValue::from_str(&cookie_val).unwrap());
+            res.headers_mut().insert(
+                header::SET_COOKIE,
+                HeaderValue::from_str(&cookie_val).unwrap(),
+            );
             res
         }
         Err(msg) => (StatusCode::BAD_REQUEST, msg).into_response(),

@@ -11,15 +11,55 @@
       const dot = document.getElementById('sanctuaryCursorDot');
       const ring = document.getElementById('sanctuaryCursorRing');
       if (!dot || !ring) return;
-      document.documentElement.classList.add('has-custom-cursor');
+
+      const isMotionReduced = () => {
+        if (typeof window.__isSanctuaryMotionReduced === 'function') {
+          return !!window.__isSanctuaryMotionReduced();
+        }
+        return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+      };
 
       let mx = -100, my = -100;
       let rx = -100, ry = -100;
       let lastTs = 0;
       let visible = false;
+      let cursorActive = false;
+      let cursorRafId = 0;
       const HOVER_SEL = 'a, button, [role="button"], input, textarea, select, label, .m3-media-tile, .qz-media-tile, .mp-track-row, .m3-lb-dot, .album-card, .photo-tile';
 
+      const disableCustomCursor = () => {
+        cursorActive = false;
+        if (cursorRafId) {
+          cancelAnimationFrame(cursorRafId);
+          cursorRafId = 0;
+        }
+        lastTs = 0;
+        visible = false;
+        document.documentElement.classList.remove('has-custom-cursor');
+        dot.style.opacity = '0';
+        ring.style.opacity = '0';
+      };
+
+      const enableCustomCursor = () => {
+        if (cursorActive) return;
+        cursorActive = true;
+        document.documentElement.classList.add('has-custom-cursor');
+        if (!document.hidden && !cursorRafId) {
+          lastTs = 0;
+          cursorRafId = requestAnimationFrame(tickCursor);
+        }
+      };
+
+      const syncCursorMotion = () => {
+        if (isMotionReduced()) {
+          disableCustomCursor();
+        } else {
+          enableCustomCursor();
+        }
+      };
+
       document.addEventListener('mousemove', (e) => {
+        if (!cursorActive) return;
         mx = e.clientX;
         my = e.clientY;
         dot.style.transform = `translate3d(${mx}px, ${my}px, 0) translate(-50%, -50%)`;
@@ -41,15 +81,21 @@
       });
 
       document.addEventListener('mousedown', () => {
+        if (!cursorActive) return;
         ring.classList.add('pressing');
         dot.style.transform = `translate3d(${mx}px, ${my}px, 0) translate(-50%, -50%) scale(0.8)`;
       });
       document.addEventListener('mouseup', () => {
+        if (!cursorActive) return;
         ring.classList.remove('pressing');
         dot.style.transform = `translate3d(${mx}px, ${my}px, 0) translate(-50%, -50%)`;
       });
 
       function tickCursor(ts) {
+        if (!cursorActive || isMotionReduced()) {
+          disableCustomCursor();
+          return;
+        }
         const dt = lastTs ? Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000)) : 1 / 120;
         lastTs = ts;
         if (visible) {
@@ -72,15 +118,15 @@
             ring.style.filter = 'none';
           }
         }
-        if (!document.hidden) {
+        if (!document.hidden && cursorActive) {
           cursorRafId = requestAnimationFrame(tickCursor);
         } else {
           cursorRafId = 0;
         }
       }
-      let cursorRafId = 0;
+
       document.addEventListener('visibilitychange', () => {
-        if (document.hidden) {
+        if (document.hidden || !cursorActive || isMotionReduced()) {
           if (cursorRafId) {
             cancelAnimationFrame(cursorRafId);
             cursorRafId = 0;
@@ -91,7 +137,13 @@
           cursorRafId = requestAnimationFrame(tickCursor);
         }
       });
-      if (!document.hidden) {
-        cursorRafId = requestAnimationFrame(tickCursor);
+
+      if (window.MutationObserver) {
+        const mo = new MutationObserver(() => {
+          syncCursorMotion();
+        });
+        mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-motion'] });
       }
+
+      syncCursorMotion();
     })();

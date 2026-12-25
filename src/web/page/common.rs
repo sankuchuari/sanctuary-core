@@ -1,25 +1,15 @@
 //! 公共页面渲染工具函数：HTML 转义、UTC+8 时间格式化、媒体/外链图片 URL 处理、会话鉴权与社交图标映射。
 
 #[allow(unused_imports)]
-use crate::{
-    AppState,
-    config::load_zone_setting,
-    content_db, db,
-    live::LiveSession,
-};
+use super::{cards::*, markdown::*, shell::*, shell_css_asset, shell_js_asset};
+#[allow(unused_imports)]
+use crate::{AppState, config::load_zone_setting, content_db, db, live::LiveSession};
 #[allow(unused_imports)]
 use axum::{
     Json,
     extract::{Path, Query, State},
     http::{HeaderMap, header},
     response::{Html, IntoResponse, Redirect, Response},
-};
-#[allow(unused_imports)]
-use super::{
-    cards::*,
-    markdown::*,
-    shell::*,
-    shell_css_asset, shell_js_asset,
 };
 
 pub(super) fn format_photo_ts(ts: i64) -> String {
@@ -47,14 +37,23 @@ pub(super) fn is_video_url(url: &str) -> bool {
 }
 
 pub(super) fn video_poster_url(url: &str) -> Option<String> {
-    let clean = url.split('#').next().unwrap_or(url).split('?').next().unwrap_or(url).trim();
+    let clean = url
+        .split('#')
+        .next()
+        .unwrap_or(url)
+        .split('?')
+        .next()
+        .unwrap_or(url)
+        .trim();
     if !clean.starts_with("/zone_source/") {
         return None;
     }
     let mut enc = String::with_capacity(clean.len() + 16);
     for b in clean.bytes() {
         match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => enc.push(b as char),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                enc.push(b as char)
+            }
             _ => enc.push_str(&format!("%{:02X}", b)),
         }
     }
@@ -134,7 +133,9 @@ pub(super) fn owner_avatar_thumb_url(filename: &str) -> String {
     let mut enc = String::with_capacity(filename.len() + 16);
     for b in filename.trim().bytes() {
         match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => enc.push(b as char),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                enc.push(b as char)
+            }
             _ => enc.push_str(&format!("%{:02X}", b)),
         }
     }
@@ -145,7 +146,9 @@ pub(super) fn url_encode_component(raw: &str) -> String {
     let mut enc = String::with_capacity(raw.len() + 16);
     for b in raw.bytes() {
         match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => enc.push(b as char),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                enc.push(b as char)
+            }
             _ => enc.push_str(&format!("%{:02X}", b)),
         }
     }
@@ -192,7 +195,14 @@ pub(super) fn feed_image_thumb_url(url: &str) -> String {
     if !is_thumbable {
         return escape_html(trimmed);
     }
-    let clean = trimmed.split('#').next().unwrap_or(trimmed).split('?').next().unwrap_or(trimmed).trim();
+    let clean = trimmed
+        .split('#')
+        .next()
+        .unwrap_or(trimmed)
+        .split('?')
+        .next()
+        .unwrap_or(trimmed)
+        .trim();
     format!("/api/thumb?src={}&v=3", url_encode_component(clean))
 }
 
@@ -211,9 +221,7 @@ pub(super) fn strip_tco_links(text: &str) -> String {
                 idx += ch.len_utf8();
                 continue;
             }
-            let tok_end = rest
-                .find(|c: char| c.is_whitespace())
-                .unwrap_or(rest.len());
+            let tok_end = rest.find(|c: char| c.is_whitespace()).unwrap_or(rest.len());
             let token = &rest[..tok_end];
             let lower = token.to_ascii_lowercase();
             if lower.starts_with("https://t.co/") || lower.starts_with("http://t.co/") {
@@ -224,7 +232,11 @@ pub(super) fn strip_tco_links(text: &str) -> String {
             idx += tok_end;
         }
         if removed_any {
-            out.push(rebuilt.trim_end_matches(|c: char| c == ' ' || c == '\t').to_string());
+            out.push(
+                rebuilt
+                    .trim_end_matches(|c: char| c == ' ' || c == '\t')
+                    .to_string(),
+            );
         } else {
             out.push(rebuilt);
         }
@@ -346,7 +358,11 @@ pub(super) fn utc8_ym_end_ts(ym: &str) -> Option<i64> {
     if !(1..=12).contains(&month) {
         return None;
     }
-    let (next_y, next_m) = if month == 12 { (year + 1, 1) } else { (year, month + 1) };
+    let (next_y, next_m) = if month == 12 {
+        (year + 1, 1)
+    } else {
+        (year, month + 1)
+    };
     let naive = chrono::NaiveDate::from_ymd_opt(next_y, next_m, 1)?.and_hms_opt(0, 0, 0)?;
     // UTC+8 -> UTC
     Some(naive.and_utc().timestamp() - 8 * 3600)
@@ -386,7 +402,10 @@ pub(super) fn format_iso8601_utc8(ts: i64) -> String {
     let mm = (rem % 3600) / 60;
     let ss = rem % 60;
     let (y, m, d) = utc8_ymd(ts);
-    format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}+08:00", y, m, d, hh, mm, ss)
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}+08:00",
+        y, m, d, hh, mm, ss
+    )
 }
 
 #[allow(dead_code)]
@@ -401,9 +420,16 @@ pub(super) fn social_icon_svg_or_m3(raw_url: &str) -> String {
     if u.starts_with("mailto:") {
         return r#"<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>"#.to_string();
     }
-    let host = u.split_once("://").map(|(_, rest)| rest).unwrap_or(&u)
-        .split('/').next().unwrap_or("")
-        .split(':').next().unwrap_or("");
+    let host = u
+        .split_once("://")
+        .map(|(_, rest)| rest)
+        .unwrap_or(&u)
+        .split('/')
+        .next()
+        .unwrap_or("")
+        .split(':')
+        .next()
+        .unwrap_or("");
     let parts: Vec<&str> = host.split('.').collect();
     let has = |k: &str| parts.iter().any(|&p| p == k);
 
@@ -454,7 +480,9 @@ pub(super) fn social_icon_svg_or_m3(raw_url: &str) -> String {
         let mut encoded = String::new();
         for b in raw_url.trim().as_bytes() {
             match b {
-                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => encoded.push(*b as char),
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                    encoded.push(*b as char)
+                }
                 _ => encoded.push_str(&format!("%{:02X}", b)),
             }
         }

@@ -32,7 +32,7 @@ pub use schema::*;
 pub use sync_store::*;
 
 use crate::config::ZONE_SOURCE_DIR;
-use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use std::{
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
@@ -60,7 +60,11 @@ pub(super) async fn write_empty_comments_json(dir: &Path) -> Result<(), String> 
         .map_err(|e| e.to_string())
 }
 
-pub(super) async fn save_base64_images(dir: &Path, url_prefix: &str, images_b64: &[String]) -> Result<Vec<String>, String> {
+pub(super) async fn save_base64_images(
+    dir: &Path,
+    url_prefix: &str,
+    images_b64: &[String],
+) -> Result<Vec<String>, String> {
     let mut urls = Vec::with_capacity(images_b64.len());
 
     for (idx, b64) in images_b64.iter().enumerate() {

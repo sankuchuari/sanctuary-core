@@ -1,12 +1,9 @@
 //! 服务端 Markdown 渲染器：Front-Matter 解析、目录大纲生成、HTML 白名单清洗与纯文本摘要提取。
 
 #[allow(unused_imports)]
-use crate::{
-    AppState,
-    config::load_zone_setting,
-    content_db, db,
-    live::LiveSession,
-};
+use super::{cards::*, common::*, shell::*, shell_css_asset, shell_js_asset};
+#[allow(unused_imports)]
+use crate::{AppState, config::load_zone_setting, content_db, db, live::LiveSession};
 #[allow(unused_imports)]
 use axum::{
     Json,
@@ -14,19 +11,12 @@ use axum::{
     http::{HeaderMap, header},
     response::{Html, IntoResponse, Redirect, Response},
 };
-#[allow(unused_imports)]
-use super::{
-    cards::*,
-    common::*,
-    shell::*,
-    shell_css_asset, shell_js_asset,
-};
 
 pub(super) struct DiaryFrontMatter {
     pub(super) title: String,
     pub(super) summary: String, // 优先读取 description，兼容 summary
     pub(super) tags: Vec<String>,
-    pub(super) body: String,    // 剥离 YAML Front Matter 后的正文
+    pub(super) body: String, // 剥离 YAML Front Matter 后的正文
 }
 
 pub(super) fn parse_diary_front_matter(markdown: &str, fallback_id: i64) -> DiaryFrontMatter {
@@ -42,7 +32,10 @@ pub(super) fn parse_diary_front_matter(markdown: &str, fallback_id: i64) -> Diar
         if let Some(end_idx) = rest.find("\n---") {
             let yaml_block = &rest[..end_idx];
             let after_yaml = &rest[end_idx + 4..];
-            body = after_yaml.strip_prefix('\n').unwrap_or(after_yaml).to_string();
+            body = after_yaml
+                .strip_prefix('\n')
+                .unwrap_or(after_yaml)
+                .to_string();
 
             let mut in_tags_list = false;
             for raw_line in yaml_block.lines() {
@@ -86,7 +79,9 @@ pub(super) fn parse_diary_front_matter(markdown: &str, fallback_id: i64) -> Diar
                                 let inner = val.trim_start_matches('[').trim_end_matches(']');
                                 tags = inner
                                     .split(|c| c == ',' || c == '，')
-                                    .map(|s| s.trim().trim_matches('"').trim_matches('\'').to_string())
+                                    .map(|s| {
+                                        s.trim().trim_matches('"').trim_matches('\'').to_string()
+                                    })
                                     .filter(|s| !s.is_empty())
                                     .collect();
                             }
@@ -169,7 +164,7 @@ pub(super) fn build_log_toc_aside(markdown_body: &str) -> String {
 
     format!(
         r#"
-        <aside class="logs-timeline-aside">
+        <aside class="logs-timeline-aside" data-sc-sidebar="expanded" data-sc-sidebar-kind="toc" data-sc-reader-toc>
           <div style="font-size:11.5px;font-weight:700;letter-spacing:1.4px;color:var(--md-sys-color-outline);margin-bottom:10px;padding-left:14px;">CONTENTS</div>
           <nav class="tl-nav-list" id="logTocNav">
             <div class="tl-progress-track">
@@ -199,9 +194,7 @@ pub(super) fn strip_qzone_hidden_placeholders(raw: &str) -> String {
         if bytes[pos] == b'<'
             && pos + 4 <= len
             && bytes[pos..pos + 4].eq_ignore_ascii_case(b"<div")
-            && (pos + 4 == len
-                || bytes[pos + 4].is_ascii_whitespace()
-                || bytes[pos + 4] == b'>')
+            && (pos + 4 == len || bytes[pos + 4].is_ascii_whitespace() || bytes[pos + 4] == b'>')
         {
             if let Some(gt_rel) = raw[pos..].find('>') {
                 let open_end = pos + gt_rel + 1;
@@ -283,14 +276,18 @@ pub(super) fn strip_trailing_nbsp_html(raw: &str) -> String {
 
 pub(super) fn sanitize_embed_html_ssr(raw: &str) -> String {
     let mut s = strip_trailing_nbsp_html(&strip_qzone_hidden_placeholders(raw));
-    for tag in ["script", "object", "embed", "applet", "base", "meta", "link", "form"] {
+    for tag in [
+        "script", "object", "embed", "applet", "base", "meta", "link", "form",
+    ] {
         let open_pat = format!("<{} ", tag);
         let open_pat2 = format!("<{}>", tag);
         let close_pat = format!("</{}>", tag);
         loop {
             let lower = s.to_ascii_lowercase();
             let pos = lower.find(&open_pat).or_else(|| lower.find(&open_pat2));
-            let Some(start) = pos else { break; };
+            let Some(start) = pos else {
+                break;
+            };
             if let Some(rel_end) = lower[start..].find(&close_pat) {
                 let end = start + rel_end + close_pat.len();
                 s.replace_range(start..end, "");
@@ -353,10 +350,43 @@ pub(super) fn sanitize_embed_html_ssr(raw: &str) -> String {
 pub(super) fn is_safe_inline_html_tag(tag_name: &str) -> bool {
     matches!(
         tag_name,
-        "a" | "abbr" | "b" | "bdi" | "bdo" | "big" | "br" | "center" | "cite" | "code"
-            | "data" | "del" | "dfn" | "div" | "em" | "font" | "hr" | "i" | "img" | "ins"
-            | "kbd" | "mark" | "p" | "q" | "rp" | "rt" | "ruby" | "s" | "samp" | "small"
-            | "span" | "strong" | "sub" | "sup" | "time" | "u" | "var" | "wbr"
+        "a" | "abbr"
+            | "b"
+            | "bdi"
+            | "bdo"
+            | "big"
+            | "br"
+            | "center"
+            | "cite"
+            | "code"
+            | "data"
+            | "del"
+            | "dfn"
+            | "div"
+            | "em"
+            | "font"
+            | "hr"
+            | "i"
+            | "img"
+            | "ins"
+            | "kbd"
+            | "mark"
+            | "p"
+            | "q"
+            | "rp"
+            | "rt"
+            | "ruby"
+            | "s"
+            | "samp"
+            | "small"
+            | "span"
+            | "strong"
+            | "sub"
+            | "sup"
+            | "time"
+            | "u"
+            | "var"
+            | "wbr"
     )
 }
 
@@ -408,7 +438,8 @@ pub(super) fn is_md_table_sep(line: &str) -> bool {
     if !t.contains('|') || !t.contains('-') {
         return false;
     }
-    t.chars().all(|c| c == '|' || c == '-' || c == ':' || c.is_whitespace())
+    t.chars()
+        .all(|c| c == '|' || c == '-' || c == ':' || c.is_whitespace())
 }
 
 pub(super) fn parse_md_table_row(row: &str) -> Vec<String> {
@@ -732,7 +763,10 @@ pub(super) fn render_markdown_ssr(md: &str) -> String {
         }
 
         if let Some(rest) = t.strip_prefix("#### ") {
-            out.push_str(&format!("<h4>{}</h4>", render_inline_markdown_ssr(rest.trim())));
+            out.push_str(&format!(
+                "<h4>{}</h4>",
+                render_inline_markdown_ssr(rest.trim())
+            ));
             i += 1;
             continue;
         }
@@ -780,7 +814,10 @@ pub(super) fn render_markdown_ssr(md: &str) -> String {
         }
 
         if let Some(rest) = raw.strip_prefix("> ") {
-            out.push_str(&format!("<blockquote>{}</blockquote>", render_inline_markdown_ssr(rest)));
+            out.push_str(&format!(
+                "<blockquote>{}</blockquote>",
+                render_inline_markdown_ssr(rest)
+            ));
             i += 1;
             continue;
         }
@@ -788,7 +825,10 @@ pub(super) fn render_markdown_ssr(md: &str) -> String {
         if raw.starts_with("- ") || raw.starts_with("* ") {
             out.push_str(r#"<ul style="margin:6px 0;padding-left:22px;">"#);
             while i < lines.len() && (lines[i].starts_with("- ") || lines[i].starts_with("* ")) {
-                out.push_str(&format!("<li>{}</li>", render_inline_markdown_ssr(&lines[i][2..])));
+                out.push_str(&format!(
+                    "<li>{}</li>",
+                    render_inline_markdown_ssr(&lines[i][2..])
+                ));
                 i += 1;
             }
             out.push_str("</ul>");
@@ -799,7 +839,10 @@ pub(super) fn render_markdown_ssr(md: &str) -> String {
             out.push_str(r#"<ol style="margin:6px 0;padding-left:22px;">"#);
             while i < lines.len() {
                 if let Some(item_txt) = parse_ordered_list_item(lines[i]) {
-                    out.push_str(&format!("<li>{}</li>", render_inline_markdown_ssr(item_txt)));
+                    out.push_str(&format!(
+                        "<li>{}</li>",
+                        render_inline_markdown_ssr(item_txt)
+                    ));
                     i += 1;
                 } else {
                     break;

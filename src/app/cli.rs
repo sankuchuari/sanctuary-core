@@ -41,9 +41,7 @@ pub fn has_gui_environment() -> bool {
                 return false;
             }
         }
-        if std::env::var_os("SSH_CONNECTION").is_some()
-            || std::env::var_os("SSH_TTY").is_some()
-        {
+        if std::env::var_os("SSH_CONNECTION").is_some() || std::env::var_os("SSH_TTY").is_some() {
             return false;
         }
         true
@@ -51,8 +49,8 @@ pub fn has_gui_environment() -> bool {
 
     #[cfg(target_os = "macos")]
     {
-        let is_ssh = std::env::var_os("SSH_CONNECTION").is_some()
-            || std::env::var_os("SSH_TTY").is_some();
+        let is_ssh =
+            std::env::var_os("SSH_CONNECTION").is_some() || std::env::var_os("SSH_TTY").is_some();
         if is_ssh && std::env::var_os("SECURITYSESSIONID").is_none() {
             return false;
         }
@@ -104,9 +102,7 @@ fn read_daemon_state() -> Option<DaemonState> {
 }
 
 /// 在后台 Daemon 进程内启动本地回环 TCP JSON-Line 控制服务，用于接收 CLI 指令。
-pub async fn start_daemon_control_server(
-    shutdown_tx: oneshot::Sender<()>,
-) -> Result<u16, String> {
+pub async fn start_daemon_control_server(shutdown_tx: oneshot::Sender<()>) -> Result<u16, String> {
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
         .map_err(|e| format!("绑定 Daemon 控制端口失败: {}", e))?;
@@ -180,8 +176,7 @@ async fn handle_control_conn(
     let (read_half, mut write_half) = stream.into_split();
     let mut reader = tokio::io::BufReader::new(read_half);
     let mut line = String::new();
-    let read_res =
-        tokio::time::timeout(Duration::from_secs(10), reader.read_line(&mut line)).await;
+    let read_res = tokio::time::timeout(Duration::from_secs(10), reader.read_line(&mut line)).await;
     let Ok(Ok(n)) = read_res else {
         return;
     };
@@ -193,9 +188,7 @@ async fn handle_control_conn(
         Ok(v) => v,
         Err(e) => {
             let resp = json!({ "ok": false, "error": format!("invalid json: {}", e) });
-            let _ = write_half
-                .write_all(format!("{}\n", resp).as_bytes())
-                .await;
+            let _ = write_half.write_all(format!("{}\n", resp).as_bytes()).await;
             return;
         }
     };
@@ -203,9 +196,7 @@ async fn handle_control_conn(
     let req_token = req.get("token").and_then(|v| v.as_str()).unwrap_or("");
     if req_token != expected_token {
         let resp = json!({ "ok": false, "error": "unauthorized" });
-        let _ = write_half
-            .write_all(format!("{}\n", resp).as_bytes())
-            .await;
+        let _ = write_half.write_all(format!("{}\n", resp).as_bytes()).await;
         return;
     }
 
@@ -337,13 +328,16 @@ async fn handle_control_conn(
         _ => json!({ "ok": false, "error": format!("unknown command: {}", cmd) }),
     };
 
-    let _ = write_half
-        .write_all(format!("{}\n", resp).as_bytes())
-        .await;
+    let _ = write_half.write_all(format!("{}\n", resp).as_bytes()).await;
     let _ = write_half.flush().await;
 }
 
-fn rpc_call(state: &DaemonState, cmd: &str, extra: Value, timeout_secs: u64) -> Result<Value, String> {
+fn rpc_call(
+    state: &DaemonState,
+    cmd: &str,
+    extra: Value,
+    timeout_secs: u64,
+) -> Result<Value, String> {
     let addr = SocketAddr::from(([127, 0, 0, 1], state.control_port));
     let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(3))
         .map_err(|e| format!("无法连接 Daemon 控制端口 {}: {}", state.control_port, e))?;
@@ -428,7 +422,10 @@ fn stop_daemon_process(lang: UiLang) -> Result<(), String> {
     let Some(st) = active_daemon() else {
         println!(
             "{}",
-            lang.tr("后台 Daemon 当前未运行。", "Background daemon is not running.")
+            lang.tr(
+                "后台 Daemon 当前未运行。",
+                "Background daemon is not running."
+            )
         );
         return Ok(());
     };
@@ -438,7 +435,10 @@ fn stop_daemon_process(lang: UiLang) -> Result<(), String> {
         if active_daemon().is_none() {
             println!(
                 "{}",
-                lang.tr("后台 Daemon 已安全停止。", "Background daemon stopped cleanly.")
+                lang.tr(
+                    "后台 Daemon 已安全停止。",
+                    "Background daemon stopped cleanly."
+                )
             );
             return Ok(());
         }
@@ -541,12 +541,19 @@ fn print_status(lang: UiLang) {
                 println!("  Config:    {}", config::setting_json_path().display());
                 println!("  Logs:      {}", logger::log_dir().display());
             }
-            Err(e) => println!("{}: {}", lang.tr("获取状态失败", "Failed to query status"), e),
+            Err(e) => println!(
+                "{}: {}",
+                lang.tr("获取状态失败", "Failed to query status"),
+                e
+            ),
         },
         None => {
             println!(
                 "\n  Daemon: {}",
-                lang.tr("未运行（可选择 [2] 启动）", "Not running (choose [2] to start)")
+                lang.tr(
+                    "未运行（可选择 [2] 启动）",
+                    "Not running (choose [2] to start)"
+                )
             );
         }
     }
@@ -558,7 +565,11 @@ fn handle_qzone_qr_login(lang: UiLang) {
         None => match spawn_daemon_process() {
             Ok(s) => s,
             Err(e) => {
-                println!("{}: {}", lang.tr("无法启动 Daemon", "Failed to start daemon"), e);
+                println!(
+                    "{}: {}",
+                    lang.tr("无法启动 Daemon", "Failed to start daemon"),
+                    e
+                );
                 return;
             }
         },
@@ -593,15 +604,9 @@ fn handle_qzone_qr_login(lang: UiLang) {
                     );
                     break;
                 }
-                let ascii_qr = resp
-                    .get("ascii_qr")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("");
+                let ascii_qr = resp.get("ascii_qr").and_then(|v| v.as_str()).unwrap_or("");
                 let dir = resp.get("dir").and_then(|v| v.as_str()).unwrap_or("/temp");
-                let file_path = resp
-                    .get("file_path")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("");
+                let file_path = resp.get("file_path").and_then(|v| v.as_str()).unwrap_or("");
 
                 println!();
                 println!(
@@ -654,10 +659,7 @@ fn handle_settings_menu() {
         let raw_lang = config::setting_language_raw();
         let setting = config::load_app_setting_fresh();
         println!();
-        println!(
-            "=== {} ===",
-            lang.tr("设置 (Settings)", "Settings")
-        );
+        println!("=== {} ===", lang.tr("设置 (Settings)", "Settings"));
         println!(
             "  [1] {} (current: {} -> {})",
             lang.tr("切换显示语言 (language)", "Change Language (language)"),
@@ -666,25 +668,32 @@ fn handle_settings_menu() {
         );
         println!(
             "  [2] {} (current: {})",
-            lang.tr("修改服务端口 (server_port)", "Change Server Port (server_port)"),
+            lang.tr(
+                "修改服务端口 (server_port)",
+                "Change Server Port (server_port)"
+            ),
             setting.server_port
         );
         println!(
             "  [3] {} (current: {})",
-            lang.tr("修改博主用户名 (owner_username)", "Change Owner Username (owner_username)"),
+            lang.tr(
+                "修改博主用户名 (owner_username)",
+                "Change Owner Username (owner_username)"
+            ),
             setting.owner_username
         );
         println!(
             "  [4] {} (current: {})",
-            lang.tr("查看 setting.json 路径与摘要", "Show setting.json path & summary"),
+            lang.tr(
+                "查看 setting.json 路径与摘要",
+                "Show setting.json path & summary"
+            ),
             config::setting_json_path().display()
         );
-        println!(
-            "  [0] {}",
-            lang.tr("返回主菜单", "Back to Main Menu")
-        );
+        println!("  [0] {}", lang.tr("返回主菜单", "Back to Main Menu"));
 
-        let choice = match prompt_line(lang.tr("请选择操作 [0-4]: ", "Select option [0-4]: ")) {
+        let choice = match prompt_line(lang.tr("请选择操作 [0-4]: ", "Select option [0-4]: "))
+        {
             Ok(v) => v,
             Err(_) => break,
         };
@@ -694,7 +703,9 @@ fn handle_settings_menu() {
                     "  [1] auto ({})\n  [2] zh (中文)\n  [3] en (English)",
                     lang.tr("跟随系统首选语言", "Follow OS language")
                 );
-                if let Ok(sel) = prompt_line(lang.tr("请选择语言 [1-3]: ", "Select language [1-3]: ")) {
+                if let Ok(sel) =
+                    prompt_line(lang.tr("请选择语言 [1-3]: ", "Select language [1-3]: "))
+                {
                     let target = match sel.as_str() {
                         "1" | "auto" => Some("auto"),
                         "2" | "zh" => Some("zh"),
@@ -765,7 +776,10 @@ fn handle_settings_menu() {
                 }
             }
             "4" => {
-                println!("  Path:           {}", config::setting_json_path().display());
+                println!(
+                    "  Path:           {}",
+                    config::setting_json_path().display()
+                );
                 println!("  language:       {}", setting.language);
                 println!("  server_host:    {}", setting.server_host);
                 println!("  server_port:    {}", setting.server_port);
@@ -785,8 +799,8 @@ fn handle_settings_menu() {
 fn update_setting_json_key(key: &str, value: Value) -> Result<(), String> {
     config::ensure_default_config_files();
     let path = config::setting_json_path();
-    let text = std::fs::read_to_string(&path)
-        .unwrap_or_else(|_| config::DEFAULT_SETTING_JSON.to_string());
+    let text =
+        std::fs::read_to_string(&path).unwrap_or_else(|_| config::DEFAULT_SETTING_JSON.to_string());
     let mut root: serde_json::Map<String, Value> = serde_json::from_str(&text)
         .unwrap_or_else(|_| serde_json::from_str(config::DEFAULT_SETTING_JSON).unwrap_or_default());
     root.insert(key.to_string(), value);
@@ -805,14 +819,20 @@ pub fn run_cli_shell() -> Result<(), String> {
     println!(
         "\n==================================================\n  Sanctuary Core v{} ({})\n==================================================",
         env!("CARGO_PKG_VERSION"),
-        init_lang.tr("纯命令行模式 · Daemon/CLI 分离", "CLI Mode · Detached Daemon")
+        init_lang.tr(
+            "纯命令行模式 · Daemon/CLI 分离",
+            "CLI Mode · Detached Daemon"
+        )
     );
 
     match active_daemon() {
         Some(st) => {
             println!(
                 "[OK] {} (PID {}, http://{}:{})",
-                init_lang.tr("已连接到运行中的后台 Daemon", "Connected to running background daemon"),
+                init_lang.tr(
+                    "已连接到运行中的后台 Daemon",
+                    "Connected to running background daemon"
+                ),
                 st.pid,
                 st.server_host,
                 st.server_port
@@ -856,12 +876,12 @@ pub fn run_cli_shell() -> Result<(), String> {
         };
 
         println!();
-        println!(
-            "--- Sanctuary Core CLI [Daemon: {}] ---",
-            daemon_badge
-        );
+        println!("--- Sanctuary Core CLI [Daemon: {}] ---", daemon_badge);
         println!("  [1] {}", lang.tr("查看服务状态", "View Service Status"));
-        println!("  [2] {}", lang.tr("启动 / 重启后台 Daemon", "Start / Restart Daemon"));
+        println!(
+            "  [2] {}",
+            lang.tr("启动 / 重启后台 Daemon", "Start / Restart Daemon")
+        );
         println!("  [3] {}", lang.tr("停止后台 Daemon", "Stop Daemon"));
         println!("  [4] {}", lang.tr("查看最近运行日志", "View Recent Logs"));
         println!(
@@ -871,10 +891,16 @@ pub fn run_cli_shell() -> Result<(), String> {
                 "QZone QR Code Login (Terminal QR + Save PNG to /temp)"
             )
         );
-        println!("  [6] {}", lang.tr("触发全局重扫动态", "Trigger Global Rescan"));
+        println!(
+            "  [6] {}",
+            lang.tr("触发全局重扫动态", "Trigger Global Rescan")
+        );
         println!(
             "  [7] {}",
-            lang.tr("设置（切换中英文语言 / 编辑配置）", "Settings (Change Language / Edit Config)")
+            lang.tr(
+                "设置（切换中英文语言 / 编辑配置）",
+                "Settings (Change Language / Edit Config)"
+            )
         );
         println!(
             "  [8] {}",
@@ -888,7 +914,8 @@ pub fn run_cli_shell() -> Result<(), String> {
             )
         );
 
-        let choice = match prompt_line(lang.tr("请输入选项编号 [0-8]: ", "Enter choice [0-8]: ")) {
+        let choice = match prompt_line(lang.tr("请输入选项编号 [0-8]: ", "Enter choice [0-8]: "))
+        {
             Ok(v) => v,
             Err(_) => break,
         };
@@ -978,7 +1005,10 @@ pub fn run_cli_shell() -> Result<(), String> {
             _ => {
                 println!(
                     "{}",
-                    lang.tr("无效选项，请输入 0-8。", "Invalid choice, please enter 0-8.")
+                    lang.tr(
+                        "无效选项，请输入 0-8。",
+                        "Invalid choice, please enter 0-8."
+                    )
                 );
             }
         }

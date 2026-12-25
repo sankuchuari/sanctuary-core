@@ -1,26 +1,15 @@
 //! 实时直播观看页（`/live`）。
 
 #[allow(unused_imports)]
-use crate::{
-    AppState,
-    config::load_zone_setting,
-    content_db, db,
-    live::LiveSession,
-};
+use super::{cards::*, common::*, markdown::*, shell::*, shell_css_asset, shell_js_asset};
+#[allow(unused_imports)]
+use crate::{AppState, config::load_zone_setting, content_db, db, live::LiveSession};
 #[allow(unused_imports)]
 use axum::{
     Json,
     extract::{Path, Query, State},
     http::{HeaderMap, header},
     response::{Html, IntoResponse, Redirect, Response},
-};
-#[allow(unused_imports)]
-use super::{
-    cards::*,
-    common::*,
-    markdown::*,
-    shell::*,
-    shell_css_asset, shell_js_asset,
 };
 
 /// 7. 直播间页面 `/live`
@@ -92,9 +81,9 @@ fn render_active_live_body(
     let player_script = render_live_player_script(session, default_chat_user);
 
     format!(
-                r##"
+        r##"
                 <section class="live-room-shell">
-                  <div id="liveStage" class="live-room-stage">
+                  <div id="liveStage" class="live-room-stage" data-sc-player="live">
                     <video id="liveVideo" autoplay muted playsinline></video>
                     <div id="liveDanmakuLayer" class="live-danmaku-layer" aria-hidden="true"></div>
                     <div class="live-room-header">
@@ -118,8 +107,8 @@ fn render_active_live_body(
                     <div class="live-status-center">
                       <span class="live-status-badge" id="streamStatus" aria-label="连接中" title="连接中"><svg class="live-spin-svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.22-8.56"/></svg></span>
                     </div>
-                    <div class="live-room-controls-left">
-                      <button type="button" id="livePlayPauseBtn" class="live-icon-btn" aria-label="暂停" title="暂停">
+                    <div class="live-room-controls-left" data-sc-player-controls>
+                      <button type="button" id="livePlayPauseBtn" class="live-icon-btn" data-sc-player-play aria-label="暂停" title="暂停">
                         <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
                       </button>
                       <button type="button" id="liveSyncBtn" class="live-icon-btn" aria-label="同步直播" title="同步直播">
@@ -141,7 +130,7 @@ fn render_active_live_body(
                     </div>
                   </div>
 
-                  <aside class="live-chat-sidebar" aria-label="弹幕列表">
+                  <aside class="live-chat-sidebar" data-sc-sidebar="expanded" data-sc-sidebar-kind="live-chat" aria-label="弹幕列表">
                     <div id="liveChatList" class="live-chat-list">
                       <div id="liveChatEmpty" class="live-chat-empty-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></div>
                       <div id="liveChatMessages" class="live-chat-messages"></div>
@@ -298,7 +287,7 @@ fn render_active_live_body(
 
 fn render_offline_live_body(owner_name: &str) -> String {
     format!(
-            r#"
+        r#"
             <div class="subpage-header">
               <a href="/" class="live-back-icon-btn" aria-label="返回主页" title="返回主页">
                 <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5m7 7-7-7 7-7"/></svg>
@@ -309,7 +298,7 @@ fn render_offline_live_body(owner_name: &str) -> String {
               <span style="font-size:13px;opacity:0.7;">{owner_name}</span>
             </section>
             "#,
-            owner_name = escape_html(owner_name)
+        owner_name = escape_html(owner_name)
     )
 }
 

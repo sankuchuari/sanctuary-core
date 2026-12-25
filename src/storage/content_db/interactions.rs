@@ -21,7 +21,10 @@ fn generate_comment_uid() -> String {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos() as u64;
-    let mut seed = nanos ^ COMMENT_COUNTER.fetch_add(1, Ordering::Relaxed).wrapping_mul(0x9E3779B97F4A7C15);
+    let mut seed = nanos
+        ^ COMMENT_COUNTER
+            .fetch_add(1, Ordering::Relaxed)
+            .wrapping_mul(0x9E3779B97F4A7C15);
     let mut uid = String::with_capacity(12);
     for _ in 0..12 {
         seed ^= seed << 13;
@@ -62,21 +65,20 @@ async fn sync_like_to_target(
         let _ = sqlx::query(
             "DELETE FROM likes WHERE user_id = ?1 AND target_type = ?2 AND target_id = ?3",
         )
-            .bind(user_id)
-            .bind(target_type)
-            .bind(target_id)
-            .execute(pool)
-            .await;
-    }
-
-    let count: (i64,) = sqlx::query_as(
-        "SELECT COUNT(*) FROM likes WHERE target_type = ?1 AND target_id = ?2",
-    )
+        .bind(user_id)
         .bind(target_type)
         .bind(target_id)
-        .fetch_one(pool)
-        .await
-        .map_err(|e| e.to_string())?;
+        .execute(pool)
+        .await;
+    }
+
+    let count: (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM likes WHERE target_type = ?1 AND target_id = ?2")
+            .bind(target_type)
+            .bind(target_id)
+            .fetch_one(pool)
+            .await
+            .map_err(|e| e.to_string())?;
 
     let sql = format!("UPDATE {} SET likes = ?1 WHERE id = ?2", table);
     sqlx::query(&sql)
@@ -100,27 +102,28 @@ pub async fn toggle_like(
     target_type: &str,
     target_id: i64,
 ) -> Result<(i64, bool, Vec<String>), String> {
-    let del_res = sqlx::query(
-        "DELETE FROM likes WHERE user_id = ?1 AND target_type = ?2 AND target_id = ?3",
-    )
-        .bind(user_id)
-        .bind(target_type)
-        .bind(target_id)
-        .execute(pool)
-        .await
-        .map_err(|e| e.to_string())?;
-
-    let liked = if del_res.rows_affected() > 0 {
-        false
-    } else {
-        sqlx::query("INSERT INTO likes (user_id, username, target_type, target_id) VALUES (?1, ?2, ?3, ?4)")
+    let del_res =
+        sqlx::query("DELETE FROM likes WHERE user_id = ?1 AND target_type = ?2 AND target_id = ?3")
             .bind(user_id)
-            .bind(username)
             .bind(target_type)
             .bind(target_id)
             .execute(pool)
             .await
             .map_err(|e| e.to_string())?;
+
+    let liked = if del_res.rows_affected() > 0 {
+        false
+    } else {
+        sqlx::query(
+            "INSERT INTO likes (user_id, username, target_type, target_id) VALUES (?1, ?2, ?3, ?4)",
+        )
+        .bind(user_id)
+        .bind(username)
+        .bind(target_type)
+        .bind(target_id)
+        .execute(pool)
+        .await
+        .map_err(|e| e.to_string())?;
         true
     };
 
@@ -129,11 +132,11 @@ pub async fn toggle_like(
             let count: (i64,) = sqlx::query_as(
                 "SELECT COUNT(*) FROM likes WHERE target_type = ?1 AND target_id = ?2",
             )
-                .bind(target_type)
-                .bind(target_id)
-                .fetch_one(pool)
-                .await
-                .map_err(|e| e.to_string())?;
+            .bind(target_type)
+            .bind(target_id)
+            .fetch_one(pool)
+            .await
+            .map_err(|e| e.to_string())?;
 
             let table = if target_type == "moment" {
                 "moments"
@@ -152,34 +155,39 @@ pub async fn toggle_like(
             let act_ids: Vec<(i64,)> = sqlx::query_as(
                 "SELECT id FROM activities WHERE target_type = ?1 AND target_id = ?2",
             )
-                .bind(target_type)
-                .bind(target_id)
-                .fetch_all(pool)
-                .await
-                .unwrap_or_default();
+            .bind(target_type)
+            .bind(target_id)
+            .fetch_all(pool)
+            .await
+            .unwrap_or_default();
 
             for (act_id,) in act_ids {
-                let _ = sync_like_to_target(pool, user_id, username, "activity", act_id, liked).await;
+                let _ =
+                    sync_like_to_target(pool, user_id, username, "activity", act_id, liked).await;
             }
         }
         "activity" => {
-            let act_row: Option<(String, i64)> = sqlx::query_as(
-                "SELECT target_type, target_id FROM activities WHERE id = ?1",
-            )
-                .bind(target_id)
-                .fetch_optional(pool)
-                .await
-                .map_err(|e| e.to_string())?;
+            let act_row: Option<(String, i64)> =
+                sqlx::query_as("SELECT target_type, target_id FROM activities WHERE id = ?1")
+                    .bind(target_id)
+                    .fetch_optional(pool)
+                    .await
+                    .map_err(|e| e.to_string())?;
 
             if let Some((real_type, real_id)) = act_row {
                 match real_type.as_str() {
                     // 说说 / 日志动态 -> 双向同步回 moment / diary
                     "moment" | "diary" => {
-                        let _ = sync_like_to_target(pool, user_id, username, &real_type, real_id, liked).await;
+                        let _ = sync_like_to_target(
+                            pool, user_id, username, &real_type, real_id, liked,
+                        )
+                        .await;
                     }
                     // 相册动态 -> 单向同步到 album
                     "album" => {
-                        let _ = sync_like_to_target(pool, user_id, username, "album", real_id, liked).await;
+                        let _ =
+                            sync_like_to_target(pool, user_id, username, "album", real_id, liked)
+                                .await;
                     }
                     _ => {}
                 }
@@ -190,10 +198,10 @@ pub async fn toggle_like(
             let count: (i64,) = sqlx::query_as(
                 "SELECT COUNT(*) FROM likes WHERE target_type = 'album' AND target_id = ?1",
             )
-                .bind(target_id)
-                .fetch_one(pool)
-                .await
-                .map_err(|e| e.to_string())?;
+            .bind(target_id)
+            .fetch_one(pool)
+            .await
+            .map_err(|e| e.to_string())?;
 
             sqlx::query("UPDATE albums SET likes = ?1 WHERE id = ?2")
                 .bind(count.0)
@@ -206,10 +214,10 @@ pub async fn toggle_like(
             let count: (i64,) = sqlx::query_as(
                 "SELECT COUNT(*) FROM likes WHERE target_type = 'ama' AND target_id = ?1",
             )
-                .bind(target_id)
-                .fetch_one(pool)
-                .await
-                .map_err(|e| e.to_string())?;
+            .bind(target_id)
+            .fetch_one(pool)
+            .await
+            .map_err(|e| e.to_string())?;
 
             sqlx::query("UPDATE ama_questions SET likes = ?1 WHERE id = ?2")
                 .bind(count.0)
@@ -249,11 +257,11 @@ pub async fn toggle_like(
         "activity" => sqlx::query_as::<_, (i64,)>(
             "SELECT COUNT(*) FROM likes WHERE target_type = 'activity' AND target_id = ?1",
         )
-            .bind(target_id)
-            .fetch_one(pool)
-            .await
-            .map(|r| r.0)
-            .unwrap_or(0),
+        .bind(target_id)
+        .fetch_one(pool)
+        .await
+        .map(|r| r.0)
+        .unwrap_or(0),
         _ => 0,
     };
 
@@ -267,11 +275,11 @@ pub async fn list_like_users(pool: &SqlitePool, target_type: &str, target_id: i6
         "SELECT CASE WHEN username != '' THEN username ELSE user_id END
          FROM likes WHERE target_type = ?1 AND target_id = ?2 ORDER BY rowid ASC",
     )
-        .bind(target_type)
-        .bind(target_id)
-        .fetch_all(pool)
-        .await
-        .unwrap_or_default();
+    .bind(target_type)
+    .bind(target_id)
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
 
     rows.into_iter().map(|(u,)| u).collect()
 }
@@ -285,13 +293,13 @@ pub async fn has_user_liked(
     let row: Option<(i64,)> = sqlx::query_as(
         "SELECT 1 FROM likes WHERE user_id = ?1 AND target_type = ?2 AND target_id = ?3 LIMIT 1",
     )
-        .bind(user_id)
-        .bind(target_type)
-        .bind(target_id)
-        .fetch_optional(pool)
-        .await
-        .ok()
-        .flatten();
+    .bind(user_id)
+    .bind(target_type)
+    .bind(target_id)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten();
     row.is_some()
 }
 
@@ -396,11 +404,11 @@ pub async fn add_comment(
             let act_ids: Vec<(i64,)> = sqlx::query_as(
                 "SELECT id FROM activities WHERE target_type = ?1 AND target_id = ?2",
             )
-                .bind(target_type)
-                .bind(target_id)
-                .fetch_all(pool)
-                .await
-                .unwrap_or_default();
+            .bind(target_type)
+            .bind(target_id)
+            .fetch_all(pool)
+            .await
+            .unwrap_or_default();
 
             for (act_id,) in act_ids {
                 let _ = sqlx::query(
@@ -421,13 +429,12 @@ pub async fn add_comment(
             }
         }
         "activity" => {
-            let act_row: Option<(String, i64)> = sqlx::query_as(
-                "SELECT target_type, target_id FROM activities WHERE id = ?1",
-            )
-                .bind(target_id)
-                .fetch_optional(pool)
-                .await
-                .map_err(|e| e.to_string())?;
+            let act_row: Option<(String, i64)> =
+                sqlx::query_as("SELECT target_type, target_id FROM activities WHERE id = ?1")
+                    .bind(target_id)
+                    .fetch_optional(pool)
+                    .await
+                    .map_err(|e| e.to_string())?;
 
             if let Some((real_type, real_id)) = act_row {
                 match real_type.as_str() {
@@ -490,13 +497,12 @@ pub async fn delete_comment(
     username: &str,
     is_owner: bool,
 ) -> Result<(), String> {
-    let row: Option<(String, String)> = sqlx::query_as(
-        "SELECT user_id, username FROM comments WHERE comment_uid = ?1 LIMIT 1",
-    )
-        .bind(comment_uid)
-        .fetch_optional(pool)
-        .await
-        .map_err(|e| e.to_string())?;
+    let row: Option<(String, String)> =
+        sqlx::query_as("SELECT user_id, username FROM comments WHERE comment_uid = ?1 LIMIT 1")
+            .bind(comment_uid)
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| e.to_string())?;
 
     let Some((author_id, author)) = row else {
         return Err("评论不存在".into());
@@ -683,13 +689,13 @@ pub async fn sync_user_profile(
             "UPDATE comments SET user_id = ?1, username = ?2, avatar_url = ?3
              WHERE user_id = '' AND username = ?4",
         )
-            .bind(user_id)
-            .bind(new_username)
-            .bind(new_avatar_url)
-            .bind(old_username)
-            .execute(pool)
-            .await
-            .ok();
+        .bind(user_id)
+        .bind(new_username)
+        .bind(new_avatar_url)
+        .bind(old_username)
+        .execute(pool)
+        .await
+        .ok();
 
         if old_username != new_username {
             sqlx::query("UPDATE comments SET reply_to = ?1 WHERE reply_to = ?2")
@@ -798,21 +804,21 @@ pub async fn count_recent_user_content(pool: &SqlitePool, uid: &str, since_ts: i
     let c_cnt: i64 = sqlx::query_as::<_, (i64,)>(
         "SELECT COUNT(DISTINCT comment_uid) FROM comments WHERE user_id = ?1 AND created_at >= ?2",
     )
-        .bind(uid)
-        .bind(since_ts)
-        .fetch_one(pool)
-        .await
-        .map(|r| r.0)
-        .unwrap_or(0);
+    .bind(uid)
+    .bind(since_ts)
+    .fetch_one(pool)
+    .await
+    .map(|r| r.0)
+    .unwrap_or(0);
     let ama_cnt: i64 = sqlx::query_as::<_, (i64,)>(
         "SELECT COUNT(*) FROM ama_questions WHERE user_id = ?1 AND created_at >= ?2",
     )
-        .bind(uid)
-        .bind(since_ts)
-        .fetch_one(pool)
-        .await
-        .map(|r| r.0)
-        .unwrap_or(0);
+    .bind(uid)
+    .bind(since_ts)
+    .fetch_one(pool)
+    .await
+    .map(|r| r.0)
+    .unwrap_or(0);
     c_cnt + ama_cnt
 }
 
@@ -846,7 +852,9 @@ mod tests {
         .await
         .unwrap();
 
-        let (count, liked, _) = toggle_like(&pool, "u1", "Alice", "moment", 1).await.unwrap();
+        let (count, liked, _) = toggle_like(&pool, "u1", "Alice", "moment", 1)
+            .await
+            .unwrap();
         assert!(liked);
         assert_eq!(count, 1);
         assert!(has_user_liked(&pool, "u1", "moment", 1).await);
@@ -859,7 +867,9 @@ mod tests {
         assert!(users.contains(&"Alice".to_string()) && users.contains(&"Bob".to_string()));
 
         // 取消点赞后计数回落且不低于 0
-        let (count3, unliked, _) = toggle_like(&pool, "u1", "Alice", "moment", 1).await.unwrap();
+        let (count3, unliked, _) = toggle_like(&pool, "u1", "Alice", "moment", 1)
+            .await
+            .unwrap();
         assert!(!unliked);
         assert_eq!(count3, 1);
         assert!(!has_user_liked(&pool, "u1", "moment", 1).await);
@@ -868,7 +878,11 @@ mod tests {
     #[tokio::test]
     async fn ama_lifecycle_validation_answer_views_and_delete() {
         let pool = new_test_pool().await;
-        assert!(create_ama_question(&pool, "u1", "   ", "default", "#7C6FE6").await.is_err());
+        assert!(
+            create_ama_question(&pool, "u1", "   ", "default", "#7C6FE6")
+                .await
+                .is_err()
+        );
 
         let id = create_ama_question(&pool, "u1", "最喜欢的编辑器？", "sakura", "#7C6FE6")
             .await
@@ -938,6 +952,9 @@ mod tests {
         let comments = list_comments_for(&pool, "moment", 1).await;
         assert_eq!(comments[0].username, "NewName");
         assert_eq!(comments[0].avatar_url, "/new.png");
-        assert_eq!(list_like_users(&pool, "moment", 1).await, vec!["NewName".to_string()]);
+        assert_eq!(
+            list_like_users(&pool, "moment", 1).await,
+            vec!["NewName".to_string()]
+        );
     }
 }

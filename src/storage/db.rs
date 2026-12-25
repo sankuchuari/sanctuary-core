@@ -8,8 +8,8 @@ macro_rules! println {
 }
 
 use sqlx::{
-    sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous},
     FromRow, SqlitePool,
+    sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous},
 };
 use std::{
     collections::hash_map::DefaultHasher,
@@ -80,9 +80,9 @@ pub async fn init_db() -> SqlitePool {
         );
         "#,
     )
-        .execute(&pool)
-        .await
-        .expect("创建 users 表失败");
+    .execute(&pool)
+    .await
+    .expect("创建 users 表失败");
 
     sqlx::query("ALTER TABLE users ADD COLUMN muted_until INTEGER NOT NULL DEFAULT 0")
         .execute(&pool)
@@ -106,9 +106,9 @@ pub async fn init_db() -> SqlitePool {
         );
         "#,
     )
-        .execute(&pool)
-        .await
-        .expect("创建 sessions 表失败");
+    .execute(&pool)
+    .await
+    .expect("创建 sessions 表失败");
 
     sqlx::query(
         r#"
@@ -123,9 +123,9 @@ pub async fn init_db() -> SqlitePool {
         );
         "#,
     )
-        .execute(&pool)
-        .await
-        .expect("创建 guestbook 表失败");
+    .execute(&pool)
+    .await
+    .expect("创建 guestbook 表失败");
 
     pool
 }
@@ -133,7 +133,10 @@ pub async fn init_db() -> SqlitePool {
 /// 生成 10 位数字 + 字母混合 UID
 fn generate_uid() -> String {
     const CHARSET: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
-    let mut seed = now_nanos() ^ COUNTER.fetch_add(1, Ordering::Relaxed).wrapping_mul(0x9E3779B97F4A7C15);
+    let mut seed = now_nanos()
+        ^ COUNTER
+            .fetch_add(1, Ordering::Relaxed)
+            .wrapping_mul(0x9E3779B97F4A7C15);
     let mut uid = String::with_capacity(10);
     for _ in 0..10 {
         seed ^= seed << 13;
@@ -267,7 +270,9 @@ fn validate_password_strength(pwd: &str) -> Result<(), &'static str> {
     let has_upper = chars.iter().any(|c| c.is_ascii_uppercase());
     let has_lower = chars.iter().any(|c| c.is_ascii_lowercase());
     let has_digit = chars.iter().any(|c| c.is_ascii_digit());
-    let has_symbol = chars.iter().any(|c| !c.is_ascii_alphanumeric() && !c.is_whitespace());
+    let has_symbol = chars
+        .iter()
+        .any(|c| !c.is_ascii_alphanumeric() && !c.is_whitespace());
     if !(has_upper && has_lower && has_digit && has_symbol) {
         return Err("密码需同时包含大小写字母、数字和标点符号");
     }
@@ -476,7 +481,6 @@ pub async fn update_username(
     Ok(())
 }
 
-
 /// 更新访客密码
 pub async fn update_password(
     pool: &SqlitePool,
@@ -548,14 +552,14 @@ pub async fn add_guestbook_entry(
         "INSERT INTO guestbook (user_id, username, avatar_url, content, is_pinned, created_at)
          VALUES (?1, ?2, ?3, ?4, 1, ?5)",
     )
-        .bind(user_id)
-        .bind(username)
-        .bind(avatar_url)
-        .bind(trimmed)
-        .bind(now_secs())
-        .execute(pool)
-        .await
-        .map_err(|_| "保存留言失败")?;
+    .bind(user_id)
+    .bind(username)
+    .bind(avatar_url)
+    .bind(trimmed)
+    .bind(now_secs())
+    .execute(pool)
+    .await
+    .map_err(|_| "保存留言失败")?;
 
     Ok(())
 }
@@ -568,9 +572,9 @@ pub async fn list_guestbook_entries(pool: &SqlitePool) -> Vec<GuestbookEntry> {
          ORDER BY id DESC
          LIMIT 100",
     )
-        .fetch_all(pool)
-        .await
-        .unwrap_or_default()
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default()
 }
 
 /// 创建或更新博主账号密码（供安装向导及 `--init-owner-password` 使用）。
@@ -648,7 +652,10 @@ pub async fn ensure_owner_account(pool: &SqlitePool) {
     }
 
     const CHARSET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%";
-    let mut seed = now_nanos() ^ COUNTER.fetch_add(1, Ordering::Relaxed).wrapping_mul(0x9E3779B97F4A7C15);
+    let mut seed = now_nanos()
+        ^ COUNTER
+            .fetch_add(1, Ordering::Relaxed)
+            .wrapping_mul(0x9E3779B97F4A7C15);
     let mut raw_pwd = String::with_capacity(12);
     for _ in 0..12 {
         seed ^= seed << 13;
@@ -661,9 +668,7 @@ pub async fn ensure_owner_account(pool: &SqlitePool) {
     let pwd_hash = hash_password_async(&raw_pwd).await;
     let default_avatar = "/owner_source/avatar.jpg";
 
-    if sqlx::query(
-        "INSERT INTO users (id, username, password, avatar_url) VALUES (?1, ?2, ?3, ?4)",
-    )
+    if sqlx::query("INSERT INTO users (id, username, password, avatar_url) VALUES (?1, ?2, ?3, ?4)")
         .bind(&uid)
         .bind(owner_user)
         .bind(&pwd_hash)
@@ -682,10 +687,12 @@ pub async fn ensure_owner_account(pool: &SqlitePool) {
 
 /// 读取全部用户的核心资料（id, username, avatar_url），用于启动时同步内容库绑定关系
 pub async fn list_all_users_basic(pool: &SqlitePool) -> Vec<User> {
-    sqlx::query_as::<_, User>("SELECT id, username, avatar_url, COALESCE(muted_until, 0) AS muted_until FROM users")
-        .fetch_all(pool)
-        .await
-        .unwrap_or_default()
+    sqlx::query_as::<_, User>(
+        "SELECT id, username, avatar_url, COALESCE(muted_until, 0) AS muted_until FROM users",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default()
 }
 
 pub async fn get_user_mute_until(pool: &SqlitePool, uid: &str) -> i64 {
@@ -709,13 +716,15 @@ pub async fn set_user_mute_until(pool: &SqlitePool, uid: &str, until_ts: i64) {
 }
 
 pub async fn count_recent_guestbook(pool: &SqlitePool, uid: &str, since_ts: i64) -> i64 {
-    sqlx::query_as::<_, (i64,)>("SELECT COUNT(*) FROM guestbook WHERE user_id = ?1 AND created_at >= ?2")
-        .bind(uid)
-        .bind(since_ts)
-        .fetch_one(pool)
-        .await
-        .map(|r| r.0)
-        .unwrap_or(0)
+    sqlx::query_as::<_, (i64,)>(
+        "SELECT COUNT(*) FROM guestbook WHERE user_id = ?1 AND created_at >= ?2",
+    )
+    .bind(uid)
+    .bind(since_ts)
+    .fetch_one(pool)
+    .await
+    .map(|r| r.0)
+    .unwrap_or(0)
 }
 
 pub async fn delete_recent_guestbook(pool: &SqlitePool, uid: &str, since_ts: i64) {
@@ -781,7 +790,11 @@ pub async fn login_or_register_with_x(
     let mut final_name = base_name.clone();
     let mut suffix = 1u32;
     while username_exists(pool, &final_name).await {
-        final_name = format!("{}_{}", base_name.chars().take(16).collect::<String>(), suffix);
+        final_name = format!(
+            "{}_{}",
+            base_name.chars().take(16).collect::<String>(),
+            suffix
+        );
         suffix += 1;
     }
 
@@ -886,8 +899,14 @@ mod tests {
     async fn pbkdf2_async_offload_roundtrip() {
         let hashed = hash_password_async("S@nk749!Qz").await;
         assert!(hashed.starts_with("pbkdf2$"));
-        assert_eq!(verify_password_async("S@nk749!Qz", &hashed).await, (true, false));
-        assert_eq!(verify_password_async("WrongPass9!", &hashed).await, (false, false));
+        assert_eq!(
+            verify_password_async("S@nk749!Qz", &hashed).await,
+            (true, false)
+        );
+        assert_eq!(
+            verify_password_async("WrongPass9!", &hashed).await,
+            (false, false)
+        );
     }
 
     #[tokio::test]
@@ -903,12 +922,10 @@ mod tests {
         .execute(&pool)
         .await
         .unwrap();
-        sqlx::query(
-            "CREATE TABLE sessions (token TEXT PRIMARY KEY, user_id TEXT NOT NULL)",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
+        sqlx::query("CREATE TABLE sessions (token TEXT PRIMARY KEY, user_id TEXT NOT NULL)")
+            .execute(&pool)
+            .await
+            .unwrap();
 
         upsert_owner_password(&pool, "owner_test", "S@nk749!Qz")
             .await
@@ -922,4 +939,3 @@ mod tests {
         assert!(login_user(&pool, "owner_test", "N@wPass82!K").await.is_ok());
     }
 }
-

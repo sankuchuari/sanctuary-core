@@ -5,6 +5,30 @@
 // 背景画布见 scripts/background.js；自定义光标见 scripts/cursor.js。
 // ==========================================================================
 
+  function resolveSanctuaryMotionReduced() {
+    const policy = window.__SANCTUARY_THEME_POLICY__ || {};
+    if (policy.motionEnabled === false) return true;
+    const savedMotion = localStorage.getItem('sanctuary_motion');
+    if (savedMotion === 'reduced') return true;
+    if (savedMotion === 'normal') return false;
+    if (policy.respectReducedMotion === false) return false;
+    return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  }
+
+  window.__syncSanctuaryMotionPolicy = () => {
+    const reduced = resolveSanctuaryMotionReduced();
+    if (reduced) document.documentElement.setAttribute('data-motion', 'reduced');
+    else document.documentElement.removeAttribute('data-motion');
+    return reduced;
+  };
+
+  window.__isSanctuaryMotionReduced = () => {
+    const policy = window.__SANCTUARY_THEME_POLICY__ || {};
+    if (policy.motionEnabled === false) return true;
+    if (document.documentElement.getAttribute('data-motion') === 'reduced') return true;
+    return resolveSanctuaryMotionReduced();
+  };
+
 
     async function deleteDiaryCard(id, btn) {
     const ok = await window.openM3ConfirmModal({
@@ -639,11 +663,14 @@
         lb = document.createElement('div');
         lb.id = 'm3GalleryLightbox';
         lb.className = 'm3-lb-backdrop';
+        lb.setAttribute('data-sc-dialog', 'lightbox');
+        lb.setAttribute('role', 'dialog');
+        lb.setAttribute('aria-modal', 'true');
         lb.innerHTML = `
           <button type="button" class="m3-lb-close" id="m3LbClose" aria-label="关闭">×</button>
           <button type="button" class="m3-lb-nav m3-lb-prev" id="m3LbPrev" aria-label="上一张"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button>
           <button type="button" class="m3-lb-nav m3-lb-next" id="m3LbNext" aria-label="下一张"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
-          <div class="m3-lb-stage" id="m3LbStage"></div>
+          <div class="m3-lb-stage" id="m3LbStage" data-sc-dialog-panel></div>
           <div class="m3-lb-dots" id="m3LbDots"></div>
         `;
         document.body.appendChild(lb);
@@ -748,7 +775,11 @@
 
       function animateGalleryTransition(nextIdx, dir) {
         const stage = document.getElementById('m3LbStage');
-        if (!stage) { lbIdx = nextIdx; renderGalleryLightboxItem(); return; }
+        if (!stage || (window.__isSanctuaryMotionReduced && window.__isSanctuaryMotionReduced())) {
+          lbIdx = nextIdx;
+          renderGalleryLightboxItem();
+          return;
+        }
         lbAnimating = true;
         const outX = dir > 0 ? '-13%' : '13%';
         const inX = dir > 0 ? '13%' : '-13%';
@@ -1555,6 +1586,7 @@
 
         const wrap = document.createElement('div');
         wrap.className = 'm3-video-wrap is-paused';
+        wrap.setAttribute('data-sc-player', 'video');
         wrap.tabIndex = 0;
         const inlineStyle = video.getAttribute('style') || '';
         if (inlineStyle) {
@@ -1611,6 +1643,7 @@
 
         const bar = document.createElement('div');
         bar.className = 'm3-video-controls';
+        bar.setAttribute('data-sc-player-controls', '');
         bar.addEventListener('click', (e) => e.stopPropagation());
 
         const playSvg = '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>';
@@ -1623,6 +1656,7 @@
         const playBtn = document.createElement('button');
         playBtn.type = 'button';
         playBtn.className = 'm3-vbtn';
+        playBtn.setAttribute('data-sc-player-play', '');
         playBtn.title = '播放 / 暂停';
         playBtn.innerHTML = playSvg;
 
@@ -1640,6 +1674,7 @@
         const seek = document.createElement('input');
         seek.type = 'range';
         seek.className = 'm3-vseek';
+        seek.setAttribute('data-sc-player-progress', '');
         seek.min = '0';
         seek.max = '1000';
         seek.value = '0';
@@ -2045,6 +2080,7 @@
         window.SanctuaryLinkPreview.observe();
       }
       syncThemeIcons();
+      window.__syncSanctuaryMotionPolicy();
       const initialHue = localStorage.getItem('sanctuary_hue') || '32';
       applyHue(initialHue);
 
@@ -2056,6 +2092,24 @@
           if (ev.matches) document.documentElement.setAttribute('data-theme', 'dark');
           else document.documentElement.removeAttribute('data-theme');
           syncThemeIcons();
+          window.__syncSanctuaryMotionPolicy();
+        });
+      }
+      const sysMotionMq = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)');
+      if (sysMotionMq && !window.__SYS_MOTION_MQ_BOUND__) {
+        window.__SYS_MOTION_MQ_BOUND__ = true;
+        sysMotionMq.addEventListener('change', () => {
+          window.__syncSanctuaryMotionPolicy();
+        });
+      }
+      const sysContrastMq = window.matchMedia && window.matchMedia('(prefers-contrast: more)');
+      if (sysContrastMq && !window.__SYS_CONTRAST_MQ_BOUND__) {
+        window.__SYS_CONTRAST_MQ_BOUND__ = true;
+        sysContrastMq.addEventListener('change', (ev) => {
+          if (localStorage.getItem('sanctuary_contrast')) return;
+          const policy = window.__SANCTUARY_THEME_POLICY__ || {};
+          if (policy.highContrast || ev.matches) document.documentElement.setAttribute('data-contrast', 'high');
+          else document.documentElement.removeAttribute('data-contrast');
         });
       }
 
@@ -2073,12 +2127,13 @@
               localStorage.setItem('sanctuary_theme', 'dark');
             }
             syncThemeIcons();
+            window.__syncSanctuaryMotionPolicy();
           };
           const rect = themeBtn.getBoundingClientRect();
           const x = rect.left + rect.width / 2;
           const y = rect.top + rect.height / 2;
           const endRadius = Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y));
-          const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+          const reduced = !!(window.__isSanctuaryMotionReduced && window.__isSanctuaryMotionReduced());
           if (!document.startViewTransition || reduced) {
             applyToggle();
             return;
@@ -3491,9 +3546,12 @@
         if (!modal) {
           modal = document.createElement('div');
           modal.id = 'm3GlobalConfirmModal';
+          modal.setAttribute('data-sc-dialog', 'confirm');
+          modal.setAttribute('role', 'dialog');
+          modal.setAttribute('aria-modal', 'true');
           modal.style.cssText = 'position:fixed;inset:0;z-index:9999;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,0.48);backdrop-filter:blur(4px);padding:20px;';
           modal.innerHTML = `
-            <div class="m3-card" style="width:100%;max-width:340px;padding:22px 24px;border-radius:24px;box-shadow:0 16px 40px rgba(0,0,0,0.28);">
+            <div class="m3-card" data-sc-dialog-panel style="width:100%;max-width:340px;padding:22px 24px;border-radius:24px;box-shadow:0 16px 40px rgba(0,0,0,0.28);">
               <div id="m3ConfirmTitle" style="font-size:17px;font-weight:700;margin-bottom:8px;color:var(--md-sys-color-on-surface);"></div>
               <div id="m3ConfirmDesc" style="font-size:14px;line-height:1.6;color:var(--md-sys-color-on-surface-variant);margin-bottom:20px;"></div>
               <div style="display:flex;justify-content:flex-end;gap:10px;">
@@ -3527,6 +3585,35 @@
       });
     };
 
+    window.showSanctuaryToast = function(message, opts) {
+      const { type = 'info', duration = 2600 } = opts || {};
+      let host = document.getElementById('sanctuaryToastHost');
+      if (!host) {
+        host = document.createElement('div');
+        host.id = 'sanctuaryToastHost';
+        host.className = 'sc-toast-host';
+        host.setAttribute('data-sc-toast-host', '');
+        host.setAttribute('aria-live', 'polite');
+        host.setAttribute('aria-atomic', 'true');
+        document.body.appendChild(host);
+      }
+      const toast = document.createElement('div');
+      toast.className = 'sc-toast';
+      toast.setAttribute('data-sc-toast', '');
+      toast.setAttribute('data-sc-toast-type', String(type));
+      toast.setAttribute('role', 'status');
+      toast.textContent = String(message || '');
+      host.appendChild(toast);
+      requestAnimationFrame(() => toast.classList.add('is-visible'));
+      const hideAfter = Math.max(600, Number(duration) || 2600);
+      setTimeout(() => {
+        toast.classList.remove('is-visible');
+        toast.classList.add('is-leaving');
+        setTimeout(() => toast.remove(), 280);
+      }, hideAfter);
+      return toast;
+    };
+
     const isCoarseTouch = !!(window.matchMedia && window.matchMedia('(hover: none), (pointer: coarse)').matches);
     if (!isCoarseTouch) {
       document.querySelectorAll(INTERACTIVE_SELECTOR).forEach(initDirectionalRipple);
@@ -3545,7 +3632,11 @@
       const splash = document.getElementById('sanctuarySplash');
       const splashCanvas = document.getElementById('sanctuarySplashCanvas');
       if (!splash || !splashCanvas) return;
-      if (!document.documentElement.classList.contains('sanctuary-splash-active')) {
+      if (
+        !document.documentElement.classList.contains('sanctuary-splash-active')
+        || (window.__isSanctuaryMotionReduced && window.__isSanctuaryMotionReduced())
+      ) {
+        document.documentElement.classList.remove('sanctuary-splash-active');
         splash.remove();
         splashCanvas.remove();
         return;

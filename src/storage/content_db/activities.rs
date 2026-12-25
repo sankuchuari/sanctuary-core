@@ -45,10 +45,10 @@ pub async fn delete_activity_cascade(
     let row: (String, String, i64, String) = sqlx::query_as(
         "SELECT kind, target_type, target_id, images_json FROM activities WHERE id = ?1",
     )
-        .bind(act_id)
-        .fetch_one(pool)
-        .await
-        .map_err(|_| "动态不存在")?;
+    .bind(act_id)
+    .fetch_one(pool)
+    .await
+    .map_err(|_| "动态不存在")?;
 
     let (kind, _target_type, target_id, images_json) = row;
     let urls: Vec<String> = serde_json::from_str(&images_json).unwrap_or_default();
@@ -94,11 +94,11 @@ pub async fn delete_activity_cascade(
                     let _ = sqlx::query(
                         "UPDATE albums SET image_count = ?1, images_json = ?2 WHERE id = ?3",
                     )
-                        .bind(new_count)
-                        .bind(&new_json)
-                        .bind(target_id)
-                        .execute(pool)
-                        .await;
+                    .bind(new_count)
+                    .bind(&new_json)
+                    .bind(target_id)
+                    .execute(pool)
+                    .await;
                 }
             }
         }
@@ -157,11 +157,11 @@ pub async fn list_all_activities(pool: &SqlitePool) -> Vec<ActivityFeedItem> {
             _ => sqlx::query_as::<_, (i64,)>(
                 "SELECT COUNT(*) FROM likes WHERE target_type = 'activity' AND target_id = ?1",
             )
-                .bind(r.id)
-                .fetch_one(pool)
-                .await
-                .map(|x| x.0)
-                .unwrap_or(0),
+            .bind(r.id)
+            .fetch_one(pool)
+            .await
+            .map(|x| x.0)
+            .unwrap_or(0),
         };
 
         out.push(ActivityFeedItem {
@@ -201,9 +201,7 @@ pub async fn get_activity_and_inc_view(pool: &SqlitePool, id: i64) -> Option<Act
 
     let images: Vec<String> = serde_json::from_str(&r.images_json).unwrap_or_default();
     let comments = match r.target_type.as_str() {
-        "moment" | "diary" => {
-            list_comments_with_activity(pool, &r.target_type, r.target_id).await
-        }
+        "moment" | "diary" => list_comments_with_activity(pool, &r.target_type, r.target_id).await,
         _ => list_comments_for(pool, "activity", r.id).await,
     };
 
@@ -223,11 +221,11 @@ pub async fn get_activity_and_inc_view(pool: &SqlitePool, id: i64) -> Option<Act
         _ => sqlx::query_as::<_, (i64,)>(
             "SELECT COUNT(*) FROM likes WHERE target_type = 'activity' AND target_id = ?1",
         )
-            .bind(r.id)
-            .fetch_one(pool)
-            .await
-            .map(|x| x.0)
-            .unwrap_or(0),
+        .bind(r.id)
+        .fetch_one(pool)
+        .await
+        .map(|x| x.0)
+        .unwrap_or(0),
     };
 
     Some(ActivityFeedItem {

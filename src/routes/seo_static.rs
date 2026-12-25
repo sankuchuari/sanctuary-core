@@ -37,7 +37,6 @@ fn ensure_within_dir(base: &std::path::Path, candidate: &std::path::Path) -> boo
     cand_canon.starts_with(&base_canon)
 }
 
-
 pub(crate) async fn serve_user_source(
     Path((uid, filename)): Path<(String, String)>,
     headers: HeaderMap,
@@ -149,7 +148,11 @@ fn site_origin_from_headers(headers: &HeaderMap) -> String {
     if !configured.is_empty() {
         return configured;
     }
-    let scheme = if config::tls_paths().is_some() { "https" } else { "http" };
+    let scheme = if config::tls_paths().is_some() {
+        "https"
+    } else {
+        "http"
+    };
     if let Some(h) = headers.get(header::HOST).and_then(|v| v.to_str().ok()) {
         let host = h.trim();
         let valid = !host.is_empty()
@@ -169,11 +172,18 @@ pub fn format_lastmod(ts: i64) -> Option<String> {
     if ts <= 0 {
         return None;
     }
-    let secs = if ts > 1_000_000_000_000 { ts / 1000 } else { ts };
+    let secs = if ts > 1_000_000_000_000 {
+        ts / 1000
+    } else {
+        ts
+    };
     chrono::DateTime::from_timestamp(secs, 0).map(|dt| dt.format("%Y-%m-%d").to_string())
 }
 
-pub(crate) async fn serve_sitemap_xml(State(state): State<AppState>, headers: HeaderMap) -> Response {
+pub(crate) async fn serve_sitemap_xml(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Response {
     let origin = site_origin_from_headers(&headers);
     let mut xml = String::from(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
@@ -212,7 +222,11 @@ pub(crate) async fn serve_sitemap_xml(State(state): State<AppState>, headers: He
     let albums = albums_res.unwrap_or_default();
 
     for (id, created_at, updated_at) in diaries {
-        let ts = if updated_at > 0 { updated_at } else { created_at };
+        let ts = if updated_at > 0 {
+            updated_at
+        } else {
+            created_at
+        };
         let lastmod_tag = format_lastmod(ts)
             .map(|d| format!("<lastmod>{}</lastmod>", d))
             .unwrap_or_default();
@@ -225,7 +239,11 @@ pub(crate) async fn serve_sitemap_xml(State(state): State<AppState>, headers: He
     }
 
     for (id, created_at, last_upload_at) in albums {
-        let ts = if last_upload_at > 0 { last_upload_at } else { created_at };
+        let ts = if last_upload_at > 0 {
+            last_upload_at
+        } else {
+            created_at
+        };
         let lastmod_tag = format_lastmod(ts)
             .map(|d| format!("<lastmod>{}</lastmod>", d))
             .unwrap_or_default();
@@ -302,7 +320,10 @@ pub(crate) async fn serve_favicon_png() -> Response {
 pub(crate) async fn serve_shell_css(Path(req_hash): Path<String>, headers: HeaderMap) -> Response {
     let (hash, css) = page::shell_css_asset();
     let etag = format!("\"css-{}\"", hash);
-    if let Some(inm) = headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()) {
+    if let Some(inm) = headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+    {
         if inm.trim() == "*" || inm.split(',').any(|t| t.trim() == etag) {
             return Response::builder()
                 .status(StatusCode::NOT_MODIFIED)
@@ -326,19 +347,53 @@ pub(crate) async fn serve_shell_css(Path(req_hash): Path<String>, headers: Heade
         .unwrap()
 }
 
-pub(crate) async fn serve_style_asset(Path(rel): Path<String>) -> Response {
-    let Some(file_path) = style_pack::resolve_style_asset_file(&rel) else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
-    let Ok(bytes) = fs::read(&file_path).await else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
-    let mime = match file_path
+const STYLE_ASSET_MAX_SVG_BYTES: u64 = 2 * 1024 * 1024;
+const STYLE_ASSET_MAX_ICO_BYTES: u64 = 1024 * 1024;
+const STYLE_ASSET_MAX_FONT_BYTES: u64 = 8 * 1024 * 1024;
+const STYLE_ASSET_MAX_IMAGE_BYTES: u64 = 16 * 1024 * 1024;
+
+fn style_asset_max_bytes(ext: Option<&str>) -> u64 {
+    match ext {
+        Some("svg") => STYLE_ASSET_MAX_SVG_BYTES,
+        Some("ico") => STYLE_ASSET_MAX_ICO_BYTES,
+        Some("woff2") | Some("woff") | Some("ttf") | Some("otf") => STYLE_ASSET_MAX_FONT_BYTES,
+        Some("jpg") | Some("jpeg") | Some("png") | Some("webp") | Some("avif") | Some("gif") => {
+            STYLE_ASSET_MAX_IMAGE_BYTES
+        }
+        _ => STYLE_ASSET_MAX_SVG_BYTES,
+    }
+}
+
+async fn serve_opened_style_asset(std_file: std::fs::File, file_path: PathBuf) -> Response {
+    use tokio::io::AsyncReadExt;
+
+    let ext = file_path
         .extension()
         .and_then(|e| e.to_str())
-        .map(|e| e.to_ascii_lowercase())
-        .as_deref()
-    {
+        .map(|e| e.to_ascii_lowercase());
+    let max_bytes = style_asset_max_bytes(ext.as_deref());
+
+    let file = fs::File::from_std(std_file);
+    let Ok(meta) = file.metadata().await else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    if !meta.is_file() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    if meta.len() > max_bytes {
+        return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+    }
+
+    let mut bytes = Vec::with_capacity((meta.len().min(max_bytes)) as usize);
+    let mut limited = file.take(max_bytes + 1);
+    if limited.read_to_end(&mut bytes).await.is_err() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    if bytes.len() as u64 > max_bytes {
+        return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+    }
+
+    let mime = match ext.as_deref() {
         Some("jpg") | Some("jpeg") => "image/jpeg",
         Some("png") => "image/png",
         Some("webp") => "image/webp",
@@ -362,10 +417,20 @@ pub(crate) async fn serve_style_asset(Path(rel): Path<String>) -> Response {
     resp
 }
 
+pub(crate) async fn serve_style_asset(Path(rel): Path<String>) -> Response {
+    let Some((std_file, file_path)) = style_pack::open_style_asset_file(&rel) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    serve_opened_style_asset(std_file, file_path).await
+}
+
 pub(crate) async fn serve_shell_js(Path(req_hash): Path<String>, headers: HeaderMap) -> Response {
     let (hash, js) = page::shell_js_asset();
     let etag = format!("\"js-{}\"", hash);
-    if let Some(inm) = headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()) {
+    if let Some(inm) = headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+    {
         if inm.trim() == "*" || inm.split(',').any(|t| t.trim() == etag) {
             return Response::builder()
                 .status(StatusCode::NOT_MODIFIED)
@@ -382,7 +447,10 @@ pub(crate) async fn serve_shell_js(Path(req_hash): Path<String>, headers: Header
         "public, max-age=300"
     };
     Response::builder()
-        .header(header::CONTENT_TYPE, "application/javascript; charset=utf-8")
+        .header(
+            header::CONTENT_TYPE,
+            "application/javascript; charset=utf-8",
+        )
         .header(header::ETAG, &etag)
         .header(header::CACHE_CONTROL, cache_ctrl)
         .body(Body::from(js))
@@ -439,7 +507,10 @@ async fn ensure_optimized_owner_avatar(src_path: PathBuf) -> PathBuf {
     if ok { opt_path } else { src_path }
 }
 
-pub(crate) async fn serve_owner_source(Path(filename): Path<String>, headers: HeaderMap) -> Response {
+pub(crate) async fn serve_owner_source(
+    Path(filename): Path<String>,
+    headers: HeaderMap,
+) -> Response {
     if !is_safe_path_segment(&filename) || filename.to_ascii_lowercase().ends_with(".toml") {
         return StatusCode::BAD_REQUEST.into_response();
     }
@@ -460,8 +531,10 @@ pub(crate) async fn serve_zone_source(
     Path((kind, ts, filename)): Path<(String, String, String)>,
     headers: HeaderMap,
 ) -> Response {
-    if !matches!(kind.as_str(), "image" | "text" | "diary" | "comment" | "media")
-        || !is_safe_path_segment(&ts)
+    if !matches!(
+        kind.as_str(),
+        "image" | "text" | "diary" | "comment" | "media"
+    ) || !is_safe_path_segment(&ts)
         || !is_safe_path_segment(&filename)
     {
         return StatusCode::BAD_REQUEST.into_response();
@@ -507,7 +580,6 @@ pub fn parse_byte_range(range_header: &str, file_size: u64) -> Option<(u64, u64)
     Some((start, end))
 }
 
-
 fn build_etag(file_size: u64, mtime: SystemTime) -> String {
     let nanos = mtime
         .duration_since(UNIX_EPOCH)
@@ -521,14 +593,23 @@ pub(crate) async fn serve_static_file(file_path: PathBuf, headers: &HeaderMap) -
         .extension()
         .and_then(|s| s.to_str())
         .map(|s| s.to_lowercase());
-    let is_owner_asset = file_path
-        .to_string_lossy()
-        .contains(OWNER_SOURCE_DIR);
+    let is_owner_asset = file_path.to_string_lossy().contains(OWNER_SOURCE_DIR);
     let is_media = matches!(
         ext.as_deref(),
-        Some("png") | Some("jpg") | Some("jpeg") | Some("webp") | Some("gif")
-        | Some("avif") | Some("heic") | Some("heif") | Some("jxl")
-        | Some("mp4") | Some("m4v") | Some("webm") | Some("mov") | Some("mkv")
+        Some("png")
+            | Some("jpg")
+            | Some("jpeg")
+            | Some("webp")
+            | Some("gif")
+            | Some("avif")
+            | Some("heic")
+            | Some("heif")
+            | Some("jxl")
+            | Some("mp4")
+            | Some("m4v")
+            | Some("webm")
+            | Some("mov")
+            | Some("mkv")
     );
     let cache_ctrl = if is_owner_asset {
         "public, max-age=2592000"
@@ -560,7 +641,10 @@ pub(crate) async fn serve_static_file_with_cache(
     let mtime = meta.modified().unwrap_or(UNIX_EPOCH);
     let etag = build_etag(file_size, mtime);
 
-    if let Some(inm) = headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()) {
+    if let Some(inm) = headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+    {
         if inm.trim() == "*" || inm.split(',').any(|t| t.trim() == etag) {
             return Response::builder()
                 .status(StatusCode::NOT_MODIFIED)
@@ -680,9 +764,264 @@ mod tests {
         assert_eq!(format_lastmod(-10), None);
         assert_eq!(format_lastmod(0), None);
         // 2026-01-01 16:00:00 UTC（秒级与毫秒级均应按 UTC 格式化）
-        assert_eq!(format_lastmod(1_767_283_200), Some("2026-01-01".to_string()));
-        assert_eq!(format_lastmod(1_767_283_200_000), Some("2026-01-01".to_string()));
+        assert_eq!(
+            format_lastmod(1_767_283_200),
+            Some("2026-01-01".to_string())
+        );
+        assert_eq!(
+            format_lastmod(1_767_283_200_000),
+            Some("2026-01-01".to_string())
+        );
         // 2026-01-02 00:00:00 UTC
-        assert_eq!(format_lastmod(1_767_312_000), Some("2026-01-02".to_string()));
+        assert_eq!(
+            format_lastmod(1_767_312_000),
+            Some("2026-01-02".to_string())
+        );
+    }
+
+    #[test]
+    fn runtime_asset_handler_uses_open_file() {
+        let src = include_str!("seo_static.rs");
+        let helper_start = src
+            .find("async fn serve_opened_style_asset")
+            .expect("serve_opened_style_asset helper must exist");
+        let handler_end = src[helper_start..]
+            .find("pub(crate) async fn serve_shell_js")
+            .map(|off| helper_start + off)
+            .expect("serve_shell_js must follow serve_style_asset");
+        let handler_body = &src[helper_start..handler_end];
+        assert!(
+            handler_body.contains("style_pack::open_style_asset_file(&rel)"),
+            "serve_style_asset must open style assets via verified file handle"
+        );
+        assert!(
+            handler_body.contains("fs::File::from_std(std_file)"),
+            "serve_opened_style_asset must read from the already-opened std::fs::File handle"
+        );
+        assert!(
+            !handler_body.contains("resolve_style_asset_file"),
+            "serve_style_asset must not re-open paths returned by resolve_style_asset_file"
+        );
+        assert!(
+            !handler_body.contains("fs::read("),
+            "serve_style_asset must not use path-based tokio::fs::read"
+        );
+    }
+
+    fn unique_test_pack_dir(prefix: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        std::env::temp_dir().join(format!("{}-{}-{}", prefix, std::process::id(), nanos))
+    }
+
+    fn test_style_asset_router(pack_dir: PathBuf) -> axum::Router {
+        use axum::routing::get;
+        axum::Router::new().route(
+            "/style-assets/*rel",
+            get(move |Path(rel): Path<String>| {
+                let pack_dir = pack_dir.clone();
+                async move {
+                    let Some((std_file, file_path)) =
+                        sanctuary_style::open_style_asset(&pack_dir, &rel)
+                    else {
+                        return StatusCode::NOT_FOUND.into_response();
+                    };
+                    serve_opened_style_asset(std_file, file_path).await
+                }
+            }),
+        )
+    }
+
+    #[tokio::test]
+    async fn style_asset_http_behavior_covers_mime_security_limits_and_handle_stability() {
+        use axum::http::Request;
+        use tower::ServiceExt;
+
+        let root = unique_test_pack_dir("sanctuary-seo-style-http");
+        let pack_dir = root.join("My-Theme.style");
+        let outside_dir = root.join("outside");
+        std::fs::create_dir_all(pack_dir.join("assets/fonts")).unwrap();
+        std::fs::create_dir_all(pack_dir.join("backgrounds")).unwrap();
+        std::fs::create_dir_all(&outside_dir).unwrap();
+
+        std::fs::write(pack_dir.join("assets/logo.png"), b"PNG_BYTES").unwrap();
+        std::fs::write(pack_dir.join("assets/icon.svg"), b"<svg></svg>").unwrap();
+        std::fs::write(pack_dir.join("assets/fonts/inter.woff2"), b"WOFF2_BYTES").unwrap();
+        std::fs::write(
+            pack_dir.join("assets/oversized.ico"),
+            vec![0x42u8; (STYLE_ASSET_MAX_ICO_BYTES + 1) as usize],
+        )
+        .unwrap();
+        std::fs::write(
+            pack_dir.join("assets/oversized.svg"),
+            vec![b'a'; (STYLE_ASSET_MAX_SVG_BYTES + 1) as usize],
+        )
+        .unwrap();
+        std::fs::write(outside_dir.join("secret.png"), b"SECRET_OUTSIDE").unwrap();
+        std::fs::write(pack_dir.join("manifest.json"), b"{}").unwrap();
+
+        let symlink_file = pack_dir.join("assets/escape.png");
+        let symlink_dir = pack_dir.join("assets/linked");
+        #[cfg(unix)]
+        let symlinks_created = {
+            std::os::unix::fs::symlink(outside_dir.join("secret.png"), &symlink_file).unwrap();
+            std::os::unix::fs::symlink(&outside_dir, &symlink_dir).unwrap();
+            true
+        };
+        #[cfg(windows)]
+        let symlinks_created =
+            std::os::windows::fs::symlink_file(outside_dir.join("secret.png"), &symlink_file)
+                .is_ok()
+                && std::os::windows::fs::symlink_dir(&outside_dir, &symlink_dir).is_ok();
+        #[cfg(not(any(unix, windows)))]
+        let symlinks_created = false;
+
+        let app = test_style_asset_router(pack_dir.clone());
+
+        // 1. 合法图片返回 200 与正确 MIME
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/style-assets/assets/logo.png")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(
+            resp.headers().get(header::CONTENT_TYPE).unwrap(),
+            "image/png"
+        );
+        let body = axum::body::to_bytes(resp.into_body(), 1024).await.unwrap();
+        assert_eq!(&body[..], b"PNG_BYTES");
+
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/style-assets/assets/icon.svg")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(
+            resp.headers().get(header::CONTENT_TYPE).unwrap(),
+            "image/svg+xml"
+        );
+
+        // 2. 合法字体返回 200 与正确 MIME
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/style-assets/assets/fonts/inter.woff2")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(
+            resp.headers().get(header::CONTENT_TYPE).unwrap(),
+            "font/woff2"
+        );
+        let body = axum::body::to_bytes(resp.into_body(), 1024).await.unwrap();
+        assert_eq!(&body[..], b"WOFF2_BYTES");
+
+        // 3. 路径遍历返回 404
+        for bad_uri in [
+            "/style-assets/../manifest.json",
+            "/style-assets/assets/../manifest.json",
+            "/style-assets/assets/../../outside/secret.png",
+        ] {
+            let resp = app
+                .clone()
+                .oneshot(Request::builder().uri(bad_uri).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::NOT_FOUND, "uri={bad_uri}");
+        }
+
+        // 4. 符号链接逃逸（文件与目录）返回 404
+        if symlinks_created {
+            for link_uri in [
+                "/style-assets/assets/escape.png",
+                "/style-assets/assets/linked/secret.png",
+            ] {
+                let resp = app
+                    .clone()
+                    .oneshot(
+                        Request::builder()
+                            .uri(link_uri)
+                            .body(Body::empty())
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(resp.status(), StatusCode::NOT_FOUND, "uri={link_uri}");
+            }
+        }
+
+        // 5. 不存在的文件返回 404
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/style-assets/assets/missing.png")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+
+        // 6. 超大资源按类型限制返回 413 PAYLOAD_TOO_LARGE
+        for oversized_uri in [
+            "/style-assets/assets/oversized.ico",
+            "/style-assets/assets/oversized.svg",
+        ] {
+            let resp = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri(oversized_uri)
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                resp.status(),
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "uri={oversized_uri}"
+            );
+        }
+
+        // 7. 文件打开后替换原路径，已打开句柄仍然读取原文件内容
+        let swap_path = pack_dir.join("assets/swap.png");
+        std::fs::write(&swap_path, b"ORIGINAL_PNG_CONTENT").unwrap();
+        let (opened_file, resolved_path) =
+            sanctuary_style::open_style_asset(&pack_dir, "assets/swap.png")
+                .expect("swap.png should open");
+        let replacement_tmp = pack_dir.join("assets/swap.new.tmp");
+        std::fs::write(&replacement_tmp, b"REPLACED_PNG_CONTENT").unwrap();
+        if std::fs::rename(&replacement_tmp, &swap_path).is_ok() {
+            let resp = serve_opened_style_asset(opened_file, resolved_path).await;
+            assert_eq!(resp.status(), StatusCode::OK);
+            assert_eq!(
+                resp.headers().get(header::CONTENT_TYPE).unwrap(),
+                "image/png"
+            );
+            let body = axum::body::to_bytes(resp.into_body(), 1024).await.unwrap();
+            assert_eq!(&body[..], b"ORIGINAL_PNG_CONTENT");
+        }
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
