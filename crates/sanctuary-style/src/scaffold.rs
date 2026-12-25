@@ -36,7 +36,7 @@ pub fn scaffold_minimal_style_pack(
         r#"{{
   "name": "{name}",
   "display_name": "{display}",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "author": "Your Name",
   "description": "基于 Material-Design-3 最小增量覆写骨架构建的自定义 Sanctuary Core 主题包。",
   "styles": [
@@ -87,12 +87,16 @@ pub fn scaffold_minimal_style_pack(
     );
 
     let overrides_css = r#"/* ==========================================================================
- * 自定义主题覆写样式表（styles/overrides.css）
+ * 自定义主题覆写样式表（styles/overrides.css，适配 v1.2.0）
  *
  * 说明：
- * 1. 本文件在默认 Material-Design-3 样式之后加载，仅需覆写你关心变量或组件即可；
- * 2. 完整变量清单与稳定 DOM ID 契约请查阅 docs/THEME_CONTRACT.md；
- * 3. 修改完成后可用 `sanctuary-core --validate-style <本目录>` 校验结构与安全性。
+ * 1. 本文件在默认 Material-Design-3 样式之后加载，仅需覆写你关心的变量或组件即可；
+ * 2. `motion.enabled = false` 为主题级强制动效总开关（优先级高于本地偏好），
+ *    会自动停止背景 Canvas 与自定义光标的 requestAnimationFrame 循环；
+ * 3. 完整变量清单与 [data-sc-*] DOM 契约请查阅 docs/THEME_CONTRACT.md；
+ * 4. 修改完成后可用 `sanctuary-core --validate-style <本目录>` 校验：存在阻断性 Error
+ *    或超出体积上限（manifest<=1 MiB、单文件<=4 MiB、总条目<=64、CSS/JS 总计各<=8 MiB）
+ *    时，运行时会自动回退至内置默认主题。
  * ========================================================================== */
 
 :root {
@@ -157,13 +161,23 @@ pub fn scaffold_minimal_style_pack(
 html[data-theme="dark"] {
   /* 可按需覆写夜间模式变量 */
 }
+
+/* 稳定 DOM 契约钩子示例（完整清单见 docs/THEME_CONTRACT.md） */
+/* [data-sc-nav="topbar"] { } */
+/* [data-sc-sidebar] { } */
+/* [data-sc-reader="article"] { } */
+/* [data-sc-player="music"] { } */
+/* [data-sc-dialog="lightbox"] { } */
+/* [data-sc-toast-host] { } */
 "#;
 
     let bg_readme = "# backgrounds/\n\n\
-将日/夜间静态背景图（`.webp` / `.avif` / `.jpg` / `.png` / `.svg`）放入此目录，并在 `manifest.json` 的 `background.image_light` / `image_dark` 中填写相对路径（例如 `\"backgrounds/day.webp\"`）。\n";
+将日/夜间静态背景图（`.webp` / `.avif` / `.jpg` / `.png` / `.gif` / `.svg`）放入此目录，并在 `manifest.json` 的 `background.image_light` / `image_dark` 中填写相对路径（例如 `\"backgrounds/day.webp\"`）。\n\n\
+> 安全说明：请使用普通文件与普通目录，勿使用符号链接（symlink）或以 `.` 开头的隐藏路径段，运行时无竞争句柄加载器会直接拒绝此类路径。\n";
 
     let assets_readme = "# assets/\n\n\
-存放主题私有图标、插图与 Web 字体（支持 `jpg/jpeg/png/webp/avif/gif/svg/ico/woff2/woff/ttf/otf`），在 CSS 中通过 `/style-assets/assets/<相对路径>` 引用。\n";
+存放主题私有图标、插图与 Web 字体（支持 `jpg/jpeg/png/webp/avif/gif/svg/ico/woff2/woff/ttf/otf`），在 CSS 中通过 `/style-assets/assets/<相对路径>` 引用。\n\n\
+> 安全说明：请使用普通文件与普通目录，勿使用符号链接（symlink）、隐藏路径段（`.` 开头）或 `.js`/`.json` 等非白名单扩展名。\n";
 
     let files = vec![
         (target_dir.join("manifest.json"), manifest_json),

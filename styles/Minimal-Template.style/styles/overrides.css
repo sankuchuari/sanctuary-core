@@ -1,12 +1,17 @@
 /* ==========================================================================
- * Sanctuary Core 最小自定义主题覆写模板（styles/overrides.css）
+ * Sanctuary Core 最小自定义主题覆写模板（styles/overrides.css，适配 v1.2.0）
  *
  * 使用方法：
  *   1. 复制整个 Minimal-Template.style/ 为 <你的主题名>.style/（或运行
  *      `sanctuary-core --init-style <你的主题名>`）；
- *   2. 在 manifest.json 中修改 name / tokens / motion / accessibility；
- *   3. 按需取消注释下方 12 类 --sc-* 变量或添加组件样式覆写；
- *   4. 运行 `sanctuary-core --validate-style styles/<你的主题名>.style` 校验。
+ *   2. 在 manifest.json 中修改 name / tokens / motion / accessibility：
+ *      - `motion.enabled = false` 为主题级强制动效总开关（优先级高于本地偏好），
+ *        会自动停止背景 Canvas 与自定义光标的 requestAnimationFrame 循环；
+ *      - `overlay_scrim_*` 须使用合法 CSS 颜色（hex、标准命名色或 rgb/rgba/oklch 等）；
+ *   3. 按需取消注释下方 12 类 --sc-* 变量或 [data-sc-*] DOM 契约钩子覆写；
+ *   4. 运行 `sanctuary-core --validate-style styles/<你的主题名>.style` 校验：
+ *      存在阻断性 Error 或超出体积上限（manifest<=1 MiB、单文件<=4 MiB、总条目<=64、
+ *      CSS/JS 拼装总计各<=8 MiB）时，运行时会拒绝加载并回退至内置默认主题。
  * ========================================================================== */
 
 :root {
@@ -69,3 +74,14 @@
 html[data-theme="dark"] {
   /* 夜间模式覆写 */
 }
+
+/* ==========================================================================
+ * 稳定 DOM 契约钩子示例（完整清单见 docs/THEME_CONTRACT.md）
+ * 优先使用 [data-sc-*] 属性选择器定制结构与组件，避免耦合易变内部类名
+ * ========================================================================== */
+/* [data-sc-nav="topbar"] { } */
+/* [data-sc-sidebar] { } */
+/* [data-sc-reader="article"] { } */
+/* [data-sc-player="music"] { } */
+/* [data-sc-dialog="lightbox"] { } */
+/* [data-sc-toast-host] { } */

@@ -1,7 +1,7 @@
 {
   "name": "Minimal-Template",
   "display_name": "Minimal Template",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "author": "Sanctuary Project",
   "description": "最小自定义 .style 主题包骨架：直接复用内置 Material-Design-3 基础层，仅通过 tokens 与 overrides.css 定制外观。",
   "styles": [

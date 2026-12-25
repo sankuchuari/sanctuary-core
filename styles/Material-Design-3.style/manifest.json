@@ -1,7 +1,7 @@
 {
   "name": "Material-Design-3",
   "display_name": "Material Design 3",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "author": "Sanctuary Project",
   "description": "Sanctuary Core 默认 Material Design 3 动态色相主题包，支持自定义静态背景图以及动态几何画布的关闭或叠加。",
   "styles": [
