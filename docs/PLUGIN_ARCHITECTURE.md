@@ -225,13 +225,14 @@ interface types {
 
 ---
 
-## 7. 开发者工具链与调试体验（DX）
+## 7. 开发者工具链、打包格式与免克隆开发闭环（DX）
 
-为降低 Wasm 插件的创建、编写与调试门槛，配套提供 `sanctuary-cli` 与 SDK 测试套件：
+插件开发**无需克隆或编译 `sanctuary-core` 主项目**：开发者只需下载单个预编译的 `sanctuary` 主程序二进制与所选语言的轻工具链（Rust `wasm32-wasip2` 或 TypeScript `jco`），所有脚手架、校验与打包能力均作为 **`sanctuary` 内置子命令**提供：
 
-1. **创建阶段（`sanctuary-cli create-plugin <name>`）**：
-   - 交互式选择工程模板：`sync`（定时同步）、`music`（音源）、`page`（独立页面/插槽 UI）、`minimal`（空壳），并提供 Rust（`wasm32-wasip2`）与 TypeScript（`jco`）两套官方模板；
-   - 自动生成全新 **UUIDv7** 写入 `plugin.toml` 的 `id`，预填 `author`、`version = "0.1.0"` 与匹配的 WIT 契约版本，并关联 `plugin.toml` JSON Schema 实现编辑器自动补全。
+1. **创建阶段（`sanctuary create-plugin <name>`）**：
+   - 交互式选择工程模板：`sync`（定时同步）、`music`（音源）、`page`（独立页面/插槽 UI）、`minimal`（空壳），提供 Rust 与 TypeScript 两套官方模板；
+   - **自动生成全新 UUIDv7** 写入 `plugin.toml` 的 `id`（附不可修改与二次开发重生成提示），预填 `author`、`version = "0.1.0"` 与匹配的 WIT 契约版本，并关联 `plugin.toml` JSON Schema 实现 IDE 自动补全；
+   - **自动生成 `DEV_GUIDE.md`（开发者须知，打包时自动排除）与用户向 `README.md` 骨架**，开箱即有命令、权限声明与 `PageRegistry`/`SlotRegistry` 速查。
 2. **编写阶段（SDK 与本地 Mock 单测）**：
    - `sanctuary-plugin-sdk` 通过宏/包装函数（如 `#[sanctuary_plugin]`、`definePlugin(...)`）隐藏 `wit-bindgen` 样板代码，并支持从配置结构体自动推导 JSON Schema（单一事实源）；
    - 提供 `sanctuary-plugin-test` 本地 Mock 宿主库，允许在 `cargo test` / `vitest` 中直接 Mock `http-client`、`kv-state`、`content-sink` 与 `cdp-browser` 完成单元测试。
@@ -239,9 +240,10 @@ interface types {
    - **外挂开发目录热重载**：支持 `sanctuary --dev --plugin-dir ./my-plugin` 监听源码产物变更；修改 `templates/` / CSS 走 SSE 秒级刷新，重新编译 `plugin.wasm` 后自动卸载旧实例并热加载新实例（保留配置与 `plugin_kv`，无需重启主程序）；
    - **单步触发与 `--dry-run` 干跑**：支持手动单步触发同步任务，开启 `--dry-run` 后真实完成抓取解析并打印 `MomentBatch` 预览，但不落库、不下载媒体；
    - **可观测性与清晰报错**：插件日志统一带 `[plugin:<name>]` 标签流式输出至终端与宿主日志页；`--dev` 模式保留 DWARF 源码行号映射并汇报单次执行的 Fuel 与内存峰值；权限拦截直接给出可复制的 `plugin.toml` 修复建议。
-4. **校验与打包阶段（`plugin check` / `plugin pack`）**：
-   - `sanctuary-cli plugin check` 复用宿主同一套四级校验与模板语法检查；
-   - `sanctuary-cli plugin pack` 自动生成本次构建的 **`build_uuid`（UUIDv7）**、计算 SHA-256（可选 Ed25519 签名），输出标准分发包。
+4. **校验、单包导出与整合包（`.scplugin` / `.scbundle`）**：
+   - `sanctuary plugin check` 复用宿主同一套四级校验与模板语法检查；
+   - `sanctuary plugin pack` 自动生成本次构建的 **`build_uuid`（UUIDv7）**、计算 `checksums.json`（SHA-256，可选 Ed25519 签名），自动排除 `DEV_GUIDE.md` / `.git` 等开发文件，导出标准单文件 **`.scplugin`**；
+   - 需与主题联合分发时，通过 `sanctuary bundle pack --style <*.scstyle> --plugin <*.scplugin> [--preset <preset.json>]` 导出整合包 **`.scbundle`**（含 `bundle.json` 清单与全包 SHA-256，详见 [docs/PAGE_CUSTOMIZATION_V2.md](./PAGE_CUSTOMIZATION_V2.md) 第 4 节）。
 
 ---
 

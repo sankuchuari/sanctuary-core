@@ -129,13 +129,43 @@ styles/<Theme-Name>.style/
   ```
   缺少 `id` 或其格式/版本位非 UUIDv7 时，`--validate-style` 与宿主加载器均直接拒绝校验。
 
-> **开发工具链减负**：`--init-style` 支持分级骨架（`--level light` 默认仅生成 2 个换肤文件；`--level layout` 附带注释版 `layout.html`），并提供 `--eject-template <name>` 一键导出内置默认模板供直接修改。
+---
+
+## 4. 统一导出格式（`.scstyle` / `.scplugin` / `.scbundle`）与主题全流程 DX
+
+### 4.1 三种标准导出格式与整合包规范
+所有导出产物均为带校验清单的标准 Zip，方便后台拖拽或 CLI 一键安装：
+
+| 产物类型 | 标准后缀 | 内部结构 | 适用场景 |
+| :--- | :--- | :--- | :--- |
+| **主题包** | `.scstyle`（兼容目录 `.style/`） | `manifest.json`（含主题 UUIDv7 `id` 与 `build_uuid`）+ `styles/` + 可选 `templates/`、`scripts/`、`data/`、`assets/`、`backgrounds/` | 单独分发皮肤或布局主题 |
+| **插件包** | `.scplugin` | `plugin.toml` + `plugin.wasm` + `checksums.json` + 可选 `plugin.sig`、`templates/`、`assets/` | 单独分发后台功能插件 |
+| **整合包** | `.scbundle` | `bundle.json` + `styles/*.scstyle` + `plugins/*.scplugin` + 可选 `presets/`（仅非敏感展示预设） | 一键分发「主题 + 配套插件 + 视觉预设」 |
+
+- **`bundle.json` 与双导出路径**：
+  - `bundle.json` 含 `bundle_version`、`id`（UUIDv7）、`author`、`name`、`version`、`build_uuid`（UUIDv7），并显式列出内嵌的 `styles` 与 `plugins`（含各自 UUIDv7 `id`、`version` 与 `sha256`）；`presets/` 严禁包含 Cookie、Token、API Key 或本地绝对路径。
+  - **开发者 CLI 导出**：`sanctuary bundle pack --style <path> --plugin <path> [--preset <path>] -o <out.scbundle>`，自动校验主题、`recommended_plugins` UUIDv7 完整性与插件四级门禁，自动排除 `DEV_GUIDE.md` / `.git` / `node_modules`。
+  - **博主后台一键导出**：在「设置 → 主题与插件 → 导出整合包」勾选当前主题、插件与可选展示预设，宿主自动脱敏剥离私密配置与个人数据后打包下载。
+- **整合包导入安全门禁**：拖入 `.scbundle` 或执行 `sanctuary install <pack.scbundle>` 时，宿主先验签/验哈希并执行 `id`/`author`/`version`/`build_uuid` 归并检查，随后弹出**分项确认清单**（逐个列出每个插件申请的域名、浏览器与数据库权限，允许用户取消勾选），确认后拆包落位至 `styles/` 与 `plugins/`，后续运行期独立存活。
+
+### 4.2 `.style` 免克隆全流程开发体验（DX）
+主题开发**完全不需要克隆或编译 `sanctuary-core` 主项目**（零 Rust / Node 依赖），仅需单个预编译 `sanctuary` 二进制与任意代码编辑器：
+1. **创建（`sanctuary create-style <name> --level light|layout|full`）**：
+   - `light` 默认仅生成 2 个换肤文件；`layout` 附带注释版 `layout.html`；`full` 含 `theme.js` 与 `data/tables.json`；
+   - 自动生成主题 UUIDv7 `id`、关联 `manifest.schema.json` 与全量 `--sc-*` 令牌定义，并自动生成 **`DEV_GUIDE.md`（开发者须知，打包时自动排除）**与用户向 `README.md`；
+   - 通过 `sanctuary eject-template <name>` 按需导出内置默认模板供直接修改。
+2. **编写与调试（`sanctuary --dev --style-dir . --mock-data`）**：
+   - `--mock-data` 一键注入全边界假数据（长文、九宫格、嵌套引用、视频、歌单、直播间、空状态）；
+   - CSS 变更毫秒级无刷新热替换 `<link>`，模板/JS 变更自动 SSE 刷新；
+   - 提供页面角落 DevTools 浮窗（实时调 `--sc-*`、切日夜间与 `default|wide|blank`、高亮区域/插槽边界、导出 `tokens.css`）、`?__debug_vm=1` 查看当前页完整 `PageViewModel` JSON，以及带文件名与行号的浏览器报错浮层。
+3. **导出（`sanctuary style pack .`）**：
+   - 自动执行 `--validate-style`（含 `recommended_plugins` 的 UUIDv7 校验与大体积背景图压缩提醒）、生成 `build_uuid`（UUIDv7）与校验和，排除 `DEV_GUIDE.md` 等开发文件后输出 `.scstyle`。
 
 ---
 
-## 4. `v2.0.0` 分阶段实施路线
+## 5. `v2.0.0` 分阶段实施路线
 
 1. **阶段 A（`v1.x` 兼容期可选铺垫）**：在 `<body>` 补充 `data-sc-route` / `data-sc-layout`，逐步清理最痛的行内 `style="..."`，保持 100% 兼容。
 2. **阶段 B（核心运行时抽离与事件委托）**：将 `core.js` 下沉为主程序 `/static/runtime.<hash>.js`，实现 `SanctuaryTheme.register` 与 `data-sc-action` 统一事件委托。
-3. **阶段 C（引入 `MiniJinja`、ViewModel 瘦身与注册表联动）**：将 `src/web/page/` 拆分为极薄的 `PageViewModel` 路由层 + 编译期内嵌默认模板，开放 `.style` v2 的 `templates/` 两级覆写、CSS `@layer`、主题配置项（`theme.settings`）及只读 `query()`。
-4. **阶段 D（开发态热重载、脚手架升级与迁移指南）**：落地 `--dev` SSE 热重载、分级 `--init-style` 与 `--eject-template`，迁移内置 `Material-Design-3.style` 与 `Theme-Cola.style` 至 `manifest_version: 2`，附 `1.x → 2.0.0` 主题迁移指南。
+3. **阶段 C（引入 `MiniJinja`、ViewModel 瘦身与注册表联动）**：将 `src/web/page/` 拆分为极薄的 `PageViewModel` 路由层 + 编译期内嵌默认模板，开放 `.style` v2 的 `templates/` 三级覆写、CSS `@layer`、主题配置项（`theme.settings`）及只读 `query()`。
+4. **阶段 D（开发态热重载、脚手架打包与迁移指南）**：落地 `--dev` SSE 热重载、`--mock-data`、`sanctuary` 一体化主题/整合包打包子命令（`.scstyle` / `.scbundle`），迁移内置 `Material-Design-3.style` 与 `Theme-Cola.style` 至 `manifest_version: 2`，附 `1.x → 2.0.0` 主题迁移指南。
