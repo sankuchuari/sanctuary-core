@@ -86,10 +86,12 @@ plugins/
 | **`author`**（作者/命名空间，必填） | 字符串，如 `"sankuchuari"` | 与 `id` 绑定，随项目固定 | 命名空间绑定与防抄袭校验；与 `id` 联合校验，防止他人直接复制工程模板未改 `id` 导致抢占覆盖 |
 | **`name`**（展示名，必填） | 字符串，如 `"qzone-sync"`、`"my-logger"` | 可按需修改 | 给人看的名字、日志输出、重名告警 |
 | **`version`**（语义化版本，必填） | SemVer，如 `"1.2.0"` | 每次发布递增 | 宿主机比较新旧、同 `id` 多包共存时决定“谁留下、谁淘汰”的核心依据 |
+| **`api_version`**（宿主兼容范围，必填） | SemVer 范围，如 `"^2.0"` | 随目标契约演进 | 声明兼容的宿主插件 API 版本范围；不兼容时直接隔离并给出清晰版本提示 |
 | **`build_uuid`**（构建标识，可选） | **UUIDv7**（每次打包/CI 构建生成） | 每次构建变化 | 当开发者忘了改 `version`（两个同 `id` 包版本相同）时，靠 `build_uuid` 内嵌时间戳兜底判断谁更新 |
+| **`requires_plugins`**（前置插件依赖，可选） | 数组：`{ id: UUIDv7, version_req, name? }` | 按需声明 | 声明必须先加载的前置插件与 SemVer 范围，缺失/版本不符或循环依赖时仅禁用受影响插件并提示缺失项 |
 
 > **强身份门禁与防模板抄袭防线**：
-> 1. **UUIDv7 门禁**：`plugin.toml` 缺失 `id`、`id` 格式非法或版本位非 **UUIDv7**，或提供了非法/非 UUIDv7 的 `build_uuid` 时，主程序**直接拒绝加载**该插件。
+> 1. **UUIDv7 门禁**：`plugin.toml` 缺失 `id`、`id` 格式非法或版本位非 **UUIDv7**，或 `build_uuid` / `requires_plugins[].id` 非合法 UUIDv7 时，主程序**直接拒绝加载**该插件。
 > 2. **脚手架自动生成**：工具链提供 `create-plugin` 命令，初始化插件工程时自动生成全新的 UUIDv7 写入 `id`，避免手工复制模板导致撞车。
 > 3. **命名空间绑定防抢占**：扫描 `plugins/` 发现相同 `id` 的多个包时，先比对 `author`（及可选入口符号/包名）：**一旦发现同 `id` 下的 `author` 不一致，直接判定为复制模板未改 `id` 并拒绝加载冲突包**，绝不盲目覆盖；仅在 `author` 一致时，才按 `version` 更高者留存、`version` 相同时按 `build_uuid` 时间戳较新者留存的规则淘汰旧包。
 
@@ -103,10 +105,11 @@ plugins/
 3. **跨组检查 `name` 冲突（防误用）**：两个不同 `id` 的插件若 `name` 完全相同（独立开发者撞名），按宿主配置策略处理：
    - **严格模式**：拒绝后加载的插件并报错，提示名称冲突；
    - **宽松模式**：均允许加载，但在内部注册表与 CLI 调用时自动以 `name#<id前8位>` 区分。
-4. **执行加载**：仅对筛选出的“胜出版本”继续执行后续 Wasm 实例化与注册表挂载。
+4. **依赖拓扑与版本校验**：校验 `api_version` 与当前宿主的兼容性，并按 `requires_plugins`（UUIDv7 + `version_req`）构建加载拓扑；存在缺失前置、版本不满足或循环依赖时，隔离禁用受影响插件并在后台给出清晰缺失指引。
+5. **执行加载**：按拓扑顺序对筛选出的“胜出版本”执行后续 Wasm 实例化与注册表挂载。
 
 对每个候选包及胜出版本，依次执行以下四级校验，任一环节失败即隔离禁用该插件，不阻断主程序启动：
-1. **结构与清单校验**：校验 `plugin.toml` 完整性、`id` 必须为合法 **UUIDv7**、`author` / `name` 与 SemVer `version` 合法性（若含 `build_uuid` 亦须为合法 UUIDv7），以及目标 WIT API 版本兼容性。
+1. **结构与清单校验**：校验 `plugin.toml` 完整性、`id` 必须为合法 **UUIDv7**、`author` / `name`、SemVer `version` 与 `api_version` 范围合法性（若含 `build_uuid` 或 `requires_plugins[].id` 亦须为合法 UUIDv7），以及目标 WIT API 版本兼容性。
 2. **完整性与信任校验**：校验 `plugin.wasm` 的 SHA-256 哈希（开启签名策略时验证 Ed25519 公钥签名）。
 3. **静态导入/导出校验**：检查 Wasm `imports` 是否严格落入 `plugin.toml` 声明的权限集合，检查 `exports` 是否满足目标 WIT world。
 4. **沙箱实例化校验**：在 CPU Fuel 与内存上限约束下实例化并调用 `describe()`，将配置 Schema、事务条目、数据类型及可选页面/插槽写入注册表。
@@ -244,6 +247,10 @@ interface types {
    - `sanctuary plugin check` 复用宿主同一套四级校验与模板语法检查；
    - `sanctuary plugin pack` 自动生成本次构建的 **`build_uuid`（UUIDv7）**、计算 `checksums.json`（SHA-256，可选 Ed25519 签名），自动排除 `DEV_GUIDE.md` / `.git` 等开发文件，导出标准单文件 **`.scplugin`**；
    - 需与主题联合分发时，通过 `sanctuary bundle pack --style <*.scstyle> --plugin <*.scplugin> [--preset <preset.json>]` 导出整合包 **`.scbundle`**（含 `bundle.json` 清单与全包 SHA-256，详见 [docs/PAGE_CUSTOMIZATION_V2.md](./PAGE_CUSTOMIZATION_V2.md) 第 4 节）。
+5. **静态源索引（`registry.json`，在线发现与一键更新）**：
+   - 支持在宿主配置中订阅一个或多个静态 JSON 索引源（例如 GitHub 托管的官方/社区 `registry.json`，未配置时完全离线可用）；
+   - `registry.json` 按 **UUIDv7 `id`** 统一索引 `plugins`、`styles`、`bundles` 三类条目，每项包含 `id`、`author`、`name`、`latest_version`、`api_version`、`download_url`、`sha256`、可选 `sig_url` 及 `requires_plugins` / `recommended_plugins`；
+   - 宿主可按 `id` 自动检测本地已装包的更新，支持后台「浏览/安装/一键更新」及 CLI `sanctuary install <uuid|name>` / `sanctuary update`；下载后强制校验 `sha256`（可选验签）并走同一套权限审批弹窗与四级校验门禁，绝不静默授权。
 
 ---
 

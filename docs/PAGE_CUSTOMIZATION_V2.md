@@ -119,8 +119,9 @@ styles/<Theme-Name>.style/
 └─ locales/               # 可选：主题自身文案的多语言字典（zh-CN.json / en-US.json）
 ```
 
-### 3.3 `.style` 安全红线与 `recommended_plugins`（强制 UUIDv7）
+### 3.3 `.style` 安全红线、兼容性与 `recommended_plugins`（强制 UUIDv7）
 - **禁止直跑后台逻辑**：`.style` 主题包永远保持无后台执行权限（禁止包含 `.wasm`，不允许申请外网请求、定时任务或 `cdp-browser` 权限），确保用户切换主题零风险、不丢后台同步。
+- **契约版本声明（`api_version`）**：`manifest.json` 声明兼容的宿主主题契约范围（如 `"api_version": "^2.0"`），版本不兼容时启动即给出明确提示。
 - **联动插件强制附带 UUIDv7 主标识**：若主题页面依赖某后台插件（例如动态同步外部平台文章），须在 `manifest.json` 中通过 `recommended_plugins` 声明，且**每项的 `id` 必须为对应插件 `plugin.toml` 的合法 UUIDv7**（可附带 `name` 展示提示与 `min_version`）：
   ```json
   "recommended_plugins": [
@@ -133,8 +134,8 @@ styles/<Theme-Name>.style/
 
 ## 4. 统一导出格式（`.scstyle` / `.scplugin` / `.scbundle`）与主题全流程 DX
 
-### 4.1 三种标准导出格式与整合包规范
-所有导出产物均为带校验清单的标准 Zip，方便后台拖拽或 CLI 一键安装：
+### 4.1 三种标准导出格式、整合包与静态源索引
+所有导出产物均为带校验清单的标准 Zip，方便后台拖拽、CLI 安装或通过静态 `registry.json` 索引源一键发现与更新（索引结构与验签门禁见 [docs/PLUGIN_ARCHITECTURE.md](./PLUGIN_ARCHITECTURE.md) 第 7 节）：
 
 | 产物类型 | 标准后缀 | 内部结构 | 适用场景 |
 | :--- | :--- | :--- | :--- |
