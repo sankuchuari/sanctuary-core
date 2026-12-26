@@ -121,13 +121,13 @@ styles/<Theme-Name>.style/
 
 ### 3.3 `.style` 安全红线与 `recommended_plugins`（强制 UUIDv7）
 - **禁止直跑后台逻辑**：`.style` 主题包永远保持无后台执行权限（禁止包含 `.wasm`，不允许申请外网请求、定时任务或 `cdp-browser` 权限），确保用户切换主题零风险、不丢后台同步。
-- **联动插件强制附带 UUIDv7**：若主题页面依赖某后台插件（例如动态同步外部平台文章），须在 `manifest.json` 中通过 `recommended_plugins` 声明，且**每项必须同时附带 `id` 与该插件 `plugin.toml` 中对应的合法 `uuid`（UUIDv7）**：
+- **联动插件强制附带 UUIDv7 主标识**：若主题页面依赖某后台插件（例如动态同步外部平台文章），须在 `manifest.json` 中通过 `recommended_plugins` 声明，且**每项的 `id` 必须为对应插件 `plugin.toml` 的合法 UUIDv7**（可附带 `name` 展示提示与 `min_version`）：
   ```json
   "recommended_plugins": [
-    { "id": "facebook-sync", "uuid": "0194f2a8-7c3e-7b12-8a4f-9c2d1e5b6a01", "min_version": "1.0.0" }
+    { "id": "0194f2a8-7c3e-7b12-8a4f-9c2d1e5b6a01", "name": "facebook-sync", "min_version": "1.0.0" }
   ]
   ```
-  缺少 `uuid` 或格式/版本位非 UUIDv7 时，`--validate-style` 与宿主加载器均直接拒绝校验。
+  缺少 `id` 或其格式/版本位非 UUIDv7 时，`--validate-style` 与宿主加载器均直接拒绝校验。
 
 > **开发工具链减负**：`--init-style` 支持分级骨架（`--level light` 默认仅生成 2 个换肤文件；`--level layout` 附带注释版 `layout.html`），并提供 `--eject-template <name>` 一键导出内置默认模板供直接修改。
 

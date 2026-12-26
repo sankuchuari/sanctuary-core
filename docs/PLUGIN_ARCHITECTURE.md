@@ -67,22 +67,31 @@
 - 采用 **`wasmtime` + WebAssembly Component Model（WIT）** 作为插件运行时与跨语言 ABI 规范。
 - 强类型 `record` / `variant` / `list` 直接在 WIT 契约层约束，避免裸指针与手工内存管理，并支持 Rust / Go / TypeScript / Python 等多语言编写插件。
 
-### 3.2 插件包目录规范
+### 3.2 插件包目录规范与 Manifest 身份字段
 ```text
 plugins/
 └─ qzone-sync/
-   ├─ plugin.toml       # 必填：元信息、UUIDv7（uuid）、WIT 契约版本、权限/事务/路由/插槽声明、配置 Schema
+   ├─ plugin.toml       # 必填：id（UUIDv7）、name、version、可选 build_uuid（UUIDv7）、WIT 契约版本、权限/事务/路由/插槽声明与配置 Schema
    ├─ plugin.wasm       # Wasm Component 二进制（wasm32-wasip2）
    ├─ plugin.sig        # 可选：Ed25519 发布签名
    ├─ templates/        # 可选：插件自带默认独立页面（page.html）或插槽挂件（widget.html）
    └─ assets/           # 可选：插件页面作用域样式（@layer plugin）与静态资源
 ```
 
-> **强身份约束（UUIDv7）**：`plugin.toml` **必须**包含合法的 **UUIDv7**（`uuid` 字段，例如 `uuid = "0194f2a8-..."`，校验格式且版本位严格为 `7`），作为插件跨主题依赖引用与唯一身份锚点。**缺失 `uuid`、格式非法、非 UUIDv7 或与已加载插件冲突时，主程序直接拒绝加载该插件。**
+在 `plugin.toml` 中严格区分以下四个身份与版本字段：
+
+| 字段名 | 类型 / 示例 | 变化规则 | 核心作用 |
+| :--- | :--- | :--- | :--- |
+| **`id`**（插件主标识，必填） | **UUIDv7**（初始化项目时生成一次，**永久不变**） | 整个插件生命周期内固定 | 唯一锁定“这是哪一个插件”，用于关联配置/数据目录（`config/plugins/<id>.json`、`plugin_kv`、`source`）、主题 `recommended_plugins` 绑定及跨版本替换依据 |
+| **`name`**（展示名，必填） | 字符串，如 `"qzone-sync"`、`"my-logger"` | 可按需修改 | 给人看的名字、日志输出、重名告警 |
+| **`version`**（语义化版本，必填） | SemVer，如 `"1.2.0"` | 每次发布递增 | 宿主机比较新旧、同 `id` 多包共存时决定“谁留下、谁淘汰”的核心依据 |
+| **`build_uuid`**（构建标识，可选） | **UUIDv7**（每次打包/CI 构建生成） | 每次构建变化 | 当开发者忘了改 `version`（两个同 `id` 包版本相同）时，靠 `build_uuid` 内嵌时间戳兜底判断谁更新 |
+
+> **强身份门禁**：`plugin.toml` 缺失 `id`、`id` 格式非法或版本位非 **UUIDv7**，或提供了非法/非 UUIDv7 的 `build_uuid` 时，主程序**直接拒绝加载**该插件。扫描 `plugins/` 发现相同 `id` 的多个包时，优先保留 `version` 更高者；若 `version` 相同则按 `build_uuid` 时间戳较新者留存、淘汰旧包，并记录告警日志。
 
 ### 3.3 启动扫描与四级合法性校验
 主程序扫描 `plugins/` 时依次执行以下校验，任一环节失败即隔离禁用该插件，不阻断主程序启动：
-1. **结构与清单校验**：校验 `plugin.toml` 完整性、`uuid` 必须存在且为合法 **UUIDv7**（全局唯一）、`plugin_id` 命名唯一性与目标 WIT API 版本兼容性。
+1. **结构与清单校验**：校验 `plugin.toml` 完整性、`id` 必须为合法 **UUIDv7**、`name` 与 SemVer `version` 合法性（若含 `build_uuid` 亦须为合法 UUIDv7）、同 `id` 跨版本择优淘汰与重名 `name` 告警，以及目标 WIT API 版本兼容性。
 2. **完整性与信任校验**：校验 `plugin.wasm` 的 SHA-256 哈希（开启签名策略时验证 Ed25519 公钥签名）。
 3. **静态导入/导出校验**：检查 Wasm `imports` 是否严格落入 `plugin.toml` 声明的权限集合，检查 `exports` 是否满足目标 WIT world。
 4. **沙箱实例化校验**：在 CPU Fuel 与内存上限约束下实例化并调用 `describe()`，将配置 Schema、事务条目、数据类型及可选页面/插槽写入注册表。
