@@ -451,7 +451,11 @@
     var topActions = document.querySelector('.top-actions');
     if (!mp || !slot || !topActions) return;
 
-    if (desktopMQ.matches) {
+    var rightHidden =
+      document.documentElement.classList.contains('cola-hide-sidebars') ||
+      document.documentElement.classList.contains('cola-is-article');
+
+    if (desktopMQ.matches && !rightHidden) {
       if (mp.parentNode !== slot) {
         slot.appendChild(mp);
       }
@@ -466,7 +470,9 @@
 
   function syncRouteState() {
     var path = normalizePath(window.location.pathname);
-    document.documentElement.classList.toggle('cola-hide-sidebars', path.indexOf('/edit/diaries') === 0);
+    var isLive = path === '/live' || path.indexOf('/live/') === 0 || !!document.querySelector('.live-room-shell');
+    document.documentElement.classList.toggle('cola-hide-sidebars', path.indexOf('/edit/diaries') === 0 || isLive);
+    document.documentElement.classList.toggle('cola-is-live', isLive);
     document.documentElement.classList.toggle('cola-is-article', path.indexOf('/log/') === 0);
 
     var navItems = document.querySelectorAll('[data-cola-nav]');

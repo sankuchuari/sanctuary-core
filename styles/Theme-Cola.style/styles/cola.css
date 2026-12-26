@@ -398,15 +398,44 @@ html.cola-is-article .cola-right {
   display: none !important;
 }
 
-/* Diary editor route: hide both sidebars for full-width dual-pane workspace */
+/* Diary editor & Live room routes: hide both sidebars */
 html.cola-hide-sidebars .cola-left,
-html.cola-hide-sidebars .cola-right {
+html.cola-hide-sidebars .cola-right,
+.container:has(.live-room-shell) .cola-left,
+.container:has(.live-room-shell) .cola-right {
   display: none !important;
 }
 
 html.cola-hide-sidebars .container {
   max-width: min(100%, 1440px) !important;
   padding: 115px 20px 40px !important;
+}
+
+/* Live room route: full-viewport height & flex chain */
+html.cola-is-live .container,
+.container:has(.live-room-shell) {
+  max-width: 100% !important;
+  height: 100dvh !important;
+  padding: 112px 18px 14px !important;
+  display: flex !important;
+  flex-direction: column !important;
+  overflow: hidden !important;
+}
+
+html.cola-is-live .cola-main-grid,
+.container:has(.live-room-shell) .cola-main-grid {
+  flex: 1 1 0% !important;
+  min-height: 0 !important;
+  align-items: stretch !important;
+  width: 100% !important;
+}
+
+html.cola-is-live #pjaxMain,
+.container:has(.live-room-shell) #pjaxMain {
+  flex: 1 1 0% !important;
+  min-height: 0 !important;
+  display: flex !important;
+  flex-direction: column !important;
 }
 
 /* Hide redundant 4-tile .nav-grid on desktop where header + left menu exist */
@@ -940,6 +969,11 @@ html.cola-hide-sidebars .container {
   .container,
   html.cola-hide-sidebars .container {
     padding: 78px 12px 40px !important;
+  }
+
+  html.cola-is-live .container,
+  .container:has(.live-room-shell) {
+    padding: 64px 0 0 !important;
   }
 
   .top-bar .blog-title {
