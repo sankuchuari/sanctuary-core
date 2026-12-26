@@ -17,21 +17,22 @@
 
 ## 2. 六大痛点与对应方案
 
-### 2.1 运行时模板引擎 + 两级覆写（解决 HTML 硬编码）
+### 2.1 运行时模板引擎 + 三级覆写（解决 HTML 硬编码）
 - **引擎选型**：采用 **`MiniJinja`**（Rust 原生、Jinja2 语法、无编译期绑定、体积极小、支持自定义 Filter 与沙箱）。
-- **两级查找链**：
-  1. 优先查找当前激活 `.style` v2 主题包内的 `templates/<name>.html`；
-  2. 未命中时自动回退至主程序编译期内嵌的默认模板。
-- **标准插槽（Slots）**：默认 `templates/layout.html` 提供 `header`、`sidebar_left`、`main`、`sidebar_right`、`footer`、`music_player` 等标准块。
+- **三级查找链**：
+  1. 优先查找当前激活 `.style` v2 主题包内的 `templates/<name>.html`（插件页面支持 `templates/plugins/<plugin_id>/...` 专属美化）；
+  2. 若为插件注册的页面或挂件，回退至插件自带的 `plugins/<plugin_id>/templates/`；
+  3. 未命中时自动回退至主程序编译期内嵌的默认模板。
+- **标准插槽（Slots）与常驻层**：默认 `templates/layout.html` 提供 `header`、`sidebar_left`、`main`、`sidebar_right`、`footer` 及位于 `[data-sc-region="main"]` 之外的常驻槽 `global.overlay`（如全局音乐播放器，PJAX 切页不断流）。
   - 例如三栏主题（如 `Theme-Cola.style`）只需覆写一个 `templates/layout.html`，即可原生把音乐播放器放进右侧栏、在顶栏放时钟与搜索框，**彻底告别前端 JS 硬搬 DOM**。
 - **安全边界**：模板文件读取复用 `sanctuary-style` 现有的无竞争文件句柄、路径白名单与体积上限防护，禁止路径穿越与符号链接逃逸。
 
 ### 2.2 CSS `@layer` + `data-sc-action` 事件委托（解决行内样式与内联 `onclick`）
 - **样式层级化**：全站统一声明 Cascade Layers：
   ```css
-  @layer reset, base, components, theme, utilities;
+  @layer reset, base, components, plugin, theme, utilities;
   ```
-  主程序最小基础样式仅位于 `base` / `components` 层，主题包样式自动落在 `theme` 层，**主题无需堆砌 `!important` 即可自然覆盖默认样式**。
+  主程序最小基础样式位于 `base` / `components` 层，插件自带页面样式限定在 `[data-sc-plugin="<id>"]` 作用域并落在 `plugin` 层，主题包样式落在 `theme` 层，**主题无需堆砌 `!important` 即可自然覆盖默认与插件样式**。
 - **零行内 `style="..."`**：全面清理 `cards.rs`、`edit_moments.rs` 等处的行内样式，改为语义类名或 CSS 变量（动态数据值如图片宽高比或色相通过 `--sc-item-*` 变量注入）。
 - **事件委托替代内联 `onclick`**：所有交互动作统一改为声明式属性：
   ```html
@@ -60,11 +61,11 @@
 ### 2.5 Page Context 布局契约 + `PageViewModel` 分离（补齐布局声明与扩展点）
 - **标准化布局元数据**：服务端在 `<body>` 统一输出路由与布局模式：
   ```html
-  <body data-sc-route="live" data-sc-layout="fullscreen">
+  <body data-sc-route="live" data-sc-layout="wide">
   ```
-  支持 `default`、`fullscreen`、`article`、`editor` 等标准布局，主题直接用 CSS 规则响应特殊页面（如 `/live` 隐藏侧边栏），不再靠 JS 正则判断 `location.pathname`。
+  统一约定三档核心语义布局：`default`（保留完整侧边栏与外壳）、`wide`（隐藏常规侧边栏拉满全宽、仅保留最小导航入口，适配直播/看板/高空间利用率插件页）、`blank`（仅保留 `<head>` 与 `runtime.js` 的纯画布），并兼容 `article` / `editor` 等细分语义；PJAX 切页同步更新 `data-sc-layout`，无需 JS 正则判断 `location.pathname`。
 - **ViewModel 与模板解耦**：每个页面路由先构造可序列化的 Rust `PageViewModel`，再交由 `MiniJinja` 渲染；需要时可提供同构 JSON 供 PJAX 局部更新或开发调试。
-- **声明式页面与小组件扩展**：结合 `v2.0.0` 的 `RegistryTree`（见 [docs/PLUGIN_ARCHITECTURE.md](./PLUGIN_ARCHITECTURE.md)），支持主题包或插件声明自定义页面与侧边栏/页脚小组件片段。
+- **声明式页面、插槽与标准角色防重**：结合 `v2.0.0` 的 `PageRegistry` / `SlotRegistry`（见 [docs/PLUGIN_ARCHITECTURE.md](./PLUGIN_ARCHITECTURE.md)），常见单实例组件强制使用宿主标准角色枚举（`core.music-player`、`core.comments`、`core.search` 等）避免主题与插件重复渲染，并在后台「设置 → 布局与插槽」提供可视化开关与排序。
 
 ### 2.6 开发模式热重载（`--dev`，降低调试成本）
 - **生产模式**：保持启动时预加载、压缩与 32 位 SHA-256 哈希强缓存，零运行开销。
@@ -95,10 +96,11 @@ styles/<Theme-Name>.style/
 ├─ README.md              # 主题说明、致谢与预览图
 ├─ preview.webp           # 可选：主题切换面板预览封面
 │
-├─ templates/             # [可选·视图层] MiniJinja 模板（未提供则自动回退至内置默认模板）
-│  ├─ layout.html         # 全局外壳与插槽（header / sidebar_left / main / sidebar_right / footer）
+├─ templates/             # [可选·视图层] MiniJinja 模板（未提供则自动回退至插件/内置默认模板）
+│  ├─ layout.html         # 全局外壳与插槽（header / sidebar_left / main / sidebar_right / footer / global.overlay）
 │  ├─ pages/              # 按需覆写内置页面（home.html / moments.html / logs.html / live.html 等）
 │  ├─ partials/           # 可复用片段（moment_card.html / sidebar_left.html / sidebar_right.html）
+│  ├─ plugins/<id>/       # 可选：为指定插件提供专属覆写模板
 │  └─ custom/             # 可选：主题自带自定义页面（如 friends.html）
 │
 ├─ data/                  # [可选·高级数据层] 仅在需要访客/动态表时使用（详见 docs/STORAGE_V2.md）
@@ -116,6 +118,16 @@ styles/<Theme-Name>.style/
 ├─ assets/                # 字体、图标等静态资源（/style-assets/assets/*）
 └─ locales/               # 可选：主题自身文案的多语言字典（zh-CN.json / en-US.json）
 ```
+
+### 3.3 `.style` 安全红线与 `recommended_plugins`（强制 UUIDv7）
+- **禁止直跑后台逻辑**：`.style` 主题包永远保持无后台执行权限（禁止包含 `.wasm`，不允许申请外网请求、定时任务或 `cdp-browser` 权限），确保用户切换主题零风险、不丢后台同步。
+- **联动插件强制附带 UUIDv7**：若主题页面依赖某后台插件（例如动态同步外部平台文章），须在 `manifest.json` 中通过 `recommended_plugins` 声明，且**每项必须同时附带 `id` 与该插件 `plugin.toml` 中对应的合法 `uuid`（UUIDv7）**：
+  ```json
+  "recommended_plugins": [
+    { "id": "facebook-sync", "uuid": "0194f2a8-7c3e-7b12-8a4f-9c2d1e5b6a01", "min_version": "1.0.0" }
+  ]
+  ```
+  缺少 `uuid` 或格式/版本位非 UUIDv7 时，`--validate-style` 与宿主加载器均直接拒绝校验。
 
 > **开发工具链减负**：`--init-style` 支持分级骨架（`--level light` 默认仅生成 2 个换肤文件；`--level layout` 附带注释版 `layout.html`），并提供 `--eject-template <name>` 一键导出内置默认模板供直接修改。
 

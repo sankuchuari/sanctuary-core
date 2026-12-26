@@ -71,17 +71,21 @@
 ```text
 plugins/
 └─ qzone-sync/
-   ├─ plugin.toml       # 元信息、WIT 契约版本、权限声明、事务声明、配置 Schema
+   ├─ plugin.toml       # 必填：元信息、UUIDv7（uuid）、WIT 契约版本、权限/事务/路由/插槽声明、配置 Schema
    ├─ plugin.wasm       # Wasm Component 二进制（wasm32-wasip2）
-   └─ plugin.sig        # 可选：Ed25519 发布签名
+   ├─ plugin.sig        # 可选：Ed25519 发布签名
+   ├─ templates/        # 可选：插件自带默认独立页面（page.html）或插槽挂件（widget.html）
+   └─ assets/           # 可选：插件页面作用域样式（@layer plugin）与静态资源
 ```
+
+> **强身份约束（UUIDv7）**：`plugin.toml` **必须**包含合法的 **UUIDv7**（`uuid` 字段，例如 `uuid = "0194f2a8-..."`，校验格式且版本位严格为 `7`），作为插件跨主题依赖引用与唯一身份锚点。**缺失 `uuid`、格式非法、非 UUIDv7 或与已加载插件冲突时，主程序直接拒绝加载该插件。**
 
 ### 3.3 启动扫描与四级合法性校验
 主程序扫描 `plugins/` 时依次执行以下校验，任一环节失败即隔离禁用该插件，不阻断主程序启动：
-1. **结构与清单校验**：校验 `plugin.toml` 完整性、`plugin_id` 命名唯一性与目标 WIT API 版本兼容性。
+1. **结构与清单校验**：校验 `plugin.toml` 完整性、`uuid` 必须存在且为合法 **UUIDv7**（全局唯一）、`plugin_id` 命名唯一性与目标 WIT API 版本兼容性。
 2. **完整性与信任校验**：校验 `plugin.wasm` 的 SHA-256 哈希（开启签名策略时验证 Ed25519 公钥签名）。
 3. **静态导入/导出校验**：检查 Wasm `imports` 是否严格落入 `plugin.toml` 声明的权限集合，检查 `exports` 是否满足目标 WIT world。
-4. **沙箱实例化校验**：在 CPU Fuel 与内存上限约束下实例化并调用 `describe()`，将配置 Schema、事务条目与数据类型写入三张注册表。
+4. **沙箱实例化校验**：在 CPU Fuel 与内存上限约束下实例化并调用 `describe()`，将配置 Schema、事务条目、数据类型及可选页面/插槽写入注册表。
 
 ---
 
@@ -169,16 +173,44 @@ interface types {
 
 ---
 
-## 6. 仓库拆分与 `v2.0.0` 分阶段实施路线
+## 6. 插件留存、功能形态边界与页面/插槽挂载
+
+### 6.1 四分离留存模型（卸载不丢历史数据）
+- **插件代码包**：`plugins/<plugin_id>/`（升级/替换仅动该目录）。
+- **持久化配置**：`config/plugins/<plugin_id>.json`（由宿主按 Schema 托管）。
+- **私有同步状态**：宿主 SQLite `plugin_kv(plugin_id, key, value)` 按命名空间隔离。
+- **业务产出数据**：通过 `ContentSink` 写入主表（强制标记 `source = plugin_id`，联合唯一键 `UNIQUE(source, external_id)`），媒体统一落盘 `zone_source/`；私有结构化表走 `TableRegistry` 自动加 `plugin_<id>_` 前缀。移除插件包后默认保留已入库历史内容与媒体，仅在用户显式清理时删除。
+
+### 6.2 同步、音乐与直播的实现边界
+| 功能域 | 架构形态 | 职责边界 |
+| :--- | :--- | :--- |
+| **同步（Sync）** | **纯 Wasm 插件**（`wasm32-wasip2`） | `x_sync`、`qzone_sync` 等拆为独立仓库，通过 `TaskRegistry` + `IngestRegistry` 与宿主能力工作 |
+| **音乐（Music）** | **宿主播放核 + 可选 Wasm `MusicProvider` 插件** | 宿主负责常驻播放器状态机与音频流；音源插件仅提供歌单/搜索/播放地址解析，**不自带完整播放器 UI** |
+| **直播（Live）** | **原生可选 Crate（`sanctuary-live`）或原生 Sidecar 子进程** | WebRTC（ICE/DTLS/UDP）与音视频管线留在原生层，不强塞进 Wasm 沙箱；`v2.0.0` 彻底可选装配 |
+
+### 6.3 插件自带 UI、布局模式与跨页防重复
+- **独立页面（`PageRegistry`）**：带强后台逻辑的插件可在 `templates/` 中自带默认页面，继承当前 `.style` 的 `base.html` 并在 `plugin.toml` 声明三档语义布局 `layout = "default" | "wide" | "blank"`（宿主同步至 `<body data-sc-layout>`，`wide` 收起侧边栏并保留最小导航入口，`blank` 提供纯画布）。
+- **跨路由挂件（`SlotRegistry`）**：
+  - 全局常驻组件（如音乐播放器）挂载在 `[data-sc-region="main"]` 之外的 `global.overlay` 等持久槽位，PJAX 切页不销毁不断流；
+  - 随路由挂载的挂件（如留言板、评论区、侧边栏卡片）按 `slot` 与 `routes` 声明注入。
+- **防重复三道防线**：
+  1. 常见单实例核心组件统一使用宿主标准角色枚举（`core.music-player`、`core.comments`、`core.search` 等），禁止自由命名，同角色强制单实例互斥（`.style` 自建优先，插件兜底）；
+  2. 数据源型插件（如 `MusicProvider`）不自带冗余播放器 UI；
+  3. 后台「设置 → 布局与插槽」提供全站槽位可视化开关与排序，兜底解决任意自定义挂件冲突。
+- **安全红线**：`.style` 主题包**禁止**包含 `.wasm` 或申请后台联网/定时任务/浏览器权限；主题如需联动强后台能力，必须在 `manifest.json` 的 `recommended_plugins` 中声明对应插件并**强制附带该插件的 UUIDv7**（详见 [docs/PAGE_CUSTOMIZATION_V2.md](./PAGE_CUSTOMIZATION_V2.md)）。
+
+---
+
+## 7. 仓库拆分与 `v2.0.0` 分阶段实施路线
 
 ### 目标仓库划分
 - **`sanctuary-plugin-sdk`**：独立契约仓库，存放 `.wit` 定义、标准输入结构（`MomentInput` / `DiaryInput` / `AlbumInput`）与配置 Schema 辅助库。
-- **`sanctuary-core`**：主程序，提供 `PluginManager`、`RegistryTree`、`TaskRegistry`、`IngestRegistry` 与宿主能力实现。
+- **`sanctuary-core`**：主程序，提供 `PluginManager`、`RegistryTree`、`TaskRegistry`、`IngestRegistry`、`PageRegistry`、`SlotRegistry` 与宿主能力实现。
 - **`sanctuary-plugin-x`**：独立 X（Twitter）同步插件（编译目标 `wasm32-wasip2`）。
 - **`sanctuary-plugin-qzone`**：独立 QQ 空间同步插件（编译目标 `wasm32-wasip2`，使用宿主 `cdp-browser` + `media-ingest` 能力）。
 
 ### 分阶段实施（均在 `v2.0.0` 开发周期启动）
 1. **Phase 1（统一输入契约与入库层）**：在主程序内部落地 `MomentInput` / `QuoteCard` / `ContentSink` 与删除对账熔断逻辑。
 2. **Phase 2（注册表树与插件配置独立）**：落地 `RegistryTree`（含 `设置 -> 插件配置`）、`TaskRegistry` 与 `config/plugins/<id>.json` Schema 表单渲染。
-3. **Phase 3（引入 `wasmtime` + WIT 并迁出 `x_sync`）**：跑通 `plugins/` 扫描、四级合法性校验、`sanctuary-plugin-x` 独立加载与定时事务调度。
+3. **Phase 3（引入 `wasmtime` + WIT 并迁出 `x_sync`）**：跑通 `plugins/` 扫描、四级合法性校验（含强制 UUIDv7 门禁）、`sanctuary-plugin-x` 独立加载与定时事务调度。
 4. **Phase 4（抽离 `core.browser` 宿主能力并迁出 `qzone_sync`）**：暴露 `cdp-browser` 与 `media-ingest` WIT 能力，完成 `sanctuary-plugin-qzone` 独立剥离。
