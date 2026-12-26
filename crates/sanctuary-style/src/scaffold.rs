@@ -36,7 +36,7 @@ pub fn scaffold_minimal_style_pack(
         r#"{{
   "name": "{name}",
   "display_name": "{display}",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "author": "Your Name",
   "description": "基于 Material-Design-3 最小增量覆写骨架构建的自定义 Sanctuary Core 主题包。",
   "styles": [
@@ -87,7 +87,7 @@ pub fn scaffold_minimal_style_pack(
     );
 
     let overrides_css = r#"/* ==========================================================================
- * 自定义主题覆写样式表（styles/overrides.css，适配 v1.2.0）
+ * 自定义主题覆写样式表（styles/overrides.css，适配 v1.2.1）
  *
  * 说明：
  * 1. 本文件在默认 Material-Design-3 样式之后加载，仅需覆写你关心的变量或组件即可；

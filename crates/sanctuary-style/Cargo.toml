@@ -1,6 +1,6 @@
 [package]
 name = "sanctuary-style"
-version = "1.2.0"
+version = "1.2.1"
 edition = "2024"
 license = "BSD-3-Clause"
 description = "Portable .style web theme component pack loader and safe HTML/CSS/JS minifier for Sanctuary Core."

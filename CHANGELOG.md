@@ -4,6 +4,23 @@
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-26
+
+### Added
+- **社区与内置主题包扩展**：
+  - 新增 `Theme-Cola.style` 经典三栏主题包（含右侧栏停靠音乐播放器、顶栏搜索与致谢说明），并在 `styles/README.md` 同步主题目录索引；
+  - 新增 `Neon-Nocturne` 主题包与社区主题 PR 贡献指南；
+  - 同步 `Material-Design-3.style` v1.2.1 桌面端个人资料布局与分栏 Markdown 编辑器。
+- **`v2.0.0` 架构演进蓝图归档**：完善 `docs/PLUGIN_ARCHITECTURE.md`、`docs/PAGE_CUSTOMIZATION_V2.md`、`docs/STORAGE_V2.md` 与 `docs/ROADMAP.md`（不改变 `1.x` 运行时与兼容性）。
+
+### Changed
+- 统一将 Workspace 各 Crate、主题脚手架模板及 Windows / macOS / Linux 跨平台打包清单版本号升级至 `1.2.1`。
+
+### Fixed
+- **QQ 空间同步（`qzone_sync`）引用解析误判修复**：不再将说说明细中的设备机型尾巴（如 `来自 iQOO Neo5S (4G)`）、`z.qzone.com` 客户端推广链接及原创媒体误判为引用卡片，补齐回归单测覆盖。
+- **`Theme-Cola.style` 布局与交互修复**：修复 `/live` 直播页隐藏双侧栏与全高布局、移动端顶栏最小高度防内容遮挡、顶栏搜索范围收敛至动态/说说/日志正文，以及右侧栏按钮波纹触发回流卡顿问题。
+- **`Material-Design-3.style` 与 `sanctuary-style` 修复**：抬高 `.top-bar` 的 `z-index` 防止弹窗被页面卡片遮挡，并补齐 `sanctuary-style` 内嵌 M3 个人资料页静态资源与默认清单测试计数。
+
 ## [1.2.0] - 2026-12-25
 
 ### Added

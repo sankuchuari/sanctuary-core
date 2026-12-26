@@ -2,7 +2,7 @@
 %define debug_package %{nil}
 
 Name:           sanctuary-core
-Version:        %{?_sanctuary_version}%{!?_sanctuary_version:1.2.0}
+Version:        %{?_sanctuary_version}%{!?_sanctuary_version:1.2.1}
 Release:        1%{?dist}
 Summary:        自托管个人空间与博客引擎（Rust + 原生 Material 3 GUI）
 License:        BSD-3-Clause

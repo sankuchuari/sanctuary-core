@@ -5,7 +5,7 @@ resolver = "2"
 
 [package]
 name = "sanctuary-core"
-version = "1.2.0"
+version = "1.2.1"
 edition = "2024"
 publish = false
 license = "BSD-3-Clause"
@@ -58,7 +58,7 @@ webrtc-ice = { path = "patches/webrtc-ice" }
 name = "Sanctuary Core"
 identifier = "org.sanctuary.core"
 icon = ["assets/icon.icns"]
-version = "1.2.0"
+version = "1.2.1"
 copyright = "Copyright (c) 2025-2026 Sanctuary Project (BSD-3-Clause)"
 category = "public.app-category.utilities"
 short_description = "Sanctuary Core"
