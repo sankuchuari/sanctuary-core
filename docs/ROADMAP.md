@@ -52,5 +52,8 @@
   - 将核心业务逻辑（PJAX 导航、登录态、评论、点赞、播放器控制、灯箱交互）从主题包 `scripts/core.js` 抽回主程序内置 `/static/runtime.<hash>.js`，主题 JS 通过 `SanctuaryTheme.register` + `AbortSignal` 生命周期隔离运行；
   - 落地 CSS `@layer` 分层、清理行内 `style="..."` 并以 `data-sc-action` 事件委托替代内联 `onclick`，新增 `--dev` 监听与 SSE 热重载以降低主题开发调试成本。
 - **强约束 Theme DOM Contract v2**：为导航、阅读器、媒体播放器、评论区与弹窗固化视觉中立的 `data-sc-region` / `data-sc-component` / `data-sc-layout` 契约与 `--sc-*` 语义令牌，解除主题对 M3 内部类名的脆弱耦合。
+- **存储层演进与注册表驱动数据库规范**（详见 [docs/STORAGE_V2.md](./STORAGE_V2.md)）：
+  - **宿主独占 SQLite 与版本化迁移**：所有数据库连接与 Schema 演进由宿主统一接管，落地 `write_pool(1)` + `read_pool(N)` 读写分离、`sqlx::migrate!` 迁移体系、`UNIQUE(source, external_id)` 幂等键、SQLite FTS5 全文检索与 `VACUUM INTO` 热备份；
+  - **三权分立注册表与减负式主题数据**：落地 `TableRegistry`（启动期建表与迁移）、`QueryRegistry`（供 MiniJinja 向上发起只读 `query()`）与 `ActionRegistry`（承接 `data-sc-action` 写/删请求并统一鉴权与 CSRF 校验）；常规主题配置走 `manifest.json` 的 `settings`（零建表），动态数据仅需单个可选 `data/tables.json` 即可由宿主自动建表并生成标准 CRUD。
 - **直播与可选组件彻底解耦**：将 `AppState.live` 与 `/api/live/*` 路由改为彻底可选装配，移除 `src/media/live.rs` 兼容桩与顶层强绑定重导出。
 - **发布与迁移保障**：提供 `1.x` → `2.0.0` 配置、插件与 `.style` 主题包迁移指南，经 `2.0.0-rc.N` 全平台实测验证后再正式发布。

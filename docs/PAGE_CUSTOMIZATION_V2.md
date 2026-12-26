@@ -74,22 +74,50 @@
 
 ---
 
-## 3. `.style` v2 主题包目录结构示例
+## 3. `.style` v2 主题包目录结构（渐进式减负版）
 
+遵循 **“所有子目录均可选，只放需要覆写或新增的内容”** 原则，把 80% 换肤作者的门槛压到最低：
+
+### 3.1 最小可用主题（换肤 / 配色，2~3 个文件即可）
 ```text
-styles/Theme-Cola.style/
-├─ manifest.json          # manifest_version: 2，声明名称、令牌、动效与可选插槽
-├─ templates/             # 可选：按需覆写任意页面或布局模板
-│  ├─ layout.html         # 例：覆写为三栏布局，把 music_player 放进右栏
-│  └─ partials/
-│     └─ sidebar_right.html
+styles/My-Light.style/
+├─ manifest.json          # manifest_version: 2（含元信息、令牌与可选 theme.settings 表单声明）
 ├─ styles/
-│  └─ cola.css            # 自动落入 @layer theme，无需 !important
-├─ scripts/
-│  └─ cola.js             # 通过 SanctuaryTheme.register() 接入生命周期
-├─ backgrounds/
-└─ assets/
+│  └─ tokens.css          # 覆写 --sc-* 语义令牌
+└─ backgrounds/
+   └─ bg.webp             # 可选背景图
 ```
+
+### 3.2 完整结构（按需启用布局模板、脚本增强或自定义表）
+```text
+styles/<Theme-Name>.style/
+├─ manifest.json          # manifest_version: 2；元信息、令牌、布局、资源顺序与主题配置项声明
+├─ README.md              # 主题说明、致谢与预览图
+├─ preview.webp           # 可选：主题切换面板预览封面
+│
+├─ templates/             # [可选·视图层] MiniJinja 模板（未提供则自动回退至内置默认模板）
+│  ├─ layout.html         # 全局外壳与插槽（header / sidebar_left / main / sidebar_right / footer）
+│  ├─ pages/              # 按需覆写内置页面（home.html / moments.html / logs.html / live.html 等）
+│  ├─ partials/           # 可复用片段（moment_card.html / sidebar_left.html / sidebar_right.html）
+│  └─ custom/             # 可选：主题自带自定义页面（如 friends.html）
+│
+├─ data/                  # [可选·高级数据层] 仅在需要访客/动态表时使用（详见 docs/STORAGE_V2.md）
+│  └─ tables.json         # 声明字段与读写权限，宿主自动建表并生成 QueryRegistry / ActionRegistry CRUD
+│
+├─ styles/                # [表现层] 自动落入 @layer theme，无需 !important
+│  ├─ tokens.css          # --sc-* 语义令牌覆写
+│  ├─ main.css            # 主题布局与组件样式
+│  └─ mobile.css          # 可选：移动端适配
+│
+├─ scripts/               # [可选·增强层] 仅放视觉与动效增强（不再包含 core.js）
+│  └─ theme.js            # 通过 SanctuaryTheme.register() 接入 mount/unmount/onRouteChange
+│
+├─ backgrounds/           # 日/夜间背景图（/style-assets/backgrounds/*）
+├─ assets/                # 字体、图标等静态资源（/style-assets/assets/*）
+└─ locales/               # 可选：主题自身文案的多语言字典（zh-CN.json / en-US.json）
+```
+
+> **开发工具链减负**：`--init-style` 支持分级骨架（`--level light` 默认仅生成 2 个换肤文件；`--level layout` 附带注释版 `layout.html`），并提供 `--eject-template <name>` 一键导出内置默认模板供直接修改。
 
 ---
 
@@ -97,5 +125,5 @@ styles/Theme-Cola.style/
 
 1. **阶段 A（`v1.x` 兼容期可选铺垫）**：在 `<body>` 补充 `data-sc-route` / `data-sc-layout`，逐步清理最痛的行内 `style="..."`，保持 100% 兼容。
 2. **阶段 B（核心运行时抽离与事件委托）**：将 `core.js` 下沉为主程序 `/static/runtime.<hash>.js`，实现 `SanctuaryTheme.register` 与 `data-sc-action` 统一事件委托。
-3. **阶段 C（引入 `MiniJinja` 与 ViewModel 瘦身）**：将 `src/web/page/` 拆分为极薄的 `PageViewModel` 路由层 + 编译期内嵌默认模板，开放 `.style` v2 的 `templates/` 两级覆写与 CSS `@layer`。
-4. **阶段 D（开发态热重载与迁移指南）**：落地 `--dev` SSE 热重载，迁移内置 `Material-Design-3.style` 与 `Theme-Cola.style` 至 `manifest_version: 2`，附 `1.x → 2.0.0` 主题迁移指南。
+3. **阶段 C（引入 `MiniJinja`、ViewModel 瘦身与注册表联动）**：将 `src/web/page/` 拆分为极薄的 `PageViewModel` 路由层 + 编译期内嵌默认模板，开放 `.style` v2 的 `templates/` 两级覆写、CSS `@layer`、主题配置项（`theme.settings`）及只读 `query()`。
+4. **阶段 D（开发态热重载、脚手架升级与迁移指南）**：落地 `--dev` SSE 热重载、分级 `--init-style` 与 `--eject-template`，迁移内置 `Material-Design-3.style` 与 `Theme-Cola.style` 至 `manifest_version: 2`，附 `1.x → 2.0.0` 主题迁移指南。
