@@ -11,7 +11,7 @@
 | **`v1.1.0`** | 稳定期模块化发布 | `sanctuary-live` 独立 Crate + 可选特性、`SyncProvider` 标准接口、`.style` 资源扩展与契约文档 | 100% 兼容 `1.0.x` |
 | **`v1.1.1` ~ `v1.1.2`** | 稳定期质量与主题工具链 | `src/lib.rs` 内部路由拆分、补齐 HTTP 集成测试、`.style` 校验工具与模板 | 100% 兼容 `1.x` |
 | **`v1.2.0`（可选）** | 依赖治理与扩展过渡 | 依赖与安全更新、收敛 `webrtc-ice` 补丁、为 `music` 提炼统一内部接口 | 100% 兼容 `1.x` |
-| **`v2.0.0`** | 重大架构里程碑 | `.style` v2 运行时剥离、主题生命周期隔离、直播与可选组件彻底解耦 | 允许破坏性变更（附迁移指南） |
+| **`v2.0.0`** | 重大架构里程碑 | `.style` v2 运行时剥离、Wasm 同步插件体系（`sync` 剥离与统一输入接口）、运行时注册表与直播彻底解耦 | 允许破坏性变更（附迁移指南） |
 
 ## 1. `v1.1.0`（当前版本收尾与发布）
 
@@ -40,9 +40,16 @@
 
 ## 4. `v2.0.0`（重大版本里程碑）
 
+> 注：以下架构级重构均规划在 **`v2.0.0`** 周期实施，`v1.x` 期间不重构当前架构，保持现有同步与配置完全兼容。
+
+- **Wasm 插件化架构与 `sync` 模块剥离**（详见 [docs/PLUGIN_ARCHITECTURE.md](./PLUGIN_ARCHITECTURE.md)）：
+  - **统一内容输入契约**：将 `QuotedTweet` 泛化为平台无关的 `QuoteCard`，通过 WIT 定义统一的 `MomentInput` / `MomentBatch` 标准输入接口，由宿主 `ContentSink` 统一负责落库、媒体下载/转码与删除对账熔断；
+  - **独立插件项目**：将 `x_sync`、`qzone_sync` 剥离为独立 Wasm 插件项目（`sanctuary-plugin-x`、`sanctuary-plugin-qzone`）及契约库 `sanctuary-plugin-sdk`；
+  - **运行时发现与四级合法性校验**：主程序基于 `wasmtime` + Component Model（WIT）扫描 `plugins/` 目录，经清单、哈希/签名、导入导出权限与沙箱实例化校验后加载；
+  - **统一注册表驱动**：落地 UI/配置注册树（`设置 -> 插件配置` 独立挂载 `config/plugins/<id>.json` 与 Schema 表单）、事务调度表（`TaskRegistry`）与数据输入表（`IngestRegistry`），并将 `core.browser` 抽象为 `cdp-browser` 宿主能力供插件复用。
 - **`.style` 运行时彻底剥离（`manifest_version: 2`）**：
   - 将核心业务逻辑（PJAX 导航、登录态、评论、点赞、播放器控制、灯箱交互）从主题包 `scripts/core.js` 抽回主程序内置运行时；
   - 主题 JS 仅保留视觉与动效增强，支持独立的 `mount` / `unmount` 生命周期与异常隔离。
 - **强约束 Theme DOM Contract v2**：为导航、阅读器、媒体播放器、评论区与弹窗固化稳定 `id` 与 `data-*` 契约，解除主题对内部类名的脆弱耦合。
 - **直播与可选组件彻底解耦**：将 `AppState.live` 与 `/api/live/*` 路由改为彻底可选装配，移除 `src/media/live.rs` 兼容桩与顶层强绑定重导出。
-- **发布与迁移保障**：提供 `1.x` → `2.0.0` 配置与 `.style` 主题包迁移指南，经 `2.0.0-rc.N` 全平台实测验证后再正式发布。
+- **发布与迁移保障**：提供 `1.x` → `2.0.0` 配置、插件与 `.style` 主题包迁移指南，经 `2.0.0-rc.N` 全平台实测验证后再正式发布。
