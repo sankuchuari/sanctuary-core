@@ -47,9 +47,10 @@
   - **独立插件项目**：将 `x_sync`、`qzone_sync` 剥离为独立 Wasm 插件项目（`sanctuary-plugin-x`、`sanctuary-plugin-qzone`）及契约库 `sanctuary-plugin-sdk`；
   - **运行时发现与四级合法性校验**：主程序基于 `wasmtime` + Component Model（WIT）扫描 `plugins/` 目录，经清单、哈希/签名、导入导出权限与沙箱实例化校验后加载；
   - **统一注册表驱动**：落地 UI/配置注册树（`设置 -> 插件配置` 独立挂载 `config/plugins/<id>.json` 与 Schema 表单）、事务调度表（`TaskRegistry`）与数据输入表（`IngestRegistry`），并将 `core.browser` 抽象为 `cdp-browser` 宿主能力供插件复用。
-- **`.style` 运行时彻底剥离（`manifest_version: 2`）**：
-  - 将核心业务逻辑（PJAX 导航、登录态、评论、点赞、播放器控制、灯箱交互）从主题包 `scripts/core.js` 抽回主程序内置运行时；
-  - 主题 JS 仅保留视觉与动效增强，支持独立的 `mount` / `unmount` 生命周期与异常隔离。
-- **强约束 Theme DOM Contract v2**：为导航、阅读器、媒体播放器、评论区与弹窗固化稳定 `id` 与 `data-*` 契约，解除主题对内部类名的脆弱耦合。
+- **`.style` 运行时彻底剥离与 SSR 页面模板化（`manifest_version: 2`，路线 A）**（详见 [docs/PAGE_CUSTOMIZATION_V2.md](./PAGE_CUSTOMIZATION_V2.md)）：
+  - 引入 **`MiniJinja`** 运行时模板引擎与「激活主题包 `templates/` → 内置默认模板」两级覆写机制，将 `src/web/page/` 瘦身为极薄的 `PageViewModel` 与路由层，移除 Rust 侧硬编码 HTML 拼装；
+  - 将核心业务逻辑（PJAX 导航、登录态、评论、点赞、播放器控制、灯箱交互）从主题包 `scripts/core.js` 抽回主程序内置 `/static/runtime.<hash>.js`，主题 JS 通过 `SanctuaryTheme.register` + `AbortSignal` 生命周期隔离运行；
+  - 落地 CSS `@layer` 分层、清理行内 `style="..."` 并以 `data-sc-action` 事件委托替代内联 `onclick`，新增 `--dev` 监听与 SSE 热重载以降低主题开发调试成本。
+- **强约束 Theme DOM Contract v2**：为导航、阅读器、媒体播放器、评论区与弹窗固化视觉中立的 `data-sc-region` / `data-sc-component` / `data-sc-layout` 契约与 `--sc-*` 语义令牌，解除主题对 M3 内部类名的脆弱耦合。
 - **直播与可选组件彻底解耦**：将 `AppState.live` 与 `/api/live/*` 路由改为彻底可选装配，移除 `src/media/live.rs` 兼容桩与顶层强绑定重导出。
 - **发布与迁移保障**：提供 `1.x` → `2.0.0` 配置、插件与 `.style` 主题包迁移指南，经 `2.0.0-rc.N` 全平台实测验证后再正式发布。
