@@ -927,13 +927,30 @@ pub(super) async fn scrape_moments(
           if (appid === '2' || appid === '4' || appid === '334' || /上传了.*照片到|新建了相册|创建了相册|发表了日志|转载了日志/.test(headText)) return;
           const tid = (el.getAttribute('data-tid') || el.getAttribute('data-fkey') || el.querySelector('[data-tid]:not([data-tid=""])')?.getAttribute('data-tid') || el.querySelector('[data-fkey]:not([data-fkey=""])')?.getAttribute('data-fkey') || el.querySelector('[data-key]:not([data-key=""])')?.getAttribute('data-key') || el.id?.replace(/^fct_|^msg_|^feed_/, '') || '').trim();
           if (!tid || seen.has(tid)) return;
-          const rtBox = el.querySelector('.txt-box, .f-reprint, .f-ct-forward');
-          const contentEl = el.querySelector('.f-info, .f-ct-txt, .content, .bd .content, pre.content');
-          let contentRaw = '';
-          if (contentEl && (!rtBox || !rtBox.contains(contentEl))) {{
-            contentRaw = (contentEl.innerText || '').trim();
+          const isDeviceTailLine = (line) => {{
+            const t = (line || '').replace(/\u00a0/g, ' ').trim();
+            if (!t || t.length > 64) return false;
+            return /^来自\s+\S/.test(t) && !/[。，！？；]/.test(t);
+          }};
+          const cleanNodeText = (node) => {{
+            if (!node) return '';
+            const clone = node.cloneNode(true);
+            clone.querySelectorAll('.phone-style, .f-single-foot, .f-detail, .f-op-detail, .info-detail, [class*="phone-style"], [class*="device"]').forEach(n => n.remove());
+            return (clone.innerText || '')
+              .split(/\r?\n/)
+              .map(l => l.trim())
+              .filter(l => l && !isDeviceTailLine(l))
+              .join('\n')
+              .trim();
+          }};
+          const explicitRtBox = el.querySelector('.f-reprint, .f-ct-forward');
+          let rtBox = explicitRtBox;
+          if (!rtBox) {{
+            const boxes = Array.from(el.querySelectorAll('.txt-box')).filter(b =>
+              !b.closest('.f-single-foot, .f-detail, .f-single-head, .f-op-wrap, .mod-comments, .comments-list')
+            );
+            rtBox = boxes[0] || null;
           }}
-          const content = contentRaw.replace(/\n?\s*(展开查看全文|展开全文|收起)\s*$/g, '').trim();
           let rt_author = '';
           let rt_text = '';
           let rt_url = '';
@@ -947,12 +964,14 @@ pub(super) async fn scrape_moments(
               const u = new URL(s);
               const host = u.hostname.toLowerCase();
               if (host.includes('qzonestyle.gtimg.cn') || host.includes('qlogo.cn')) return '';
+              if (host === 'z.qzone.com' || host === 'm.qzone.com' || host === 'z.qzone.qq.com' || host === 'rc.qzone.qq.com' || host === 'qzs.qq.com' || host === 'qzs.qzone.qq.com') return '';
               if ((host === 'c.pc.qq.com' || host.endsWith('.qzone.qq.com') || host === 'url.cn') && u.searchParams.get('url')) {{
                 const inner = u.searchParams.get('url').trim();
                 if (/^https?:\/\//i.test(inner)) s = inner;
               }}
               const u2 = new URL(s);
               const h2 = u2.hostname.toLowerCase();
+              if (h2 === 'z.qzone.com' || h2 === 'm.qzone.com' || h2 === 'z.qzone.qq.com' || h2 === 'rc.qzone.qq.com' || h2 === 'qzs.qq.com' || h2 === 'qzs.qzone.qq.com') return '';
               if (h2 === 'user.qzone.qq.com' && !u2.pathname.includes('/mood/') && !u2.pathname.includes('/blog/')) return '';
               return s;
             }} catch (_) {{
@@ -963,6 +982,8 @@ pub(super) async fn scrape_moments(
             if (!root) return '';
             const anchors = Array.from(root.querySelectorAll('a[href], [data-url], [data-href], [data-link]'));
             for (const a of anchors) {{
+              if (a.closest('.phone-style, .f-single-foot, .f-detail, .info-detail, [class*="phone-style"], [class*="device"]')) continue;
+              if (isDeviceTailLine(a.innerText || '')) continue;
               for (const attr of ['href', 'data-url', 'data-href', 'data-link']) {{
                 const cand = extractExternalUrl(a.getAttribute(attr));
                 if (cand) return cand;
@@ -971,13 +992,34 @@ pub(super) async fn scrape_moments(
             return '';
           }};
           if (rtBox) {{
-            is_repost = true;
-            rt_author = (rtBox.querySelector('.txt-box-title a, .f-nick a, .nickname')?.innerText || '').trim();
-            rt_text = (rtBox.querySelector('.txt-box-title, .f-info, .content')?.innerText || rtBox.innerText || '').trim();
+            const rawAuthor = (rtBox.querySelector('.txt-box-title a, .f-nick a, .nickname')?.innerText || '').trim();
+            rt_author = isDeviceTailLine(rawAuthor) ? '' : rawAuthor;
+            const rtTextNode = rtBox.querySelector('.txt-box-title, .f-info, .content') || rtBox;
+            rt_text = cleanNodeText(rtTextNode);
             rt_url = findRtUrlIn(rtBox);
-            if (!rt_url) {{
+            if (explicitRtBox && !rt_url) {{
               rt_url = findRtUrlIn(el.querySelector('.f-ct-txtimg, .f-single-content, .f-info, .f-ct-txt'));
             }}
+            const hasExplicitRt = !!explicitRtBox && !!(rt_author || rt_text || rt_url);
+            const hasTxtBoxRt = !explicitRtBox && !!(rt_author || rt_url || (rtBox.querySelector('.txt-box-title') && rt_text));
+            if (hasExplicitRt || hasTxtBoxRt) {{
+              is_repost = true;
+            }} else {{
+              rt_author = '';
+              rt_text = '';
+              rt_url = '';
+              is_repost = false;
+            }}
+          }}
+          const contentEl = el.querySelector('.f-info, .f-ct-txt, .content, .bd .content, pre.content');
+          let contentRaw = '';
+          if (contentEl && (!is_repost || !rtBox || !rtBox.contains(contentEl))) {{
+            contentRaw = cleanNodeText(contentEl);
+          }}
+          const content = contentRaw.replace(/\n?\s*(展开查看全文|展开全文|收起)\s*$/g, '').trim();
+          if (is_repost && !explicitRtBox && !rt_author && !rt_url && rt_text && rt_text === content) {{
+            is_repost = false;
+            rt_text = '';
           }}
           const absTs = parseInt(el.getAttribute('data-abstime') || el.querySelector('[data-abstime]')?.getAttribute('data-abstime') || '0', 10) || 0;
           let created_at = absTs > 1000000000 ? absTs : 0;

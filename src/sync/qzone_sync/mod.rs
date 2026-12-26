@@ -104,6 +104,106 @@ fn fnv1a_hex(data: &str) -> String {
     format!("{:016x}:{}", hash, data.len())
 }
 
+/// 判断单行文本是否为 QQ 空间设备/客户端来源尾巴（如 `来自 iQOO Neo5S (4G)`、`来自 iPhone 15 Pro`）。
+pub(super) fn is_qzone_device_tail(raw: &str) -> bool {
+    let s = raw.replace('\u{00A0}', " ");
+    let trimmed = s.trim();
+    if trimmed.is_empty() || trimmed.contains('\n') || trimmed.chars().count() > 64 {
+        return false;
+    }
+    let Some(rest) = trimmed.strip_prefix("来自") else {
+        return false;
+    };
+    if !rest.starts_with(char::is_whitespace) {
+        return false;
+    }
+    let model = rest.trim();
+    if model.is_empty() {
+        return false;
+    }
+    !model.chars().any(|c| matches!(c, '。' | '，' | '！' | '？' | '；'))
+}
+
+/// 判断 URL 是否为 QQ 空间设备型号角标上的客户端推广链接（如 `http://z.qzone.com?from=androidgrzxpl`）。
+pub(super) fn is_qzone_client_promo_url(raw: &str) -> bool {
+    let s = raw.trim().to_ascii_lowercase();
+    let Some(rest) = s
+        .strip_prefix("https://")
+        .or_else(|| s.strip_prefix("http://"))
+        .or_else(|| s.strip_prefix("//"))
+    else {
+        return false;
+    };
+    let host = rest
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or("")
+        .split(':')
+        .next()
+        .unwrap_or("");
+    matches!(
+        host,
+        "z.qzone.com"
+            | "m.qzone.com"
+            | "z.qzone.qq.com"
+            | "rc.qzone.qq.com"
+            | "qzs.qq.com"
+            | "qzs.qzone.qq.com"
+    )
+}
+
+/// 清洗转发字段：剔除设备型号尾巴与客户端推广链接，并在无任何真实引用信息时降级为普通原创说说，
+/// 防止将原创图片或设备尾巴误封装为 `QQ空间用户` 引用卡片。
+pub(super) fn sanitize_qzone_repost_fields(
+    is_repost: bool,
+    rt_author: &str,
+    rt_text: &str,
+    rt_tid: &str,
+    rt_url: &str,
+) -> (bool, String, String, String, String) {
+    if !is_repost {
+        return (
+            false,
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+        );
+    }
+    let clean_author = if is_qzone_device_tail(rt_author) {
+        String::new()
+    } else {
+        rt_author.trim().to_string()
+    };
+    let clean_text = rt_text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !is_qzone_device_tail(line))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let clean_tid = rt_tid.trim().to_string();
+    let norm_url = normalize_qzone_external_url(rt_url.trim());
+    let clean_url = if is_qzone_client_promo_url(&norm_url) {
+        String::new()
+    } else {
+        norm_url
+    };
+    let effective_repost = !clean_author.is_empty()
+        || !clean_text.is_empty()
+        || !clean_tid.is_empty()
+        || !clean_url.is_empty();
+    if !effective_repost {
+        return (
+            false,
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+        );
+    }
+    (true, clean_author, clean_text, clean_tid, clean_url)
+}
+
 fn moment_remote_sig(m: &Value, text: &str, parsed_ts: i64, is_repost: bool) -> String {
     let mut media_keys: Vec<String> = m
         .get("media")
@@ -300,10 +400,18 @@ async fn sync_qzone_content_inner(
                         .and_then(|v| v.as_array())
                         .map(|a| !a.is_empty())
                         .unwrap_or(false);
-                    let is_repost = m
+                    let raw_is_repost = m
                         .get("is_repost")
                         .and_then(|v| v.as_bool())
                         .unwrap_or(false);
+                    let (is_repost, clean_rt_author, clean_rt_text, clean_rt_tid, clean_rt_url) =
+                        sanitize_qzone_repost_fields(
+                            raw_is_repost,
+                            m.get("rt_author").and_then(|v| v.as_str()).unwrap_or(""),
+                            m.get("rt_text").and_then(|v| v.as_str()).unwrap_or(""),
+                            m.get("rt_tid").and_then(|v| v.as_str()).unwrap_or(""),
+                            m.get("rt_url").and_then(|v| v.as_str()).unwrap_or(""),
+                        );
                     if tid.is_empty() || (text.is_empty() && !has_media && !is_repost) {
                         eprintln!(
                             "[QZone Sync] 跳过空说说 tid='{}' text_len={} has_media={}",
@@ -339,12 +447,7 @@ async fn sync_qzone_content_inner(
                         if content_db::is_qzone_moment_complete(pool, tid, remote_media_count).await
                         {
                             if is_repost {
-                                let rt_url_raw = m
-                                    .get("rt_url")
-                                    .and_then(|v| v.as_str())
-                                    .unwrap_or("")
-                                    .trim();
-                                let rt_url = normalize_qzone_external_url(rt_url_raw);
+                                let rt_url = clean_rt_url.as_str();
                                 if !rt_url.is_empty() {
                                     let _ = content_db::backfill_qzone_moment_quote_url(
                                         pool, tid, &rt_url,
@@ -495,48 +598,27 @@ async fn sync_qzone_content_inner(
 
                     // 若为转发说说，封装为 QuotedTweet 存入 quoted_json，并将被转发媒体放入引用卡片内部
                     let (save_media, quoted_json) = if is_repost {
-                        let rt_text_raw = m
-                            .get("rt_text")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("")
-                            .trim();
-                        let rt_text = normalize_urls_in_text(rt_text_raw);
-                        let rt_author = m
-                            .get("rt_author")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("")
-                            .trim();
+                        let rt_text = normalize_urls_in_text(&clean_rt_text);
                         let rt_uin = m
                             .get("rt_uin")
                             .and_then(|v| v.as_str())
                             .unwrap_or("")
                             .trim();
-                        let rt_tid = m
-                            .get("rt_tid")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("")
-                            .trim();
                         let rt_created_at =
                             m.get("rt_created_at").and_then(|v| v.as_i64()).unwrap_or(0);
-                        let rt_url_raw = m
-                            .get("rt_url")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("")
-                            .trim();
-                        let rt_url = normalize_qzone_external_url(rt_url_raw);
                         let qt = content_db::QuotedTweet {
-                            id: rt_tid.to_string(),
-                            author_name: if rt_author.is_empty() {
+                            id: clean_rt_tid.clone(),
+                            author_name: if clean_rt_author.is_empty() {
                                 "QQ空间用户".to_string()
                             } else {
-                                rt_author.to_string()
+                                clean_rt_author.clone()
                             },
                             author_username: rt_uin.to_string(),
                             author_avatar: String::new(),
                             text: rt_text,
                             media_urls: local_media.clone(),
                             created_at: rt_created_at,
-                            url: rt_url,
+                            url: clean_rt_url.clone(),
                             quoted: None,
                         };
                         let qj = serde_json::to_string(&qt).unwrap_or_default();
@@ -1095,5 +1177,58 @@ pub async fn api_owner_qzone_sync(State(state): State<AppState>) -> impl IntoRes
             Json(json!({ "ok": false, "error": msg })),
         )
             .into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_qzone_device_tail, sanitize_qzone_repost_fields};
+
+    #[test]
+    fn detects_qzone_device_tails_without_false_positives() {
+        assert!(is_qzone_device_tail("来自 iQOO Neo5S (4G)"));
+        assert!(is_qzone_device_tail("来自\u{00A0} iPhone 16 Pro Max"));
+        assert!(is_qzone_device_tail("来自 Android"));
+        assert!(!is_qzone_device_tail("来自远方的祝福，平安夜快乐！"));
+        assert!(!is_qzone_device_tail("平安夜快乐"));
+    }
+
+    #[test]
+    fn drops_fake_repost_from_device_tail_or_empty_quote() {
+        let (is_rt, author, text, tid, url) = sanitize_qzone_repost_fields(
+            true,
+            "",
+            "来自 \u{00A0} iQOO Neo5S (4G)",
+            "",
+            "http://z.qzone.com?from=androidgrzxpl",
+        );
+        assert!(!is_rt);
+        assert!(author.is_empty() && text.is_empty() && tid.is_empty() && url.is_empty());
+
+        // 原创多图说说若被误标 is_repost=true 且只带设备角标推广链接，应降级为普通原创说说
+        let (is_rt_empty, _, _, _, _) = sanitize_qzone_repost_fields(
+            true,
+            "",
+            "",
+            "",
+            "http://z.qzone.com?from=androidgrzxpl",
+        );
+        assert!(!is_rt_empty);
+    }
+
+    #[test]
+    fn preserves_genuine_repost_and_strips_trailing_device_line() {
+        let (is_rt, author, text, tid, url) = sanitize_qzone_repost_fields(
+            true,
+            "好友昵称",
+            "转发正文\n来自 iQOO Neo5S (4G)",
+            "abc123",
+            "",
+        );
+        assert!(is_rt);
+        assert_eq!(author, "好友昵称");
+        assert_eq!(text, "转发正文");
+        assert_eq!(tid, "abc123");
+        assert!(url.is_empty());
     }
 }
