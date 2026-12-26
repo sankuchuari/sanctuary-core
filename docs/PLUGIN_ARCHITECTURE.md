@@ -225,16 +225,36 @@ interface types {
 
 ---
 
-## 7. 仓库拆分与 `v2.0.0` 分阶段实施路线
+## 7. 开发者工具链与调试体验（DX）
+
+为降低 Wasm 插件的创建、编写与调试门槛，配套提供 `sanctuary-cli` 与 SDK 测试套件：
+
+1. **创建阶段（`sanctuary-cli create-plugin <name>`）**：
+   - 交互式选择工程模板：`sync`（定时同步）、`music`（音源）、`page`（独立页面/插槽 UI）、`minimal`（空壳），并提供 Rust（`wasm32-wasip2`）与 TypeScript（`jco`）两套官方模板；
+   - 自动生成全新 **UUIDv7** 写入 `plugin.toml` 的 `id`，预填 `author`、`version = "0.1.0"` 与匹配的 WIT 契约版本，并关联 `plugin.toml` JSON Schema 实现编辑器自动补全。
+2. **编写阶段（SDK 与本地 Mock 单测）**：
+   - `sanctuary-plugin-sdk` 通过宏/包装函数（如 `#[sanctuary_plugin]`、`definePlugin(...)`）隐藏 `wit-bindgen` 样板代码，并支持从配置结构体自动推导 JSON Schema（单一事实源）；
+   - 提供 `sanctuary-plugin-test` 本地 Mock 宿主库，允许在 `cargo test` / `vitest` 中直接 Mock `http-client`、`kv-state`、`content-sink` 与 `cdp-browser` 完成单元测试。
+3. **调试阶段（热重载、`--dry-run` 与透明报错）**：
+   - **外挂开发目录热重载**：支持 `sanctuary --dev --plugin-dir ./my-plugin` 监听源码产物变更；修改 `templates/` / CSS 走 SSE 秒级刷新，重新编译 `plugin.wasm` 后自动卸载旧实例并热加载新实例（保留配置与 `plugin_kv`，无需重启主程序）；
+   - **单步触发与 `--dry-run` 干跑**：支持手动单步触发同步任务，开启 `--dry-run` 后真实完成抓取解析并打印 `MomentBatch` 预览，但不落库、不下载媒体；
+   - **可观测性与清晰报错**：插件日志统一带 `[plugin:<name>]` 标签流式输出至终端与宿主日志页；`--dev` 模式保留 DWARF 源码行号映射并汇报单次执行的 Fuel 与内存峰值；权限拦截直接给出可复制的 `plugin.toml` 修复建议。
+4. **校验与打包阶段（`plugin check` / `plugin pack`）**：
+   - `sanctuary-cli plugin check` 复用宿主同一套四级校验与模板语法检查；
+   - `sanctuary-cli plugin pack` 自动生成本次构建的 **`build_uuid`（UUIDv7）**、计算 SHA-256（可选 Ed25519 签名），输出标准分发包。
+
+---
+
+## 8. 仓库拆分与 `v2.0.0` 分阶段实施路线
 
 ### 目标仓库划分
-- **`sanctuary-plugin-sdk`**：独立契约仓库，存放 `.wit` 定义、标准输入结构（`MomentInput` / `DiaryInput` / `AlbumInput`）与配置 Schema 辅助库。
-- **`sanctuary-core`**：主程序，提供 `PluginManager`、`RegistryTree`、`TaskRegistry`、`IngestRegistry`、`PageRegistry`、`SlotRegistry` 与宿主能力实现。
+- **`sanctuary-plugin-sdk`**：独立契约仓库，存放 `.wit` 定义、标准输入结构（`MomentInput` / `DiaryInput` / `AlbumInput`）、`sanctuary-plugin-test` Mock 库与配置 Schema 辅助库。
+- **`sanctuary-core`**：主程序，提供 `PluginManager`、`RegistryTree`、`TaskRegistry`、`IngestRegistry`、`PageRegistry`、`SlotRegistry`、宿主能力实现与 `sanctuary-cli` 工具链。
 - **`sanctuary-plugin-x`**：独立 X（Twitter）同步插件（编译目标 `wasm32-wasip2`）。
 - **`sanctuary-plugin-qzone`**：独立 QQ 空间同步插件（编译目标 `wasm32-wasip2`，使用宿主 `cdp-browser` + `media-ingest` 能力）。
 
 ### 分阶段实施（均在 `v2.0.0` 开发周期启动）
 1. **Phase 1（统一输入契约与入库层）**：在主程序内部落地 `MomentInput` / `QuoteCard` / `ContentSink` 与删除对账熔断逻辑。
 2. **Phase 2（注册表树与插件配置独立）**：落地 `RegistryTree`（含 `设置 -> 插件配置`）、`TaskRegistry` 与 `config/plugins/<id>.json` Schema 表单渲染。
-3. **Phase 3（引入 `wasmtime` + WIT 并迁出 `x_sync`）**：跑通 `plugins/` 扫描、四级合法性校验（含强制 UUIDv7 门禁）、`sanctuary-plugin-x` 独立加载与定时事务调度。
+3. **Phase 3（引入 `wasmtime` + WIT 并迁出 `x_sync`）**：跑通 `plugins/` 扫描、四步归并筛选与四级合法性校验（含强制 UUIDv7 与 `author` 防抄袭门禁）、`sanctuary-cli` 脚手架与 `--plugin-dir` 热重载，以及 `sanctuary-plugin-x` 独立加载与定时事务调度。
 4. **Phase 4（抽离 `core.browser` 宿主能力并迁出 `qzone_sync`）**：暴露 `cdp-browser` 与 `media-ingest` WIT 能力，完成 `sanctuary-plugin-qzone` 独立剥离。
