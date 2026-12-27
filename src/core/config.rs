@@ -207,6 +207,12 @@ pub struct AppSetting {
     /// OBS RTMP / SRT 推流密钥（留空时自动回退使用 `owner_secret`）。
     #[serde(default)]
     pub live_stream_key: String,
+    /// SQLite 自动定时热备份间隔（小时，默认 `0` 表示关闭自动定时备份，修改后需重启生效）。
+    #[serde(default)]
+    pub db_backup_interval_hours: u64,
+    /// SQLite 热备份默认保留的最新快照份数（默认 `7`，设为 `0` 表示不自动清理旧快照）。
+    #[serde(default = "default_db_backup_keep_latest")]
+    pub db_backup_keep_latest: usize,
 }
 
 impl Default for AppSetting {
@@ -266,6 +272,8 @@ impl Default for AppSetting {
             live_rtmp_port: default_live_rtmp_port(),
             live_srt_port: default_live_srt_port(),
             live_stream_key: String::new(),
+            db_backup_interval_hours: 0,
+            db_backup_keep_latest: default_db_backup_keep_latest(),
         }
     }
 }
@@ -379,6 +387,10 @@ fn default_live_srt_port() -> u16 {
     9000
 }
 
+fn default_db_backup_keep_latest() -> usize {
+    7
+}
+
 static APP_SETTING_CACHE: std::sync::OnceLock<AppSetting> = std::sync::OnceLock::new();
 
 /// 解析运行期数据根目录（由 [`crate::paths::data_dir`] 统一解析）。
@@ -434,6 +446,8 @@ pub const DEFAULT_SETTING_JSON: &str = r#"{
   "live_rtmp_port": 1935,
   "live_srt_port": 9000,
   "live_stream_key": "",
+  "db_backup_interval_hours": 0,
+  "db_backup_keep_latest": 7,
   "supabase_url": "",
   "supabase_publishable_key": "",
   "x_username": "",
@@ -1084,6 +1098,16 @@ pub fn live_stream_key() -> String {
     } else {
         owner_secret().to_string()
     }
+}
+
+/// 返回 SQLite 自动定时热备份间隔（小时，`0` 表示关闭）。
+pub fn db_backup_interval_hours() -> u64 {
+    app_setting().db_backup_interval_hours
+}
+
+/// 返回 SQLite 热备份默认保留的最新快照份数（`0` 表示不自动清理，支持热更新）。
+pub fn db_backup_keep_latest() -> usize {
+    load_app_setting_fresh().db_backup_keep_latest
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

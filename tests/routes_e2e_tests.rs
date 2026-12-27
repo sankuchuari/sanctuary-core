@@ -1311,3 +1311,84 @@ async fn link_preview_ssrf_and_sync_music_boundaries_e2e() {
         );
     }
 }
+
+#[tokio::test]
+async fn owner_backup_endpoints_auth_and_snapshot_e2e() {
+    let server = spawn_test_server().await;
+    seed_sample_content(&server.state.content_pool).await;
+
+    // 1. 未认证与错误密钥均返回 403
+    for (method, path) in [
+        ("POST", "/api/owner/backup"),
+        ("GET", "/api/owner/backups"),
+    ] {
+        let anon = send_http(&server, method, path, &[], &[]).await;
+        assert_eq!(anon.status, 403, "{method} {path} 未认证应返回 403");
+
+        let bad_secret = send_http(
+            &server,
+            method,
+            path,
+            &[(config::OWNER_HEADER, "definitely-wrong-secret")],
+            &[],
+        )
+        .await;
+        assert_eq!(bad_secret.status, 403, "{method} {path} 错误密钥应返回 403");
+    }
+
+    // 2. 若配置了 owner_secret，验证端到端热备份触发、清单查询与测试目录清理
+    let secret = config::owner_secret();
+    if !secret.is_empty() {
+        let create_resp = send_http(
+            &server,
+            "POST",
+            "/api/owner/backup",
+            &[
+                ("Content-Type", "application/json"),
+                (config::OWNER_HEADER, secret),
+            ],
+            br#"{"keep_latest":0}"#,
+        )
+        .await;
+        assert_eq!(create_resp.status, 200);
+        let body = create_resp.json();
+        assert_eq!(body["ok"], serde_json::json!(true));
+        let snap_id = body["snapshot"]["snapshot_id"]
+            .as_str()
+            .expect("snapshot_id")
+            .to_string();
+        let snap_dir = body["snapshot"]["snapshot_dir"]
+            .as_str()
+            .expect("snapshot_dir")
+            .to_string();
+        let files = body["snapshot"]["files"].as_array().expect("files array");
+        assert_eq!(files.len(), 2);
+        assert!(
+            files
+                .iter()
+                .all(|f| f["integrity_ok"] == serde_json::json!(true)
+                    && f["size_bytes"].as_u64().unwrap_or(0) > 0)
+        );
+
+        let list_resp = send_http(
+            &server,
+            "GET",
+            "/api/owner/backups",
+            &[(config::OWNER_HEADER, secret)],
+            &[],
+        )
+        .await;
+        assert_eq!(list_resp.status, 200);
+        let list_json = list_resp.json();
+        assert_eq!(list_json["ok"], serde_json::json!(true));
+        assert!(
+            list_json["snapshots"]
+                .as_array()
+                .expect("snapshots array")
+                .iter()
+                .any(|s| s["snapshot_id"].as_str() == Some(snap_id.as_str()))
+        );
+
+        let _ = std::fs::remove_dir_all(&snap_dir);
+    }
+}

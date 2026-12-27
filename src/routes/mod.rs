@@ -8,11 +8,11 @@ pub(crate) mod media_assets;
 pub(crate) mod middleware;
 pub(crate) mod seo_static;
 
-use crate::{AppState, auth as core_auth, config, content_db, db, ddos, page, sync};
+use crate::{AppState, auth as core_auth, backup, config, content_db, db, ddos, page, sync};
 use axum::{
     Json, Router,
-    extract::DefaultBodyLimit,
-    http::{HeaderMap, header},
+    extract::{DefaultBodyLimit, State},
+    http::{HeaderMap, StatusCode, header},
     response::IntoResponse,
     routing::{delete, get, post},
 };
@@ -183,6 +183,72 @@ pub(crate) async fn current_user(state: &AppState, headers: &HeaderMap) -> Optio
     db::get_user_by_cookie(&state.pool, cookie).await
 }
 
+#[derive(serde::Deserialize, Default)]
+struct OwnerBackupReq {
+    #[serde(default)]
+    keep_latest: Option<usize>,
+}
+
+async fn api_owner_create_backup(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Option<Json<OwnerBackupReq>>,
+) -> impl IntoResponse {
+    if !verify_web_owner(&state, &headers).await {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({"ok": false, "error": "仅博主可执行数据库热备份"})),
+        );
+    }
+    let keep = body
+        .and_then(|Json(req)| req.keep_latest)
+        .unwrap_or_else(config::db_backup_keep_latest);
+    let keep_opt = if keep == 0 { None } else { Some(keep) };
+    let backup_root = backup::default_backup_dir();
+    match backup::backup_all_databases(&state.pool, &state.content_pool, &backup_root, keep_opt)
+        .await
+    {
+        Ok(snapshot) => (
+            StatusCode::OK,
+            Json(serde_json::json!({
+                "ok": true,
+                "snapshot": snapshot
+            })),
+        ),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({"ok": false, "error": e})),
+        ),
+    }
+}
+
+async fn api_owner_list_backups(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    if !verify_web_owner(&state, &headers).await {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({"ok": false, "error": "仅博主可查看数据库备份列表"})),
+        );
+    }
+    let backup_root = backup::default_backup_dir();
+    match backup::list_backup_snapshots(&backup_root).await {
+        Ok(snapshots) => (
+            StatusCode::OK,
+            Json(serde_json::json!({
+                "ok": true,
+                "backup_dir": backup_root.display().to_string(),
+                "snapshots": snapshots
+            })),
+        ),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({"ok": false, "error": e})),
+        ),
+    }
+}
+
 /// 组装主站全部 HTTP / WebSocket 路由与全局中间件栈。
 pub fn build_router(state: AppState) -> Router {
     let control_ws_routes = Router::new()
@@ -294,6 +360,8 @@ pub fn build_router(state: AppState) -> Router {
             "/api/owner/zone_setting",
             post(content::web_update_zone_setting),
         )
+        .route("/api/owner/backup", post(api_owner_create_backup))
+        .route("/api/owner/backups", get(api_owner_list_backups))
         .route(
             "/api/owner/upload_media",
             post(media_assets::api_owner_upload_media)

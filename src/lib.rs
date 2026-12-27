@@ -32,7 +32,7 @@ pub use media::live::ingest as live_ingest;
 pub use media::music;
 pub use media::{link_preview, live};
 pub use net::{ddos, net_probe};
-pub use storage::{content_db, db};
+pub use storage::{backup, content_db, db};
 pub use sync::qzone_sync;
 #[cfg(feature = "sync")]
 pub use sync::x_sync;
@@ -102,6 +102,41 @@ pub async fn run() {
     if config::enable_sync() {
         sync::register_global_sync_pool(tokio::runtime::Handle::current(), content_pool.clone());
         sync::default_registry().spawn_all(content_pool.clone());
+    }
+
+    let backup_interval_hours = config::db_backup_interval_hours();
+    if backup_interval_hours > 0 {
+        let backup_user_pool = pool.clone();
+        let backup_content_pool = content_pool.clone();
+        tokio::spawn(async move {
+            let interval = Duration::from_secs(backup_interval_hours.saturating_mul(3600));
+            let mut tick = tokio::time::interval(interval);
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            tick.tick().await;
+            loop {
+                tick.tick().await;
+                let keep = config::db_backup_keep_latest();
+                let keep_opt = if keep == 0 { None } else { Some(keep) };
+                let dest = backup::default_backup_dir();
+                match backup::backup_all_databases(
+                    &backup_user_pool,
+                    &backup_content_pool,
+                    &dest,
+                    keep_opt,
+                )
+                .await
+                {
+                    Ok(rep) => logger::info(format!(
+                        "[Backup] 定时热备份完成: {} ({} bytes, {} ms, 清理旧快照 {} 份)",
+                        rep.snapshot_dir,
+                        rep.total_bytes,
+                        rep.elapsed_ms,
+                        rep.pruned_snapshots.len()
+                    )),
+                    Err(e) => logger::error(format!("[Backup] 定时热备份失败: {}", e)),
+                }
+            }
+        });
     }
 
     let state = AppState {

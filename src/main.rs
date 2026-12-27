@@ -87,6 +87,7 @@ fn print_usage() {
              \x20 --validate-style <PATH_OR_NAME>  校验指定 .style 主题包目录或名称的结构、白名单与安全规则并退出\n\
              \x20 --init-style <PATH_OR_NAME>      生成最小自定义 .style 主题包骨架并退出\n\
              \x20 --init-owner-password <PASSWORD> 创建或更新当前配置博主账号的登录密码并退出\n\
+             \x20 --backup-db [OUT_DIR]            使用 SQLite VACUUM INTO 在线热备份双库至默认或指定目录并退出\n\
              \x20 --purge-user-data                清理当前用户全部配置、数据、数据库、日志与文档（支持失败回滚）\n\
              \x20 -h, --help                       显示此帮助信息并退出\n",
             env!("CARGO_PKG_VERSION")
@@ -106,6 +107,7 @@ fn print_usage() {
              \x20 --validate-style <PATH_OR_NAME>  Validate a .style theme pack directory or name and exit\n\
              \x20 --init-style <PATH_OR_NAME>      Scaffold a minimal custom .style theme pack and exit\n\
              \x20 --init-owner-password <PASSWORD> Create/update owner login password and exit\n\
+             \x20 --backup-db [OUT_DIR]            Hot-backup both SQLite DBs via VACUUM INTO and exit\n\
              \x20 --purge-user-data                Purge all user config, data, database, logs & docs (with rollback)\n\
              \x20 -h, --help                       Show this help message and exit\n",
             env!("CARGO_PKG_VERSION")
@@ -149,7 +151,8 @@ fn main() -> ExitCode {
     let mut validate_style_arg: Option<String> = None;
     let mut init_style_arg: Option<String> = None;
     let mut init_owner_pwd: Option<String> = None;
-    let mut args = std::env::args().skip(1);
+    let mut backup_db_out: Option<Option<String>> = None;
+    let mut args = std::env::args().skip(1).peekable();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "-nogui" | "--nogui" | "--cli" => no_gui = true,
@@ -178,6 +181,13 @@ fn main() -> ExitCode {
                     return ExitCode::from(2);
                 }
             },
+            "--backup-db" => {
+                let custom_dir = match args.peek() {
+                    Some(next) if !next.starts_with('-') && !next.trim().is_empty() => args.next(),
+                    _ => None,
+                };
+                backup_db_out = Some(custom_dir);
+            }
             "-h" | "--help" => {
                 print_usage();
                 return ExitCode::SUCCESS;
@@ -189,7 +199,7 @@ fn main() -> ExitCode {
                 logger::tagged_error(
                     "main",
                     format!(
-                        "未知启动参数: `{}`（支持 -nogui / --nogui / --cli / --daemon / --setup-wizard / --print-paths / --validate-style / --init-style / --init-owner-password / --purge-user-data / --help）",
+                        "未知启动参数: `{}`（支持 -nogui / --nogui / --cli / --daemon / --setup-wizard / --print-paths / --validate-style / --init-style / --init-owner-password / --backup-db / --purge-user-data / --help）",
                         other
                     ),
                 );
@@ -311,6 +321,71 @@ fn main() -> ExitCode {
             }
             Err(e) => {
                 eprintln!("初始化博主密码失败: {}", e);
+                ExitCode::FAILURE
+            }
+        };
+    }
+
+    if let Some(custom_dir) = backup_db_out {
+        if let Err(e) = sanctuary_core::paths::ensure_runtime_dirs() {
+            eprintln!("初始化运行目录失败: {}", e);
+            return ExitCode::FAILURE;
+        }
+        let base_dir = sanctuary_core::config::app_base_dir();
+        if let Err(e) = std::env::set_current_dir(&base_dir) {
+            eprintln!("切换运行目录至 {} 失败: {}", base_dir.display(), e);
+            return ExitCode::FAILURE;
+        }
+        sanctuary_core::config::ensure_default_config_files();
+        let rt = match build_runtime() {
+            Ok(rt) => rt,
+            Err(e) => {
+                eprintln!("初始化 Tokio 运行时失败: {}", e);
+                return ExitCode::FAILURE;
+            }
+        };
+        let (backup_root, keep_opt) = match custom_dir {
+            Some(dir) => (std::path::PathBuf::from(dir), None),
+            None => {
+                let keep = sanctuary_core::config::db_backup_keep_latest();
+                (
+                    sanctuary_core::backup::default_backup_dir(),
+                    if keep == 0 { None } else { Some(keep) },
+                )
+            }
+        };
+        let res = rt.block_on(async {
+            let (pool, content_pool) = tokio::join!(
+                sanctuary_core::db::init_db(),
+                sanctuary_core::content_db::init_content_db(),
+            );
+            sanctuary_core::backup::backup_all_databases(
+                &pool,
+                &content_pool,
+                &backup_root,
+                keep_opt,
+            )
+            .await
+        });
+        return match res {
+            Ok(rep) => {
+                println!("SQLite 热备份完成: {}", rep.snapshot_dir);
+                for f in &rep.files {
+                    println!(
+                        "  + {} ({} bytes, quick_check={}, {} ms)",
+                        f.name,
+                        f.size_bytes,
+                        if f.integrity_ok { "ok" } else { "failed" },
+                        f.elapsed_ms
+                    );
+                }
+                if !rep.pruned_snapshots.is_empty() {
+                    println!("  - 已清理旧快照: {}", rep.pruned_snapshots.join(", "));
+                }
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("SQLite 热备份失败: {}", e);
                 ExitCode::FAILURE
             }
         };
