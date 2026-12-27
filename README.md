@@ -47,11 +47,11 @@
   <tr>
     <td width="50%" valign="top">
       <h3>🎨 可迁移 <code>.style</code> 样式组件包</h3>
-      前端样式、脚本与网页背景图统一封装为独立的 <code>.style</code> 目录包（内置 <code>Material-Design-3.style</code>），支持自由替换静态背景图、关闭或叠加 Canvas 动效。
+      前端样式、脚本与网页背景图统一封装为独立的 <code>.style</code> 目录包（内置 <code>Material-Design-3.style</code> 与 <code>Theme-Cola.style</code>），全页提供 <code>data-sc-route</code> / <code>data-sc-layout</code> 语义布局契约、静态校验与最小脚手架。
     </td>
     <td width="50%" valign="top">
-      <h3>🧱 模块化 Rust 架构</h3>
-      代码按功能域清晰划分为 <code>core</code>、<code>storage</code>、<code>net</code>、<code>media</code>、<code>sync</code>、<code>web</code>、<code>app</code> 七大模块，支持通过 Cargo Features 按需裁剪可选依赖。
+      <h3>🧱 模块化 Rust 架构与在线热备</h3>
+      工作区拆分为 <code>sanctuary-core</code>、<code>sanctuary-live</code> 与 <code>sanctuary-style</code>，核心按七大业务域模块化组织，支持 Cargo Features 按需裁剪与 SQLite <code>VACUUM INTO</code> 在线热备份（API / <code>--backup-db</code> / 定时快照）。
     </td>
   </tr>
   <tr>
@@ -201,6 +201,9 @@ sanctuary-core/
 ├── Makefile.toml               # cargo-make 跨平台一键打包脚本映射
 ├── build.rs                    # 编译期构建脚本（macOS Info.plist / 图标嵌入）
 ├── assets/                     # 应用字体与系统图标资源（.icns / .ico）
+├── crates/                     # 独立 Workspace 子包
+│   ├── sanctuary-live/         # 低延迟直播核心引擎（WebRTC WHEP / RTMP / SRT / FLV / LL-HLS）
+│   └── sanctuary-style/        # .style 主题包加载、安全校验、脚手架与压缩器
 ├── packaging/                  # macOS / Windows / Linux 跨平台安装包与卸载脚本
 ├── styles/                     # 网页样式组件包目录（.style 规范）
 │   └── Material-Design-3.style/
@@ -209,20 +212,20 @@ sanctuary-core/
 │       ├── styles/             # CSS 样式模块
 │       └── scripts/            # 前端交互与动效脚本
 ├── src/
-│   ├── main.rs                 # 程序入口（GUI / -nogui CLI / --daemon 路由与工作目录初始化）
-│   ├── lib.rs                  # 库入口、HTTP 路由注册与模块重导出
+│   ├── main.rs                 # 程序入口（GUI / -nogui CLI / --daemon / --backup-db 等）
+│   ├── lib.rs                  # 库入口、HTTP 路由注册、优雅停机与模块重导出
 │   ├── core/                   # 核心基础设施（配置、多语言、路径、鉴权、日志、协议）
-│   ├── storage/                # 数据持久化（SQLite 主库与内容索引库）
+│   ├── storage/                # 数据持久化（SQLite 主库、内容索引库与 VACUUM INTO 在线热备）
 │   ├── net/                    # 网络层（DDoS 防护与公网连通性探测）
-│   ├── media/                  # 媒体服务（OBS RTMP/SRT 推流、直播分发、音乐、链接预览）
-│   ├── sync/                   # 外部动态同步（X / QQ 空间，含 CDP 精确二维码抓取）
-│   ├── web/                    # Web 渲染层（HTML 壳层、压缩、.style 组件包加载器）
-│   └── app/                    # 原生桌面 GUI、纯命令行 CLI 控制台（cli.rs）与 8 步安装向导（setup_wizard.rs）
+│   ├── media/                  # 媒体服务（直播适配、音乐、链接预览）
+│   ├── sync/                   # 外部动态同步（SyncProvider 插件注册、X / QQ 空间采集）
+│   ├── web/                    # Web 渲染层（语义路由壳层、Markdown 渲染、卡片组件）
+│   └── app/                    # 原生桌面 GUI（gui/）、CLI 控制台（cli.rs）与 8 步向导（setup_wizard/）
 ├── docs/
 │   ├── assets/                 # README 图标等文档静态资源
 │   ├── zh/                     # 中文详细文档
 │   └── en/                     # English documentation
-└── tests/                      # 单元与直播链路集成测试
+└── tests/                      # 路由端到端、DOM 契约与直播链路集成测试
 ```
 
 ## Star History

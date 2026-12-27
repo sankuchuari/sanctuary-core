@@ -47,11 +47,11 @@
   <tr>
     <td width="50%" valign="top">
       <h3>🎨 Portable <code>.style</code> Theme Packs</h3>
-      Frontend stylesheets, scripts, and static background images are packaged into self-contained <code>.style</code> directories (shipping with <code>Material-Design-3.style</code>) with toggleable Canvas effects.
+      Frontend stylesheets, scripts, and static background images are packaged into self-contained <code>.style</code> directories (shipping with <code>Material-Design-3.style</code> and <code>Theme-Cola.style</code>) backed by semantic <code>data-sc-route</code> / <code>data-sc-layout</code> contracts, static validation, and minimal scaffolding.
     </td>
     <td width="50%" valign="top">
-      <h3>🧱 Modular Rust Architecture</h3>
-      Cleanly organized into 7 domains (<code>core</code>, <code>storage</code>, <code>net</code>, <code>media</code>, <code>sync</code>, <code>web</code>, <code>app</code>) with optional Cargo Features to trim dependencies.
+      <h3>🧱 Modular Rust Workspace &amp; Hot Backups</h3>
+      Split across <code>sanctuary-core</code>, <code>sanctuary-live</code>, and <code>sanctuary-style</code> with 7 modular core domains, optional Cargo Features, and lock-free SQLite <code>VACUUM INTO</code> hot backups (API, <code>--backup-db</code> CLI, and scheduled snapshots).
     </td>
   </tr>
   <tr>
@@ -201,6 +201,9 @@ sanctuary-core/
 ├── Makefile.toml               # cargo-make cross-platform packaging tasks
 ├── build.rs                    # Build script (macOS Info.plist & icon embedding)
 ├── assets/                     # Bundled fonts & app icons (.icns / .ico)
+├── crates/                     # Standalone Workspace crates
+│   ├── sanctuary-live/         # Low-latency live engine (WebRTC WHEP / RTMP / SRT / FLV / LL-HLS)
+│   └── sanctuary-style/        # .style pack loader, security validator, scaffolder & minifier
 ├── packaging/                  # macOS / Windows / Linux installer & uninstaller scripts
 ├── styles/                     # Portable web theme component packs (.style)
 │   └── Material-Design-3.style/
@@ -209,20 +212,20 @@ sanctuary-core/
 │       ├── styles/             # Modular CSS stylesheets
 │       └── scripts/            # Frontend interaction & effect scripts
 ├── src/
-│   ├── main.rs                 # Entry point (GUI / -nogui CLI / --daemon routing & working dir setup)
-│   ├── lib.rs                  # Library root, HTTP routes & module re-exports
+│   ├── main.rs                 # Entry point (GUI / -nogui CLI / --daemon / --backup-db)
+│   ├── lib.rs                  # Library root, HTTP routes, graceful shutdown & module re-exports
 │   ├── core/                   # Core infrastructure (config, i18n, paths, auth, logger, protocol)
-│   ├── storage/                # Persistence layer (SQLite main & content databases)
+│   ├── storage/                # Persistence layer (SQLite main/content DBs & VACUUM INTO hot backups)
 │   ├── net/                    # Network layer (DDoS protection & public net probe)
-│   ├── media/                  # Media services (OBS RTMP/SRT ingest, live, music, link preview)
-│   ├── sync/                   # External feed sync (X / Qzone, with CDP QR capture)
-│   ├── web/                    # Web rendering (HTML shell, minifier, .style pack loader)
-│   └── app/                    # Native desktop GUI, detached CLI console (cli.rs) & 8-step setup wizard
+│   ├── media/                  # Media services (live adapter, music, link preview)
+│   ├── sync/                   # External feed sync (SyncProvider registry, X / Qzone scrapers)
+│   ├── web/                    # Web rendering (semantic route shell, Markdown & card components)
+│   └── app/                    # Native desktop GUI (gui/), CLI console (cli.rs) & 8-step wizard (setup_wizard/)
 ├── docs/
 │   ├── assets/                 # README logo & static documentation assets
 │   ├── en/                     # English documentation
 │   └── zh/                     # Chinese documentation
-└── tests/                      # Unit & live-pipeline integration tests
+└── tests/                      # Route E2E, DOM contract & live-pipeline integration tests
 ```
 
 ## Star History
