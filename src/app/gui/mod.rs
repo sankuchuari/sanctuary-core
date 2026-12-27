@@ -38,6 +38,8 @@ use egui::{
 use platform::draw_sidebar_drag_strip;
 #[cfg(target_os = "macos")]
 use platform::draw_window_controls;
+#[cfg(target_os = "linux")]
+use platform::linux_window_rounding;
 use platform::{
     draw_sidebar_app_icon, draw_windows_caption_buttons, handle_frameless_window_resize,
     load_project_sidebar_icon, macos_native, windows_native,

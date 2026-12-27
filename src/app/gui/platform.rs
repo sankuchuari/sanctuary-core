@@ -1,6 +1,8 @@
 //! 跨平台窗口控制、图标资源、系统打开命令与 macOS/Windows 原生窗口桥接。
 
-use super::theme::{M3Palette, blend_over, font_medium};
+#[cfg(target_os = "macos")]
+use super::theme::blend_over;
+use super::theme::{M3Palette, font_medium};
 use egui::{
     Align2, Color32, ColorImage, Context, CursorIcon, Pos2, Rect, Rounding, Sense, Stroke,
     TextureHandle, TextureOptions, Ui, Vec2,
