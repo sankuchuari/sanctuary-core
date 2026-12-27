@@ -65,113 +65,71 @@ pub struct AppState {
     pub live: LiveHub,
 }
 
-/// 启动 Sanctuary Core HTTP/HTTPS 服务与后台同步任务。
-///
-/// 初始化运行期目录、默认配置模板、SQLite 数据库、音乐目录及可选的 X / QQ 空间同步循环，
-/// 并在配置了有效 TLS 证书时自动以 `rustls` 启用 HTTPS。
-pub async fn run() {
-    #[allow(deprecated)]
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    let _ = tokio::join!(
-        fs::create_dir_all(USER_SOURCE_DIR),
-        fs::create_dir_all(OWNER_SOURCE_DIR),
-    );
-    config::ensure_default_config_files();
-    tokio::spawn(async {
-        loop {
-            routes::sync_standard_time_once().await;
-            tokio::time::sleep(Duration::from_secs(config::ntp_sync_interval_secs())).await;
+/// 等待共享停机信号变为 `true`（或发送端关闭）。
+async fn wait_for_shutdown_flag(mut rx: tokio::sync::watch::Receiver<bool>) {
+    while !*rx.borrow_and_update() {
+        if rx.changed().await.is_err() {
+            break;
         }
-    });
-
-    let (_, _, pool, content_pool) = tokio::join!(
-        routes::seo_static::generate_circular_favicon(),
-        async {
-            #[cfg(feature = "music")]
-            if config::enable_music() {
-                music::sync_music_list().await;
-            }
-        },
-        db::init_db(),
-        content_db::init_content_db(),
-    );
-    db::ensure_owner_account(&pool).await;
-    let all_users = db::list_all_users_basic(&pool).await;
-    content_db::backfill_user_bindings(&content_pool, &all_users).await;
-
-    if config::enable_sync() {
-        sync::register_global_sync_pool(tokio::runtime::Handle::current(), content_pool.clone());
-        sync::default_registry().spawn_all(content_pool.clone());
     }
+}
 
-    let backup_interval_hours = config::db_backup_interval_hours();
-    if backup_interval_hours > 0 {
-        let backup_user_pool = pool.clone();
-        let backup_content_pool = content_pool.clone();
-        tokio::spawn(async move {
-            let interval = Duration::from_secs(backup_interval_hours.saturating_mul(3600));
-            let mut tick = tokio::time::interval(interval);
-            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            tick.tick().await;
-            loop {
-                tick.tick().await;
-                let keep = config::db_backup_keep_latest();
-                let keep_opt = if keep == 0 { None } else { Some(keep) };
-                let dest = backup::default_backup_dir();
-                match backup::backup_all_databases(
-                    &backup_user_pool,
-                    &backup_content_pool,
-                    &dest,
-                    keep_opt,
-                )
-                .await
-                {
-                    Ok(rep) => logger::info(format!(
-                        "[Backup] 定时热备份完成: {} ({} bytes, {} ms, 清理旧快照 {} 份)",
-                        rep.snapshot_dir,
-                        rep.total_bytes,
-                        rep.elapsed_ms,
-                        rep.pruned_snapshots.len()
-                    )),
-                    Err(e) => logger::error(format!("[Backup] 定时热备份失败: {}", e)),
+/// 使用统一优雅停机信号运行单个 HTTP `axum::serve` 监听器，停机后最多等待 10 秒排空在途连接。
+async fn serve_http_graceful(
+    listener: TcpListener,
+    app: axum::Router,
+    shutdown_rx: tokio::sync::watch::Receiver<bool>,
+    label: &str,
+) -> std::io::Result<()> {
+    let drain_rx = shutdown_rx.clone();
+    let server = std::future::IntoFuture::into_future(
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .with_graceful_shutdown(wait_for_shutdown_flag(shutdown_rx)),
+    );
+    tokio::pin!(server);
+    tokio::select! {
+        res = &mut server => res,
+        _ = wait_for_shutdown_flag(drain_rx) => {
+            match tokio::time::timeout(Duration::from_secs(10), &mut server).await {
+                Ok(res) => res,
+                Err(_) => {
+                    logger::warn(format!("[main] {} 优雅停机排空超时（10s），强制结束剩余连接", label));
+                    Ok(())
                 }
             }
-        });
+        }
     }
+}
 
-    let state = AppState {
-        pool,
-        content_pool,
-        live: live::new_live_hub(),
-    };
-    live_ingest::spawn_ingest_servers(state.live.clone());
-    {
-        let live_probe = state.live.clone();
-        tokio::spawn(async move {
-            let info = live_probe.refresh_server_public_net().await;
-            logger::info(format!("[NetProbe] 服务端公网探测完成: {}", info.summary()));
-            let mut tick = tokio::time::interval(Duration::from_secs(600));
-            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            tick.tick().await;
-            loop {
-                tick.tick().await;
-                let updated = live_probe.refresh_server_public_net().await;
-                logger::info(format!(
-                    "[NetProbe] 服务端公网定时刷新: {}",
-                    updated.summary()
-                ));
-            }
-        });
-    }
+/// 使用统一优雅停机信号运行单个 HTTPS `axum_server` 监听器（排空上限 10 秒）。
+async fn serve_https_graceful(
+    std_listener: std::net::TcpListener,
+    tls_cfg: axum_server::tls_rustls::RustlsConfig,
+    app: axum::Router,
+    shutdown_rx: tokio::sync::watch::Receiver<bool>,
+) -> std::io::Result<()> {
+    let handle = axum_server::Handle::new();
+    let watcher_handle = handle.clone();
+    let watcher = tokio::spawn(async move {
+        wait_for_shutdown_flag(shutdown_rx).await;
+        watcher_handle.graceful_shutdown(Some(Duration::from_secs(10)));
+    });
+    let res = axum_server::from_tcp_rustls(std_listener, tls_cfg)
+        .handle(handle)
+        .serve(app.into_make_service_with_connect_info::<std::net::SocketAddr>())
+        .await;
+    watcher.abort();
+    res
+}
 
-    let app = routes::build_router(state);
-
-    if config::owner_secret() == "owner-local-dev-secret" {
-        logger::warn(
-            "[Security] 检测到 owner_secret 仍为默认占位密钥，请尽快在 setting.json 中更换为高熵随机密钥",
-        );
-    }
-
+async fn serve_http_or_https(
+    app: axum::Router,
+    shutdown_tx: tokio::sync::watch::Sender<bool>,
+    shutdown_rx: tokio::sync::watch::Receiver<bool>,
+) {
     let port = config::server_port();
     let use_v6 = config::enable_ipv6();
     let v6_addr = format!("[::]:{}", port);
@@ -222,10 +180,7 @@ pub async fn run() {
                     v4_addr
                 ),
             );
-            if let Err(e) = axum_server::from_tcp_rustls(v4_std, tls_cfg)
-                .serve(app.into_make_service_with_connect_info::<std::net::SocketAddr>())
-                .await
-            {
+            if let Err(e) = serve_https_graceful(v4_std, tls_cfg, app, shutdown_rx).await {
                 logger::tagged_exception("main", format!("HTTPS 服务异常退出: {}", e));
             }
             return;
@@ -248,25 +203,35 @@ pub async fn run() {
                                 v4_addr
                             ),
                         );
-                        let v6_fut = axum_server::from_tcp_rustls(v6_std, tls_cfg.clone()).serve(
-                            app.clone()
-                                .into_make_service_with_connect_info::<std::net::SocketAddr>(),
-                        );
-                        let v4_fut = axum_server::from_tcp_rustls(v4_std, tls_cfg).serve(
-                            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
-                        );
-                        tokio::select! {
-                            r = v6_fut => {
-                                if let Err(e) = r {
-                                    logger::tagged_exception("main", format!("IPv6 HTTPS 服务异常退出: {}", e));
-                                }
+                        let tx_v6 = shutdown_tx.clone();
+                        let tx_v4 = shutdown_tx.clone();
+                        let rx_v6 = shutdown_rx.clone();
+                        let rx_v4 = shutdown_rx.clone();
+                        let app_v4 = app.clone();
+                        let tls_cfg_v6 = tls_cfg.clone();
+                        let v6_fut = async move {
+                            if let Err(e) =
+                                serve_https_graceful(v6_std, tls_cfg_v6, app, rx_v6).await
+                            {
+                                logger::tagged_exception(
+                                    "main",
+                                    format!("IPv6 HTTPS 服务异常退出: {}", e),
+                                );
+                                let _ = tx_v6.send(true);
                             }
-                            r = v4_fut => {
-                                if let Err(e) = r {
-                                    logger::tagged_exception("main", format!("IPv4 HTTPS 服务异常退出: {}", e));
-                                }
+                        };
+                        let v4_fut = async move {
+                            if let Err(e) =
+                                serve_https_graceful(v4_std, tls_cfg, app_v4, rx_v4).await
+                            {
+                                logger::tagged_exception(
+                                    "main",
+                                    format!("IPv4 HTTPS 服务异常退出: {}", e),
+                                );
+                                let _ = tx_v4.send(true);
                             }
-                        }
+                        };
+                        tokio::join!(v6_fut, v4_fut);
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
                         logger::tagged_info(
@@ -276,11 +241,8 @@ pub async fn run() {
                                 v6_addr
                             ),
                         );
-                        if let Err(e) = axum_server::from_tcp_rustls(v6_std, tls_cfg)
-                            .serve(
-                                app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
-                            )
-                            .await
+                        if let Err(e) =
+                            serve_https_graceful(v6_std, tls_cfg, app, shutdown_rx).await
                         {
                             logger::tagged_exception(
                                 "main",
@@ -293,11 +255,8 @@ pub async fn run() {
                             "[main] IPv4 HTTPS 绑定失败 ({}), 仅使用 IPv6: {}",
                             e, v6_addr
                         ));
-                        if let Err(e) = axum_server::from_tcp_rustls(v6_std, tls_cfg)
-                            .serve(
-                                app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
-                            )
-                            .await
+                        if let Err(e) =
+                            serve_https_graceful(v6_std, tls_cfg, app, shutdown_rx).await
                         {
                             logger::tagged_exception(
                                 "main",
@@ -326,10 +285,7 @@ pub async fn run() {
                     "main",
                     format!("Sanctuary Core HTTPS listening on https://{}", v4_addr),
                 );
-                if let Err(e) = axum_server::from_tcp_rustls(v4_std, tls_cfg)
-                    .serve(app.into_make_service_with_connect_info::<std::net::SocketAddr>())
-                    .await
-                {
+                if let Err(e) = serve_https_graceful(v4_std, tls_cfg, app, shutdown_rx).await {
                     logger::tagged_exception("main", format!("HTTPS 服务异常退出: {}", e));
                 }
             }
@@ -349,12 +305,7 @@ pub async fn run() {
             "main",
             format!("Sanctuary Core listening on http://{} (IPv4 only)", v4_addr),
         );
-        if let Err(e) = axum::serve(
-            listener,
-            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
-        )
-        .await
-        {
+        if let Err(e) = serve_http_graceful(listener, app, shutdown_rx, "HTTP").await {
             logger::tagged_exception("main", format!("HTTP 服务异常退出: {}", e));
         }
         return;
@@ -373,18 +324,33 @@ pub async fn run() {
                         format!("Sanctuary Core listening on http://{} (IPv4)", v4_addr),
                     );
                     let app_v4 = app.clone();
-                    tokio::select! {
-                        r = axum::serve(v6_listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()) => {
-                            if let Err(e) = r {
-                                logger::tagged_exception("main", format!("IPv6 HTTP 服务异常退出: {}", e));
-                            }
+                    let tx_v6 = shutdown_tx.clone();
+                    let tx_v4 = shutdown_tx.clone();
+                    let rx_v6 = shutdown_rx.clone();
+                    let rx_v4 = shutdown_rx.clone();
+                    let v6_fut = async move {
+                        if let Err(e) =
+                            serve_http_graceful(v6_listener, app, rx_v6, "IPv6 HTTP").await
+                        {
+                            logger::tagged_exception(
+                                "main",
+                                format!("IPv6 HTTP 服务异常退出: {}", e),
+                            );
+                            let _ = tx_v6.send(true);
                         }
-                        r = axum::serve(v4_listener, app_v4.into_make_service_with_connect_info::<std::net::SocketAddr>()) => {
-                            if let Err(e) = r {
-                                logger::tagged_exception("main", format!("IPv4 HTTP 服务异常退出: {}", e));
-                            }
+                    };
+                    let v4_fut = async move {
+                        if let Err(e) =
+                            serve_http_graceful(v4_listener, app_v4, rx_v4, "IPv4 HTTP").await
+                        {
+                            logger::tagged_exception(
+                                "main",
+                                format!("IPv4 HTTP 服务异常退出: {}", e),
+                            );
+                            let _ = tx_v4.send(true);
                         }
-                    }
+                    };
+                    tokio::join!(v6_fut, v4_fut);
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
                     logger::tagged_info(
@@ -394,11 +360,8 @@ pub async fn run() {
                             v6_addr
                         ),
                     );
-                    if let Err(e) = axum::serve(
-                        v6_listener,
-                        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
-                    )
-                    .await
+                    if let Err(e) =
+                        serve_http_graceful(v6_listener, app, shutdown_rx, "HTTP 双栈").await
                     {
                         logger::tagged_exception("main", format!("HTTP 双栈服务异常退出: {}", e));
                     }
@@ -408,11 +371,8 @@ pub async fn run() {
                         "[main] IPv4 绑定失败 ({}), 仅使用 IPv6: {}",
                         e, v6_addr
                     ));
-                    if let Err(e) = axum::serve(
-                        v6_listener,
-                        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
-                    )
-                    .await
+                    if let Err(e) =
+                        serve_http_graceful(v6_listener, app, shutdown_rx, "IPv6 HTTP").await
                     {
                         logger::tagged_exception("main", format!("IPv6 HTTP 服务异常退出: {}", e));
                     }
@@ -438,14 +398,191 @@ pub async fn run() {
                 "main",
                 format!("Sanctuary Core listening on http://{}", v4_addr),
             );
-            if let Err(e) = axum::serve(
-                listener,
-                app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
-            )
-            .await
-            {
+            if let Err(e) = serve_http_graceful(listener, app, shutdown_rx, "HTTP").await {
                 logger::tagged_exception("main", format!("HTTP 服务异常退出: {}", e));
             }
         }
+    }
+}
+
+/// 启动 Sanctuary Core HTTP/HTTPS 服务与后台同步任务（持续运行直至外部终止）。
+///
+/// 初始化运行期目录、默认配置模板、SQLite 数据库、音乐目录及可选的 X / QQ 空间同步循环，
+/// 并在配置了有效 TLS 证书时自动以 `rustls` 启用 HTTPS。
+pub async fn run() {
+    run_with_shutdown(std::future::pending()).await;
+}
+
+/// 启动 Sanctuary Core HTTP/HTTPS 服务并在 `shutdown` 触发后优雅排空在途请求、停止直播并关闭数据库连接池。
+pub async fn run_with_shutdown<F>(shutdown: F)
+where
+    F: std::future::Future<Output = ()> + Send + 'static,
+{
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = tokio::join!(
+        fs::create_dir_all(USER_SOURCE_DIR),
+        fs::create_dir_all(OWNER_SOURCE_DIR),
+    );
+    config::ensure_default_config_files();
+    let ntp_task = tokio::spawn(async {
+        loop {
+            routes::sync_standard_time_once().await;
+            tokio::time::sleep(Duration::from_secs(config::ntp_sync_interval_secs())).await;
+        }
+    });
+
+    let (_, _, pool_res, content_pool_res) = tokio::join!(
+        routes::seo_static::generate_circular_favicon(),
+        async {
+            #[cfg(feature = "music")]
+            if config::enable_music() {
+                music::sync_music_list().await;
+            }
+        },
+        db::try_init_db(),
+        content_db::try_init_content_db(),
+    );
+    let pool = match pool_res {
+        Ok(p) => p,
+        Err(e) => {
+            ntp_task.abort();
+            logger::tagged_exception("DB", format!("初始化用户数据库失败，服务终止启动: {}", e));
+            return;
+        }
+    };
+    let content_pool = match content_pool_res {
+        Ok(p) => p,
+        Err(e) => {
+            ntp_task.abort();
+            pool.close().await;
+            logger::tagged_exception("DB", format!("初始化内容数据库失败，服务终止启动: {}", e));
+            return;
+        }
+    };
+
+    db::ensure_owner_account(&pool).await;
+    let all_users = db::list_all_users_basic(&pool).await;
+    content_db::backfill_user_bindings(&content_pool, &all_users).await;
+
+    if config::enable_sync() {
+        sync::register_global_sync_pool(tokio::runtime::Handle::current(), content_pool.clone());
+        sync::default_registry().spawn_all(content_pool.clone());
+    }
+
+    let backup_interval_hours = config::db_backup_interval_hours();
+    let backup_task = if backup_interval_hours > 0 {
+        let backup_user_pool = pool.clone();
+        let backup_content_pool = content_pool.clone();
+        Some(tokio::spawn(async move {
+            let interval = Duration::from_secs(backup_interval_hours.saturating_mul(3600));
+            let mut tick = tokio::time::interval(interval);
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            tick.tick().await;
+            loop {
+                tick.tick().await;
+                let keep = config::db_backup_keep_latest();
+                let keep_opt = if keep == 0 { None } else { Some(keep) };
+                let dest = backup::default_backup_dir();
+                match backup::backup_all_databases(
+                    &backup_user_pool,
+                    &backup_content_pool,
+                    &dest,
+                    keep_opt,
+                )
+                .await
+                {
+                    Ok(rep) => logger::info(format!(
+                        "[Backup] 定时热备份完成: {} ({} bytes, {} ms, 清理旧快照 {} 份)",
+                        rep.snapshot_dir,
+                        rep.total_bytes,
+                        rep.elapsed_ms,
+                        rep.pruned_snapshots.len()
+                    )),
+                    Err(e) => logger::error(format!("[Backup] 定时热备份失败: {}", e)),
+                }
+            }
+        }))
+    } else {
+        None
+    };
+
+    let state = AppState {
+        pool: pool.clone(),
+        content_pool: content_pool.clone(),
+        live: live::new_live_hub(),
+    };
+    let live_for_shutdown = state.live.clone();
+    live_ingest::spawn_ingest_servers(state.live.clone());
+    let net_probe_task = {
+        let live_probe = state.live.clone();
+        tokio::spawn(async move {
+            let info = live_probe.refresh_server_public_net().await;
+            logger::info(format!("[NetProbe] 服务端公网探测完成: {}", info.summary()));
+            let mut tick = tokio::time::interval(Duration::from_secs(600));
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            tick.tick().await;
+            loop {
+                tick.tick().await;
+                let updated = live_probe.refresh_server_public_net().await;
+                logger::info(format!(
+                    "[NetProbe] 服务端公网定时刷新: {}",
+                    updated.summary()
+                ));
+            }
+        })
+    };
+
+    let app = routes::build_router(state);
+
+    if config::owner_secret() == "owner-local-dev-secret" {
+        logger::warn(
+            "[Security] 检测到 owner_secret 仍为默认占位密钥，请尽快在 setting.json 中更换为高熵随机密钥",
+        );
+    }
+
+    let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+    let tx_bridge = shutdown_tx.clone();
+    let live_bridge = live_for_shutdown.clone();
+    let shutdown_bridge = tokio::spawn(async move {
+        shutdown.await;
+        let _ = tx_bridge.send(true);
+        // 触发停机时立即停播，唤醒 /ws/live 与 /api/live/flv 长连接主动退出以便 HTTP 排空
+        live_bridge.stop().await;
+    });
+
+    serve_http_or_https(app, shutdown_tx, shutdown_rx).await;
+
+    shutdown_bridge.abort();
+    ntp_task.abort();
+    net_probe_task.abort();
+    if let Some(t) = backup_task {
+        t.abort();
+    }
+    live_for_shutdown.stop().await;
+    tokio::join!(pool.close(), content_pool.close());
+    logger::tagged_info("main", "Sanctuary Core 服务与数据库连接池已优雅关闭");
+}
+
+#[cfg(test)]
+mod graceful_shutdown_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn serve_http_graceful_exits_promptly_when_shutdown_signaled() {
+        let Ok(listener) = TcpListener::bind("127.0.0.1:0").await else {
+            return;
+        };
+        let app = axum::Router::new().route("/ping", axum::routing::get(|| async { "pong" }));
+        let (tx, rx) = tokio::sync::watch::channel(false);
+        let server_task = tokio::spawn(async move {
+            serve_http_graceful(listener, app, rx, "test-http").await
+        });
+        let _ = tx.send(true);
+        let res = tokio::time::timeout(Duration::from_secs(2), server_task)
+            .await
+            .expect("graceful shutdown should complete promptly")
+            .expect("server task should not panic");
+        assert!(res.is_ok());
     }
 }

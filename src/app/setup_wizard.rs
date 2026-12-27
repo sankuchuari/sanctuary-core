@@ -630,8 +630,10 @@ fn apply_wizard_config_lang(draft: &WizardDraft, lang: WizardLang) -> Result<(),
             .build()
             .map_err(|e| format!("创建初始化运行时失败: {}", e))?;
         rt.block_on(async {
-            let pool = db::init_db().await;
-            db::upsert_owner_password(&pool, &setting.owner_username, &draft.owner_password).await
+            let pool = db::try_init_db().await?;
+            db::upsert_owner_password(&pool, &setting.owner_username, &draft.owner_password)
+                .await
+                .map_err(|e| e.to_string())
         })?;
 
         let _ = ensure_docs_deployed(lang);

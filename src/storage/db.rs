@@ -52,12 +52,14 @@ pub(crate) fn sqlite_pool_max_connections() -> u32 {
     (cpus * 2).clamp(8, 32) as u32
 }
 
-/// 初始化 SQLite 连接池与数据表
-pub async fn init_db() -> SqlitePool {
-    let db_dir = crate::paths::db_dir();
-    let _ = tokio::fs::create_dir_all(&db_dir).await;
+/// 在指定目录初始化 `sanctuary.db` SQLite 连接池与数据表（返回可恢复错误）。
+pub async fn try_init_db_in(db_dir: &std::path::Path) -> Result<SqlitePool, String> {
+    tokio::fs::create_dir_all(db_dir)
+        .await
+        .map_err(|e| format!("创建数据库目录 {:?} 失败: {}", db_dir, e))?;
+    let db_path = db_dir.join("sanctuary.db");
     let opts = SqliteConnectOptions::new()
-        .filename(db_dir.join("sanctuary.db"))
+        .filename(&db_path)
         .create_if_missing(true)
         .journal_mode(SqliteJournalMode::Wal)
         .synchronous(SqliteSynchronous::Normal)
@@ -68,7 +70,7 @@ pub async fn init_db() -> SqlitePool {
         .max_connections(sqlite_pool_max_connections())
         .connect_with(opts)
         .await
-        .expect("连接 SQLite 数据库失败");
+        .map_err(|e| format!("连接 SQLite 数据库 {:?} 失败: {}", db_path, e))?;
 
     sqlx::query(
         r#"
@@ -82,7 +84,7 @@ pub async fn init_db() -> SqlitePool {
     )
     .execute(&pool)
     .await
-    .expect("创建 users 表失败");
+    .map_err(|e| format!("创建 users 表失败: {}", e))?;
 
     sqlx::query("ALTER TABLE users ADD COLUMN muted_until INTEGER NOT NULL DEFAULT 0")
         .execute(&pool)
@@ -108,7 +110,7 @@ pub async fn init_db() -> SqlitePool {
     )
     .execute(&pool)
     .await
-    .expect("创建 sessions 表失败");
+    .map_err(|e| format!("创建 sessions 表失败: {}", e))?;
 
     sqlx::query(
         r#"
@@ -125,9 +127,22 @@ pub async fn init_db() -> SqlitePool {
     )
     .execute(&pool)
     .await
-    .expect("创建 guestbook 表失败");
+    .map_err(|e| format!("创建 guestbook 表失败: {}", e))?;
 
-    pool
+    Ok(pool)
+}
+
+/// 初始化 `sanctuary.db` SQLite 连接池与数据表（返回 `Result`，推荐启动路径使用）。
+pub async fn try_init_db() -> Result<SqlitePool, String> {
+    let db_dir = crate::paths::db_dir();
+    try_init_db_in(&db_dir).await
+}
+
+/// 初始化 SQLite 连接池与数据表（1.x 兼容封装；新调用请优先使用 [`try_init_db`]）。
+pub async fn init_db() -> SqlitePool {
+    try_init_db()
+        .await
+        .unwrap_or_else(|e| panic!("{}", e))
 }
 
 /// 生成 10 位数字 + 字母混合 UID
@@ -937,5 +952,25 @@ mod tests {
             .expect("update owner");
         assert!(login_user(&pool, "owner_test", "S@nk749!Qz").await.is_err());
         assert!(login_user(&pool, "owner_test", "N@wPass82!K").await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn try_init_db_in_returns_err_on_invalid_dir_and_ok_on_valid_dir() {
+        let root = std::env::temp_dir().join(format!(
+            "sanctuary-db-init-test-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let file_as_dir = root.join("not_a_dir");
+        std::fs::write(&file_as_dir, b"occupied").unwrap();
+        assert!(try_init_db_in(&file_as_dir).await.is_err());
+
+        let valid_dir = root.join("db");
+        let pool = try_init_db_in(&valid_dir)
+            .await
+            .expect("valid db_dir should initialize sanctuary.db");
+        assert!(valid_dir.join("sanctuary.db").is_file());
+        pool.close().await;
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

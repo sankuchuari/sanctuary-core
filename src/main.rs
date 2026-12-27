@@ -310,9 +310,13 @@ fn main() -> ExitCode {
             }
         };
         let owner_user = sanctuary_core::config::owner_username();
-        let res = rt.block_on(async {
-            let pool = sanctuary_core::db::init_db().await;
-            sanctuary_core::db::upsert_owner_password(&pool, owner_user, &pwd).await
+        let res: Result<(), String> = rt.block_on(async {
+            let pool = sanctuary_core::db::try_init_db().await?;
+            let out = sanctuary_core::db::upsert_owner_password(&pool, owner_user, &pwd)
+                .await
+                .map_err(|e| e.to_string());
+            pool.close().await;
+            out
         });
         return match res {
             Ok(()) => {
@@ -355,17 +359,27 @@ fn main() -> ExitCode {
             }
         };
         let res = rt.block_on(async {
-            let (pool, content_pool) = tokio::join!(
-                sanctuary_core::db::init_db(),
-                sanctuary_core::content_db::init_content_db(),
+            let (pool_res, content_pool_res) = tokio::join!(
+                sanctuary_core::db::try_init_db(),
+                sanctuary_core::content_db::try_init_content_db(),
             );
-            sanctuary_core::backup::backup_all_databases(
+            let pool = pool_res?;
+            let content_pool = match content_pool_res {
+                Ok(p) => p,
+                Err(e) => {
+                    pool.close().await;
+                    return Err(e);
+                }
+            };
+            let out = sanctuary_core::backup::backup_all_databases(
                 &pool,
                 &content_pool,
                 &backup_root,
                 keep_opt,
             )
-            .await
+            .await;
+            tokio::join!(pool.close(), content_pool.close());
+            out
         });
         return match res {
             Ok(rep) => {
@@ -435,15 +449,17 @@ fn main() -> ExitCode {
                     {
                         logger::tagged_error("Daemon", e);
                     }
-                    tokio::select! {
-                        _ = sanctuary_core::run() => {}
-                        _ = wait_for_shutdown_signal() => {
-                            logger::tagged_info("Daemon", "收到退出信号，正在安全关闭后台 Chromium 与服务...");
+                    sanctuary_core::run_with_shutdown(async move {
+                        tokio::select! {
+                            _ = wait_for_shutdown_signal() => {
+                                logger::tagged_info("Daemon", "收到退出信号，正在优雅关闭 HTTP 服务与后台资源...");
+                            }
+                            _ = shutdown_rx => {
+                                logger::tagged_info("Daemon", "收到 CLI 停止指令，正在优雅关闭 HTTP 服务与后台资源...");
+                            }
                         }
-                        _ = shutdown_rx => {
-                            logger::tagged_info("Daemon", "收到 CLI 停止指令，正在安全关闭后台 Chromium 与服务...");
-                        }
-                    }
+                    })
+                    .await;
                     sanctuary_core::qzone_sync::shutdown_all_chromium();
                     sanctuary_core::cli::remove_daemon_state_file();
                 });
@@ -491,20 +507,28 @@ fn main() -> ExitCode {
                 }
             }
             logger::tagged_info("main", "正在启动 Sanctuary Core 服务端与原生 GUI 界面...");
-            let _server_thread = std::thread::Builder::new()
+            let (gui_close_tx, gui_close_rx) = tokio::sync::oneshot::channel::<()>();
+            let server_thread = std::thread::Builder::new()
                 .name("sanctuary-server".to_string())
-                .spawn(|| match build_runtime() {
+                .spawn(move || match build_runtime() {
                     Ok(rt) => rt.block_on(async {
-                        tokio::spawn(async {
-                            wait_for_shutdown_signal().await;
-                            logger::tagged_info(
-                                "main",
-                                "收到退出信号，正在安全关闭后台 Chromium...",
-                            );
-                            sanctuary_core::qzone_sync::shutdown_all_chromium();
-                            std::process::exit(0);
-                        });
-                        sanctuary_core::run().await;
+                        sanctuary_core::run_with_shutdown(async move {
+                            tokio::select! {
+                                _ = wait_for_shutdown_signal() => {
+                                    logger::tagged_info(
+                                        "main",
+                                        "收到退出信号，正在优雅关闭 HTTP 服务与后台资源...",
+                                    );
+                                }
+                                _ = gui_close_rx => {
+                                    logger::tagged_info(
+                                        "main",
+                                        "GUI 窗口已关闭，正在优雅关闭 HTTP 服务与后台资源...",
+                                    );
+                                }
+                            }
+                        })
+                        .await;
                     }),
                     Err(e) => {
                         logger::tagged_exception(
@@ -514,12 +538,17 @@ fn main() -> ExitCode {
                     }
                 });
 
-            if let Err(e) = _server_thread {
-                logger::tagged_exception("main", format!("创建服务端后台线程失败: {}", e));
-                return ExitCode::FAILURE;
-            }
+            let server_thread = match server_thread {
+                Ok(handle) => handle,
+                Err(e) => {
+                    logger::tagged_exception("main", format!("创建服务端后台线程失败: {}", e));
+                    return ExitCode::FAILURE;
+                }
+            };
 
             let res = sanctuary_core::gui::run_gui();
+            let _ = gui_close_tx.send(());
+            let _ = server_thread.join();
             sanctuary_core::qzone_sync::shutdown_all_chromium();
             if let Err(e) = res {
                 logger::tagged_exception("GUI", format!("服务端 GUI 启动失败: {}", e));

@@ -8,18 +8,20 @@ use sqlx::{
 use std::{path::PathBuf, time::Duration};
 use tokio::fs;
 
-/// 初始化 zone_source 目录及 zone_content.db
-pub async fn init_content_db() -> SqlitePool {
+/// 在指定目录初始化 `zone_content.db`（返回可恢复错误）。
+pub async fn try_init_content_db_in(db_dir: &std::path::Path) -> Result<SqlitePool, String> {
     for sub in ["image", "text", "diary", "comment"] {
         fs::create_dir_all(PathBuf::from(ZONE_SOURCE_DIR).join(sub))
             .await
             .ok();
     }
-    let db_dir = crate::paths::db_dir();
-    fs::create_dir_all(&db_dir).await.ok();
+    fs::create_dir_all(db_dir)
+        .await
+        .map_err(|e| format!("创建内容数据库目录 {:?} 失败: {}", db_dir, e))?;
 
+    let db_path = db_dir.join("zone_content.db");
     let opts = SqliteConnectOptions::new()
-        .filename(db_dir.join("zone_content.db"))
+        .filename(&db_path)
         .create_if_missing(true)
         .journal_mode(SqliteJournalMode::Wal)
         .synchronous(SqliteSynchronous::Normal)
@@ -29,7 +31,7 @@ pub async fn init_content_db() -> SqlitePool {
         .max_connections(crate::db::sqlite_pool_max_connections())
         .connect_with(opts)
         .await
-        .expect("连接 zone_source/database/zone_content.db 失败");
+        .map_err(|e| format!("连接 {:?} 失败: {}", db_path, e))?;
 
     // 1. 说说表
     sqlx::query(
@@ -47,7 +49,7 @@ pub async fn init_content_db() -> SqlitePool {
     )
     .execute(&pool)
     .await
-    .expect("创建 moments 表失败");
+    .map_err(|e| format!("创建 moments 表失败: {}", e))?;
     let _ = sqlx::query("ALTER TABLE moments ADD COLUMN source TEXT NOT NULL DEFAULT ''")
         .execute(&pool)
         .await;
@@ -80,7 +82,7 @@ pub async fn init_content_db() -> SqlitePool {
     )
     .execute(&pool)
     .await
-    .expect("创建 diaries 表失败");
+    .map_err(|e| format!("创建 diaries 表失败: {}", e))?;
 
     // 自动迁移旧版 diaries 表（兼容旧表 title NOT NULL 且缺少 markdown / updated_at）
     let cols: Vec<(i64, String, String, i64, Option<String>, i64)> =
@@ -93,7 +95,7 @@ pub async fn init_content_db() -> SqlitePool {
         sqlx::query("ALTER TABLE diaries RENAME TO diaries_old;")
             .execute(&pool)
             .await
-            .expect("重命名旧 diaries 表失败");
+            .map_err(|e| format!("重命名旧 diaries 表失败: {}", e))?;
 
         sqlx::query(
             r#"
@@ -111,7 +113,7 @@ pub async fn init_content_db() -> SqlitePool {
         )
         .execute(&pool)
         .await
-        .expect("重建 diaries 表失败");
+        .map_err(|e| format!("重建 diaries 表失败: {}", e))?;
 
         let old_rows: Vec<(i64, String, String, i64, String, i64)> = sqlx::query_as(
             "SELECT id, ts_dir, md_url, likes, comments_json_url, created_at FROM diaries_old",
@@ -169,7 +171,7 @@ pub async fn init_content_db() -> SqlitePool {
     )
     .execute(&pool)
     .await
-    .expect("创建 albums 表失败");
+    .map_err(|e| format!("创建 albums 表失败: {}", e))?;
 
     // 4. 评论总表
     sqlx::query(
@@ -190,7 +192,7 @@ pub async fn init_content_db() -> SqlitePool {
     )
     .execute(&pool)
     .await
-    .expect("创建 comments 表失败");
+    .map_err(|e| format!("创建 comments 表失败: {}", e))?;
 
     // 5. 主页动态流总表（合并 updated_at 与 views）
     sqlx::query(
@@ -211,7 +213,7 @@ pub async fn init_content_db() -> SqlitePool {
     )
     .execute(&pool)
     .await
-    .expect("创建 activities 表失败");
+    .map_err(|e| format!("创建 activities 表失败: {}", e))?;
 
     // 6. 点赞记录表
     sqlx::query(
@@ -227,7 +229,7 @@ pub async fn init_content_db() -> SqlitePool {
     )
     .execute(&pool)
     .await
-    .expect("创建 likes 表失败");
+    .map_err(|e| format!("创建 likes 表失败: {}", e))?;
 
     // 7. 同步状态表（记录 X 最新已同步推文 ID 等）
     sqlx::query(
@@ -240,7 +242,7 @@ pub async fn init_content_db() -> SqlitePool {
     )
     .execute(&pool)
     .await
-    .expect("创建 sync_state 表失败");
+    .map_err(|e| format!("创建 sync_state 表失败: {}", e))?;
 
     sqlx::query(
         r#"
@@ -260,7 +262,7 @@ pub async fn init_content_db() -> SqlitePool {
     )
     .execute(&pool)
     .await
-    .expect("创建 ama_questions 表失败");
+    .map_err(|e| format!("创建 ama_questions 表失败: {}", e))?;
 
     // 常用查询索引
     sqlx::query(
@@ -322,7 +324,20 @@ pub async fn init_content_db() -> SqlitePool {
         .await
         .ok();
 
-    pool
+    Ok(pool)
+}
+
+/// 初始化 `zone_source` 目录及 `zone_content.db`（返回 `Result`，推荐启动路径使用）。
+pub async fn try_init_content_db() -> Result<SqlitePool, String> {
+    let db_dir = crate::paths::db_dir();
+    try_init_content_db_in(&db_dir).await
+}
+
+/// 初始化 `zone_source` 目录及 `zone_content.db`（1.x 兼容封装；新调用请优先使用 [`try_init_content_db`]）。
+pub async fn init_content_db() -> SqlitePool {
+    try_init_content_db()
+        .await
+        .unwrap_or_else(|e| panic!("{}", e))
 }
 
 #[cfg(test)]
@@ -431,4 +446,29 @@ pub(super) async fn new_test_pool() -> SqlitePool {
     .expect("init in-memory content_db schema failed");
 
     pool
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn try_init_content_db_in_returns_err_on_invalid_dir_and_ok_on_valid_dir() {
+        let root = std::env::temp_dir().join(format!(
+            "sanctuary-content-db-init-test-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let file_as_dir = root.join("not_a_dir");
+        std::fs::write(&file_as_dir, b"occupied").unwrap();
+        assert!(try_init_content_db_in(&file_as_dir).await.is_err());
+
+        let valid_dir = root.join("db");
+        let pool = try_init_content_db_in(&valid_dir)
+            .await
+            .expect("valid db_dir should initialize zone_content.db");
+        assert!(valid_dir.join("zone_content.db").is_file());
+        pool.close().await;
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
