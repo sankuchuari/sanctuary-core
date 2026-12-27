@@ -282,7 +282,7 @@ pub async fn api_owner_music_reorder(
         }
     }
     let mut rest: Vec<MusicTrack> = map.into_values().collect();
-    rest.sort_by(|a, b| b.added_at.cmp(&a.added_at));
+    rest.sort_by_key(|t| std::cmp::Reverse(t.added_at));
     reordered.extend(rest);
 
     if let Ok(json_str) = serde_json::to_string_pretty(&reordered) {

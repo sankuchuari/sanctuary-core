@@ -221,11 +221,10 @@ pub async fn delete_moment_by_id(pool: &SqlitePool, moment_id: i64) -> Result<()
         let dir = PathBuf::from(ZONE_SOURCE_DIR).join("text").join(ts_dir);
         let _ = fs::remove_dir_all(dir).await;
         let mut media_urls = serde_json::from_str::<Vec<String>>(&images_json).unwrap_or_default();
-        if !quoted_json.trim().is_empty() {
-            if let Ok(qval) = serde_json::from_str::<serde_json::Value>(&quoted_json) {
+        if !quoted_json.trim().is_empty()
+            && let Ok(qval) = serde_json::from_str::<serde_json::Value>(&quoted_json) {
                 collect_quoted_media_urls(&qval, &mut media_urls);
             }
-        }
         cleanup_local_media_urls(&media_urls, "text").await;
     }
 

@@ -72,7 +72,7 @@ pub(super) async fn save_base64_images(
             urls.push(b64.clone());
             continue;
         }
-        let clean = b64.split(',').last().unwrap_or(b64).trim();
+        let clean = b64.split(',').next_back().unwrap_or(b64).trim();
         let bytes = BASE64
             .decode(clean)
             .map_err(|e| format!("第 {} 张图片 Base64 解码失败: {}", idx + 1, e))?;
@@ -100,11 +100,10 @@ pub(super) async fn cleanup_local_media_urls(urls: &[String], allowed_subdir: &s
         }
         let file_path = base_dir.join(rel);
         let _ = fs::remove_file(&file_path).await;
-        if let Some(parent) = file_path.parent() {
-            if parent.parent() == Some(base_dir.as_path()) {
+        if let Some(parent) = file_path.parent()
+            && parent.parent() == Some(base_dir.as_path()) {
                 candidate_dirs.insert(parent.to_path_buf());
             }
-        }
     }
     for dir in candidate_dirs {
         let _ = fs::remove_dir(dir).await;
@@ -114,11 +113,10 @@ pub(super) async fn cleanup_local_media_urls(urls: &[String], allowed_subdir: &s
 pub(super) fn collect_quoted_media_urls(val: &serde_json::Value, out: &mut Vec<String>) {
     if let Some(arr) = val.get("media_urls").and_then(|v| v.as_array()) {
         for item in arr {
-            if let Some(s) = item.as_str() {
-                if !s.trim().is_empty() {
+            if let Some(s) = item.as_str()
+                && !s.trim().is_empty() {
                     out.push(s.trim().to_string());
                 }
-            }
         }
     }
     if let Some(nested) = val.get("quoted") {

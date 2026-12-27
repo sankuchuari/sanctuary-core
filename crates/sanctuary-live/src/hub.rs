@@ -533,8 +533,8 @@ impl StreamAssemblyState {
             Some(seg) => (is_kf && seg.duration >= 0.80) || seg.duration >= 2.00,
         };
         if should_roll {
-            if let Some(prev) = self.llhls_segments.back_mut() {
-                if !prev.complete {
+            if let Some(prev) = self.llhls_segments.back_mut()
+                && !prev.complete {
                     prev.complete = true;
                     let total_len: usize = prev.parts.iter().map(|p| p.data.len()).sum();
                     let mut buf = Vec::with_capacity(total_len);
@@ -543,7 +543,6 @@ impl StreamAssemblyState {
                     }
                     prev.full_data = Some(Arc::new(buf));
                 }
-            }
             let msn = self.llhls_next_msn;
             self.llhls_next_msn += 1;
             self.llhls_segments.push_back(LlhlsSegment {
@@ -947,10 +946,13 @@ pub struct LiveHub {
     /// 服务端与输出端的公网 IPv4/IPv6 与直连能力状态。
     network: Arc<StdRwLock<LiveNetworkState>>,
     /// 向当前已连接的 `sanctuary-deck` 中转观众 WHEP Offer 的通道（`(request_id, offer_sdp)`）。
+    #[allow(clippy::type_complexity)]
     deck_whep_tx: Arc<TokioMutex<Option<mpsc::UnboundedSender<(String, String)>>>>,
     /// 向当前已连接的 `sanctuary-deck` 下发自适应清晰度/帧率指令的通道（`(max_height, target_fps)`）。
+    #[allow(clippy::type_complexity)]
     deck_quality_tx: Arc<TokioMutex<Option<mpsc::UnboundedSender<(Option<u32>, u32)>>>>,
     /// 等待 `sanctuary-deck` 回传 WHEP Answer 的挂起表。
+    #[allow(clippy::type_complexity)]
     pending_deck_whep: Arc<TokioMutex<HashMap<String, oneshot::Sender<Result<String, String>>>>>,
     /// 输出端 WHEP 请求自增序号。
     next_whep_req_id: Arc<AtomicU64>,
@@ -1028,7 +1030,7 @@ impl RtpTrackNormalizer {
         let seq_delta = in_seq.wrapping_sub(self.last_in_seq);
         let ts_delta = in_ts.wrapping_sub(self.last_in_ts);
         let max_normal_ts = self.clock_rate.saturating_mul(5);
-        if seq_delta >= 1 && seq_delta <= 500 && ts_delta <= max_normal_ts {
+        if (1..=500).contains(&seq_delta) && ts_delta <= max_normal_ts {
             self.out_seq = self.out_seq.wrapping_add(seq_delta);
             self.out_ts = self.out_ts.wrapping_add(ts_delta);
         } else {
@@ -1074,7 +1076,7 @@ fn peek_mp4_box(buf: &[u8]) -> Option<(usize, [u8; 4])> {
     } else {
         size32
     };
-    if total_size < 8 || total_size > MAX_PENDING_BYTES {
+    if !(8..=MAX_PENDING_BYTES).contains(&total_size) {
         return Some((0, btype));
     }
     if buf.len() < total_size {
@@ -1278,14 +1280,13 @@ impl LiveHub {
         let Ok(mut guard) = self.chat_spam.write() else {
             return Ok(());
         };
-        if let Some(addr) = valid_ip {
-            if let Some(&until) = guard.ip_muted_until.get(addr) {
+        if let Some(addr) = valid_ip
+            && let Some(&until) = guard.ip_muted_until.get(addr) {
                 if until > now {
                     return Err((until, false));
                 }
                 guard.ip_muted_until.remove(addr);
             }
-        }
         if !guard.timestamps.contains_key(key) && guard.timestamps.len() >= MAX_SPAM_TRACKED_KEYS {
             guard.prune_timestamps(now);
         }
@@ -1426,11 +1427,10 @@ impl LiveHub {
         requested_fps: u32,
     ) -> Result<(Option<u32>, u32), (u16, String)> {
         let normalized_fps = if requested_fps >= 45 { 60 } else { 30 };
-        if let Some(h) = requested_max_height {
-            if !matches!(h, 480 | 720 | 1080 | 2160 | 4320) {
+        if let Some(h) = requested_max_height
+            && !matches!(h, 480 | 720 | 1080 | 2160 | 4320) {
                 return Err((400, format!("不支持的分辨率档位: {}p", h)));
             }
-        }
         let mut cur = self.current.write().await;
         let Some(session) = cur.as_mut() else {
             return Err((404, "当前未在直播".into()));
@@ -1457,13 +1457,12 @@ impl LiveHub {
         session.target_max_height = effective_height;
         session.target_fps = normalized_fps;
         drop(cur);
-        if changed {
-            if let Some(tx) = self.deck_quality_tx.lock().await.as_ref() {
+        if changed
+            && let Some(tx) = self.deck_quality_tx.lock().await.as_ref() {
                 self.stop_origin_relay().await;
                 self.reset_media_cache();
                 let _ = tx.send((effective_height, normalized_fps));
             }
-        }
         Ok((effective_height, normalized_fps))
     }
 
@@ -1672,15 +1671,14 @@ impl LiveHub {
                 }
                 _ => return,
             }
-            if let (Some(sock), Some(dst)) = (&f.sender, send_target) {
-                if sock.send_to(rtp, dst).is_ok() {
+            if let (Some(sock), Some(dst)) = (&f.sender, send_target)
+                && sock.send_to(rtp, dst).is_ok() {
                     if kind == SRTP_KIND_VIDEO {
                         f.fwd_video_pkts.fetch_add(1, Ordering::Relaxed);
                     } else {
                         f.fwd_audio_pkts.fetch_add(1, Ordering::Relaxed);
                     }
                 }
-            }
         }
         if need_pipe_feed || need_meta_write || (send_target.is_some() && !has_sender) {
             let (sps_opt, pps_opt) = if kind == SRTP_KIND_VIDEO && need_meta_write {
@@ -1690,12 +1688,11 @@ impl LiveHub {
                 (None, None)
             };
             if let Ok(mut f) = self.origin_relay_feeder.write() {
-                if f.sender.is_none() && (f.video_target.is_some() || f.audio_target.is_some()) {
-                    if let Ok(sock) = UdpSocket::bind("127.0.0.1:0") {
+                if f.sender.is_none() && (f.video_target.is_some() || f.audio_target.is_some())
+                    && let Ok(sock) = UdpSocket::bind("127.0.0.1:0") {
                         let _ = sock.set_nonblocking(true);
                         f.sender = Some(sock);
                     }
-                }
                 match kind {
                     SRTP_KIND_VIDEO => {
                         f.video_pt = Some(pt);
@@ -1709,25 +1706,22 @@ impl LiveHub {
                             let annex_b = f.h264_depay.push_rtp(rtp);
                             if !annex_b.is_empty() {
                                 let len = annex_b.len() as u64;
-                                if let Some(ref tx) = f.pipe_tx {
-                                    if tx.try_send(annex_b).is_ok() {
+                                if let Some(ref tx) = f.pipe_tx
+                                    && tx.try_send(annex_b).is_ok() {
                                         f.pipe_bytes.fetch_add(len, Ordering::Relaxed);
                                     }
-                                }
                             }
-                        } else if let (Some(sock), Some(dst)) = (&f.sender, f.video_target) {
-                            if !has_sender && sock.send_to(rtp, dst).is_ok() {
+                        } else if let (Some(sock), Some(dst)) = (&f.sender, f.video_target)
+                            && !has_sender && sock.send_to(rtp, dst).is_ok() {
                                 f.fwd_video_pkts.fetch_add(1, Ordering::Relaxed);
                             }
-                        }
                     }
                     SRTP_KIND_AUDIO => {
                         f.audio_pt = Some(pt);
-                        if let (Some(sock), Some(dst)) = (&f.sender, f.audio_target) {
-                            if !has_sender && sock.send_to(rtp, dst).is_ok() {
+                        if let (Some(sock), Some(dst)) = (&f.sender, f.audio_target)
+                            && !has_sender && sock.send_to(rtp, dst).is_ok() {
                                 f.fwd_audio_pkts.fetch_add(1, Ordering::Relaxed);
                             }
-                        }
                     }
                     _ => {}
                 }
@@ -1749,11 +1743,10 @@ impl LiveHub {
             return;
         };
         let mut guard = self.origin_relay_task.lock().await;
-        if let Some(ref handle) = *guard {
-            if !handle.is_finished() {
+        if let Some(ref handle) = *guard
+            && !handle.is_finished() {
                 return;
             }
-        }
         let Some(ffmpeg_bin) = self.hooks.find_ffmpeg() else {
             self.set_origin_relay_status("服务端未找到 ffmpeg");
             self.hooks
@@ -1886,11 +1879,10 @@ impl LiveHub {
                                     let mut lines = BufReader::new(stderr).lines();
                                     while let Ok(Some(line)) = lines.next_line().await {
                                         let trimmed = line.trim();
-                                        if !trimmed.is_empty() {
-                                            if let Ok(mut g) = err_ref.write() {
+                                        if !trimmed.is_empty()
+                                            && let Ok(mut g) = err_ref.write() {
                                                 *g = trimmed.chars().take(160).collect();
                                             }
-                                        }
                                     }
                                 })
                             }));
@@ -2073,12 +2065,11 @@ impl LiveHub {
                     Ok(mut child) => {
                         // 先开启 UDP 目标转发，使即将到来的 RTP 包立即进入 ffmpeg
                         if let Ok(mut f) = hub.origin_relay_feeder.write() {
-                            if f.sender.is_none() {
-                                if let Ok(sock) = UdpSocket::bind("127.0.0.1:0") {
+                            if f.sender.is_none()
+                                && let Ok(sock) = UdpSocket::bind("127.0.0.1:0") {
                                     let _ = sock.set_nonblocking(true);
                                     f.sender = Some(sock);
                                 }
-                            }
                             f.fwd_video_pkts.store(0, Ordering::Relaxed);
                             f.fwd_audio_pkts.store(0, Ordering::Relaxed);
                             f.video_target = v_port.map(|p| SocketAddr::from(([127, 0, 0, 1], p)));
@@ -2092,11 +2083,10 @@ impl LiveHub {
                                 let mut lines = BufReader::new(stderr).lines();
                                 while let Ok(Some(line)) = lines.next_line().await {
                                     let trimmed = line.trim();
-                                    if !trimmed.is_empty() {
-                                        if let Ok(mut g) = err_ref.write() {
+                                    if !trimmed.is_empty()
+                                        && let Ok(mut g) = err_ref.write() {
                                             *g = trimmed.chars().take(160).collect();
                                         }
-                                    }
                                 }
                             })
                         }));
@@ -2429,7 +2419,7 @@ impl LiveHub {
                     }
                     Ok(_) => {}
                     Err(e) => {
-                        if n == 0 || n % 200 == 0 {
+                        if n == 0 || n.is_multiple_of(200) {
                             self.hooks
                                 .log_warn(format!("[WebRTC] 写入视频 RTP 失败: {}", e));
                         }
@@ -2447,7 +2437,7 @@ impl LiveHub {
                     }
                     Ok(_) => {}
                     Err(e) => {
-                        if n == 0 || n % 200 == 0 {
+                        if n == 0 || n.is_multiple_of(200) {
                             self.hooks
                                 .log_warn(format!("[WebRTC] 写入音频 RTP 失败: {}", e));
                         }
@@ -2494,7 +2484,7 @@ impl LiveHub {
                         }
                         Ok(_) => {}
                         Err(e) => {
-                            if n == 0 || n % 200 == 0 {
+                            if n == 0 || n.is_multiple_of(200) {
                                 self.hooks
                                     .log_warn(format!("[WebRTC] 写入视频 RTP 失败: {}", e));
                             }
@@ -2512,7 +2502,7 @@ impl LiveHub {
                         }
                         Ok(_) => {}
                         Err(e) => {
-                            if n == 0 || n % 200 == 0 {
+                            if n == 0 || n.is_multiple_of(200) {
                                 self.hooks
                                     .log_warn(format!("[WebRTC] 写入音频 RTP 失败: {}", e));
                             }
@@ -2540,7 +2530,7 @@ impl LiveHub {
             if st.container == StreamContainer::Unknown && st.pending.len() >= 8 {
                 if &st.pending[4..8] == b"ftyp" {
                     st.container = StreamContainer::Fmp4;
-                } else if &st.pending[0..4] == WEBM_EBML_ID {
+                } else if st.pending[0..4] == WEBM_EBML_ID {
                     st.container = StreamContainer::Webm;
                 } else if let Some(ftyp_pos) = find_magic(&st.pending, 0, b"ftyp") {
                     if ftyp_pos >= 4 {
@@ -2557,10 +2547,7 @@ impl LiveHub {
 
             match st.container {
                 StreamContainer::Fmp4 => {
-                    loop {
-                        let Some((box_len, btype)) = peek_mp4_box(&st.pending) else {
-                            break;
-                        };
+                    while let Some((box_len, btype)) = peek_mp4_box(&st.pending) {
                         if box_len == 0 {
                             st.reset_keep_seq();
                             break;
@@ -2591,8 +2578,8 @@ impl LiveHub {
                                     st.fmp4_moof = box_bytes;
                                 }
                             }
-                            b"mdat" => {
-                                if st.init_ready && !st.fmp4_moof.is_empty() {
+                            b"mdat"
+                                if st.init_ready && !st.fmp4_moof.is_empty() => {
                                     let is_kf =
                                         mp4_moof_is_video_keyframe(&st.fmp4_moof) == Some(true);
                                     if is_kf {
@@ -2609,7 +2596,6 @@ impl LiveHub {
                                         st.push_fmp4_llhls_part(item.data, is_kf);
                                     }
                                 }
-                            }
                             _ => {}
                         }
                     }
@@ -2618,8 +2604,8 @@ impl LiveHub {
                     }
                 }
                 StreamContainer::Webm => {
-                    if st.init_ready {
-                        if let Some(ebml_pos) =
+                    if st.init_ready
+                        && let Some(ebml_pos) =
                             find_magic(&st.pending, WEBM_CLUSTER_ID.len(), &WEBM_EBML_ID)
                         {
                             let tail = st.pending.split_off(ebml_pos);
@@ -2627,7 +2613,6 @@ impl LiveHub {
                             st.container = StreamContainer::Webm;
                             st.pending = tail;
                         }
-                    }
                     if !st.init_ready {
                         if let Some(first_cluster) = find_webm_cluster(&st.pending, 0) {
                             if first_cluster > 0 && first_cluster <= MAX_INIT_SEGMENT_BYTES {
@@ -3206,13 +3191,12 @@ impl LiveHub {
                         hooks.log_info(format!("[WebRTC] PeerConnection 状态 -> {}", label));
                     }
                     tokio::spawn(async move {
-                        if matches!(s, RTCPeerConnectionState::Failed) {
-                            if let Some(p) = pc_w.upgrade() {
+                        if matches!(s, RTCPeerConnectionState::Failed)
+                            && let Some(p) = pc_w.upgrade() {
                                 let _ =
                                     tokio::time::timeout(Duration::from_millis(500), p.close())
                                         .await;
                             }
-                        }
                         let mut peers = peers_ref.lock().await;
                         peers.retain(|p| {
                             (Arc::as_ptr(p) as usize) != pc_ptr
@@ -3345,14 +3329,13 @@ fn pick_even_udp_port(exclude: Option<u16>) -> Option<u16> {
         } else {
             raw.saturating_add(1)
         };
-        if even < 1024 || even >= 65534 {
+        if !(1024..65534).contains(&even) {
             continue;
         }
-        if let Some(ex) = exclude {
-            if even == ex || even == ex.saturating_add(1) || even.saturating_add(1) == ex {
+        if let Some(ex) = exclude
+            && (even == ex || even == ex.saturating_add(1) || even.saturating_add(1) == ex) {
                 continue;
             }
-        }
         if let (Ok(s1), Ok(s2)) = (
             UdpSocket::bind(SocketAddr::from(([127, 0, 0, 1], even))),
             UdpSocket::bind(SocketAddr::from(([127, 0, 0, 1], even + 1))),
@@ -4422,9 +4405,11 @@ mod tests {
 
     #[test]
     fn llhls_assembly_renders_rfc8216bis_playlist_and_serves_assets() {
-        let mut st = StreamAssemblyState::default();
-        st.init_segment = b"ftyp_moov_dummy".to_vec();
-        st.init_ready = true;
+        let mut st = StreamAssemblyState {
+            init_segment: b"ftyp_moov_dummy".to_vec(),
+            init_ready: true,
+            ..Default::default()
+        };
         st.push_fmp4_llhls_part(Arc::new(b"moof_mdat_0".to_vec()), true);
         st.push_fmp4_llhls_part(Arc::new(b"moof_mdat_1".to_vec()), false);
 

@@ -16,14 +16,14 @@ pub(crate) fn detect_image_mime(data: &[u8]) -> Option<&'static str> {
     None
 }
 
-pub(crate) fn parse_flac_meta(
-    data: &[u8],
-) -> (
+pub(crate) type ParsedAudioMeta = (
     Option<String>,
     Option<String>,
     u32,
     Option<(&'static str, Vec<u8>)>,
-) {
+);
+
+pub(crate) fn parse_flac_meta(data: &[u8]) -> ParsedAudioMeta {
     if data.len() < 4 || &data[0..4] != b"fLaC" {
         return (None, None, 0, None);
     }
@@ -74,15 +74,14 @@ pub(crate) fn parse_flac_meta(
                         if vp + clen > block.len() {
                             break;
                         }
-                        if let Ok(s) = std::str::from_utf8(&block[vp..vp + clen]) {
-                            if let Some((k, v)) = s.split_once('=') {
+                        if let Ok(s) = std::str::from_utf8(&block[vp..vp + clen])
+                            && let Some((k, v)) = s.split_once('=') {
                                 if k.eq_ignore_ascii_case("TITLE") && title.is_none() {
                                     title = Some(v.trim().to_string());
                                 } else if k.eq_ignore_ascii_case("ARTIST") && artist.is_none() {
                                     artist = Some(v.trim().to_string());
                                 }
                             }
-                        }
                         vp += clen;
                     }
                 }
@@ -129,14 +128,7 @@ pub(crate) fn parse_flac_meta(
     (title, artist, duration_sec, cover)
 }
 
-pub(crate) fn parse_mp3_meta(
-    data: &[u8],
-) -> (
-    Option<String>,
-    Option<String>,
-    u32,
-    Option<(&'static str, Vec<u8>)>,
-) {
+pub(crate) fn parse_mp3_meta(data: &[u8]) -> ParsedAudioMeta {
     let mut title = None;
     let mut artist = None;
     let mut duration_sec = 0u32;
@@ -175,11 +167,10 @@ pub(crate) fn parse_mp3_meta(
             } else if fid == b"TPE1" {
                 artist = decode_id3_text(frame);
             } else if fid == b"TLEN" {
-                if let Some(ms_str) = decode_id3_text(frame) {
-                    if let Ok(ms) = ms_str.trim().parse::<u64>() {
+                if let Some(ms_str) = decode_id3_text(frame)
+                    && let Ok(ms) = ms_str.trim().parse::<u64>() {
                         duration_sec = (ms / 1000) as u32;
                     }
-                }
             } else if fid == b"APIC" && cover.is_none() && frame.len() > 4 {
                 cover = decode_id3_apic(frame);
             }
@@ -325,9 +316,9 @@ fn estimate_mp3_duration(audio: &[u8]) -> u32 {
 pub(crate) fn parse_wav_duration(data: &[u8]) -> u32 {
     if data.len() >= 44 && &data[0..4] == b"RIFF" && &data[8..12] == b"WAVE" {
         let byte_rate = u32::from_le_bytes(data[28..32].try_into().unwrap_or([0; 4]));
-        if byte_rate > 0 {
-            return ((data.len().saturating_sub(44)) as u32) / byte_rate;
-        }
+        return ((data.len().saturating_sub(44)) as u32)
+            .checked_div(byte_rate)
+            .unwrap_or(0);
     }
     0
 }

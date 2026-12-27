@@ -207,9 +207,9 @@ pub fn decode_html_entities(input: &str) -> String {
     let bytes = input.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'&' {
-            if let Some(rel_semi) = input[i..].find(';') {
-                if rel_semi <= 12 {
+        if bytes[i] == b'&'
+            && let Some(rel_semi) = input[i..].find(';')
+                && rel_semi <= 12 {
                     let entity = &input[i + 1..i + rel_semi];
                     let decoded = match entity {
                         "amp" => Some('&'),
@@ -237,8 +237,6 @@ pub fn decode_html_entities(input: &str) -> String {
                         continue;
                     }
                 }
-            }
-        }
         if let Some(ch) = input[i..].chars().next() {
             out.push(ch);
             i += ch.len_utf8();
@@ -314,8 +312,8 @@ pub(super) fn extract_html_meta(html: &str) -> HtmlMeta {
     let mut meta = HtmlMeta::default();
     let lower = html.to_ascii_lowercase();
 
-    if let Some(t_start) = lower.find("<title") {
-        if let Some(gt) = lower[t_start..].find('>') {
+    if let Some(t_start) = lower.find("<title")
+        && let Some(gt) = lower[t_start..].find('>') {
             let content_start = t_start + gt + 1;
             if let Some(t_end) = lower[content_start..].find("</title>") {
                 meta.title = decode_html_entities(&html[content_start..content_start + t_end])
@@ -323,7 +321,6 @@ pub(super) fn extract_html_meta(html: &str) -> HtmlMeta {
                     .to_string();
             }
         }
-    }
 
     let mut og_title = String::new();
     let mut tw_title = String::new();
@@ -376,11 +373,10 @@ pub(super) fn extract_html_meta(html: &str) -> HtmlMeta {
                 }
             }
             "og:site_name" => meta.site_name = val,
-            "author" | "article:author" => {
-                if meta.author.is_empty() {
+            "author" | "article:author"
+                if meta.author.is_empty() => {
                     meta.author = val;
                 }
-            }
             _ => {}
         }
     }

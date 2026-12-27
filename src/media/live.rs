@@ -272,11 +272,10 @@ mod enabled {
 
         if !is_preview {
             for old in hub.recent_chats().await {
-                if let Ok(text) = serde_json::to_string(&old) {
-                    if socket.send(Message::Text(text)).await.is_err() {
+                if let Ok(text) = serde_json::to_string(&old)
+                    && socket.send(Message::Text(text)).await.is_err() {
                         return;
                     }
-                }
             }
         }
 
@@ -326,11 +325,10 @@ mod enabled {
                 res = chat_rx.recv(), if !is_preview => {
                     match res {
                         Ok(chat) => {
-                            if let Ok(text) = serde_json::to_string(&chat) {
-                                if socket.send(Message::Text(text)).await.is_err() {
+                            if let Ok(text) = serde_json::to_string(&chat)
+                                && socket.send(Message::Text(text)).await.is_err() {
                                     break;
                                 }
-                            }
                         }
                         Err(broadcast::error::RecvError::Lagged(_)) => continue,
                         Err(broadcast::error::RecvError::Closed) => break,
@@ -376,11 +374,10 @@ mod enabled {
                                         .map(|u| format!("u:{}", u.id))
                                         .unwrap_or_else(|| format!("ip:{}", client_ip));
                                     if let Err((until, newly_triggered)) = hub.check_and_record_chat(&spam_key, Some(&client_ip)) {
-                                        if newly_triggered {
-                                            if let Some(ref u) = current_user {
+                                        if newly_triggered
+                                            && let Some(ref u) = current_user {
                                                 crate::db::set_user_mute_until(&state.pool, &u.id, until).await;
                                             }
-                                        }
                                         let err_msg = if newly_triggered {
                                             format!(
                                                 "触发刷屏规则，您已被全站禁言 2 小时（{}）",
@@ -461,15 +458,14 @@ mod enabled {
                     _ = tokio::time::sleep(Duration::from_millis(100)) => {}
                 }
             }
-            if !sent_header {
-                if tx
+            if !sent_header
+                && tx
                     .send(Ok(Bytes::from_static(&FLV_HEADER_BYTES)))
                     .await
                     .is_err()
                 {
                     return;
                 }
-            }
 
             loop {
                 tokio::select! {

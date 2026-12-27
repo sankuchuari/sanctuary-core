@@ -10,6 +10,7 @@ use sqlx::SqlitePool;
 use std::path::PathBuf;
 use tokio::fs;
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn record_activity(
     pool: &SqlitePool,
     kind: &str,
@@ -35,7 +36,6 @@ pub(super) async fn record_activity(
         .await;
 }
 
-/// 4. 删除动态并按需同步清理说说 / 日志 / 相册及磁盘媒体文件
 /// 删除动态并按需同步清理说说 / 日志 / 相册及磁盘媒体文件
 pub async fn delete_activity_cascade(
     pool: &SqlitePool,
@@ -72,8 +72,8 @@ pub async fn delete_activity_cascade(
             delete_diary_by_id(pool, target_id).await?;
             return Ok(());
         }
-        "album_create" | "album_append" => {
-            if delete_media && !urls.is_empty() {
+        "album_create" | "album_append"
+            if delete_media && !urls.is_empty() => {
                 for url in &urls {
                     if let Some(rel) = url.strip_prefix('/') {
                         let _ = fs::remove_file(PathBuf::from(rel)).await;
@@ -101,7 +101,6 @@ pub async fn delete_activity_cascade(
                     .await;
                 }
             }
-        }
         _ => {}
     }
 

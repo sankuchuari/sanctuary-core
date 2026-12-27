@@ -72,8 +72,8 @@ pub fn find_ffmpeg() -> Option<std::path::PathBuf> {
     }
     #[cfg(not(target_os = "windows"))]
     {
-        if let Ok(out) = new_background_command("which").arg("ffmpeg").output() {
-            if out.status.success() {
+        if let Ok(out) = new_background_command("which").arg("ffmpeg").output()
+            && out.status.success() {
                 let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
                 if !s.is_empty() {
                     let p = std::path::PathBuf::from(s);
@@ -82,7 +82,6 @@ pub fn find_ffmpeg() -> Option<std::path::PathBuf> {
                     }
                 }
             }
-        }
     }
     None
 }

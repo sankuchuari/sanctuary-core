@@ -56,11 +56,10 @@ impl HttpResp {
     fn session_cookie(&self) -> Option<String> {
         let set_cookies = self.headers.get("set-cookie")?;
         for sc in set_cookies {
-            if let Some(pair) = sc.split(';').next() {
-                if pair.trim().starts_with("sanctuary_session=") {
+            if let Some(pair) = sc.split(';').next()
+                && pair.trim().starts_with("sanctuary_session=") {
                     return Some(pair.trim().to_string());
                 }
-            }
         }
         None
     }
@@ -771,7 +770,7 @@ async fn owner_auth_boundaries_and_ama_moderation_e2e() {
         &format!("/api/owner/ama/{ama_id}/answer"),
         &[
             ("Content-Type", "application/json"),
-            (config::OWNER_HEADER, &secret),
+            (config::OWNER_HEADER, secret),
         ],
         r#"{"answer":"在的，欢迎测试！"}"#.as_bytes(),
     )
@@ -784,7 +783,7 @@ async fn owner_auth_boundaries_and_ama_moderation_e2e() {
             &server,
             "DELETE",
             &format!("/api/owner/ama/{ama_id}"),
-            &[(config::OWNER_HEADER, &secret)],
+            &[(config::OWNER_HEADER, secret)],
             &[],
         )
         .await;
@@ -800,7 +799,7 @@ async fn owner_auth_boundaries_and_ama_moderation_e2e() {
             &server,
             "DELETE",
             &format!("/api/owner/ama/{ama_id}"),
-            &[(config::OWNER_HEADER, &secret)],
+            &[(config::OWNER_HEADER, secret)],
             &[],
         )
         .await;

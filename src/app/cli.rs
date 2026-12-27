@@ -86,13 +86,11 @@ pub fn daemon_state_path() -> PathBuf {
 
 pub fn remove_daemon_state_file() {
     let p = daemon_state_path();
-    if let Ok(raw) = std::fs::read_to_string(&p) {
-        if let Ok(st) = serde_json::from_str::<DaemonState>(&raw) {
-            if st.pid != std::process::id() {
+    if let Ok(raw) = std::fs::read_to_string(&p)
+        && let Ok(st) = serde_json::from_str::<DaemonState>(&raw)
+            && st.pid != std::process::id() {
                 return;
             }
-        }
-    }
     let _ = std::fs::remove_file(&p);
 }
 
@@ -318,11 +316,10 @@ async fn handle_control_conn(
                 .write_all(format!("{}\n", reply).as_bytes())
                 .await;
             let _ = write_half.flush().await;
-            if let Ok(mut guard) = shutdown_slot.lock() {
-                if let Some(tx) = guard.take() {
+            if let Ok(mut guard) = shutdown_slot.lock()
+                && let Some(tx) = guard.take() {
                     let _ = tx.send(());
                 }
-            }
             return;
         }
         _ => json!({ "ok": false, "error": format!("unknown command: {}", cmd) }),
@@ -731,8 +728,8 @@ fn handle_settings_menu() {
                 if let Ok(val) = prompt_line(lang.tr(
                     "请输入新端口 (1-65535，留空取消): ",
                     "Enter new port (1-65535, blank to cancel): ",
-                )) {
-                    if !val.is_empty() {
+                ))
+                    && !val.is_empty() {
                         match val.parse::<u16>() {
                             Ok(p) if p > 0 => {
                                 if let Err(e) = update_setting_json_key("server_port", json!(p)) {
@@ -753,14 +750,13 @@ fn handle_settings_menu() {
                             ),
                         }
                     }
-                }
             }
             "3" => {
                 if let Ok(val) = prompt_line(lang.tr(
                     "请输入新博主用户名 (留空取消): ",
                     "Enter new owner_username (blank to cancel): ",
-                )) {
-                    if !val.is_empty() && !val.chars().any(char::is_whitespace) {
+                ))
+                    && !val.is_empty() && !val.chars().any(char::is_whitespace) {
                         if let Err(e) = update_setting_json_key("owner_username", json!(val)) {
                             println!("[ERR] {}", e);
                         } else {
@@ -773,7 +769,6 @@ fn handle_settings_menu() {
                             );
                         }
                     }
-                }
             }
             "4" => {
                 println!(

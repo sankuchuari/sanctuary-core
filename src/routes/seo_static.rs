@@ -323,8 +323,7 @@ pub(crate) async fn serve_shell_css(Path(req_hash): Path<String>, headers: Heade
     if let Some(inm) = headers
         .get(header::IF_NONE_MATCH)
         .and_then(|v| v.to_str().ok())
-    {
-        if inm.trim() == "*" || inm.split(',').any(|t| t.trim() == etag) {
+        && (inm.trim() == "*" || inm.split(',').any(|t| t.trim() == etag)) {
             return Response::builder()
                 .status(StatusCode::NOT_MODIFIED)
                 .header(header::ETAG, &etag)
@@ -332,7 +331,6 @@ pub(crate) async fn serve_shell_css(Path(req_hash): Path<String>, headers: Heade
                 .body(Body::empty())
                 .unwrap();
         }
-    }
     let clean_hash = req_hash.strip_suffix(".css").unwrap_or(&req_hash);
     let cache_ctrl = if clean_hash == hash {
         "public, max-age=31536000, immutable"
@@ -430,8 +428,7 @@ pub(crate) async fn serve_shell_js(Path(req_hash): Path<String>, headers: Header
     if let Some(inm) = headers
         .get(header::IF_NONE_MATCH)
         .and_then(|v| v.to_str().ok())
-    {
-        if inm.trim() == "*" || inm.split(',').any(|t| t.trim() == etag) {
+        && (inm.trim() == "*" || inm.split(',').any(|t| t.trim() == etag)) {
             return Response::builder()
                 .status(StatusCode::NOT_MODIFIED)
                 .header(header::ETAG, &etag)
@@ -439,7 +436,6 @@ pub(crate) async fn serve_shell_js(Path(req_hash): Path<String>, headers: Header
                 .body(Body::empty())
                 .unwrap();
         }
-    }
     let clean_hash = req_hash.strip_suffix(".js").unwrap_or(&req_hash);
     let cache_ctrl = if clean_hash == hash {
         "public, max-age=31536000, immutable"
@@ -469,11 +465,10 @@ async fn ensure_optimized_owner_avatar(src_path: PathBuf) -> PathBuf {
         .parent()
         .unwrap_or_else(|| std::path::Path::new("."))
         .join(".avatar_400.jpg");
-    if let Ok(opt_meta) = fs::metadata(&opt_path).await {
-        if opt_meta.len() > 256 && opt_meta.modified().unwrap_or(UNIX_EPOCH) >= src_mtime {
+    if let Ok(opt_meta) = fs::metadata(&opt_path).await
+        && opt_meta.len() > 256 && opt_meta.modified().unwrap_or(UNIX_EPOCH) >= src_mtime {
             return opt_path;
         }
-    }
     let src_clone = src_path.clone();
     let opt_clone = opt_path.clone();
     let ok = tokio::task::spawn_blocking(move || {
@@ -611,9 +606,7 @@ pub(crate) async fn serve_static_file(file_path: PathBuf, headers: &HeaderMap) -
             | Some("mov")
             | Some("mkv")
     );
-    let cache_ctrl = if is_owner_asset {
-        "public, max-age=2592000"
-    } else if is_media {
+    let cache_ctrl = if is_owner_asset || is_media {
         "public, max-age=2592000"
     } else {
         "no-cache"
@@ -644,8 +637,7 @@ pub(crate) async fn serve_static_file_with_cache(
     if let Some(inm) = headers
         .get(header::IF_NONE_MATCH)
         .and_then(|v| v.to_str().ok())
-    {
-        if inm.trim() == "*" || inm.split(',').any(|t| t.trim() == etag) {
+        && (inm.trim() == "*" || inm.split(',').any(|t| t.trim() == etag)) {
             return Response::builder()
                 .status(StatusCode::NOT_MODIFIED)
                 .header(header::ETAG, &etag)
@@ -653,7 +645,6 @@ pub(crate) async fn serve_static_file_with_cache(
                 .body(Body::empty())
                 .unwrap();
         }
-    }
 
     let ext = file_path
         .extension()

@@ -103,8 +103,7 @@ pub fn detect_system_lang() -> WizardLang {
             if let Ok(out) = std::process::Command::new("defaults")
                 .args(["read", "-g", "AppleLanguages"])
                 .output()
-            {
-                if out.status.success() {
+                && out.status.success() {
                     let s = String::from_utf8_lossy(&out.stdout);
                     for line in s.lines() {
                         let t = line
@@ -120,7 +119,6 @@ pub fn detect_system_lang() -> WizardLang {
                         };
                     }
                 }
-            }
         }
         WizardLang::En
     }
@@ -638,11 +636,10 @@ fn apply_wizard_config_lang(draft: &WizardDraft, lang: WizardLang) -> Result<(),
 
         let _ = ensure_docs_deployed(lang);
 
-        if draft.create_desktop_shortcut {
-            if let Some(lnk) = create_desktop_shortcut()? {
+        if draft.create_desktop_shortcut
+            && let Some(lnk) = create_desktop_shortcut()? {
                 created_shortcut = Some(lnk);
             }
-        }
 
         let marker = paths::setup_done_marker_path();
         let marker_tmp = marker.with_extension("tmp");
@@ -856,8 +853,8 @@ impl SetupWizardApp {
         };
 
         while i < bytes.len() {
-            if bytes[i] == b'`' {
-                if let Some(rel_end) = text[i + 1..].find('`') {
+            if bytes[i] == b'`'
+                && let Some(rel_end) = text[i + 1..].find('`') {
                     flush_buf(&mut job, &mut buf, bold);
                     let code_str = &text[i + 1..i + 1 + rel_end];
                     let fmt = egui::TextFormat {
@@ -870,7 +867,6 @@ impl SetupWizardApp {
                     i = i + 1 + rel_end + 1;
                     continue;
                 }
-            }
             if i + 1 < bytes.len() && bytes[i] == b'*' && bytes[i + 1] == b'*' {
                 flush_buf(&mut job, &mut buf, bold);
                 bold = !bold;
@@ -1865,8 +1861,8 @@ impl eframe::App for SetupWizardApp {
                     ui.add_space(6.0);
                 }
                 ui.horizontal(|ui| {
-                    if self.step > 0 && self.step < 6 {
-                        if draw_m3_pill_button(
+                    if self.step > 0 && self.step < 6
+                        && draw_m3_pill_button(
                             ui,
                             &p,
                             lang.t("上一步", "Back"),
@@ -1878,7 +1874,6 @@ impl eframe::App for SetupWizardApp {
                             self.error_banner = None;
                             self.step -= 1;
                         }
-                    }
 
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| match self.step {
                         0 => {
@@ -2475,12 +2470,14 @@ mod tests {
 
     #[test]
     fn validates_core_and_community_steps() {
-        let mut d = WizardDraft::default();
-        d.owner_username = "alice".to_string();
-        d.owner_password = "Sanctuary@92!".to_string();
-        d.owner_password_confirm = "Sanctuary@92!".to_string();
-        d.owner_secret = "abcdef1234567890".to_string();
-        d.server_port = "30087".to_string();
+        let mut d = WizardDraft {
+            owner_username: "alice".to_string(),
+            owner_password: "Sanctuary@92!".to_string(),
+            owner_password_confirm: "Sanctuary@92!".to_string(),
+            owner_secret: "abcdef1234567890".to_string(),
+            server_port: "30087".to_string(),
+            ..Default::default()
+        };
         assert_eq!(validate_core_step(&d), Ok(30087));
 
         d.owner_password_confirm = "Mismatch123".to_string();

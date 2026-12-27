@@ -354,6 +354,7 @@ async fn append_comment_json_index(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn add_comment(
     pool: &SqlitePool,
     target_type: &str,

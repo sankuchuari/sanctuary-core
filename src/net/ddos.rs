@@ -77,11 +77,10 @@ impl LimiterState {
     fn gc(&mut self, now: Instant) {
         self.last_gc = now;
         self.entries.retain(|_, e| {
-            if let Some(until) = e.banned_until {
-                if now < until {
+            if let Some(until) = e.banned_until
+                && now < until {
                     return true;
                 }
-            }
             now.duration_since(e.last_seen) < Duration::from_secs(120)
         });
         if self.entries.len() > self.max_entries {
@@ -353,7 +352,7 @@ mod tests {
             let wait = state
                 .check_with_rule(ip, BucketKind::Auth, 15, window, ban_strikes, ban_duration)
                 .unwrap_err();
-            assert!(wait >= 1 && wait <= 60);
+            assert!((1..=60).contains(&wait));
         }
         // 第 5 次超限触发 300s 封禁
         let ban_secs = state
@@ -402,7 +401,7 @@ mod tests {
                     let first_err = lim
                         .check_with_rule(ip, BucketKind::Write, 5, window, 2, ban_duration)
                         .unwrap_err();
-                    assert!(first_err >= 1 && first_err <= 60);
+                    assert!((1..=60).contains(&first_err));
                     let ban_secs = lim
                         .check_with_rule(ip, BucketKind::Write, 5, window, 2, ban_duration)
                         .unwrap_err();

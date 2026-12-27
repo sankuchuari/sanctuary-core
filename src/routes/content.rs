@@ -92,8 +92,8 @@ pub(crate) async fn api_add_comment(
         )
             .into_response();
     };
-    if !config::is_owner_username(&user.username) {
-        if let Some(until) = check_effective_mute(&state, Some(&user.id), &client_ip).await {
+    if !config::is_owner_username(&user.username)
+        && let Some(until) = check_effective_mute(&state, Some(&user.id), &client_ip).await {
             let now = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap_or_default()
@@ -105,7 +105,6 @@ pub(crate) async fn api_add_comment(
             )
                 .into_response();
         }
-    }
     match content_db::add_comment(
         &state.content_pool,
         &req.target_type,
@@ -200,8 +199,8 @@ pub(crate) async fn guestbook_submit(
         }
         return (StatusCode::UNAUTHORIZED, "请先登录后再留言").into_response();
     };
-    if !config::is_owner_username(&user.username) {
-        if let Some(until) = check_effective_mute(&state, Some(&user.id), &client_ip).await {
+    if !config::is_owner_username(&user.username)
+        && let Some(until) = check_effective_mute(&state, Some(&user.id), &client_ip).await {
             let now = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap_or_default()
@@ -216,7 +215,6 @@ pub(crate) async fn guestbook_submit(
             }
             return (StatusCode::FORBIDDEN, msg).into_response();
         }
-    }
 
     match db::add_guestbook_entry(
         &state.pool,
@@ -453,7 +451,7 @@ pub(crate) async fn web_update_zone_setting(
     }
 
     if let Some(b64) = req.avatar_base64 {
-        let clean = b64.split(',').last().unwrap_or(&b64).trim();
+        let clean = b64.split(',').next_back().unwrap_or(&b64).trim();
         if let Ok(bytes) = BASE64.decode(clean) {
             let avatar_path = config::app_base_dir()
                 .join(OWNER_SOURCE_DIR)
@@ -714,8 +712,8 @@ pub(crate) async fn api_create_ama(
         )
             .into_response();
     };
-    if !config::is_owner_username(&user.username) {
-        if let Some(until) = check_effective_mute(&state, Some(&user.id), &client_ip).await {
+    if !config::is_owner_username(&user.username)
+        && let Some(until) = check_effective_mute(&state, Some(&user.id), &client_ip).await {
             let now = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap_or_default()
@@ -727,7 +725,6 @@ pub(crate) async fn api_create_ama(
             )
                 .into_response();
         }
-    }
 
     const PALETTE: &[&str] = &[
         "#F28B82", "#FBBC04", "#81C995", "#78D9EC", "#A8C7FA", "#C58AF9", "#F48FB1", "#FFAB91",

@@ -87,11 +87,10 @@ fn canonical_media_key(raw_url: &str) -> String {
         path_and_query
     };
     // 剥离 QQ 空间 HLS/视频直链中随每次请求变化的动态签名段（如 /dis_kt_<hash>_<ts>/1075_xxx.f300.m3u8）
-    if stable_path.starts_with("/dis_") {
-        if let Some(rest) = stable_path[1..].split_once('/').map(|(_, r)| r) {
+    if stable_path.starts_with("/dis_")
+        && let Some(rest) = stable_path[1..].split_once('/').map(|(_, r)| r) {
             return format!("/{}", rest);
         }
-    }
     stable_path.to_string()
 }
 
@@ -426,15 +425,14 @@ async fn sync_qzone_content_inner(
                     if parsed_ts > 0 && parsed_ts < min_remote_ts {
                         min_remote_ts = parsed_ts;
                     }
-                    if let Some(min_ts) = since_ts {
-                        if parsed_ts > 0 && parsed_ts < min_ts {
+                    if let Some(min_ts) = since_ts
+                        && parsed_ts > 0 && parsed_ts < min_ts {
                             eprintln!(
                                 "[QZone Sync] 跳过早于时间限制的说说 tid='{}' ts={} min_ts={}",
                                 tid, parsed_ts, min_ts
                             );
                             continue;
                         }
-                    }
                     let sig_key = format!("qzone_moment_sig:{}", tid);
                     let new_sig = moment_remote_sig(&m, text, parsed_ts, is_repost);
                     let remote_media_count = m
@@ -450,7 +448,7 @@ async fn sync_qzone_content_inner(
                                 let rt_url = clean_rt_url.as_str();
                                 if !rt_url.is_empty() {
                                     let _ = content_db::backfill_qzone_moment_quote_url(
-                                        pool, tid, &rt_url,
+                                        pool, tid, rt_url,
                                     )
                                     .await;
                                 }
@@ -503,8 +501,8 @@ async fn sync_qzone_content_inner(
                                     &media_album_name,
                                 )
                                 .await;
-                                if !private_media_album_items.is_empty() {
-                                    if let Some(cand_idx) = pick_best_album_item(
+                                if !private_media_album_items.is_empty()
+                                    && let Some(cand_idx) = pick_best_album_item(
                                         private_media_album_items,
                                         &used_album_indices,
                                         ts,
@@ -534,7 +532,6 @@ async fn sync_qzone_content_inner(
                                             saved = Some(local);
                                         }
                                     }
-                                }
                             }
                             if let Some(local) = saved {
                                 let lower_local = local.to_lowercase();
@@ -666,11 +663,10 @@ async fn sync_qzone_content_inner(
                     let existing_total = existing_moments.len();
                     let mut to_delete: Vec<(i64, String)> = Vec::new();
                     for (local_id, ext_id, created_at) in existing_moments {
-                        if let Some(min_ts) = since_ts {
-                            if created_at < min_ts {
+                        if let Some(min_ts) = since_ts
+                            && created_at < min_ts {
                                 continue;
                             }
-                        }
                         if remote_tids.contains(&ext_id) {
                             continue;
                         }
@@ -761,20 +757,17 @@ async fn sync_qzone_content_inner(
                     {
                         continue;
                     }
-                    if let Some(min_ts) = since_ts {
-                        if parsed_ts > 0 && parsed_ts < min_ts {
+                    if let Some(min_ts) = since_ts
+                        && parsed_ts > 0 && parsed_ts < min_ts {
                             continue;
                         }
-                    }
                     let sig_key = format!("qzone_diary_sig:{}", bid);
                     let new_sig = diary_remote_sig(title, raw_html, parsed_ts);
-                    if existing_diary_ids.contains(bid) {
-                        if let Some(prev_sig) = content_db::get_sync_state(pool, &sig_key).await {
-                            if prev_sig == new_sig {
+                    if existing_diary_ids.contains(bid)
+                        && let Some(prev_sig) = content_db::get_sync_state(pool, &sig_key).await
+                            && prev_sig == new_sig {
                                 continue;
                             }
-                        }
-                    }
                     let ts = if parsed_ts > 0 { parsed_ts } else { now };
                     let private_media_album_items = ensure_private_media_album_loaded(
                         &mut private_media_album_cache,
@@ -815,11 +808,10 @@ async fn sync_qzone_content_inner(
                     let existing_total = existing_diaries.len();
                     let mut to_delete: Vec<(i64, String)> = Vec::new();
                     for (local_id, ext_id, created_at) in existing_diaries {
-                        if let Some(min_ts) = since_ts {
-                            if created_at < min_ts {
+                        if let Some(min_ts) = since_ts
+                            && created_at < min_ts {
                                 continue;
                             }
-                        }
                         if remote_bids.contains(&ext_id) {
                             continue;
                         }
@@ -911,11 +903,10 @@ async fn sync_qzone_content_inner(
                     {
                         continue;
                     }
-                    if let Some(min_ts) = since_ts {
-                        if parsed_ts > 0 && parsed_ts < min_ts {
+                    if let Some(min_ts) = since_ts
+                        && parsed_ts > 0 && parsed_ts < min_ts {
                             continue;
                         }
-                    }
                     let meta_sig = a
                         .get("meta_sig")
                         .and_then(|v| v.as_str())
@@ -1081,11 +1072,10 @@ async fn sync_qzone_content_inner(
                     let existing_total = existing_albums.len();
                     let mut to_delete: Vec<(i64, String)> = Vec::new();
                     for (local_id, ext_id, created_at) in existing_albums {
-                        if let Some(min_ts) = since_ts {
-                            if created_at < min_ts {
+                        if let Some(min_ts) = since_ts
+                            && created_at < min_ts {
                                 continue;
                             }
-                        }
                         if remote_aids.contains(&ext_id) {
                             continue;
                         }
@@ -1149,11 +1139,10 @@ pub fn spawn_qzone_sync_loop(pool: SqlitePool) {
         // 服务器启动 15 秒后首次检测，随后每 30 分钟检查一次新增与删除（降低高频访问 QQ 空间的风控风险）
         tokio::time::sleep(Duration::from_secs(15)).await;
         loop {
-            if config::qzone_sync_enabled() {
-                if let Err(e) = sync_qzone_content(&pool).await {
+            if config::qzone_sync_enabled()
+                && let Err(e) = sync_qzone_content(&pool).await {
                     eprintln!("[QZone Sync] 同步失败: {}", e);
                 }
-            }
             tokio::time::sleep(Duration::from_secs(config::qzone_sync_interval_secs())).await;
         }
     });

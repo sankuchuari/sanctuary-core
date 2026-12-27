@@ -89,22 +89,20 @@ fn is_cargo_dev_binary(exe_path: &Path) -> bool {
 /// - 其他独立二进制取可执行文件所在目录。
 fn resolve_portable_base(exe_path: Option<&Path>) -> PathBuf {
     if let Some(exe) = exe_path {
-        if is_cargo_dev_binary(exe) {
-            if let Ok(cwd) = std::env::current_dir() {
+        if is_cargo_dev_binary(exe)
+            && let Ok(cwd) = std::env::current_dir() {
                 return cwd;
             }
-        }
         if let Some(dir) = exe.parent() {
             let s = dir.to_string_lossy();
-            if s.ends_with(".app/Contents/MacOS") {
-                if let Some(app_parent) = dir
+            if s.ends_with(".app/Contents/MacOS")
+                && let Some(app_parent) = dir
                     .parent()
                     .and_then(|p| p.parent())
                     .and_then(|p| p.parent())
                 {
                     return app_parent.to_path_buf();
                 }
-            }
             return dir.to_path_buf();
         }
     }
@@ -140,11 +138,10 @@ fn should_use_portable_mode(exe_path: Option<&Path>) -> bool {
             return true;
         }
         // 可执行文件同级若已存在 setting.json，保持便携模式兼容旧部署
-        if let Some(dir) = exe.parent() {
-            if dir.join("setting.json").is_file() {
+        if let Some(dir) = exe.parent()
+            && dir.join("setting.json").is_file() {
                 return true;
             }
-        }
     }
     false
 }

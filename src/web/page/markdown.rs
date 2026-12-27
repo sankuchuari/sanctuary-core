@@ -28,8 +28,8 @@ pub(super) fn parse_diary_front_matter(markdown: &str, fallback_id: i64) -> Diar
     let mut tags: Vec<String> = Vec::new();
     let mut body = normalized.clone();
 
-    if let Some(rest) = trimmed.strip_prefix("---\n") {
-        if let Some(end_idx) = rest.find("\n---") {
+    if let Some(rest) = trimmed.strip_prefix("---\n")
+        && let Some(end_idx) = rest.find("\n---") {
             let yaml_block = &rest[..end_idx];
             let after_yaml = &rest[end_idx + 4..];
             body = after_yaml
@@ -78,7 +78,7 @@ pub(super) fn parse_diary_front_matter(markdown: &str, fallback_id: i64) -> Diar
                             } else {
                                 let inner = val.trim_start_matches('[').trim_end_matches(']');
                                 tags = inner
-                                    .split(|c| c == ',' || c == '，')
+                                    .split([',', '，'])
                                     .map(|s| {
                                         s.trim().trim_matches('"').trim_matches('\'').to_string()
                                     })
@@ -91,7 +91,6 @@ pub(super) fn parse_diary_front_matter(markdown: &str, fallback_id: i64) -> Diar
                 }
             }
         }
-    }
 
     // 兜底：若 YAML 未写 title，则取正文第一行非空文本
     if title.is_empty() {
@@ -195,8 +194,7 @@ pub(super) fn strip_qzone_hidden_placeholders(raw: &str) -> String {
             && pos + 4 <= len
             && bytes[pos..pos + 4].eq_ignore_ascii_case(b"<div")
             && (pos + 4 == len || bytes[pos + 4].is_ascii_whitespace() || bytes[pos + 4] == b'>')
-        {
-            if let Some(gt_rel) = raw[pos..].find('>') {
+            && let Some(gt_rel) = raw[pos..].find('>') {
                 let open_end = pos + gt_rel + 1;
                 let open_tag_lower = raw[pos..open_end].to_ascii_lowercase();
                 if open_tag_lower.contains("sx-ct-s")
@@ -214,7 +212,6 @@ pub(super) fn strip_qzone_hidden_placeholders(raw: &str) -> String {
                     }
                 }
             }
-        }
         let ch = raw[pos..].chars().next().unwrap();
         out.push(ch);
         pos += ch.len_utf8();
@@ -233,10 +230,10 @@ pub(super) fn strip_trailing_nbsp_html(raw: &str) -> String {
         let mut cut = b.len();
         let mut saw_nbsp = false;
         loop {
-            if cut >= 6 && b[cut - 6..cut].eq_ignore_ascii_case(b"&nbsp;") {
-                cut -= 6;
-                saw_nbsp = true;
-            } else if cut >= 6 && b[cut - 6..cut].eq_ignore_ascii_case(b"&#160;") {
+            if cut >= 6
+                && (b[cut - 6..cut].eq_ignore_ascii_case(b"&nbsp;")
+                    || b[cut - 6..cut].eq_ignore_ascii_case(b"&#160;"))
+            {
                 cut -= 6;
                 saw_nbsp = true;
             } else if cut >= 1 && (b[cut - 1] == b' ' || b[cut - 1] == b'\t') {
@@ -462,8 +459,8 @@ pub(super) fn render_inline_markdown_ssr(raw: &str) -> String {
         let rest = &raw[i..];
 
         // 1. Safe inline HTML tag pass-through
-        if rest.starts_with('<') {
-            if let Some(gt) = rest.find('>') {
+        if rest.starts_with('<')
+            && let Some(gt) = rest.find('>') {
                 let candidate = &rest[..=gt];
                 let inner = candidate[1..gt].trim();
                 let inner_no_slash = inner.strip_prefix('/').unwrap_or(inner).trim_start();
@@ -477,24 +474,21 @@ pub(super) fn render_inline_markdown_ssr(raw: &str) -> String {
                     continue;
                 }
             }
-        }
 
         // 2. Inline code `...`
-        if rest.starts_with('`') {
-            if let Some(end) = rest[1..].find('`') {
-                if end > 0 {
+        if rest.starts_with('`')
+            && let Some(end) = rest[1..].find('`')
+                && end > 0 {
                     out.push_str("<code>");
                     out.push_str(&escape_html(&rest[1..1 + end]));
                     out.push_str("</code>");
                     i += end + 2;
                     continue;
                 }
-            }
-        }
 
         // 3. Nested badge link [![alt](imgUrl)](linkUrl)
-        if rest.starts_with("[![") {
-            if let Some(alt_end) = rest[3..].find("](") {
+        if rest.starts_with("[![")
+            && let Some(alt_end) = rest[3..].find("](") {
                 let alt = &rest[3..3 + alt_end];
                 let after_img_open = &rest[3 + alt_end + 2..];
                 if let Some(img_end) = after_img_open.find(")](") {
@@ -515,11 +509,10 @@ pub(super) fn render_inline_markdown_ssr(raw: &str) -> String {
                     }
                 }
             }
-        }
 
         // 4. Markdown image ![alt](url)
-        if rest.starts_with("![") {
-            if let Some(alt_end) = rest[2..].find("](") {
+        if rest.starts_with("![")
+            && let Some(alt_end) = rest[2..].find("](") {
                 let alt = &rest[2..2 + alt_end];
                 let after_open = &rest[2 + alt_end + 2..];
                 if let Some(url_end) = after_open.find(')') {
@@ -542,11 +535,10 @@ pub(super) fn render_inline_markdown_ssr(raw: &str) -> String {
                     }
                 }
             }
-        }
 
         // 5. Markdown link [text](url)
-        if rest.starts_with('[') {
-            if let Some(txt_end) = rest[1..].find("](") {
+        if rest.starts_with('[')
+            && let Some(txt_end) = rest[1..].find("](") {
                 let txt = &rest[1..1 + txt_end];
                 if !txt.contains('[') {
                     let after_open = &rest[1 + txt_end + 2..];
@@ -564,46 +556,39 @@ pub(super) fn render_inline_markdown_ssr(raw: &str) -> String {
                     }
                 }
             }
-        }
 
         // 6. Bold **...**
-        if rest.starts_with("**") {
-            if let Some(end) = rest[2..].find("**") {
-                if end > 0 {
+        if rest.starts_with("**")
+            && let Some(end) = rest[2..].find("**")
+                && end > 0 {
                     out.push_str("<strong>");
                     out.push_str(&render_inline_markdown_ssr(&rest[2..2 + end]));
                     out.push_str("</strong>");
                     i += end + 4;
                     continue;
                 }
-            }
-        }
 
         // 7. Strikethrough ~~...~~
-        if rest.starts_with("~~") {
-            if let Some(end) = rest[2..].find("~~") {
-                if end > 0 {
+        if rest.starts_with("~~")
+            && let Some(end) = rest[2..].find("~~")
+                && end > 0 {
                     out.push_str("<del>");
                     out.push_str(&render_inline_markdown_ssr(&rest[2..2 + end]));
                     out.push_str("</del>");
                     i += end + 4;
                     continue;
                 }
-            }
-        }
 
         // 8. Italic *...*
-        if rest.starts_with('*') && !rest.starts_with("**") {
-            if let Some(end) = rest[1..].find('*') {
-                if end > 0 && !rest[1..1 + end].starts_with(' ') {
+        if rest.starts_with('*') && !rest.starts_with("**")
+            && let Some(end) = rest[1..].find('*')
+                && end > 0 && !rest[1..1 + end].starts_with(' ') {
                     out.push_str("<em>");
                     out.push_str(&render_inline_markdown_ssr(&rest[1..1 + end]));
                     out.push_str("</em>");
                     i += end + 2;
                     continue;
                 }
-            }
-        }
 
         let ch = rest.chars().next().unwrap();
         match ch {
@@ -920,8 +905,7 @@ pub(super) fn strip_markdown_plain(md: &str, max_chars: usize) -> String {
             .replace("&amp;", "&")
             .replace("**", "")
             .replace("~~", "")
-            .replace('`', "")
-            .replace('*', "");
+            .replace(['`', '*'], "");
         for word in cleaned.split_whitespace() {
             if !plain.is_empty() {
                 plain.push(' ');

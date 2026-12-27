@@ -21,11 +21,10 @@ fn find_file_recursive(dir: &Path, targets: &[&str], max_depth: usize) -> Option
         if path.is_file() && targets.iter().any(|t| t.eq_ignore_ascii_case(name)) {
             return Some(path);
         }
-        if path.is_dir() {
-            if let Some(found) = find_file_recursive(&path, targets, max_depth - 1) {
+        if path.is_dir()
+            && let Some(found) = find_file_recursive(&path, targets, max_depth - 1) {
                 return Some(found);
             }
-        }
     }
     None
 }
@@ -39,8 +38,8 @@ fn find_existing_chromium() -> Option<PathBuf> {
         }
     }
     let local_dir = chromium_base_dir();
-    if local_dir.is_dir() {
-        if let Some(found) = find_file_recursive(
+    if local_dir.is_dir()
+        && let Some(found) = find_file_recursive(
             &local_dir,
             &[
                 "Google Chrome for Testing",
@@ -56,7 +55,6 @@ fn find_existing_chromium() -> Option<PathBuf> {
                 return Some(found);
             }
         }
-    }
 
     // Windows 常见安装路径 + 环境变量探测
     #[cfg(target_os = "windows")]
@@ -219,16 +217,13 @@ pub async fn get_cdp_ws_url_once(port: u16) -> Result<String, String> {
 pub async fn start_manual_chromium(target_url: Option<String>) -> Result<u16, String> {
     let existing_port = get_active_cdp_port();
     if existing_port != 0 {
-        if let Some(u) = target_url {
-            if !u.trim().is_empty() {
-                if let Ok(ws) = get_cdp_ws_url_once(existing_port).await {
-                    if let Ok(mut cdp) = CdpClient::connect(existing_port, &ws).await {
+        if let Some(u) = target_url
+            && !u.trim().is_empty()
+                && let Ok(ws) = get_cdp_ws_url_once(existing_port).await
+                    && let Ok(mut cdp) = CdpClient::connect(existing_port, &ws).await {
                         let _ = cdp.call("Page.navigate", json!({ "url": u.trim() })).await;
                         set_chromium_url(u.trim());
                     }
-                }
-            }
-        }
         return Ok(existing_port);
     }
     let exe = tokio::task::spawn_blocking(ensure_chromium)
@@ -360,13 +355,11 @@ fn find_qzone_login_frame_id(node: &Value) -> Option<String> {
             if let Some(frame) = child.get("frame") {
                 let url = frame.get("url").and_then(|v| v.as_str()).unwrap_or("");
                 let name = frame.get("name").and_then(|v| v.as_str()).unwrap_or("");
-                if url.contains("ptlogin2") || url.contains("xlogin") || name == "login_frame" {
-                    if let Some(id) = frame.get("id").and_then(|v| v.as_str()) {
-                        if !id.is_empty() {
+                if (url.contains("ptlogin2") || url.contains("xlogin") || name == "login_frame")
+                    && let Some(id) = frame.get("id").and_then(|v| v.as_str())
+                        && !id.is_empty() {
                             return Some(id.to_string());
                         }
-                    }
-                }
             }
             if let Some(found) = find_qzone_login_frame_id(child) {
                 return Some(found);
@@ -433,21 +426,19 @@ pub async fn chromium_capture_qzone_qr_png() -> Result<Vec<u8>, String> {
     // 1. 优先查找跨域登录 iframe（#login_frame -> xui.ptlogin2.qq.com），最多等待 ~6s
     let mut login_frame_id: Option<String> = None;
     for _ in 0..12 {
-        if let Ok(tree) = cdp.call("Page.getFrameTree", json!({})).await {
-            if let Some(ft) = tree.get("frameTree") {
-                if let Some(fid) = find_qzone_login_frame_id(ft) {
+        if let Ok(tree) = cdp.call("Page.getFrameTree", json!({})).await
+            && let Some(ft) = tree.get("frameTree")
+                && let Some(fid) = find_qzone_login_frame_id(ft) {
                     login_frame_id = Some(fid);
                     break;
                 }
-            }
-        }
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
 
     let mut clip: Option<Value> = None;
 
-    if let Some(frame_id) = login_frame_id {
-        if let Ok(world) = cdp
+    if let Some(frame_id) = login_frame_id
+        && let Ok(world) = cdp
             .call(
                 "Page.createIsolatedWorld",
                 json!({
@@ -456,8 +447,7 @@ pub async fn chromium_capture_qzone_qr_png() -> Result<Vec<u8>, String> {
                 }),
             )
             .await
-        {
-            if let Some(ctx_id) = world.get("executionContextId").and_then(|v| v.as_i64()) {
+            && let Some(ctx_id) = world.get("executionContextId").and_then(|v| v.as_i64()) {
                 // 若当前停留在账号密码登录标签，切回扫码登录
                 if let Ok(Value::Bool(true)) =
                     eval_js_in_context(&mut cdp, ctx_id, SWITCH_QR_IN_DOC_JS).await
@@ -470,19 +460,16 @@ pub async fn chromium_capture_qzone_qr_png() -> Result<Vec<u8>, String> {
                 for _ in 0..10 {
                     if let Ok(v) =
                         eval_js_in_context(&mut cdp, ctx_id, FIND_QR_RECT_IN_DOC_JS).await
-                    {
-                        if let (Some(x), Some(y), Some(w), Some(h)) = (
+                        && let (Some(x), Some(y), Some(w), Some(h)) = (
                             v.get("x").and_then(|n| n.as_f64()),
                             v.get("y").and_then(|n| n.as_f64()),
                             v.get("w").and_then(|n| n.as_f64()),
                             v.get("h").and_then(|n| n.as_f64()),
-                        ) {
-                            if w >= 60.0 && h >= 60.0 {
+                        )
+                            && w >= 60.0 && h >= 60.0 {
                                 inner_rect = Some((x, y, w, h));
                                 break;
                             }
-                        }
-                    }
                     tokio::time::sleep(Duration::from_millis(500)).await;
                 }
 
@@ -509,8 +496,6 @@ pub async fn chromium_capture_qzone_qr_png() -> Result<Vec<u8>, String> {
                     }));
                 }
             }
-        }
-    }
 
     // 2. 回退：若未命中跨域 iframe，尝试在顶层文档中直接定位二维码
     if clip.is_none() {
@@ -676,7 +661,7 @@ pub fn render_qr_png_to_terminal(png_bytes: &[u8]) -> Result<String, String> {
                     cnt += 1;
                 }
             }
-            let avg = if cnt > 0 { (sum / cnt) as u8 } else { 255 };
+            let avg = sum.checked_div(cnt).map_or(255, |v| v as u8);
             grid[gy + quiet][gx + quiet] = avg < threshold;
         }
     }
@@ -686,8 +671,7 @@ pub fn render_qr_png_to_terminal(png_bytes: &[u8]) -> Result<String, String> {
     let mut row = 0usize;
     while row < grid_h {
         out.push_str("\x1b[47;30m");
-        for col in 0..grid_w {
-            let top = grid[row][col];
+        for (col, &top) in grid[row].iter().enumerate().take(grid_w) {
             let bot = if row + 1 < grid_h {
                 grid[row + 1][col]
             } else {
@@ -935,11 +919,10 @@ mod windows_job {
 }
 
 fn register_chromium_pid(pid: u32) {
-    if let Ok(mut pids) = chromium_state().active_pids.lock() {
-        if !pids.contains(&pid) {
+    if let Ok(mut pids) = chromium_state().active_pids.lock()
+        && !pids.contains(&pid) {
             pids.push(pid);
         }
-    }
 }
 
 fn unregister_chromium_pid(pid: u32) {
@@ -1448,19 +1431,17 @@ async fn fetch_cdp_json_list(port: u16) -> Option<Vec<u8>> {
             _ => break,
         };
         resp.extend_from_slice(&buf[..n]);
-        if header_end.is_none() {
-            if let Some(pos) = resp.windows(4).position(|w| w == b"\r\n\r\n") {
+        if header_end.is_none()
+            && let Some(pos) = resp.windows(4).position(|w| w == b"\r\n\r\n") {
                 header_end = Some(pos);
                 let head = String::from_utf8_lossy(&resp[..pos]);
                 for line in head.lines() {
-                    if let Some((k, v)) = line.split_once(':') {
-                        if k.trim().eq_ignore_ascii_case("content-length") {
+                    if let Some((k, v)) = line.split_once(':')
+                        && k.trim().eq_ignore_ascii_case("content-length") {
                             content_len = v.trim().parse::<usize>().ok();
                         }
-                    }
                 }
             }
-        }
         if let (Some(he), Some(cl)) = (header_end, content_len) {
             if resp.len() >= he + 4 + cl {
                 break;
@@ -1494,9 +1475,9 @@ async fn wait_for_cdp_ws_url(guard: &mut BrowserGuard) -> Result<String, String>
                 status
             ));
         }
-        if let Some(body) = fetch_cdp_json_list(port).await {
-            if let Ok(list) = serde_json::from_slice::<Value>(&body) {
-                if let Some(ws) = list
+        if let Some(body) = fetch_cdp_json_list(port).await
+            && let Ok(list) = serde_json::from_slice::<Value>(&body)
+                && let Some(ws) = list
                     .as_array()
                     .and_then(|arr| {
                         arr.iter()
@@ -1506,8 +1487,6 @@ async fn wait_for_cdp_ws_url(guard: &mut BrowserGuard) -> Result<String, String>
                 {
                     return Ok(ws.to_string());
                 }
-            }
-        }
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
     Err(format!("等待 Chrome 调试端口 {} 超时（20s）", port))

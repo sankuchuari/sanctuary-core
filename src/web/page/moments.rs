@@ -28,9 +28,7 @@ pub async fn api_moments_page(
     let current_user = db::get_user_by_cookie(&state.pool, cookie).await;
     let can_comment = current_user.is_some();
     let raw_avatar = zone.avatar.trim();
-    let avatar_src = if raw_avatar.is_empty() {
-        "/api/thumb?src=%2Fowner_source%2Favatar.jpg&w=168".to_string()
-    } else if raw_avatar == "/owner_source/avatar.jpg" {
+    let avatar_src = if raw_avatar.is_empty() || raw_avatar == "/owner_source/avatar.jpg" {
         "/api/thumb?src=%2Fowner_source%2Favatar.jpg&w=168".to_string()
     } else if raw_avatar.starts_with('/') || raw_avatar.starts_with("http") {
         raw_avatar.to_string()
@@ -43,8 +41,8 @@ pub async fn api_moments_page(
     let mut offset = q.offset.unwrap_or(0).max(0);
     let mut limit = q.limit.unwrap_or(FEED_PAGE_SIZE).clamp(1, 200);
     let mut jumped = false;
-    if let Some(ym) = q.ym.as_deref() {
-        if let Some(ym_end_ts) = utc8_ym_end_ts(ym) {
+    if let Some(ym) = q.ym.as_deref()
+        && let Some(ym_end_ts) = utc8_ym_end_ts(ym) {
             let after_cnt =
                 content_db::count_moments_after_ts(&state.content_pool, ym_end_ts - 1).await;
             if q.jump == Some(1) {
@@ -56,7 +54,6 @@ pub async fn api_moments_page(
                 limit = limit.max(want);
             }
         }
-    }
 
     let total = content_db::count_moments(&state.content_pool).await;
     let moments = content_db::list_moments_page(&state.content_pool, limit, offset).await;
@@ -104,9 +101,7 @@ pub async fn moments_page(State(state): State<AppState>, headers: HeaderMap) -> 
     let blog_title = zone.display_blog_name();
     let owner_name = zone.display_owner_name();
     let raw_avatar = zone.avatar.trim();
-    let avatar_src = if raw_avatar.is_empty() {
-        "/api/thumb?src=%2Fowner_source%2Favatar.jpg&w=168".to_string()
-    } else if raw_avatar == "/owner_source/avatar.jpg" {
+    let avatar_src = if raw_avatar.is_empty() || raw_avatar == "/owner_source/avatar.jpg" {
         "/api/thumb?src=%2Fowner_source%2Favatar.jpg&w=168".to_string()
     } else if raw_avatar.starts_with('/') || raw_avatar.starts_with("http") {
         raw_avatar.to_string()

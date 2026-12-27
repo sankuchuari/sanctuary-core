@@ -15,8 +15,8 @@ pub(super) fn extract_diary_title_and_summary(markdown: &str) -> (String, String
     let mut summary = String::new();
     let mut body = normalized.as_str();
 
-    if let Some(rest) = trimmed.strip_prefix("---\n") {
-        if let Some(end_idx) = rest.find("\n---") {
+    if let Some(rest) = trimmed.strip_prefix("---\n")
+        && let Some(end_idx) = rest.find("\n---") {
             let yaml_block = &rest[..end_idx];
             body = &rest[end_idx + 4..];
             for line in yaml_block.lines().map(str::trim) {
@@ -32,7 +32,6 @@ pub(super) fn extract_diary_title_and_summary(markdown: &str) -> (String, String
                 }
             }
         }
-    }
 
     if title.is_empty() || summary.is_empty() {
         let mut summary_lines = Vec::new();

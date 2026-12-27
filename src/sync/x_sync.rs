@@ -36,11 +36,10 @@ fn syndication_base() -> String {
 }
 
 fn is_api_in_cooldown() -> bool {
-    if let Ok(guard) = X_API_DEPLETED_UNTIL.get_or_init(|| Mutex::new(None)).lock() {
-        if let Some(until) = *guard {
+    if let Ok(guard) = X_API_DEPLETED_UNTIL.get_or_init(|| Mutex::new(None)).lock()
+        && let Some(until) = *guard {
             return Instant::now() < until;
         }
-    }
     false
 }
 
@@ -107,7 +106,7 @@ fn strip_tco_links(text: &str) -> String {
         if removed_any {
             out.push(
                 rebuilt
-                    .trim_end_matches(|c: char| c == ' ' || c == '\t')
+                    .trim_end_matches([' ', '\t'])
                     .to_string(),
             );
         } else {
@@ -189,23 +188,19 @@ fn curl_x_json(url: &str, bearer: &str) -> Result<Value, String> {
         .get("detail")
         .or_else(|| val.get("title"))
         .and_then(|v| v.as_str())
-    {
-        if val.get("data").is_none() {
+        && val.get("data").is_none() {
             if let Some(first_err) = val.pointer("/errors/0/message").and_then(|v| v.as_str()) {
                 return Err(format!("X API 返回错误: {} ({})", detail, first_err));
             }
             return Err(format!("X API 返回错误: {}", detail));
         }
-    }
     if let Some(err_msg) = val
         .pointer("/errors/0/message")
         .or_else(|| val.pointer("/errors/0/detail"))
         .and_then(|v| v.as_str())
-    {
-        if val.get("data").is_none() {
+        && val.get("data").is_none() {
             return Err(format!("X API 错误: {}", err_msg));
         }
-    }
     Ok(val)
 }
 
@@ -291,11 +286,10 @@ fn collect_included_tweets_map(val: &Value) -> HashMap<String, Value> {
     let mut map: HashMap<String, Value> = HashMap::new();
     if let Some(arr) = val.pointer("/includes/tweets").and_then(|v| v.as_array()) {
         for t in arr {
-            if let Some(id) = t.get("id").and_then(|v| v.as_str()).map(str::trim) {
-                if !id.is_empty() {
+            if let Some(id) = t.get("id").and_then(|v| v.as_str()).map(str::trim)
+                && !id.is_empty() {
                     map.insert(id.to_string(), t.clone());
                 }
-            }
         }
     }
     map
@@ -326,11 +320,10 @@ fn parse_official_media_urls(item: &Value, media_map: &HashMap<String, String>) 
         .and_then(|v| v.as_array())
     {
         for k in keys {
-            if let Some(ks) = k.as_str() {
-                if let Some(u) = media_map.get(ks) {
+            if let Some(ks) = k.as_str()
+                && let Some(u) = media_map.get(ks) {
                     media_urls.push(u.clone());
                 }
-            }
         }
     }
     media_urls
@@ -542,11 +535,10 @@ fn fetch_tweets_via_official_api(
         if let Some(min_ts) = since_ts {
             // X API v2 要求 start_time 必须晚于 2010-11-06T00:00:00Z (1289001600)
             // 默认配置 19800101 早于该下限时直接省略 start_time 参数，避免返回 400 Invalid Request
-            if min_ts > 1_289_001_600 {
-                if let Some(dt) = chrono::DateTime::from_timestamp(min_ts, 0) {
+            if min_ts > 1_289_001_600
+                && let Some(dt) = chrono::DateTime::from_timestamp(min_ts, 0) {
                     url.push_str(&format!("&start_time={}", dt.format("%Y-%m-%dT%H:%M:%SZ")));
                 }
-            }
         }
         if let Some(tok) = pagination_token.as_deref() {
             url.push_str(&format!("&pagination_token={}", tok));
@@ -1058,8 +1050,8 @@ async fn sync_owner_x_tweets_inner(pool: &SqlitePool, full_rescan: bool) -> Resu
         };
 
         // 2. 使用官方 X API v2（携带 since_id 与 max_results）
-        if let Some(bearer) = bearer_opt {
-            if !is_api_in_cooldown() {
+        if let Some(bearer) = bearer_opt
+            && !is_api_in_cooldown() {
                 match fetch_tweets_via_official_api(&username, &bearer, sid_ref, since_ts, max_results) {
                     Ok(list) => return Ok(("X API v2", list)),
                     Err(e) => {
@@ -1079,7 +1071,6 @@ async fn sync_owner_x_tweets_inner(pool: &SqlitePool, full_rescan: bool) -> Resu
                     }
                 }
             }
-        }
 
         // 3. 回退到 X 免费公开 Syndication 时间线
         let list = fetch_tweets_via_syndication(&username, sid_ref, since_ts, max_results)?;
@@ -1113,11 +1104,10 @@ async fn sync_owner_x_tweets_inner(pool: &SqlitePool, full_rescan: bool) -> Resu
         }
     }
 
-    if let Some(latest_id) = max_seen_id {
-        if let Err(e) = content_db::set_x_last_tweet_id(pool, &latest_id).await {
+    if let Some(latest_id) = max_seen_id
+        && let Err(e) = content_db::set_x_last_tweet_id(pool, &latest_id).await {
             eprintln!("[X Sync] 记录最新推文 ID 失败: {}", e);
         }
-    }
 
     if inserted > 0 {
         println!(

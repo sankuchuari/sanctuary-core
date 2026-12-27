@@ -394,8 +394,8 @@ pub async fn list_backup_snapshots(
         }
         let dir = entry.path();
         let manifest_path = dir.join(MANIFEST_FILENAME);
-        if let Ok(raw) = fs::read_to_string(&manifest_path).await {
-            if let Ok(rep) = serde_json::from_str::<BackupSnapshotReport>(&raw) {
+        if let Ok(raw) = fs::read_to_string(&manifest_path).await
+            && let Ok(rep) = serde_json::from_str::<BackupSnapshotReport>(&raw) {
                 summaries.push(BackupSnapshotSummary {
                     snapshot_id,
                     snapshot_dir: dir.display().to_string(),
@@ -406,7 +406,6 @@ pub async fn list_backup_snapshots(
                 });
                 continue;
             }
-        }
 
         // 无 manifest.json 时回退扫描目录内 .db 文件
         let mut files = Vec::new();

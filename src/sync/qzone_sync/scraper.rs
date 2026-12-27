@@ -179,11 +179,10 @@ async fn enrich_moments_time_from_main(
                 break;
             }
         }
-        if matched_ts > 0 {
-            if let Some(obj) = item.as_object_mut() {
+        if matched_ts > 0
+            && let Some(obj) = item.as_object_mut() {
                 obj.insert("created_at".into(), json!(matched_ts));
             }
-        }
     }
 }
 
@@ -230,11 +229,10 @@ fn calc_qzone_gtk(skey: &str) -> u32 {
 
 fn parse_jsonp_value(raw: &str) -> Result<Value, String> {
     let s = raw.trim();
-    if let (Some(l), Some(r)) = (s.find('('), s.rfind(')')) {
-        if r > l {
+    if let (Some(l), Some(r)) = (s.find('('), s.rfind(')'))
+        && r > l {
             return serde_json::from_str(&s[l + 1..r]).map_err(|e| e.to_string());
         }
-    }
     serde_json::from_str(s).map_err(|e| e.to_string())
 }
 
@@ -322,12 +320,11 @@ async fn scrape_moments_via_api(
             base, uin, pos, num, gtk
         );
         let data = fetch_qzone_api_jsonp(&api_url, base, &cookie_header).await?;
-        if let Some(code) = data.get("code").and_then(|v| v.as_i64()) {
-            if code != 0 {
+        if let Some(code) = data.get("code").and_then(|v| v.as_i64())
+            && code != 0 {
                 let msg = data.get("message").and_then(|v| v.as_str()).unwrap_or("");
                 return Err(format!("code {} {}", code, msg));
             }
-        }
         let total = data.get("total").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
         let Some(list) = data.get("msglist").and_then(|v| v.as_array()) else {
             break;
@@ -347,12 +344,11 @@ async fn scrape_moments_via_api(
                 .unwrap_or("")
                 .trim();
             let created_at = m.get("created_time").and_then(|v| v.as_i64()).unwrap_or(0);
-            if let Some(min_ts) = since_ts {
-                if created_at > 0 && created_at < min_ts {
+            if let Some(min_ts) = since_ts
+                && created_at > 0 && created_at < min_ts {
                     hit_old = true;
                     continue;
                 }
-            }
             page_newer += 1;
             if tid.is_empty() || seen.contains(tid) {
                 continue;
@@ -439,8 +435,8 @@ async fn scrape_moments_via_api(
                 .unwrap_or(rt_con_str)
                 .trim()
                 .to_string();
-            if rt_text.is_empty() {
-                if let Some(conlist) = rt_con_obj
+            if rt_text.is_empty()
+                && let Some(conlist) = rt_con_obj
                     .and_then(|o| o.get("conlist"))
                     .and_then(|v| v.as_array())
                 {
@@ -454,7 +450,6 @@ async fn scrape_moments_via_api(
                         rt_text = parts.join("");
                     }
                 }
-            }
             if rt_text.is_empty() {
                 rt_text = m
                     .get("rt_sum")
@@ -826,22 +821,20 @@ pub(super) async fn scrape_moments(
             let mut round_new = 0usize;
             if let Some(arr) = val.get("ids").and_then(|v| v.as_array()) {
                 for idv in arr {
-                    if let Some(id) = idv.as_str() {
-                        if seen_probe_ids.insert(id.to_string()) {
+                    if let Some(id) = idv.as_str()
+                        && seen_probe_ids.insert(id.to_string()) {
                             round_unseen_total += 1;
                             if !existing_ids.contains(id) {
                                 round_new += 1;
                             }
                         }
-                    }
                 }
             }
-            if let Some(min_ts) = since_ts {
-                if oldest_ts > 0 && oldest_ts < min_ts {
+            if let Some(min_ts) = since_ts
+                && oldest_ts > 0 && oldest_ts < min_ts {
                     hit_old = true;
                     break;
                 }
-            }
             if max_items > 0 && total >= max_items as usize {
                 break;
             }
@@ -895,11 +888,10 @@ pub(super) async fn scrape_moments(
       return clicked;
     }})()"#
     );
-    if let Ok(Value::Number(n)) = cdp.eval_js(&expand_js).await {
-        if n.as_i64().unwrap_or(0) > 0 {
+    if let Ok(Value::Number(n)) = cdp.eval_js(&expand_js).await
+        && n.as_i64().unwrap_or(0) > 0 {
             tokio::time::sleep(Duration::from_millis(700)).await;
         }
-    }
 
     let js = format!(
         r#"(() => {{
@@ -1240,13 +1232,12 @@ pub(super) async fn scrape_moments(
                 tokio::time::sleep(Duration::from_millis(350)).await;
                 if let Ok(Value::Array(arr)) = cdp.eval_js(&snap_js).await {
                     for v in arr {
-                        if let Some(u) = v.as_str() {
-                            if u.starts_with("http") && !known_urls.contains(u) {
+                        if let Some(u) = v.as_str()
+                            && u.starts_with("http") && !known_urls.contains(u) {
                                 captured = u.to_string();
                                 known_urls.insert(u.to_string());
                                 break;
                             }
-                        }
                     }
                 }
                 if !captured.is_empty() {
@@ -1267,15 +1258,14 @@ pub(super) async fn scrape_moments(
             );
             let _ = cdp.eval_js(&close_dialog_js).await;
 
-            if !captured.is_empty() {
-                if let Some(media_arr) = item.get_mut("media").and_then(|v| v.as_array_mut()) {
+            if !captured.is_empty()
+                && let Some(media_arr) = item.get_mut("media").and_then(|v| v.as_array_mut()) {
                     if slot_idx < media_arr.len() {
                         media_arr[slot_idx] = json!({ "url": captured, "is_video": true });
                     } else {
                         media_arr.push(json!({ "url": captured, "is_video": true }));
                     }
                 }
-            }
         }
     }
 
@@ -1438,22 +1428,20 @@ pub(super) async fn scrape_diaries(
               return {{ html: '', title: '', created_at: 0 }};
             }})()"#
             );
-            if let Ok(val) = cdp.eval_js(&body_js).await {
-                if let Some(obj) = item.as_object_mut() {
+            if let Ok(val) = cdp.eval_js(&body_js).await
+                && let Some(obj) = item.as_object_mut() {
                     if let Some(html) = val.get("html").and_then(|v| v.as_str()) {
                         obj.insert("html".into(), json!(html));
                     }
-                    if let Some(t) = val.get("title").and_then(|v| v.as_str()) {
-                        if !t.is_empty() {
+                    if let Some(t) = val.get("title").and_then(|v| v.as_str())
+                        && !t.is_empty() {
                             obj.insert("title".into(), json!(t));
                         }
-                    }
                     let detail_ts = val.get("created_at").and_then(|v| v.as_i64()).unwrap_or(0);
                     if detail_ts > 0 {
                         obj.insert("created_at".into(), json!(detail_ts));
                     }
                 }
-            }
         }
         let html_len = item
             .get("html")
@@ -1509,11 +1497,10 @@ async fn scrape_albums_via_api(
         base, gtk, t, uin, uin
     );
     let list_data = fetch_qzone_api_jsonp(&list_url, base, &cookie_header).await?;
-    if let Some(code) = list_data.get("code").and_then(|v| v.as_i64()) {
-        if code != 0 {
+    if let Some(code) = list_data.get("code").and_then(|v| v.as_i64())
+        && code != 0 {
             return Err(format!("album list code {}", code));
         }
-    }
     let raw_albums = list_data
         .get("data")
         .and_then(|d| {
@@ -1530,11 +1517,10 @@ async fn scrape_albums_via_api(
             break;
         }
         // 仅同步公开相册（priv === 1）
-        if let Some(priv_val) = alb.get("priv").and_then(|v| v.as_i64()) {
-            if priv_val != 1 {
+        if let Some(priv_val) = alb.get("priv").and_then(|v| v.as_i64())
+            && priv_val != 1 {
                 continue;
             }
-        }
         let id = alb.get("id").and_then(|v| v.as_str()).unwrap_or("").trim();
         if id.is_empty() {
             continue;
@@ -1555,11 +1541,10 @@ async fn scrape_albums_via_api(
             .or_else(|| alb.get("lastuploadtime"))
             .and_then(|v| v.as_i64())
             .unwrap_or(0);
-        if let Some(min_ts) = since_ts {
-            if created_at > 0 && created_at < min_ts {
+        if let Some(min_ts) = since_ts
+            && created_at > 0 && created_at < min_ts {
                 continue;
             }
-        }
 
         let total_val = alb.get("total").and_then(|v| v.as_i64()).unwrap_or(0);
         let modify_ts = alb.get("modifytime").and_then(|v| v.as_i64()).unwrap_or(0);
@@ -1695,8 +1680,7 @@ async fn scrape_albums_via_api(
                             );
                             if let Ok(fv) =
                                 fetch_qzone_api_jsonp(&fv_url, base, &cookie_header).await
-                            {
-                                if let Some(fp_list) = fv
+                                && let Some(fp_list) = fv
                                     .get("data")
                                     .and_then(|d| d.get("photos"))
                                     .and_then(|v| v.as_array())
@@ -1709,8 +1693,8 @@ async fn scrape_albums_via_api(
                                                     == Some(pic_key)
                                         })
                                         .or_else(|| fp_list.first());
-                                    if let Some(fp) = target {
-                                        if let Some(found_v) = fp.get("video_info").and_then(|vi| {
+                                    if let Some(fp) = target
+                                        && let Some(found_v) = fp.get("video_info").and_then(|vi| {
                                             ["video_url", "url", "play_url", "org_url"]
                                                 .iter()
                                                 .find_map(|k| {
@@ -1721,9 +1705,7 @@ async fn scrape_albums_via_api(
                                         }) {
                                             v_url = found_v.to_string();
                                         }
-                                    }
                                 }
-                            }
                         }
                     }
                     if !v_url.is_empty() {
@@ -1746,15 +1728,14 @@ async fn scrape_albums_via_api(
                     page_added += 1;
                 }
             }
-            if page_added == 0 && !photos.is_empty() {
-                if let Some(obj) = photos[0].as_object() {
+            if page_added == 0 && !photos.is_empty()
+                && let Some(obj) = photos[0].as_object() {
                     let keys: Vec<&str> = obj.keys().map(|k| k.as_str()).collect();
                     eprintln!(
                         "[QZone Sync] 相册「{}」未提取到媒体 URL，首项字段: {:?}",
                         name, keys
                     );
                 }
-            }
             let total_in_album = pd
                 .get("data")
                 .and_then(|d| d.get("totalInAlbum"))
@@ -1995,13 +1976,11 @@ pub(super) async fn scrape_albums(
             }})()"#
             );
             if let Ok(val) = cdp.eval_js(&media_js).await {
-                if let Some(d) = val.get("desc").and_then(|v| v.as_str()) {
-                    if !d.trim().is_empty() {
-                        if let Some(obj) = item.as_object_mut() {
+                if let Some(d) = val.get("desc").and_then(|v| v.as_str())
+                    && !d.trim().is_empty()
+                        && let Some(obj) = item.as_object_mut() {
                             obj.insert("desc".into(), json!(d.trim()));
                         }
-                    }
-                }
                 let mut media_arr = val
                     .get("media")
                     .and_then(|v| v.as_array())
@@ -2091,13 +2070,12 @@ pub(super) async fn scrape_albums(
                             tokio::time::sleep(Duration::from_millis(350)).await;
                             if let Ok(Value::Array(arr)) = cdp.eval_js(snap_js).await {
                                 for v in arr {
-                                    if let Some(u) = v.as_str() {
-                                        if u.starts_with("http") && !known_urls.contains(u) {
+                                    if let Some(u) = v.as_str()
+                                        && u.starts_with("http") && !known_urls.contains(u) {
                                             captured = u.to_string();
                                             known_urls.insert(u.to_string());
                                             break;
                                         }
-                                    }
                                 }
                             }
                             if !captured.is_empty() {
@@ -2210,18 +2188,16 @@ pub(super) async fn scrape_albums(
                     let mut orig_found = String::new();
                     for _ in 0..8 {
                         tokio::time::sleep(Duration::from_millis(150)).await;
-                        if let Ok(Value::String(orig)) = cdp.eval_js(find_orig_js).await {
-                            if orig.starts_with("http") {
+                        if let Ok(Value::String(orig)) = cdp.eval_js(find_orig_js).await
+                            && orig.starts_with("http") {
                                 orig_found = orig;
                                 break;
                             }
-                        }
                     }
-                    if !orig_found.is_empty() {
-                        if let Some(obj) = entry.as_object_mut() {
+                    if !orig_found.is_empty()
+                        && let Some(obj) = entry.as_object_mut() {
                             obj.insert("url".into(), json!(orig_found));
                         }
-                    }
                     let _ = cdp.eval_js(r#"(() => {
                       const docs = [document];
                       document.querySelectorAll('iframe').forEach(f => { try { const d = f.contentDocument || f.contentWindow?.document; if (d) docs.push(d); } catch (_) {} });
@@ -2245,11 +2221,10 @@ pub(super) async fn scrape_albums(
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .to_string();
-        if cover.starts_with("http") && !cover.to_lowercase().contains("pic-none.png") {
-            if let Some(obj) = item.as_object_mut() {
+        if cover.starts_with("http") && !cover.to_lowercase().contains("pic-none.png")
+            && let Some(obj) = item.as_object_mut() {
                 obj.insert("media".into(), json!([{ "url": cover, "is_video": false }]));
             }
-        }
     }
 
     Ok(ScrapeResult {
@@ -2291,22 +2266,17 @@ fn parse_qzone_api_ts(val: Option<&Value>) -> i64 {
             return n;
         }
         use chrono::TimeZone;
-        if let Ok(ndt) = chrono::NaiveDateTime::parse_from_str(trimmed, "%Y-%m-%d %H:%M:%S") {
-            if let Some(offset) = chrono::FixedOffset::east_opt(8 * 3600) {
-                if let Some(dt) = offset.from_local_datetime(&ndt).single() {
+        if let Ok(ndt) = chrono::NaiveDateTime::parse_from_str(trimmed, "%Y-%m-%d %H:%M:%S")
+            && let Some(offset) = chrono::FixedOffset::east_opt(8 * 3600)
+                && let Some(dt) = offset.from_local_datetime(&ndt).single() {
                     return dt.timestamp();
                 }
-            }
-        }
-        if let Ok(nd) = chrono::NaiveDate::parse_from_str(trimmed, "%Y-%m-%d") {
-            if let Some(ndt) = nd.and_hms_opt(0, 0, 0) {
-                if let Some(offset) = chrono::FixedOffset::east_opt(8 * 3600) {
-                    if let Some(dt) = offset.from_local_datetime(&ndt).single() {
+        if let Ok(nd) = chrono::NaiveDate::parse_from_str(trimmed, "%Y-%m-%d")
+            && let Some(ndt) = nd.and_hms_opt(0, 0, 0)
+                && let Some(offset) = chrono::FixedOffset::east_opt(8 * 3600)
+                    && let Some(dt) = offset.from_local_datetime(&ndt).single() {
                         return dt.timestamp();
                     }
-                }
-            }
-        }
     }
     0
 }
@@ -2497,8 +2467,8 @@ pub(super) async fn fetch_private_media_album_items(
                             "{}/proxy/domain/photo.qzone.qq.com/fcgi-bin/cgi_floatview_photo_list_v2?g_tk={}&t={}&topicId={}&picKey={}&shootTime=&cmtOrder=1&fupdate=1&plat=qzone&source=qzone&cmtNum=0&likeNum=0&inCharset=utf-8&outCharset=utf-8&callbackFun=viewer&offset=0&number=1&appid=4&isFirst=1&hostUin={}&uin={}&format=jsonp",
                             base, gtk, ft, matched_id, pic_key, uin, uin
                         );
-                        if let Ok(fv) = fetch_qzone_api_jsonp(&fv_url, base, &cookie_header).await {
-                            if let Some(fp_list) = fv
+                        if let Ok(fv) = fetch_qzone_api_jsonp(&fv_url, base, &cookie_header).await
+                            && let Some(fp_list) = fv
                                 .get("data")
                                 .and_then(|d| d.get("photos"))
                                 .and_then(|v| v.as_array())
@@ -2511,8 +2481,8 @@ pub(super) async fn fetch_private_media_album_items(
                                                 == Some(pic_key)
                                     })
                                     .or_else(|| fp_list.first());
-                                if let Some(fp) = target {
-                                    if let Some(found_v) = fp.get("video_info").and_then(|vi| {
+                                if let Some(fp) = target
+                                    && let Some(found_v) = fp.get("video_info").and_then(|vi| {
                                         ["video_url", "url", "play_url", "org_url"].iter().find_map(
                                             |k| {
                                                 vi.get(*k)
@@ -2523,9 +2493,7 @@ pub(super) async fn fetch_private_media_album_items(
                                     }) {
                                         v_url = found_v.to_string();
                                     }
-                                }
                             }
-                        }
                     }
                 }
                 if !v_url.is_empty() {

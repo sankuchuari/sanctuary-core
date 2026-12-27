@@ -141,12 +141,11 @@ impl SimpleUrl {
             out.push('?');
             out.push_str(q);
         }
-        if let Some(frag) = &self.fragment {
-            if !frag.is_empty() {
+        if let Some(frag) = &self.fragment
+            && !frag.is_empty() {
                 out.push('#');
                 out.push_str(frag);
             }
-        }
         out
     }
 }
@@ -180,11 +179,10 @@ fn resolve_qq_miniprogram_url(parsed: &SimpleUrl) -> Option<String> {
     if let Some(u) = query_param(
         &inner_pairs,
         &["url", "jump_url", "web_url", "target", "link"],
-    ) {
-        if u.starts_with("http://") || u.starts_with("https://") {
+    )
+        && (u.starts_with("http://") || u.starts_with("https://")) {
             return Some(u.to_string());
         }
-    }
 
     // 哔哩哔哩 QQ 小程序 (1109937557 / 1109937556)
     if appid == "1109937557"
@@ -201,16 +199,14 @@ fn resolve_qq_miniprogram_url(parsed: &SimpleUrl) -> Option<String> {
         {
             let mut out = format!("{}/video/{}", bili, bvid);
             let mut extra = Vec::new();
-            if let Some(p) = query_param(&inner_pairs, &["p", "page"]) {
-                if p.bytes().all(|b| b.is_ascii_digit()) && p != "1" {
+            if let Some(p) = query_param(&inner_pairs, &["p", "page"])
+                && p.bytes().all(|b| b.is_ascii_digit()) && p != "1" {
                     extra.push(format!("p={}", p));
                 }
-            }
-            if let Some(t) = query_param(&inner_pairs, &["t", "start_progress"]) {
-                if t.bytes().all(|b| b.is_ascii_digit()) && t != "0" {
+            if let Some(t) = query_param(&inner_pairs, &["t", "start_progress"])
+                && t.bytes().all(|b| b.is_ascii_digit()) && t != "0" {
                     extra.push(format!("t={}", t));
                 }
-            }
             if !extra.is_empty() {
                 out.push('?');
                 out.push_str(&extra.join("&"));
@@ -235,43 +231,38 @@ fn resolve_qq_miniprogram_url(parsed: &SimpleUrl) -> Option<String> {
                 return Some(format!("{}/bangumi/play/ss{}", bili, digits));
             }
         }
-        if inner_path.contains("live") {
-            if let Some(room) = query_param(&inner_pairs, &["roomid", "room_id", "id"]) {
-                if room.bytes().all(|b| b.is_ascii_digit()) {
+        if inner_path.contains("live")
+            && let Some(room) = query_param(&inner_pairs, &["roomid", "room_id", "id"])
+                && room.bytes().all(|b| b.is_ascii_digit()) {
                     return Some(format!(
                         "{}/{}",
                         https_origin(&["live", "bilibili", "com"]),
                         room
                     ));
                 }
-            }
-        }
-        if inner_path.contains("article") || inner_path.contains("read") {
-            if let Some(cv) = query_param(&inner_pairs, &["id", "cvid"]) {
+        if (inner_path.contains("article") || inner_path.contains("read"))
+            && let Some(cv) = query_param(&inner_pairs, &["id", "cvid"]) {
                 let digits = cv.trim_start_matches("cv").trim_start_matches("CV");
                 if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
                     return Some(format!("{}/read/cv{}", bili, digits));
                 }
             }
-        }
-        if inner_path.contains("dynamic") || inner_path.contains("opus") {
-            if let Some(did) = query_param(&inner_pairs, &["id", "dyn_id", "dynamic_id"]) {
-                if did.bytes().all(|b| b.is_ascii_digit()) {
+        if (inner_path.contains("dynamic") || inner_path.contains("opus"))
+            && let Some(did) = query_param(&inner_pairs, &["id", "dyn_id", "dynamic_id"])
+                && did.bytes().all(|b| b.is_ascii_digit()) {
                     return Some(format!(
                         "{}/{}",
                         https_origin(&["t", "bilibili", "com"]),
                         did
                     ));
                 }
-            }
-        }
     }
 
     // 网易云音乐 QQ 小程序 (1108338344)
     if appid == "1108338344" {
         let music = https_origin(&["music", "163", "com"]);
-        if let Some(id) = query_param(&inner_pairs, &["id", "songId", "song_id"]) {
-            if id.bytes().all(|b| b.is_ascii_digit()) {
+        if let Some(id) = query_param(&inner_pairs, &["id", "songId", "song_id"])
+            && id.bytes().all(|b| b.is_ascii_digit()) {
                 let kind = if inner_path.contains("playlist") {
                     "playlist"
                 } else if inner_path.contains("album") {
@@ -281,7 +272,6 @@ fn resolve_qq_miniprogram_url(parsed: &SimpleUrl) -> Option<String> {
                 };
                 return Some(format!("{}/#/{}?id={}", music, kind, id));
             }
-        }
     }
 
     // 知乎 QQ 小程序 (1109978752)
@@ -293,38 +283,35 @@ fn resolve_qq_miniprogram_url(parsed: &SimpleUrl) -> Option<String> {
             }
             return Some(format!("{}/question/{}", zhihu, qid));
         }
-        if let Some(aid) = query_param(&inner_pairs, &["article_id", "id"]) {
-            if inner_path.contains("article") {
+        if let Some(aid) = query_param(&inner_pairs, &["article_id", "id"])
+            && inner_path.contains("article") {
                 return Some(format!(
                     "{}/p/{}",
                     https_origin(&["zhuanlan", "zhihu", "com"]),
                     aid
                 ));
             }
-        }
     }
 
     // 微博 QQ 小程序 (1109964015)
-    if appid == "1109964015" {
-        if let Some(mid) = query_param(&inner_pairs, &["id", "mid", "blog_id"]) {
+    if appid == "1109964015"
+        && let Some(mid) = query_param(&inner_pairs, &["id", "mid", "blog_id"]) {
             return Some(format!(
                 "{}/detail/{}",
                 https_origin(&["weibo", "com"]),
                 mid
             ));
         }
-    }
 
     // 小红书 QQ 小程序 (1109907872)
-    if appid == "1109907872" {
-        if let Some(nid) = query_param(&inner_pairs, &["id", "note_id", "noteId"]) {
+    if appid == "1109907872"
+        && let Some(nid) = query_param(&inner_pairs, &["id", "note_id", "noteId"]) {
             return Some(format!(
                 "{}/explore/{}",
                 https_origin(&["www", "xiaohongshu", "com"]),
                 nid
             ));
         }
-    }
 
     None
 }
@@ -418,20 +405,18 @@ pub fn normalize_qzone_external_url(raw: &str) -> String {
         }
 
         // 2. 解包 QQ 小程序链接 -> 源站桌面网页版
-        if let Some(resolved) = resolve_qq_miniprogram_url(&parsed) {
-            if resolved != current {
+        if let Some(resolved) = resolve_qq_miniprogram_url(&parsed)
+            && resolved != current {
                 current = resolved;
                 continue;
             }
-        }
 
         // 3. 手机版 QQ 空间 -> 桌面网页版 QQ 空间
-        if let Some(resolved) = resolve_mobile_qzone_url(&parsed) {
-            if resolved != current {
+        if let Some(resolved) = resolve_mobile_qzone_url(&parsed)
+            && resolved != current {
                 current = resolved;
                 continue;
             }
-        }
 
         // 4. 移动端源站 -> 桌面网页版源站
         if host == join_host(&["m", "bilibili", "com"]) {
@@ -515,7 +500,7 @@ pub fn normalize_urls_in_text(text: &str) -> String {
             .unwrap_or(after.len());
         let raw_url = &after[..end];
         let trimmed_url =
-            raw_url.trim_end_matches(|c: char| matches!(c, ')' | ']' | ',' | '.' | ';' | '!'));
+            raw_url.trim_end_matches([')', ']', ',', '.', ';', '!']);
         let trailing = &raw_url[trimmed_url.len()..];
         out.push_str(&normalize_qzone_external_url(trimmed_url));
         out.push_str(trailing);

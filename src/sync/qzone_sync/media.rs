@@ -127,8 +127,7 @@ pub(crate) fn find_ffmpeg() -> Option<PathBuf> {
         if let Ok(out) = crate::core::new_background_command("which")
             .arg("ffmpeg")
             .output()
-        {
-            if out.status.success() {
+            && out.status.success() {
                 let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
                 if !s.is_empty() {
                     let p = PathBuf::from(s);
@@ -137,7 +136,6 @@ pub(crate) fn find_ffmpeg() -> Option<PathBuf> {
                     }
                 }
             }
-        }
     }
     None
 }
@@ -356,11 +354,10 @@ pub(super) async fn download_qzone_media(
                 }
             }
         }
-        if let Ok(meta) = tokio::fs::metadata(&dest_path).await {
-            if meta.len() > 1024 {
+        if let Ok(meta) = tokio::fs::metadata(&dest_path).await
+            && meta.len() > 1024 {
                 return Some(format!("{}/{}", url_prefix, filename));
             }
-        }
     }
     let _ = tokio::fs::remove_file(&dest_path).await;
     eprintln!("[QZone Sync] 媒体下载失败: {}", url);

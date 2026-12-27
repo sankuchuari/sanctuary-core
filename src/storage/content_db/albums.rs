@@ -83,8 +83,7 @@ pub async fn create_album(
     Ok(id)
 }
 
-/// 4. 从指定相册及关联动态中移除单张照片（供相册动态右上角圆形 `-` 按钮调用）
-/// 从指定相册及关联动态中移除单张照片（操作真实的 albums.images_json 与 activities.images_json）
+/// 从指定相册及关联动态中移除单张照片（供相册动态右上角圆形 `-` 按钮调用，操作真实的 albums.images_json 与 activities.images_json）
 pub async fn remove_single_photo_from_album_and_activity(
     pool: &SqlitePool,
     album_id: i64,
@@ -120,8 +119,8 @@ pub async fn remove_single_photo_from_album_and_activity(
             .map_err(|e| e.to_string())?;
     }
 
-    if let Some(aid) = activity_id {
-        if let Ok((act_json, title)) = sqlx::query_as::<_, (String, String)>(
+    if let Some(aid) = activity_id
+        && let Ok((act_json, title)) = sqlx::query_as::<_, (String, String)>(
             "SELECT images_json, title FROM activities WHERE id = ?1",
         )
         .bind(aid)
@@ -140,7 +139,6 @@ pub async fn remove_single_photo_from_album_and_activity(
                 .await
                 .map_err(|e| e.to_string())?;
         }
-    }
 
     Ok(())
 }
@@ -321,7 +319,7 @@ pub async fn append_album_images(
         let url = if item.starts_with('/') || item.starts_with("http") {
             item.clone()
         } else {
-            let clean = item.split(',').last().unwrap_or(item).trim();
+            let clean = item.split(',').next_back().unwrap_or(item).trim();
             let bytes = BASE64
                 .decode(clean)
                 .map_err(|e| format!("第 {} 张图片解码失败: {}", offset + 1, e))?;

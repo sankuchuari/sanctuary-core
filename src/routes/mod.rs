@@ -518,7 +518,7 @@ mod tests {
         sqlx::query(
             "INSERT INTO users (id, username, password, muted_until) VALUES ('u_owner', ?1, 'x', 0), ('u_guest', 'guest_1', 'x', ?2), ('u_expired', 'guest_2', 'x', ?3)",
         )
-        .bind(&owner_name)
+        .bind(owner_name)
         .bind(now + 600)
         .bind(now - 60)
         .execute(&state.pool)
@@ -588,7 +588,7 @@ mod tests {
         );
         assert!(!verify_web_owner(&state, &bad_secret).await);
 
-        let expected_owner_ok = config::is_owner_username(&owner_name);
+        let expected_owner_ok = config::is_owner_username(owner_name);
         assert_eq!(
             verify_web_owner(&state, &owner_headers).await,
             expected_owner_ok

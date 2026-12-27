@@ -110,22 +110,20 @@ async fn handle_deck_socket(mut socket: WebSocket, state: AppState) {
             whep_req = whep_rx.recv() => {
                 if let Some((request_id, offer_sdp)) = whep_req {
                     let pkt = DeckPacket::WhepOffer { request_id, offer_sdp };
-                    if let Ok(raw) = serde_json::to_string(&pkt) {
-                        if socket.send(Message::Text(raw)).await.is_err() {
+                    if let Ok(raw) = serde_json::to_string(&pkt)
+                        && socket.send(Message::Text(raw)).await.is_err() {
                             break;
                         }
-                    }
                 }
                 continue;
             }
             quality_req = quality_rx.recv() => {
                 if let Some((max_height, target_fps)) = quality_req {
                     let pkt = DeckPacket::SetLiveQuality { max_height, target_fps };
-                    if let Ok(raw) = serde_json::to_string(&pkt) {
-                        if socket.send(Message::Text(raw)).await.is_err() {
+                    if let Ok(raw) = serde_json::to_string(&pkt)
+                        && socket.send(Message::Text(raw)).await.is_err() {
                             break;
                         }
-                    }
                 }
                 continue;
             }
@@ -136,11 +134,10 @@ async fn handle_deck_socket(mut socket: WebSocket, state: AppState) {
                         content: chat.content,
                         ts: chat.ts,
                     };
-                    if let Ok(raw) = serde_json::to_string(&pkt) {
-                        if socket.send(Message::Text(raw)).await.is_err() {
+                    if let Ok(raw) = serde_json::to_string(&pkt)
+                        && socket.send(Message::Text(raw)).await.is_err() {
                             break;
                         }
-                    }
                 }
                 continue;
             }
@@ -151,11 +148,10 @@ async fn handle_deck_socket(mut socket: WebSocket, state: AppState) {
                     viewers: state.live.viewer_count(),
                     title: current.map(|s| s.title).unwrap_or_default(),
                 };
-                if let Ok(raw) = serde_json::to_string(&pkt) {
-                    if socket.send(Message::Text(raw)).await.is_err() {
+                if let Ok(raw) = serde_json::to_string(&pkt)
+                    && socket.send(Message::Text(raw)).await.is_err() {
                         break;
                     }
-                }
                 continue;
             }
         };
@@ -202,7 +198,7 @@ async fn handle_deck_socket(mut socket: WebSocket, state: AppState) {
                             }
 
                             if let Some(b64) = avatar_base64 {
-                                let clean = b64.split(',').last().unwrap_or(&b64).trim();
+                                let clean = b64.split(',').next_back().unwrap_or(&b64).trim();
                                 if let Ok(bytes) = BASE64.decode(clean) {
                                     let avatar_path = config::app_base_dir()
                                         .join(OWNER_SOURCE_DIR)

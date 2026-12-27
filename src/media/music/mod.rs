@@ -112,11 +112,10 @@ pub async fn sync_music_list() -> Vec<MusicTrack> {
             if !is_supported_audio(&fname) {
                 continue;
             }
-            if let Ok(meta) = entry.metadata().await {
-                if meta.is_file() {
+            if let Ok(meta) = entry.metadata().await
+                && meta.is_file() {
                     disk_files.push((fname, file_timestamp(&meta)));
                 }
-            }
         }
     }
 
@@ -180,11 +179,10 @@ pub async fn sync_music_list() -> Vec<MusicTrack> {
     }
     result.extend(kept);
 
-    if changed {
-        if let Ok(json_str) = serde_json::to_string_pretty(&result) {
+    if changed
+        && let Ok(json_str) = serde_json::to_string_pretty(&result) {
             let _ = fs::write(&lp, json_str).await;
         }
-    }
 
     result
 }

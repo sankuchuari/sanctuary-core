@@ -198,7 +198,7 @@ fn build_srt_handshake_packet(hs_type: i32, peer_socket_id: u32, sid: Option<&st
         let words = (raw.len() / 4) as u16;
         pkt.extend_from_slice(&5u16.to_be_bytes()); // SRT_CMD_SID
         pkt.extend_from_slice(&words.to_be_bytes());
-        for chunk in raw.chunks_exact(4) {
+        for chunk in raw.as_chunks::<4>().0 {
             pkt.extend_from_slice(&[chunk[3], chunk[2], chunk[1], chunk[0]]);
         }
     }

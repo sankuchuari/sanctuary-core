@@ -92,11 +92,10 @@ async fn gather_candidates_sync(agent: &Arc<Agent>) {
     agent.on_candidate(Box::new(move |cand| {
         let tx = Arc::clone(&done_tx);
         Box::pin(async move {
-            if cand.is_none() {
-                if let Some(ch) = tx.lock().await.take() {
+            if cand.is_none()
+                && let Some(ch) = tx.lock().await.take() {
                     let _ = ch.send(()).await;
                 }
-            }
         })
     }));
     agent.gather_candidates().expect("gather_candidates");
@@ -392,12 +391,11 @@ async fn vnet_controlled_agent_switches_selected_pair_on_renomination() {
     // 等待并断言被控端成功将 selected_pair 切换为 192.168.50.3（未打补丁 3 时会永久停留在 192.168.50.2）
     let mut switched = false;
     for _ in 0..30 {
-        if let Some(pair) = server_agent.get_selected_candidate_pair() {
-            if pair.remote.address() == "192.168.50.3" {
+        if let Some(pair) = server_agent.get_selected_candidate_pair()
+            && pair.remote.address() == "192.168.50.3" {
                 switched = true;
                 break;
             }
-        }
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
     assert!(

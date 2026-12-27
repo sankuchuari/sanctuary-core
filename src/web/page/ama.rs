@@ -94,7 +94,7 @@ pub async fn ama_page(State(state): State<AppState>, headers: HeaderMap) -> Html
                 } else {
                     format!(
                         r#"<div class="sc-ama-pending">{owner} 暂未回答哦~</div>"#,
-                        owner = escape_html(&owner_name)
+                        owner = escape_html(owner_name)
                     )
                 }
             } else {
@@ -116,7 +116,7 @@ pub async fn ama_page(State(state): State<AppState>, headers: HeaderMap) -> Html
                     </div>
                     "#,
                     id = q.id,
-                    owner = escape_html(&owner_name),
+                    owner = escape_html(owner_name),
                     ans = escape_html(&q.answer),
                     dbl_attr = dbl_attr
                 )
@@ -195,7 +195,7 @@ pub async fn ama_page(State(state): State<AppState>, headers: HeaderMap) -> Html
               </form>
             </div>
             "#,
-            owner = escape_html(&owner_name)
+            owner = escape_html(owner_name)
         ),
         None => r#"
             <div class="sc-bottom-auth-bar">
@@ -333,7 +333,7 @@ pub async fn ama_page(State(state): State<AppState>, headers: HeaderMap) -> Html
           const amaBtn = document.getElementById('amaSendBtn');
           if (!amaForm || !amaInput) return;
           const isOwnerFlag = {is_owner_js};
-          const ownerDisplayName = {owner_js};
+          const ownerDisplayName = {owner_name:?};
 
           amaForm.addEventListener('submit', async (e) => {{
             e.preventDefault();
@@ -440,8 +440,7 @@ pub async fn ama_page(State(state): State<AppState>, headers: HeaderMap) -> Html
         }})();
         </script>
         "#,
-        is_owner_js = if is_owner { "true" } else { "false" },
-        owner_js = format!("{:?}", owner_name)
+        is_owner_js = if is_owner { "true" } else { "false" }
     );
 
     Html(m3_shell_with_context(

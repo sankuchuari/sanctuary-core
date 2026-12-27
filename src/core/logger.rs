@@ -55,8 +55,8 @@ impl LogEntry {
 /// 从原始消息中解析前置 `[Tag]`；未携带合法标签时默认归类为 `main`。
 pub fn extract_tag(raw: &str) -> String {
     let trimmed = raw.trim_start();
-    if let Some(rest) = trimmed.strip_prefix('[') {
-        if let Some(end) = rest.find(']') {
+    if let Some(rest) = trimmed.strip_prefix('[')
+        && let Some(end) = rest.find(']') {
             let candidate = rest[..end].trim();
             if !candidate.is_empty()
                 && candidate.len() <= 28
@@ -67,7 +67,6 @@ pub fn extract_tag(raw: &str) -> String {
                 return candidate.to_string();
             }
         }
-    }
     "main".to_string()
 }
 

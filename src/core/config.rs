@@ -582,8 +582,7 @@ pub fn detect_system_ui_lang() -> UiLang {
         if let Ok(out) = std::process::Command::new("defaults")
             .args(["read", "-g", "AppleLanguages"])
             .output()
-        {
-            if out.status.success() {
+            && out.status.success() {
                 let text = String::from_utf8_lossy(&out.stdout);
                 for line in text.lines() {
                     let trimmed = line
@@ -599,7 +598,6 @@ pub fn detect_system_ui_lang() -> UiLang {
                     }
                 }
             }
-        }
     }
     for key in [
         "SANCTUARY_LANG",
@@ -638,13 +636,11 @@ pub fn normalize_language_setting(raw: &str) -> &'static str {
 /// 读取当前 `setting.json` 中的原始 `language` 设置（规范化为 `"auto"` / `"zh"` / `"en"`）。
 pub fn setting_language_raw() -> String {
     let path = setting_json_path();
-    if let Ok(content) = std::fs::read_to_string(&path) {
-        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&content) {
-            if let Some(raw) = val.get("language").and_then(|v| v.as_str()) {
+    if let Ok(content) = std::fs::read_to_string(&path)
+        && let Ok(val) = serde_json::from_str::<serde_json::Value>(&content)
+            && let Some(raw) = val.get("language").and_then(|v| v.as_str()) {
                 return normalize_language_setting(raw).to_string();
             }
-        }
-    }
     "auto".to_string()
 }
 
@@ -685,11 +681,10 @@ pub fn normalize_site_url(raw: &str) -> String {
     if trimmed.is_empty() {
         return String::new();
     }
-    if let Some((scheme, _)) = trimmed.split_once("://") {
-        if scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https") {
+    if let Some((scheme, _)) = trimmed.split_once("://")
+        && (scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")) {
             return trimmed.to_string();
         }
-    }
     format!("{}://{}", "https", trimmed)
 }
 
@@ -1317,13 +1312,11 @@ impl ZoneSetting {
         }
     }
 
-    /// 判断主人是否尚未填写任何个人信息
-    #[allow(dead_code)]
-
     pub fn normalized_moment_card_style(&self) -> &'static str {
         Self::normalize_card_style(&self.moment_card_style)
     }
 
+    /// 判断主人是否尚未填写任何个人信息
     #[allow(dead_code)]
     pub fn is_unconfigured(&self) -> bool {
         self.nickname.trim().is_empty()

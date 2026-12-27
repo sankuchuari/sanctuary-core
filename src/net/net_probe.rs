@@ -58,20 +58,16 @@ impl PublicNetInfo {
     /// 以 `Vec<IpAddr>` 形式返回已通过校验的公网 IPv6/IPv4 列表。
     pub fn public_ips(&self) -> Vec<IpAddr> {
         let mut out = Vec::with_capacity(2);
-        if let Some(ref s) = self.ipv6 {
-            if let Ok(v6) = s.parse::<Ipv6Addr>() {
-                if is_public_ipv6(v6) {
+        if let Some(ref s) = self.ipv6
+            && let Ok(v6) = s.parse::<Ipv6Addr>()
+                && is_public_ipv6(v6) {
                     out.push(IpAddr::V6(v6));
                 }
-            }
-        }
-        if let Some(ref s) = self.ipv4 {
-            if let Ok(v4) = s.parse::<Ipv4Addr>() {
-                if is_public_ipv4(v4) {
+        if let Some(ref s) = self.ipv4
+            && let Ok(v4) = s.parse::<Ipv4Addr>()
+                && is_public_ipv4(v4) {
                     out.push(IpAddr::V4(v4));
                 }
-            }
-        }
         out
     }
 
@@ -417,13 +413,11 @@ async fn probe_local_route_ipv4() -> Option<Ipv4Addr> {
         let Ok(sock) = UdpSocket::bind("0.0.0.0:0").await else {
             continue;
         };
-        if sock.connect(target).await.is_ok() {
-            if let Ok(SocketAddr::V4(addr)) = sock.local_addr() {
-                if is_public_ipv4(*addr.ip()) {
+        if sock.connect(target).await.is_ok()
+            && let Ok(SocketAddr::V4(addr)) = sock.local_addr()
+                && is_public_ipv4(*addr.ip()) {
                     return Some(*addr.ip());
                 }
-            }
-        }
     }
     None
 }
@@ -433,13 +427,11 @@ async fn probe_local_route_ipv6() -> Option<Ipv6Addr> {
         let Ok(sock) = UdpSocket::bind("[::]:0").await else {
             continue;
         };
-        if sock.connect(target).await.is_ok() {
-            if let Ok(SocketAddr::V6(addr)) = sock.local_addr() {
-                if is_public_ipv6(*addr.ip()) {
+        if sock.connect(target).await.is_ok()
+            && let Ok(SocketAddr::V6(addr)) = sock.local_addr()
+                && is_public_ipv6(*addr.ip()) {
                     return Some(*addr.ip());
                 }
-            }
-        }
     }
     None
 }
@@ -465,11 +457,10 @@ fn collect_stun_targets(want_v6: bool) -> Vec<SocketAddr> {
             if item.is_empty() {
                 continue;
             }
-            if let Ok(addr) = item.parse::<SocketAddr>() {
-                if addr.is_ipv6() == want_v6 {
+            if let Ok(addr) = item.parse::<SocketAddr>()
+                && addr.is_ipv6() == want_v6 {
                     out.push(addr);
                 }
-            }
         }
     }
     let defaults = if want_v6 {
@@ -478,11 +469,10 @@ fn collect_stun_targets(want_v6: bool) -> Vec<SocketAddr> {
         DEFAULT_STUN_V4
     };
     for raw in defaults {
-        if let Ok(addr) = raw.parse::<SocketAddr>() {
-            if !out.contains(&addr) {
+        if let Ok(addr) = raw.parse::<SocketAddr>()
+            && !out.contains(&addr) {
                 out.push(addr);
             }
-        }
     }
     out
 }
@@ -539,26 +529,22 @@ fn probe_interface_public_ips() -> (Option<Ipv4Addr>, Option<Ipv6Addr>) {
             if found_v4.is_none() && trimmed.starts_with("inet ") {
                 if let Some(tok) = trimmed.split_whitespace().nth(1) {
                     let ip_s = tok.split('/').next().unwrap_or(tok);
-                    if let Ok(v4) = ip_s.parse::<Ipv4Addr>() {
-                        if is_public_ipv4(v4) {
+                    if let Ok(v4) = ip_s.parse::<Ipv4Addr>()
+                        && is_public_ipv4(v4) {
                             found_v4 = Some(v4);
                         }
-                    }
                 }
             } else if found_v6.is_none()
                 && trimmed.starts_with("inet6 ")
                 && !trimmed.contains("deprecated")
-            {
-                if let Some(tok) = trimmed.split_whitespace().nth(1) {
+                && let Some(tok) = trimmed.split_whitespace().nth(1) {
                     let ip_s = tok.split('%').next().unwrap_or(tok);
                     let ip_s = ip_s.split('/').next().unwrap_or(ip_s);
-                    if let Ok(v6) = ip_s.parse::<Ipv6Addr>() {
-                        if is_public_ipv6(v6) {
+                    if let Ok(v6) = ip_s.parse::<Ipv6Addr>()
+                        && is_public_ipv6(v6) {
                             found_v6 = Some(v6);
                         }
-                    }
                 }
-            }
         }
     }
 
@@ -626,13 +612,11 @@ async fn stun_probe_concurrent(
 }
 
 async fn detect_ipv4(override_env: &str, iface_v4: Option<Ipv4Addr>) -> Option<String> {
-    if let Ok(raw) = std::env::var(override_env) {
-        if let Ok(v4) = raw.trim().parse::<Ipv4Addr>() {
-            if is_public_ipv4(v4) {
+    if let Ok(raw) = std::env::var(override_env)
+        && let Ok(v4) = raw.trim().parse::<Ipv4Addr>()
+            && is_public_ipv4(v4) {
                 return Some(v4.to_string());
             }
-        }
-    }
     let candidate = if let Some(v4) = probe_local_route_ipv4().await.or(iface_v4) {
         Some(v4)
     } else if let Some(IpAddr::V4(v4)) =
@@ -660,13 +644,11 @@ async fn detect_ipv4(override_env: &str, iface_v4: Option<Ipv4Addr>) -> Option<S
 }
 
 async fn detect_ipv6(override_env: &str, iface_v6: Option<Ipv6Addr>) -> Option<String> {
-    if let Ok(raw) = std::env::var(override_env) {
-        if let Ok(v6) = raw.trim().parse::<Ipv6Addr>() {
-            if is_public_ipv6(v6) {
+    if let Ok(raw) = std::env::var(override_env)
+        && let Ok(v6) = raw.trim().parse::<Ipv6Addr>()
+            && is_public_ipv6(v6) {
                 return Some(v6.to_string());
             }
-        }
-    }
     let candidate = if let Some(v6) = probe_local_route_ipv6().await.or(iface_v6) {
         Some(v6)
     } else if let Some(IpAddr::V6(v6)) =

@@ -485,7 +485,7 @@ fn find_ttc_face_index(data: &[u8], target_postscript: &str) -> Option<u32> {
             let raw = &data[start..end];
             let ps_name = if pid == 0 || pid == 3 {
                 let u16s: Vec<u16> = raw
-                    .chunks_exact(2)
+                    .as_chunks::<2>().0.iter()
                     .map(|c| u16::from_be_bytes([c[0], c[1]]))
                     .collect();
                 String::from_utf16_lossy(&u16s)
@@ -549,8 +549,8 @@ pub(crate) fn install_cjk_fonts(ctx: &Context) {
     let mut loaded_medium = false;
 
     // 1. macOS 优先加载 PingFang SC Regular + Medium（精准定位 TTC 子字体索引）
-    if let Some(pf_path) = find_macos_pingfang_path() {
-        if let Ok(bytes) = std::fs::read(&pf_path) {
+    if let Some(pf_path) = find_macos_pingfang_path()
+        && let Ok(bytes) = std::fs::read(&pf_path) {
             let shared: Arc<[u8]> = Arc::from(bytes);
             if let Some(reg_idx) = find_ttc_face_index(&shared, "PingFangSC-Regular") {
                 let mut reg = FontData::from_owned(shared.to_vec());
@@ -567,7 +567,6 @@ pub(crate) fn install_cjk_fonts(ctx: &Context) {
                 loaded_medium = true;
             }
         }
-    }
 
     // 2. 其他平台或回退字体探测
     if !loaded_regular {
@@ -593,11 +592,10 @@ pub(crate) fn install_cjk_fonts(ctx: &Context) {
         for &(path, target_ps) in regular_candidates {
             if let Ok(bytes) = std::fs::read(path) {
                 let mut fd = FontData::from_owned(bytes);
-                if let Some(ps) = target_ps {
-                    if let Some(idx) = find_ttc_face_index(&fd.font, ps) {
+                if let Some(ps) = target_ps
+                    && let Some(idx) = find_ttc_face_index(&fd.font, ps) {
                         fd.index = idx;
                     }
-                }
                 fonts.font_data.insert("cjk_regular".to_owned(), fd);
                 loaded_regular = true;
                 break;
@@ -622,11 +620,10 @@ pub(crate) fn install_cjk_fonts(ctx: &Context) {
         for &(path, target_ps) in medium_candidates {
             if let Ok(bytes) = std::fs::read(path) {
                 let mut fd = FontData::from_owned(bytes);
-                if let Some(ps) = target_ps {
-                    if let Some(idx) = find_ttc_face_index(&fd.font, ps) {
+                if let Some(ps) = target_ps
+                    && let Some(idx) = find_ttc_face_index(&fd.font, ps) {
                         fd.index = idx;
                     }
-                }
                 fonts.font_data.insert("cjk_medium".to_owned(), fd);
                 loaded_medium = true;
                 break;
@@ -1870,11 +1867,9 @@ impl SanctuaryGuiApp {
                     })
                     .clicked()
                         && !rescan_busy
-                    {
-                        if let Err(err) = crate::sync::trigger_global_rescan_background() {
+                        && let Err(err) = crate::sync::trigger_global_rescan_background() {
                             logger::error(format!("[Global Rescan] {}", err));
                         }
-                    }
 
                     let (copy_icon, copy_tip) = if self.log_copied_hint {
                         (IconKind::Check, if is_zh { "已复制" } else { "Copied" })
@@ -2775,8 +2770,8 @@ impl SanctuaryGuiApp {
                         {
                             let _ = self.browser_cmd_tx.send(BrowserCommand::Reload);
                         }
-                        if status.manual {
-                            if draw_m3_pill_button(
+                        if status.manual
+                            && draw_m3_pill_button(
                                 ui,
                                 p,
                                 if is_zh { "关闭" } else { "Stop" },
@@ -2788,7 +2783,6 @@ impl SanctuaryGuiApp {
                                 let _ = self.browser_cmd_tx.send(BrowserCommand::Stop);
                                 self.browser_texture = None;
                             }
-                        }
                     } else if draw_m3_pill_button(
                         ui,
                         p,
@@ -2917,8 +2911,8 @@ impl SanctuaryGuiApp {
                                 Color32::WHITE,
                             );
 
-                            if resp.clicked() {
-                                if let Some(pos) = resp.interact_pointer_pos() {
+                            if resp.clicked()
+                                && let Some(pos) = resp.interact_pointer_pos() {
                                     let nx = ((pos.x - img_rect.left()) / img_rect.width())
                                         .clamp(0.0, 1.0);
                                     let ny = ((pos.y - img_rect.top()) / img_rect.height())
@@ -2929,12 +2923,11 @@ impl SanctuaryGuiApp {
                                         .browser_cmd_tx
                                         .send(BrowserCommand::Click(cx, cy));
                                 }
-                            }
 
                             if resp.hovered() {
                                 let scroll_y = ui.input(|i| i.smooth_scroll_delta.y);
-                                if scroll_y.abs() > 1.0 {
-                                    if let Some(pos) = ui.input(|i| i.pointer.hover_pos()) {
+                                if scroll_y.abs() > 1.0
+                                    && let Some(pos) = ui.input(|i| i.pointer.hover_pos()) {
                                         let nx = ((pos.x - img_rect.left()) / img_rect.width())
                                             .clamp(0.0, 1.0);
                                         let ny = ((pos.y - img_rect.top()) / img_rect.height())
@@ -2947,7 +2940,6 @@ impl SanctuaryGuiApp {
                                             (-scroll_y * 2.5) as f64,
                                         ));
                                     }
-                                }
                             }
                         });
                     } else {
@@ -3707,6 +3699,7 @@ fn draw_m3_search_box(ui: &mut Ui, p: &M3Palette, query: &mut String, hint: &str
         });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_config_section(
     ui: &mut Ui,
     p: &M3Palette,
@@ -3985,13 +3978,12 @@ fn draw_hue_slider(ui: &mut Ui, hue: &mut f32, width: f32) -> Response {
         ui.allocate_exact_size(Vec2::new(width, height), Sense::click_and_drag());
     resp = resp.on_hover_cursor(CursorIcon::PointingHand);
 
-    if resp.dragged() || resp.clicked() {
-        if let Some(pos) = resp.interact_pointer_pos() {
+    if (resp.dragged() || resp.clicked())
+        && let Some(pos) = resp.interact_pointer_pos() {
             let t = ((pos.x - (rect.left() + 12.0)) / (rect.width() - 24.0)).clamp(0.0, 1.0);
             *hue = (t * 360.0).round().clamp(0.0, 360.0);
             resp.mark_changed();
         }
-    }
 
     let painter = ui.painter();
     let track = Rect::from_min_max(
@@ -4064,8 +4056,8 @@ fn draw_tick_slider(
     let track_right = rect.right() - 12.0;
     let track_y = rect.top() + 13.0;
 
-    if resp.dragged() || resp.clicked() {
-        if let Some(pos) = resp.interact_pointer_pos() {
+    if (resp.dragged() || resp.clicked())
+        && let Some(pos) = resp.interact_pointer_pos() {
             let t = ((pos.x - track_left) / (track_right - track_left)).clamp(0.0, 1.0);
             let snapped = (min + t * (max - min)).round().clamp(min, max);
             if (*value - snapped).abs() > f32::EPSILON {
@@ -4073,7 +4065,6 @@ fn draw_tick_slider(
                 resp.mark_changed();
             }
         }
-    }
 
     let painter = ui.painter();
     let t = ((*value - min) / (max - min)).clamp(0.0, 1.0);
@@ -4966,15 +4957,14 @@ mod macos_native {
                     if item.is_null() {
                         continue;
                     }
-                    if let Some(title) = ns_string_to_rust(f0(item, sel(b"title\0"))) {
-                        if title.contains(&proc_name) {
+                    if let Some(title) = ns_string_to_rust(f0(item, sel(b"title\0")))
+                        && title.contains(&proc_name) {
                             let replaced = title.replace(&proc_name, app_name);
                             let ns_new = ns_string(&replaced);
                             if !ns_new.is_null() {
                                 f_void1(item, sel(b"setTitle:\0"), ns_new);
                             }
                         }
-                    }
                 }
             }
             true
@@ -4995,14 +4985,14 @@ mod macos_native {
         ) -> i32;
 
         unsafe {
-            let ls_path = b"/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/LaunchServices ";
+            let ls_path = c"/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/LaunchServices";
             let handle = dlopen(ls_path.as_ptr().cast(), RTLD_LAZY);
             if handle.is_null() {
                 return false;
             }
-            let get_asn_ptr = dlsym(handle, b"_LSGetCurrentApplicationASN ".as_ptr().cast());
-            let set_info_ptr = dlsym(handle, b"_LSSetApplicationInformationItem ".as_ptr().cast());
-            let key_sym = dlsym(handle, b"_kLSDisplayNameKey ".as_ptr().cast());
+            let get_asn_ptr = dlsym(handle, c"_LSGetCurrentApplicationASN".as_ptr().cast());
+            let set_info_ptr = dlsym(handle, c"_LSSetApplicationInformationItem".as_ptr().cast());
+            let key_sym = dlsym(handle, c"_kLSDisplayNameKey".as_ptr().cast());
             if get_asn_ptr.is_null() || set_info_ptr.is_null() || key_sym.is_null() {
                 return false;
             }

@@ -209,11 +209,10 @@ pub(crate) async fn api_live_chat(
             .live
             .check_and_record_chat(&spam_key, Some(&client_ip))
         {
-            if newly_triggered {
-                if let Some(ref u) = current_u {
+            if newly_triggered
+                && let Some(ref u) = current_u {
                     db::set_user_mute_until(&state.pool, &u.id, until).await;
                 }
-            }
             let msg = if newly_triggered {
                 format!(
                     "触发刷屏规则，您已被全站禁言 2 小时（{}）",

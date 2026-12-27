@@ -109,11 +109,10 @@ pub(crate) async fn login_submit(
             Some("old_password") => old_password = field.text().await.unwrap_or_default(),
             Some("new_password") => new_password = field.text().await.unwrap_or_default(),
             Some("avatar") => {
-                if let Ok(data) = field.bytes().await {
-                    if !data.is_empty() {
+                if let Ok(data) = field.bytes().await
+                    && !data.is_empty() {
                         avatar_bytes = Some(data.to_vec());
                     }
-                }
             }
             _ => {}
         }
@@ -136,13 +135,12 @@ pub(crate) async fn login_submit(
                 profile_changed = true;
             }
         }
-        if !old_password.is_empty() || !new_password.is_empty() {
-            if let Err(msg) =
+        if (!old_password.is_empty() || !new_password.is_empty())
+            && let Err(msg) =
                 db::update_password(&state.pool, &user.id, &old_password, &new_password).await
             {
                 return (StatusCode::BAD_REQUEST, msg).into_response();
             }
-        }
         if let Some(bytes) = avatar_bytes {
             match save_user_avatar(&state.pool, &user.id, &bytes).await {
                 Ok(url) => {
@@ -173,13 +171,11 @@ pub(crate) async fn login_submit(
 
     match auth_res {
         Ok((uid, token)) => {
-            if mode == "register" {
-                if let Some(bytes) = avatar_bytes {
-                    if let Err((status, msg)) = save_user_avatar(&state.pool, &uid, &bytes).await {
+            if mode == "register"
+                && let Some(bytes) = avatar_bytes
+                    && let Err((status, msg)) = save_user_avatar(&state.pool, &uid, &bytes).await {
                         return (status, msg).into_response();
                     }
-                }
-            }
             let mut res = StatusCode::OK.into_response();
             let cookie_val = format!(
                 "sanctuary_session={}; Path=/; HttpOnly; SameSite=Lax{}",
@@ -252,11 +248,9 @@ async fn verify_supabase_x_token(
                 .or_else(|| val.get("error_description"))
                 .or_else(|| val.get("message"))
                 .and_then(|v| v.as_str())
-            {
-                if val.get("id").is_none() {
+                && val.get("id").is_none() {
                     return Err(format!("认证失败: {}", err_msg));
                 }
-            }
 
             let supa_uid = val
                 .get("id")
@@ -312,8 +306,8 @@ async fn verify_supabase_x_token(
                         if !pid.is_empty() {
                             x_uid = pid.to_string();
                         }
-                        if screen_name.is_empty() {
-                            if let Some(sn) = id_data
+                        if screen_name.is_empty()
+                            && let Some(sn) = id_data
                                 .get("user_name")
                                 .or_else(|| id_data.get("preferred_username"))
                                 .or_else(|| id_data.get("screen_name"))
@@ -321,25 +315,22 @@ async fn verify_supabase_x_token(
                             {
                                 screen_name = sn.trim().trim_start_matches('@').to_string();
                             }
-                        }
-                        if display_name.is_empty() {
-                            if let Some(dn) = id_data
+                        if display_name.is_empty()
+                            && let Some(dn) = id_data
                                 .get("full_name")
                                 .or_else(|| id_data.get("name"))
                                 .and_then(|v| v.as_str())
                             {
                                 display_name = dn.trim().to_string();
                             }
-                        }
-                        if photo_url.is_empty() {
-                            if let Some(pu) = id_data
+                        if photo_url.is_empty()
+                            && let Some(pu) = id_data
                                 .get("avatar_url")
                                 .or_else(|| id_data.get("picture"))
                                 .and_then(|v| v.as_str())
                             {
                                 photo_url = pu.trim().to_string();
                             }
-                        }
                         break;
                     }
                 }

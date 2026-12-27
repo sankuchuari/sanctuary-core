@@ -52,18 +52,16 @@ pub fn verify_stream_key(candidate: &str, expected: &str) -> bool {
     if raw == expected {
         return true;
     }
-    if let Some(extracted) = extract_srt_stream_key(raw) {
-        if extracted == expected {
+    if let Some(extracted) = extract_srt_stream_key(raw)
+        && extracted == expected {
             return true;
         }
-    }
     if let Some((_, query)) = raw.split_once('?') {
         for pair in query.split('&') {
-            if let Some((k, v)) = pair.split_once('=') {
-                if matches!(k, "key" | "token" | "secret" | "streamkey") && v.trim() == expected {
+            if let Some((k, v)) = pair.split_once('=')
+                && matches!(k, "key" | "token" | "secret" | "streamkey") && v.trim() == expected {
                     return true;
                 }
-            }
         }
     }
     if let Some(last) = raw.rsplit('/').next() {
@@ -83,14 +81,13 @@ pub fn extract_srt_stream_key(stream_id: &str) -> Option<String> {
     }
     if let Some(rest) = s.strip_prefix("#!::") {
         for part in rest.split(',') {
-            if let Some((k, v)) = part.split_once('=') {
-                if matches!(k.trim(), "r" | "h" | "u" | "key") {
+            if let Some((k, v)) = part.split_once('=')
+                && matches!(k.trim(), "r" | "h" | "u" | "key") {
                     let clean = v.trim().rsplit('/').next().unwrap_or(v.trim());
                     if !clean.is_empty() {
                         return Some(clean.to_string());
                     }
                 }
-            }
         }
         return None;
     }
@@ -298,10 +295,7 @@ impl RtmpChunkDemuxer {
         }
         self.pending.extend_from_slice(data);
         let mut out = Vec::new();
-        loop {
-            let Some((consumed, maybe_msg)) = self.try_parse_one_chunk() else {
-                break;
-            };
+        while let Some((consumed, maybe_msg)) = self.try_parse_one_chunk() {
             self.pending.drain(..consumed);
             if let Some(msg) = maybe_msg {
                 if msg.msg_type == 1 && msg.payload.len() >= 4 {
@@ -1051,12 +1045,11 @@ async fn handle_rtmp_client(
     };
 
     drop(flv_pipe_tx);
-    if let Some(session_id) = my_session_id {
-        if live.stop_if_session(session_id).await {
+    if let Some(session_id) = my_session_id
+        && live.stop_if_session(session_id).await {
             live.hooks()
                 .log_info(format!("[RTMP] OBS 推流已结束: {}", peer));
         }
-    }
     result
 }
 
@@ -1091,7 +1084,7 @@ fn srt_parse_extensions_for_sid(pkt: &[u8]) -> Option<String> {
         }
         if ext_type == 5 {
             let mut decoded = Vec::with_capacity(ext_bytes);
-            for chunk in pkt[pos..pos + ext_bytes].chunks_exact(4) {
+            for chunk in pkt[pos..pos + ext_bytes].as_chunks::<4>().0 {
                 decoded.push(chunk[3]);
                 decoded.push(chunk[2]);
                 decoded.push(chunk[1]);
@@ -1245,15 +1238,14 @@ pub async fn serve_srt_socket(sock: UdpSocket, live: LiveHub) {
         let recv_res = tokio::time::timeout(Duration::from_secs(2), sock.recv_from(&mut buf)).await;
         let now = Instant::now();
 
-        if let Some(ref sess) = active {
-            if now.duration_since(sess.last_seen) > Duration::from_secs(8) {
+        if let Some(ref sess) = active
+            && now.duration_since(sess.last_seen) > Duration::from_secs(8) {
                 let old_sid = sess.session_id;
                 live.hooks()
                     .log_info(format!("[SRT] 推流连接 {} 超时结束", sess.peer));
                 active = None;
                 let _ = live.stop_if_session(old_sid).await;
             }
-        }
 
         let Ok(Ok((n, peer))) = recv_res else {
             continue;
@@ -1332,8 +1324,8 @@ pub async fn serve_srt_socket(sock: UdpSocket, live: LiveHub) {
                     }
                 }
                 0x0001 => {
-                    if let Some(ref mut sess) = active {
-                        if sess.peer == peer {
+                    if let Some(ref mut sess) = active
+                        && sess.peer == peer {
                             sess.last_seen = now;
                             let mut ka = Vec::with_capacity(16);
                             ka.extend_from_slice(&0x8001_0000u32.to_be_bytes());
@@ -1342,16 +1334,14 @@ pub async fn serve_srt_socket(sock: UdpSocket, live: LiveHub) {
                             ka.extend_from_slice(&sess.peer_socket_id.to_be_bytes());
                             let _ = sock.send_to(&ka, peer).await;
                         }
-                    }
                 }
-                0x0005 => {
-                    if active.as_ref().is_some_and(|s| s.peer == peer) {
+                0x0005
+                    if active.as_ref().is_some_and(|s| s.peer == peer) => {
                         let old_sid = active.take().map(|s| s.session_id).unwrap_or(0);
                         let _ = live.stop_if_session(old_sid).await;
                         live.hooks()
                             .log_info(format!("[SRT] OBS SRT 推流正常断开: {}", peer));
                     }
-                }
                 _ => {}
             }
         } else if let Some(ref mut sess) = active {
@@ -1360,11 +1350,10 @@ pub async fn serve_srt_socket(sock: UdpSocket, live: LiveHub) {
                 let seq = u32::from_be_bytes([pkt[0] & 0x7F, pkt[1], pkt[2], pkt[3]]);
                 sess.last_seq = seq;
                 sess.last_seen = now;
-                if n > 16 {
-                    if let Some(ref tx) = sess.ts_tx {
+                if n > 16
+                    && let Some(ref tx) = sess.ts_tx {
                         let _ = tx.try_send(pkt[16..].to_vec());
                     }
-                }
                 if now.duration_since(sess.last_ack) >= Duration::from_millis(25) {
                     sess.last_ack = now;
                     let ack = srt_build_ack(
@@ -1546,7 +1535,7 @@ mod tests {
         let sid = b"#!::r=abc,m=pub\0";
         pkt.extend_from_slice(&5u16.to_be_bytes());
         pkt.extend_from_slice(&4u16.to_be_bytes());
-        for c in sid.chunks_exact(4) {
+        for c in sid.as_chunks::<4>().0 {
             pkt.extend_from_slice(&[c[3], c[2], c[1], c[0]]);
         }
         let parsed = srt_parse_extensions_for_sid(&pkt).expect("应解析出 SID");
@@ -1567,7 +1556,7 @@ mod tests {
             chunk.extend_from_slice(&[0x00, 0x01, 0x00]); // msg_len = 256
             chunk.push(9); // video
             chunk.extend_from_slice(&1u32.to_le_bytes()); // stream_id
-            chunk.extend_from_slice(&vec![0xAA; 128]);
+            chunk.extend_from_slice(&[0xAA; 128]);
             let _ = demux.push(&chunk);
         }
         assert!(demux.streams.len() <= MAX_RTMP_CHUNK_STREAMS);

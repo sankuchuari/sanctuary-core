@@ -320,9 +320,7 @@ pub async fn api_home_feed(
     let cookie = headers.get(header::COOKIE).and_then(|v| v.to_str().ok());
     let current_user = db::get_user_by_cookie(&state.pool, cookie).await;
     let raw_avatar = zone.avatar.trim();
-    let avatar_src = if raw_avatar.is_empty() {
-        "/api/thumb?src=%2Fowner_source%2Favatar.jpg&w=168".to_string()
-    } else if raw_avatar == "/owner_source/avatar.jpg" {
+    let avatar_src = if raw_avatar.is_empty() || raw_avatar == "/owner_source/avatar.jpg" {
         "/api/thumb?src=%2Fowner_source%2Favatar.jpg&w=168".to_string()
     } else if raw_avatar.starts_with('/') || raw_avatar.starts_with("http") {
         raw_avatar.to_string()
@@ -414,9 +412,7 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
     };
 
     let raw_avatar = zone.avatar.trim();
-    let avatar_src = if raw_avatar.is_empty() {
-        "/api/thumb?src=%2Fowner_source%2Favatar.jpg&w=168".to_string()
-    } else if raw_avatar == "/owner_source/avatar.jpg" {
+    let avatar_src = if raw_avatar.is_empty() || raw_avatar == "/owner_source/avatar.jpg" {
         "/api/thumb?src=%2Fowner_source%2Favatar.jpg&w=168".to_string()
     } else if raw_avatar.starts_with('/') || raw_avatar.starts_with("http") {
         raw_avatar.to_string()
@@ -628,7 +624,7 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
         {owner_script}
         {fab}
         "#,
-        avatar_src = escape_html(&*avatar_src),
+        avatar_src = escape_html(&avatar_src),
         owner_name = escape_html(owner_name),
         badge_html = badge_html,
         bio = escape_html(&zone.bio),

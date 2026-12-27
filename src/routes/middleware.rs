@@ -37,11 +37,10 @@ impl Predicate for TextOnlyCompressionPredicate {
             if len < 256 {
                 return false;
             }
-        } else if let Some(exact) = response.body().size_hint().exact() {
-            if exact < 256 {
+        } else if let Some(exact) = response.body().size_hint().exact()
+            && exact < 256 {
                 return false;
             }
-        }
         let Some(ct) = headers
             .get(header::CONTENT_TYPE)
             .and_then(|v| v.to_str().ok())
