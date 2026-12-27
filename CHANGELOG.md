@@ -4,6 +4,32 @@
 
 ## [Unreleased]
 
+### Added
+- **页面语义路由与布局契约（`data-sc-route` / `data-sc-layout`）**：
+  - 在 `src/web/page/shell.rs` 及全部 12 个核心 SSR 页面（首页、说说、日志、相册、留言板、匿问我答、直播、登录及各类编辑页）统一输出语义化路由与布局属性，并在 `docs/THEME_CONTRACT.md` 同步契约说明；
+  - `Material-Design-3.style` 与 `Theme-Cola.style` 同步切换至基于语义属性的布局判断，补齐 `tests/routes_e2e_tests.rs` 全页契约端到端回归测试。
+- **SQLite `VACUUM INTO` 在线热备份与定期快照**：
+  - 新增 `src/storage/backup.rs`，支持对用户库与内容库执行无锁 `VACUUM INTO` 热备份、保留份数自动轮转与完整性校验；
+  - 新增博主端 API `POST /api/owner/backup` 与 `GET /api/owner/backups`、命令行参数 `--backup-db [OUT_DIR]`，以及按 `setting.json` 配置运行的后台定时快照任务，并补齐单测与端到端测试。
+- **`webrtc-ice` 补丁离线 `vnet` 回归测试套件**：新增 `crates/sanctuary-live/tests/webrtc_ice_regression.rs`（3 项虚拟网络测试），无需真实 OS 套接字即可覆盖 IPv6 `prflx` 继承、Controlled 端重提名切换与 WHEP DTLS/SRTP 端到端媒体包投递。
+
+### Changed
+- **高频行内 `style="..."` 语义化收敛**：清理 9 个核心 SSR 页面与卡片组件中的高频行内样式，统一抽离至 `styles/Material-Design-3.style/styles/base.css` 与 `cards.css` 的语义化 CSS 类，增强自定义主题包可覆盖性。
+- **超大单文件模块化拆分**：将工作区内 5 个超过 2,000 行的核心单文件（合计 17,265 行）按职责拆分为内聚子模块，并通过父模块重导出保持 `1.x` 公共 API 100% 向后兼容：
+  - `src/app/gui.rs` → `src/app/gui/`（7 个子模块）
+  - `crates/sanctuary-live/src/hub.rs` → `crates/sanctuary-live/src/hub/`（6 个子模块）
+  - `src/sync/qzone_sync/scraper.rs` → `src/sync/qzone_sync/scraper/`（4 个子模块）
+  - `src/app/setup_wizard.rs` → `src/app/setup_wizard/`（4 个子模块）
+  - `crates/sanctuary-style/src/lib.rs` → `crates/sanctuary-style/src/{manifest,css,fs_safe,loader,tests}.rs`
+- **全工作区 Clippy 零警告治理**：修复 292 处自动告警与 31 处手动告警，默认特性与 `--no-default-features` 均通过 `cargo clippy --all-targets -- -D warnings`。
+- **版本号升级至 `1.3.0`**：同步更新根目录 `Cargo.toml`（含 `[package.metadata.bundle]`）、`crates/sanctuary-live/Cargo.toml`、`crates/sanctuary-style/Cargo.toml`、`packaging/windows/sanctuary-installer/Cargo.toml` 与 `Cargo.lock`。
+
+### Fixed
+- **SQLite 启动错误传播与全链路优雅停机**：`db` 与 `content_db` 初始化入口改为返回 `Result` 而非直接 `panic!`，并将服务端主循环、监听套接字与后台任务接入统一优雅停机信号处理。
+- **直播引擎、WebSocket 与认证健壮性加固**：
+  - 加固 `sanctuary-live` 的 RTMP 分块流数量与总缓冲上限、弹幕防刷屏跟踪键与禁言 IP 表容量上限、WebRTC 并发 Peer 上限及会话代际保护（避免过期断连误停新场次、关闭 Peer 时无重入死锁）；
+  - 收紧控制 WebSocket（`control_ws`）连接与消息边界，完善 `auth` 头像上传魔数与尺寸校验及会话防护。
+
 ## [1.2.1] - 2026-12-26
 
 ### Added
