@@ -90,9 +90,10 @@ fn is_cargo_dev_binary(exe_path: &Path) -> bool {
 fn resolve_portable_base(exe_path: Option<&Path>) -> PathBuf {
     if let Some(exe) = exe_path {
         if is_cargo_dev_binary(exe)
-            && let Ok(cwd) = std::env::current_dir() {
-                return cwd;
-            }
+            && let Ok(cwd) = std::env::current_dir()
+        {
+            return cwd;
+        }
         if let Some(dir) = exe.parent() {
             let s = dir.to_string_lossy();
             if s.ends_with(".app/Contents/MacOS")
@@ -100,9 +101,9 @@ fn resolve_portable_base(exe_path: Option<&Path>) -> PathBuf {
                     .parent()
                     .and_then(|p| p.parent())
                     .and_then(|p| p.parent())
-                {
-                    return app_parent.to_path_buf();
-                }
+            {
+                return app_parent.to_path_buf();
+            }
             return dir.to_path_buf();
         }
     }
@@ -139,9 +140,10 @@ fn should_use_portable_mode(exe_path: Option<&Path>) -> bool {
         }
         // 可执行文件同级若已存在 setting.json，保持便携模式兼容旧部署
         if let Some(dir) = exe.parent()
-            && dir.join("setting.json").is_file() {
-                return true;
-            }
+            && dir.join("setting.json").is_file()
+        {
+            return true;
+        }
     }
     false
 }

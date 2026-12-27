@@ -9,7 +9,6 @@
 //!   `setting.json` 与 `owner_source/zone_setting.toml`，支持宽窄屏自适应布局与多行自动拉长）；
 //! - **关于**：简明展示运行平台、版本与版权信息，并提供系统浏览器直达 GitHub 仓库按钮。
 
-
 mod browser_worker;
 mod config_schema;
 mod pages;
@@ -17,20 +16,20 @@ mod platform;
 mod theme;
 mod widgets;
 
-pub use theme::{DEFAULT_HUE, HUE_PRESETS, M3Palette, hsl};
 pub(crate) use platform::build_app_icon_data;
+pub use theme::{DEFAULT_HUE, HUE_PRESETS, M3Palette, hsl};
 pub(crate) use theme::{
     apply_m3_theme, font_medium, font_mono, font_regular, install_cjk_fonts, install_m3_spacing,
     m3_card,
 };
 pub(crate) use widgets::{ButtonVariant, draw_m3_badge, draw_m3_pill_button, draw_m3_switch};
 
+use crate::config;
+use crate::logger::{self, LogEntry, MAX_LOG_HISTORY};
 use browser_worker::{BrowserCommand, BrowserEvent, spawn_browser_worker};
 use config_schema::{
     ConfigField, LanguageChoice, load_app_setting_fields, load_zone_setting_fields,
 };
-use crate::config;
-use crate::logger::{self, LogEntry, MAX_LOG_HISTORY};
 use egui::{
     Align2, Color32, Context, CursorIcon, Frame, Margin, Pos2, Rect, Rounding, Sense, Stroke,
     TextureHandle, Ui, Vec2, Visuals,
@@ -60,10 +59,8 @@ pub const GITHUB_REPO_URL: &str = "https://github.com/sankuchuari/sanctuary-core
 /// Sanctuary Core 官方 GitHub 问题反馈地址。
 pub const GITHUB_ISSUES_NEW_URL: &str = "https://github.com/sankuchuari/sanctuary-core/issues/new";
 
-
 /// GUI 本地持久化配置文件名（存放在运行期根目录）。
 const GUI_SETTING_FILE: &str = "gui_setting.json";
-
 
 /// 原生 GUI 界面设置（持久化至 `gui_setting.json`）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -132,7 +129,6 @@ impl GuiSetting {
     }
 }
 
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum NavTab {
     Logs,
@@ -154,7 +150,6 @@ enum LogLevelFilter {
     Error,
     Exception,
 }
-
 
 #[derive(Debug, Clone)]
 enum StatusNotice {
@@ -489,8 +484,6 @@ impl SanctuaryGuiApp {
             );
         }
     }
-
-
 }
 
 impl eframe::App for SanctuaryGuiApp {

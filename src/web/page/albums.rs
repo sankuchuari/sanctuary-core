@@ -124,7 +124,9 @@ pub async fn albums_page(State(state): State<AppState>, headers: HeaderMap) -> H
     }
 
     if cards_html.is_empty() {
-        cards_html = r#"<section class="m3-card empty-meteor is-grid-full">相册里还没有照片～📷</section>"#.to_string();
+        cards_html =
+            r#"<section class="m3-card empty-meteor is-grid-full">相册里还没有照片～📷</section>"#
+                .to_string();
     }
 
     // 博主专属：+ 新建相册 左侧加入「回收站」按钮及恢复弹窗

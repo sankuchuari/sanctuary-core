@@ -15,9 +15,10 @@ pub(crate) async fn convert_ncm_files_in_dir(dir: &StdPath) {
         let fname = entry.file_name().to_string_lossy().to_string();
         if fname.to_lowercase().ends_with(".ncm")
             && let Ok(meta) = entry.metadata().await
-                && meta.is_file() {
-                    ncm_paths.push(entry.path());
-                }
+            && meta.is_file()
+        {
+            ncm_paths.push(entry.path());
+        }
     }
     if ncm_paths.is_empty() {
         return;
@@ -179,24 +180,25 @@ pub(crate) fn ensure_mp3_id3_tag(
     push_text_frame(&mut frames, b"TPE1", artist);
 
     if let Some(img) = cover
-        && !img.is_empty() {
-            let mime = match detect_image_mime(img).unwrap_or("image/jpeg") {
-                "image/png" => b"image/png\0".as_slice(),
-                "image/webp" => b"image/webp\0".as_slice(),
-                "image/gif" => b"image/gif\0".as_slice(),
-                _ => b"image/jpeg\0".as_slice(),
-            };
-            let mut payload = Vec::with_capacity(1 + mime.len() + 2 + img.len());
-            payload.push(0); // ISO-8859-1
-            payload.extend_from_slice(mime);
-            payload.push(3); // Cover (front)
-            payload.push(0); // Empty description
-            payload.extend_from_slice(img);
-            frames.extend_from_slice(b"APIC");
-            frames.extend_from_slice(&(payload.len() as u32).to_be_bytes());
-            frames.extend_from_slice(&[0u8, 0u8]);
-            frames.extend_from_slice(&payload);
-        }
+        && !img.is_empty()
+    {
+        let mime = match detect_image_mime(img).unwrap_or("image/jpeg") {
+            "image/png" => b"image/png\0".as_slice(),
+            "image/webp" => b"image/webp\0".as_slice(),
+            "image/gif" => b"image/gif\0".as_slice(),
+            _ => b"image/jpeg\0".as_slice(),
+        };
+        let mut payload = Vec::with_capacity(1 + mime.len() + 2 + img.len());
+        payload.push(0); // ISO-8859-1
+        payload.extend_from_slice(mime);
+        payload.push(3); // Cover (front)
+        payload.push(0); // Empty description
+        payload.extend_from_slice(img);
+        frames.extend_from_slice(b"APIC");
+        frames.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+        frames.extend_from_slice(&[0u8, 0u8]);
+        frames.extend_from_slice(&payload);
+    }
 
     if frames.is_empty() {
         return mp3_bytes.to_vec();

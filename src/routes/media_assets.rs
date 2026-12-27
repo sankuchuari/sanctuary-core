@@ -156,9 +156,10 @@ pub(crate) async fn ensure_video_poster(video_path: PathBuf, wants_webp: bool) -
                 && std::fs::metadata(&t_owned)
                     .map(|m| m.len() > 128)
                     .unwrap_or(false)
-                && std::fs::rename(&t_owned, &p_owned).is_ok() {
-                    return true;
-                }
+                && std::fs::rename(&t_owned, &p_owned).is_ok()
+            {
+                return true;
+            }
         }
         let _ = std::fs::remove_file(&t_owned);
         false
@@ -362,26 +363,27 @@ async fn ensure_image_thumb(
         // JPEG 路径：优先使用 Rust image crate 快速解码缩放 JPEG/PNG
         let lower = i_owned.to_string_lossy().to_lowercase();
         if (lower.ends_with(".jpg") || lower.ends_with(".jpeg") || lower.ends_with(".png"))
-            && let Ok(img) = image::open(&i_owned) {
-                let (w, h) = (img.width(), img.height());
-                let resized = if w > max_w || h > max_h {
-                    img.resize(max_w, max_h, image::imageops::FilterType::Triangle)
-                } else {
-                    img
-                };
-                let rgb = resized.to_rgb8();
-                let mut out = std::fs::File::create(&tmp_owned).ok();
-                if let Some(ref mut f) = out {
-                    let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(f, 74);
-                    if enc.encode_image(&rgb).is_ok() {
-                        drop(out);
-                        if std::fs::rename(&tmp_owned, &t_owned).is_ok() {
-                            return true;
-                        }
+            && let Ok(img) = image::open(&i_owned)
+        {
+            let (w, h) = (img.width(), img.height());
+            let resized = if w > max_w || h > max_h {
+                img.resize(max_w, max_h, image::imageops::FilterType::Triangle)
+            } else {
+                img
+            };
+            let rgb = resized.to_rgb8();
+            let mut out = std::fs::File::create(&tmp_owned).ok();
+            if let Some(ref mut f) = out {
+                let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(f, 74);
+                if enc.encode_image(&rgb).is_ok() {
+                    drop(out);
+                    if std::fs::rename(&tmp_owned, &t_owned).is_ok() {
+                        return true;
                     }
                 }
-                let _ = std::fs::remove_file(&tmp_owned);
             }
+            let _ = std::fs::remove_file(&tmp_owned);
+        }
         // WebP/HEIC/AVIF 等格式走 ffmpeg 兜底转 JPEG
         if let Some(ffmpeg) = ffmpeg_opt {
             let _ = std::fs::remove_file(&tmp_owned);
@@ -564,13 +566,13 @@ async fn ensure_ext_image_cached(url: &str) -> Option<PathBuf> {
     let fail_path = cache_dir.join(format!("{}.fail", key));
     if let Ok(meta) = fs::metadata(&fail_path).await
         && let Ok(modified) = meta.modified()
-            && SystemTime::now()
-                .duration_since(modified)
-                .map(|d| d.as_secs() < 600)
-                .unwrap_or(false)
-            {
-                return None;
-            }
+        && SystemTime::now()
+            .duration_since(modified)
+            .map(|d| d.as_secs() < 600)
+            .unwrap_or(false)
+    {
+        return None;
+    }
 
     let _permit = ext_img_semaphore().acquire().await.ok()?;
     if let Some(hit) = find_existing_ext_cache(&cache_dir, &key).await {
@@ -869,13 +871,14 @@ pub(crate) async fn api_social_icon(Query(q): Query<SocialIconQuery>) -> Respons
     let fail_path = cache_dir.join(format!("{}.fail", key));
 
     if let Ok(bytes) = fs::read(&png_path).await
-        && !bytes.is_empty() {
-            return Response::builder()
-                .header(header::CONTENT_TYPE, "image/png")
-                .header(header::CACHE_CONTROL, "public, max-age=86400")
-                .body(Body::from(bytes))
-                .unwrap();
-        }
+        && !bytes.is_empty()
+    {
+        return Response::builder()
+            .header(header::CONTENT_TYPE, "image/png")
+            .header(header::CACHE_CONTROL, "public, max-age=86400")
+            .body(Body::from(bytes))
+            .unwrap();
+    }
     if fs::try_exists(&fail_path).await.unwrap_or(false) {
         return StatusCode::NOT_FOUND.into_response();
     }
@@ -958,29 +961,30 @@ pub(crate) async fn api_social_icon(Query(q): Query<SocialIconQuery>) -> Respons
             {
                 let low = tag.to_lowercase();
                 if low.contains("icon")
-                    && let Some(pos) = low.find("href=") {
-                        let rest = &tag[pos + 5..];
-                        let quote = rest.chars().next().unwrap_or('"');
-                        let href = if quote == '"' || quote == '\'' {
-                            rest[1..].split(quote).next().unwrap_or("")
+                    && let Some(pos) = low.find("href=")
+                {
+                    let rest = &tag[pos + 5..];
+                    let quote = rest.chars().next().unwrap_or('"');
+                    let href = if quote == '"' || quote == '\'' {
+                        rest[1..].split(quote).next().unwrap_or("")
+                    } else {
+                        rest.split_whitespace().next().unwrap_or("")
+                    };
+                    if !href.is_empty() {
+                        let icon_url = if href.starts_with("//") {
+                            format!("{}:{}", scheme, href)
+                        } else if href.contains("://") {
+                            href.to_string()
+                        } else if href.starts_with('/') {
+                            format!("{}{}", origin, href)
                         } else {
-                            rest.split_whitespace().next().unwrap_or("")
+                            format!("{}/{}", origin, href)
                         };
-                        if !href.is_empty() {
-                            let icon_url = if href.starts_with("//") {
-                                format!("{}:{}", scheme, href)
-                            } else if href.contains("://") {
-                                href.to_string()
-                            } else if href.starts_with('/') {
-                                format!("{}{}", origin, href)
-                            } else {
-                                format!("{}/{}", origin, href)
-                            };
-                            if let Some(bytes) = try_fetch(&icon_url).and_then(|b| to_m3_png(&b)) {
-                                return Some(bytes);
-                            }
+                        if let Some(bytes) = try_fetch(&icon_url).and_then(|b| to_m3_png(&b)) {
+                            return Some(bytes);
                         }
                     }
+                }
             }
         }
         None

@@ -15,8 +15,8 @@ use super::theme::{
 use super::widgets::{
     ButtonVariant, IconKind, draw_config_section, draw_hue_slider, draw_m3_badge,
     draw_m3_external_link_button, draw_m3_filter_chip, draw_m3_icon_button, draw_m3_pill_button,
-    draw_m3_search_box, draw_m3_segmented, draw_m3_switch, draw_m3_text_input,
-    draw_m3_toggle_pill, draw_tick_slider, terminal_log_color_for,
+    draw_m3_search_box, draw_m3_segmented, draw_m3_switch, draw_m3_text_input, draw_m3_toggle_pill,
+    draw_tick_slider, terminal_log_color_for,
 };
 use super::{
     GITHUB_ISSUES_NEW_URL, GITHUB_REPO_URL, LogLevelFilter, SanctuaryGuiApp, SettingsSubTab,
@@ -1028,10 +1028,10 @@ impl SanctuaryGuiApp {
                                 32.0,
                             )
                             .clicked()
-                            {
-                                let _ = self.browser_cmd_tx.send(BrowserCommand::Stop);
-                                self.browser_texture = None;
-                            }
+                        {
+                            let _ = self.browser_cmd_tx.send(BrowserCommand::Stop);
+                            self.browser_texture = None;
+                        }
                     } else if draw_m3_pill_button(
                         ui,
                         p,

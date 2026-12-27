@@ -28,11 +28,11 @@ use webrtc::interceptor::registry::Registry;
 use webrtc::peer_connection::configuration::RTCConfiguration;
 use webrtc::peer_connection::sdp::session_description::RTCSessionDescription;
 use webrtc::rtp::packet::Packet as RtpPacket;
+use webrtc::rtp_transceiver::RTCRtpTransceiverInit;
 use webrtc::rtp_transceiver::rtp_codec::{
     RTCRtpCodecCapability, RTCRtpCodecParameters, RTPCodecType,
 };
 use webrtc::rtp_transceiver::rtp_transceiver_direction::RTCRtpTransceiverDirection;
-use webrtc::rtp_transceiver::RTCRtpTransceiverInit;
 use webrtc::stun::agent::TransactionId;
 use webrtc::stun::attributes::ATTR_USERNAME;
 use webrtc::stun::fingerprint::FINGERPRINT;
@@ -46,10 +46,7 @@ use webrtc::util::Conn;
 use webrtc::util::vnet::net::{Net, NetConfig};
 use webrtc::util::vnet::router::{Router, RouterConfig};
 
-async fn build_vnet_pair(
-    cidr: &str,
-    ips: &[&str],
-) -> (Arc<Mutex<Router>>, Vec<Arc<Net>>) {
+async fn build_vnet_pair(cidr: &str, ips: &[&str]) -> (Arc<Mutex<Router>>, Vec<Arc<Net>>) {
     let router = Arc::new(Mutex::new(
         Router::new(RouterConfig {
             cidr: cidr.to_owned(),
@@ -93,9 +90,10 @@ async fn gather_candidates_sync(agent: &Arc<Agent>) {
         let tx = Arc::clone(&done_tx);
         Box::pin(async move {
             if cand.is_none()
-                && let Some(ch) = tx.lock().await.take() {
-                    let _ = ch.send(()).await;
-                }
+                && let Some(ch) = tx.lock().await.take()
+            {
+                let _ = ch.send(()).await;
+            }
         })
     }));
     agent.gather_candidates().expect("gather_candidates");
@@ -149,7 +147,9 @@ async fn vnet_ipv6_prflx_inherits_udp6_and_updates_last_received() {
     for c in server_cands {
         let remote = Arc::new(unmarshal_candidate(&c.marshal()).expect("unmarshal server cand"));
         client_agent
-            .add_remote_candidate(&(remote as Arc<dyn webrtc::ice::candidate::Candidate + Send + Sync>))
+            .add_remote_candidate(
+                &(remote as Arc<dyn webrtc::ice::candidate::Candidate + Send + Sync>),
+            )
             .expect("add server cand to client");
     }
 
@@ -265,7 +265,9 @@ async fn vnet_controlled_agent_switches_selected_pair_on_renomination() {
     for c in &server_cands {
         let remote = Arc::new(unmarshal_candidate(&c.marshal()).expect("unmarshal server cand"));
         client_a
-            .add_remote_candidate(&(remote as Arc<dyn webrtc::ice::candidate::Candidate + Send + Sync>))
+            .add_remote_candidate(
+                &(remote as Arc<dyn webrtc::ice::candidate::Candidate + Send + Sync>),
+            )
             .expect("add server cand");
     }
 
@@ -342,7 +344,8 @@ async fn vnet_controlled_agent_switches_selected_pair_on_renomination() {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
     while tokio::time::Instant::now() < deadline {
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-        let Ok(Ok((n, src))) = tokio::time::timeout(remaining, sock_b.recv_from(&mut recv_buf)).await
+        let Ok(Ok((n, src))) =
+            tokio::time::timeout(remaining, sock_b.recv_from(&mut recv_buf)).await
         else {
             break;
         };
@@ -392,10 +395,11 @@ async fn vnet_controlled_agent_switches_selected_pair_on_renomination() {
     let mut switched = false;
     for _ in 0..30 {
         if let Some(pair) = server_agent.get_selected_candidate_pair()
-            && pair.remote.address() == "192.168.50.3" {
-                switched = true;
-                break;
-            }
+            && pair.remote.address() == "192.168.50.3"
+        {
+            switched = true;
+            break;
+        }
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
     assert!(
@@ -440,8 +444,8 @@ async fn vnet_whep_prflx_dtls_srtp_delivers_h264_rtp_without_os_sockets() {
             RTPCodecType::Video,
         )
         .expect("register H264");
-        let reg = register_default_interceptors(Registry::new(), &mut me)
-            .expect("register interceptors");
+        let reg =
+            register_default_interceptors(Registry::new(), &mut me).expect("register interceptors");
         let mut se = SettingEngine::default();
         se.set_network_types(vec![NetworkType::Udp4]);
         se.set_ice_multicast_dns_mode(MulticastDnsMode::Disabled);

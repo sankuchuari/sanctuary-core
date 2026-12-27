@@ -6,8 +6,8 @@ use super::theme::{
     font_regular, hsl, lerp_color, m3_card,
 };
 use egui::{
-    Align, Align2, Color32, CursorIcon, Frame, Layout, Margin, Pos2, Rect, Response,
-    RichText, Rounding, Sense, Shape, Stroke, TextEdit, Ui, Vec2, epaint::Mesh,
+    Align, Align2, Color32, CursorIcon, Frame, Layout, Margin, Pos2, Rect, Response, RichText,
+    Rounding, Sense, Shape, Stroke, TextEdit, Ui, Vec2, epaint::Mesh,
 };
 
 pub(super) fn draw_m3_text_input(
@@ -395,7 +395,13 @@ pub(crate) fn draw_m3_badge(ui: &mut Ui, p: &M3Palette, text: &str) {
 }
 
 /// M3 圆角胶囊搜索框（统一 32px 高度，带放大镜图标与一键清空）。
-pub(super) fn draw_m3_search_box(ui: &mut Ui, p: &M3Palette, query: &mut String, hint: &str, width: f32) {
+pub(super) fn draw_m3_search_box(
+    ui: &mut Ui,
+    p: &M3Palette,
+    query: &mut String,
+    hint: &str,
+    width: f32,
+) {
     let height = 32.0;
     Frame::none()
         .fill(p.surface)
@@ -737,11 +743,12 @@ pub(super) fn draw_hue_slider(ui: &mut Ui, hue: &mut f32, width: f32) -> Respons
     resp = resp.on_hover_cursor(CursorIcon::PointingHand);
 
     if (resp.dragged() || resp.clicked())
-        && let Some(pos) = resp.interact_pointer_pos() {
-            let t = ((pos.x - (rect.left() + 12.0)) / (rect.width() - 24.0)).clamp(0.0, 1.0);
-            *hue = (t * 360.0).round().clamp(0.0, 360.0);
-            resp.mark_changed();
-        }
+        && let Some(pos) = resp.interact_pointer_pos()
+    {
+        let t = ((pos.x - (rect.left() + 12.0)) / (rect.width() - 24.0)).clamp(0.0, 1.0);
+        *hue = (t * 360.0).round().clamp(0.0, 360.0);
+        resp.mark_changed();
+    }
 
     let painter = ui.painter();
     let track = Rect::from_min_max(
@@ -815,14 +822,15 @@ pub(super) fn draw_tick_slider(
     let track_y = rect.top() + 13.0;
 
     if (resp.dragged() || resp.clicked())
-        && let Some(pos) = resp.interact_pointer_pos() {
-            let t = ((pos.x - track_left) / (track_right - track_left)).clamp(0.0, 1.0);
-            let snapped = (min + t * (max - min)).round().clamp(min, max);
-            if (*value - snapped).abs() > f32::EPSILON {
-                *value = snapped;
-                resp.mark_changed();
-            }
+        && let Some(pos) = resp.interact_pointer_pos()
+    {
+        let t = ((pos.x - track_left) / (track_right - track_left)).clamp(0.0, 1.0);
+        let snapped = (min + t * (max - min)).round().clamp(min, max);
+        if (*value - snapped).abs() > f32::EPSILON {
+            *value = snapped;
+            resp.mark_changed();
         }
+    }
 
     let painter = ui.painter();
     let t = ((*value - min) / (max - min)).clamp(0.0, 1.0);
@@ -1009,7 +1017,12 @@ pub(super) fn paint_info_icon(painter: &egui::Painter, center: Pos2, size: f32, 
 }
 
 /// 侧栏左下角日 / 夜间圆点切换按钮（太阳 ↔ 弯月平滑形变）。
-pub(super) fn draw_theme_orb_button(ui: &mut Ui, p: &M3Palette, is_dark: bool, is_zh: bool) -> Response {
+pub(super) fn draw_theme_orb_button(
+    ui: &mut Ui,
+    p: &M3Palette,
+    is_dark: bool,
+    is_zh: bool,
+) -> Response {
     let size = 38.0;
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
     let tip = match (is_dark, is_zh) {
@@ -1086,4 +1099,3 @@ pub(super) fn draw_theme_orb_button(ui: &mut Ui, p: &M3Palette, is_dark: bool, i
 
     resp
 }
-

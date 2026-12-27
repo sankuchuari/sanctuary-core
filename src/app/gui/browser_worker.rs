@@ -3,7 +3,6 @@
 use super::StatusNotice;
 use std::time::Duration;
 
-
 pub(super) enum BrowserCommand {
     Start(Option<String>),
     Stop,

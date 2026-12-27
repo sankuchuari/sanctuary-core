@@ -22,11 +22,9 @@ pub const HUE_PRESETS: &[(&str, f32)] = &[
     ("深海靛", 238.0),
 ];
 
-
 /// 内置开源等宽字体（Google Roboto Mono，SIL OFL 1.1），零外部运行时依赖。
 const EMBEDDED_MONO_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/RobotoMono-Regular.ttf");
 const EMBEDDED_MONO_BOLD: &[u8] = include_bytes!("../../../assets/fonts/RobotoMono-Bold.ttf");
-
 
 /// 中等字重字体族名称（用于标题、按钮标签与激活态导航项）。
 const FONT_MEDIUM: &str = "medium";
@@ -49,7 +47,6 @@ pub(crate) fn font_mono(size: f32) -> FontId {
 pub(super) fn font_mono_bold(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name(Arc::from(FONT_MONO_BOLD)))
 }
-
 
 /// Material 3 动态色板（支持日/夜间全局平滑渐变插值）。
 #[derive(Debug, Clone, Copy)]
@@ -238,14 +235,24 @@ pub(super) fn scale_alpha(color: Color32, factor: f32) -> Color32 {
 }
 
 /// 为按钮悬停与按压提供平滑的渐暗/渐亮过渡系数（hover 0.16s, press 0.10s）。
-pub(super) fn animate_button_state(ctx: &Context, id: egui::Id, hovered: bool, pressed: bool) -> (f32, f32) {
+pub(super) fn animate_button_state(
+    ctx: &Context,
+    id: egui::Id,
+    hovered: bool,
+    pressed: bool,
+) -> (f32, f32) {
     let hover_t = ctx.animate_bool_with_time(id.with("hover_fade"), hovered, 0.16);
     let press_t = ctx.animate_bool_with_time(id.with("press_fade"), pressed, 0.10);
     (hover_t, press_t)
 }
 
 /// 将平滑插值后的悬停/按压状态层叠加到底色上（兼容透明底色）。
-pub(super) fn apply_animated_state(base: Color32, p: &M3Palette, hover_t: f32, press_t: f32) -> Color32 {
+pub(super) fn apply_animated_state(
+    base: Color32,
+    p: &M3Palette,
+    hover_t: f32,
+    press_t: f32,
+) -> Color32 {
     let hover_layer = p.state_hover();
     let press_layer = p.state_press();
     if base == Color32::TRANSPARENT {
@@ -393,7 +400,9 @@ fn find_ttc_face_index(data: &[u8], target_postscript: &str) -> Option<u32> {
             let raw = &data[start..end];
             let ps_name = if pid == 0 || pid == 3 {
                 let u16s: Vec<u16> = raw
-                    .as_chunks::<2>().0.iter()
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
                     .map(|c| u16::from_be_bytes([c[0], c[1]]))
                     .collect();
                 String::from_utf16_lossy(&u16s)
@@ -458,23 +467,24 @@ pub(crate) fn install_cjk_fonts(ctx: &Context) {
 
     // 1. macOS 优先加载 PingFang SC Regular + Medium（精准定位 TTC 子字体索引）
     if let Some(pf_path) = find_macos_pingfang_path()
-        && let Ok(bytes) = std::fs::read(&pf_path) {
-            let shared: Arc<[u8]> = Arc::from(bytes);
-            if let Some(reg_idx) = find_ttc_face_index(&shared, "PingFangSC-Regular") {
-                let mut reg = FontData::from_owned(shared.to_vec());
-                reg.index = reg_idx;
-                fonts.font_data.insert("cjk_regular".to_owned(), reg);
-                loaded_regular = true;
-            }
-            if let Some(med_idx) = find_ttc_face_index(&shared, "PingFangSC-Medium")
-                .or_else(|| find_ttc_face_index(&shared, "PingFangSC-Semibold"))
-            {
-                let mut med = FontData::from_owned(shared.to_vec());
-                med.index = med_idx;
-                fonts.font_data.insert("cjk_medium".to_owned(), med);
-                loaded_medium = true;
-            }
+        && let Ok(bytes) = std::fs::read(&pf_path)
+    {
+        let shared: Arc<[u8]> = Arc::from(bytes);
+        if let Some(reg_idx) = find_ttc_face_index(&shared, "PingFangSC-Regular") {
+            let mut reg = FontData::from_owned(shared.to_vec());
+            reg.index = reg_idx;
+            fonts.font_data.insert("cjk_regular".to_owned(), reg);
+            loaded_regular = true;
         }
+        if let Some(med_idx) = find_ttc_face_index(&shared, "PingFangSC-Medium")
+            .or_else(|| find_ttc_face_index(&shared, "PingFangSC-Semibold"))
+        {
+            let mut med = FontData::from_owned(shared.to_vec());
+            med.index = med_idx;
+            fonts.font_data.insert("cjk_medium".to_owned(), med);
+            loaded_medium = true;
+        }
+    }
 
     // 2. 其他平台或回退字体探测
     if !loaded_regular {
@@ -501,9 +511,10 @@ pub(crate) fn install_cjk_fonts(ctx: &Context) {
             if let Ok(bytes) = std::fs::read(path) {
                 let mut fd = FontData::from_owned(bytes);
                 if let Some(ps) = target_ps
-                    && let Some(idx) = find_ttc_face_index(&fd.font, ps) {
-                        fd.index = idx;
-                    }
+                    && let Some(idx) = find_ttc_face_index(&fd.font, ps)
+                {
+                    fd.index = idx;
+                }
                 fonts.font_data.insert("cjk_regular".to_owned(), fd);
                 loaded_regular = true;
                 break;
@@ -529,9 +540,10 @@ pub(crate) fn install_cjk_fonts(ctx: &Context) {
             if let Ok(bytes) = std::fs::read(path) {
                 let mut fd = FontData::from_owned(bytes);
                 if let Some(ps) = target_ps
-                    && let Some(idx) = find_ttc_face_index(&fd.font, ps) {
-                        fd.index = idx;
-                    }
+                    && let Some(idx) = find_ttc_face_index(&fd.font, ps)
+                {
+                    fd.index = idx;
+                }
                 fonts.font_data.insert("cjk_medium".to_owned(), fd);
                 loaded_medium = true;
                 break;

@@ -16,22 +16,23 @@ pub(super) fn extract_diary_title_and_summary(markdown: &str) -> (String, String
     let mut body = normalized.as_str();
 
     if let Some(rest) = trimmed.strip_prefix("---\n")
-        && let Some(end_idx) = rest.find("\n---") {
-            let yaml_block = &rest[..end_idx];
-            body = &rest[end_idx + 4..];
-            for line in yaml_block.lines().map(str::trim) {
-                if let Some((k, v)) = line.split_once(':') {
-                    let val = v.trim().trim_matches('"').trim_matches('\'');
-                    match k.trim() {
-                        "title" if !val.is_empty() => title = val.chars().take(60).collect(),
-                        "description" | "summary" if !val.is_empty() && summary.is_empty() => {
-                            summary = val.chars().take(120).collect();
-                        }
-                        _ => {}
+        && let Some(end_idx) = rest.find("\n---")
+    {
+        let yaml_block = &rest[..end_idx];
+        body = &rest[end_idx + 4..];
+        for line in yaml_block.lines().map(str::trim) {
+            if let Some((k, v)) = line.split_once(':') {
+                let val = v.trim().trim_matches('"').trim_matches('\'');
+                match k.trim() {
+                    "title" if !val.is_empty() => title = val.chars().take(60).collect(),
+                    "description" | "summary" if !val.is_empty() && summary.is_empty() => {
+                        summary = val.chars().take(120).collect();
                     }
+                    _ => {}
                 }
             }
         }
+    }
 
     if title.is_empty() || summary.is_empty() {
         let mut summary_lines = Vec::new();

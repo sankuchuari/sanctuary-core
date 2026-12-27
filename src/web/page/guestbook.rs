@@ -31,7 +31,8 @@ pub async fn guestbook_page(State(state): State<AppState>, headers: HeaderMap) -
     };
 
     let list_html = if entries.is_empty() {
-        r#"<section class="m3-card empty-meteor is-narrow">这里只有流星划过～✨</section>"#.to_string()
+        r#"<section class="m3-card empty-meteor is-narrow">这里只有流星划过～✨</section>"#
+            .to_string()
     } else {
         entries
             .iter()

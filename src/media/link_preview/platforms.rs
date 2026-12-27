@@ -73,71 +73,78 @@ pub(super) fn parse_bilibili_video(orig_url: &str, final_url: &str) -> LinkPrevi
             &["api", "bilibili", "com"],
             &format!("/x/web-interface/view?bvid={}", bvid),
         ))
-    } else { extract_aid(final_url).map(|aid| https_url_labels(
-            &["api", "bilibili", "com"],
-            &format!("/x/web-interface/view?aid={}", aid),
-        )) };
+    } else {
+        extract_aid(final_url).map(|aid| {
+            https_url_labels(
+                &["api", "bilibili", "com"],
+                &format!("/x/web-interface/view?aid={}", aid),
+            )
+        })
+    };
 
     if let Some(endpoint) = api_url
         && let Some(json) = curl_fetch_json(&endpoint, Some(&bili_ref), &[])
-            && let Some(v) = json.get("data") {
-                data.title = v
-                    .get("title")
-                    .and_then(|x| x.as_str())
-                    .unwrap_or("")
-                    .trim()
-                    .to_string();
-                data.description =
-                    truncate_chars(v.get("desc").and_then(|x| x.as_str()).unwrap_or(""), 120);
-                let pic = normalize_remote_url(
-                    v.get("pic").and_then(|x| x.as_str()).unwrap_or(""),
-                    final_url,
-                );
-                if !pic.is_empty() {
-                    data.cover_image = cache_remote_image(&pic, Some(&bili_ref));
-                }
-                if let Some(owner) = v.get("owner") {
-                    data.author_name = owner
-                        .get("name")
-                        .and_then(|x| x.as_str())
-                        .unwrap_or("")
-                        .trim()
-                        .to_string();
-                    let face = normalize_remote_url(
-                        owner.get("face").and_then(|x| x.as_str()).unwrap_or(""),
-                        final_url,
-                    );
-                    if !face.is_empty() {
-                        data.author_avatar = cache_remote_image(&face, Some(&bili_ref));
-                    }
-                    if let Some(mid) = owner.get("mid").and_then(|x| x.as_i64())
-                        && let Some(f) = fetch_bilibili_followers(mid) {
-                            data.followers_text = format_cn_followers(f);
-                        }
-                }
+        && let Some(v) = json.get("data")
+    {
+        data.title = v
+            .get("title")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        data.description =
+            truncate_chars(v.get("desc").and_then(|x| x.as_str()).unwrap_or(""), 120);
+        let pic = normalize_remote_url(
+            v.get("pic").and_then(|x| x.as_str()).unwrap_or(""),
+            final_url,
+        );
+        if !pic.is_empty() {
+            data.cover_image = cache_remote_image(&pic, Some(&bili_ref));
+        }
+        if let Some(owner) = v.get("owner") {
+            data.author_name = owner
+                .get("name")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let face = normalize_remote_url(
+                owner.get("face").and_then(|x| x.as_str()).unwrap_or(""),
+                final_url,
+            );
+            if !face.is_empty() {
+                data.author_avatar = cache_remote_image(&face, Some(&bili_ref));
             }
-
-    if (data.title.is_empty() || data.cover_image.is_empty())
-        && let Some(html) = curl_fetch_text(final_url, Some(&bili_ref), 512 * 1024) {
-            let meta = extract_html_meta(&html);
-            if data.title.is_empty() {
-                data.title = meta
-                    .title
-                    .trim_end_matches("_哔哩哔哩_bilibili")
-                    .trim()
-                    .to_string();
-            }
-            if data.description.is_empty() {
-                data.description = truncate_chars(&meta.description, 120);
-            }
-            if data.cover_image.is_empty() && !meta.image.is_empty() {
-                let pic = normalize_remote_url(&meta.image, final_url);
-                data.cover_image = cache_remote_image(&pic, Some(&bili_ref));
-            }
-            if data.author_name.is_empty() && !meta.author.is_empty() {
-                data.author_name = meta.author;
+            if let Some(mid) = owner.get("mid").and_then(|x| x.as_i64())
+                && let Some(f) = fetch_bilibili_followers(mid)
+            {
+                data.followers_text = format_cn_followers(f);
             }
         }
+    }
+
+    if (data.title.is_empty() || data.cover_image.is_empty())
+        && let Some(html) = curl_fetch_text(final_url, Some(&bili_ref), 512 * 1024)
+    {
+        let meta = extract_html_meta(&html);
+        if data.title.is_empty() {
+            data.title = meta
+                .title
+                .trim_end_matches("_哔哩哔哩_bilibili")
+                .trim()
+                .to_string();
+        }
+        if data.description.is_empty() {
+            data.description = truncate_chars(&meta.description, 120);
+        }
+        if data.cover_image.is_empty() && !meta.image.is_empty() {
+            let pic = normalize_remote_url(&meta.image, final_url);
+            data.cover_image = cache_remote_image(&pic, Some(&bili_ref));
+        }
+        if data.author_name.is_empty() && !meta.author.is_empty() {
+            data.author_name = meta.author;
+        }
+    }
 
     if data.title.is_empty() {
         data.title = "哔哩哔哩视频".to_string();
@@ -164,57 +171,60 @@ pub(super) fn parse_bilibili_profile(orig_url: &str, final_url: &str) -> LinkPre
         );
         if let Some(json) = curl_fetch_json(&card_url, Some(&bili_ref), &[])
             && let Some(d) = json.get("data")
-                && let Some(card) = d.get("card") {
-                    let name = card
-                        .get("name")
-                        .and_then(|x| x.as_str())
-                        .unwrap_or("")
-                        .trim();
-                    if !name.is_empty() {
-                        data.author_name = name.to_string();
-                        data.title = format!("{}的个人空间", name);
-                    }
-                    let face = normalize_remote_url(
-                        card.get("face").and_then(|x| x.as_str()).unwrap_or(""),
-                        final_url,
-                    );
-                    if !face.is_empty() {
-                        data.cover_image = cache_remote_image(&face, Some(&bili_ref));
-                        data.author_avatar = data.cover_image.clone();
-                    }
-                    let fans = card
-                        .get("fans")
-                        .and_then(|x| x.as_i64())
-                        .or_else(|| d.get("follower").and_then(|x| x.as_i64()));
-                    if let Some(f) = fans {
-                        data.followers_text = format_cn_followers(f);
-                    }
-                }
+            && let Some(card) = d.get("card")
+        {
+            let name = card
+                .get("name")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .trim();
+            if !name.is_empty() {
+                data.author_name = name.to_string();
+                data.title = format!("{}的个人空间", name);
+            }
+            let face = normalize_remote_url(
+                card.get("face").and_then(|x| x.as_str()).unwrap_or(""),
+                final_url,
+            );
+            if !face.is_empty() {
+                data.cover_image = cache_remote_image(&face, Some(&bili_ref));
+                data.author_avatar = data.cover_image.clone();
+            }
+            let fans = card
+                .get("fans")
+                .and_then(|x| x.as_i64())
+                .or_else(|| d.get("follower").and_then(|x| x.as_i64()));
+            if let Some(f) = fans {
+                data.followers_text = format_cn_followers(f);
+            }
+        }
         if data.followers_text.is_empty()
             && let Ok(mid) = mid_str.parse::<i64>()
-                && let Some(f) = fetch_bilibili_followers(mid) {
-                    data.followers_text = format_cn_followers(f);
-                }
+            && let Some(f) = fetch_bilibili_followers(mid)
+        {
+            data.followers_text = format_cn_followers(f);
+        }
     }
 
     if data.title.is_empty()
-        && let Some(html) = curl_fetch_text(final_url, Some(&bili_ref), 256 * 1024) {
-            let meta = extract_html_meta(&html);
-            let clean = meta
-                .title
-                .trim_end_matches(" - 哔哩哔哩")
-                .trim_end_matches("_哔哩哔哩_bilibili")
-                .trim()
-                .to_string();
-            if !clean.is_empty() {
-                data.title = clean;
-            }
-            if data.cover_image.is_empty() && !meta.image.is_empty() {
-                let pic = normalize_remote_url(&meta.image, final_url);
-                data.cover_image = cache_remote_image(&pic, Some(&bili_ref));
-                data.author_avatar = data.cover_image.clone();
-            }
+        && let Some(html) = curl_fetch_text(final_url, Some(&bili_ref), 256 * 1024)
+    {
+        let meta = extract_html_meta(&html);
+        let clean = meta
+            .title
+            .trim_end_matches(" - 哔哩哔哩")
+            .trim_end_matches("_哔哩哔哩_bilibili")
+            .trim()
+            .to_string();
+        if !clean.is_empty() {
+            data.title = clean;
         }
+        if data.cover_image.is_empty() && !meta.image.is_empty() {
+            let pic = normalize_remote_url(&meta.image, final_url);
+            data.cover_image = cache_remote_image(&pic, Some(&bili_ref));
+            data.author_avatar = data.cover_image.clone();
+        }
+    }
 
     if data.title.is_empty() {
         data.title = "哔哩哔哩个人空间".to_string();
@@ -312,40 +322,41 @@ pub(super) fn parse_music(orig_url: &str, final_url: &str) -> LinkPreviewData {
     };
 
     if (data.title.is_empty() || data.cover_image.is_empty() || data.author_name.is_empty())
-        && let Some(html) = curl_fetch_text(&fetch_target, None, 512 * 1024) {
-            let meta = extract_html_meta(&html);
-            let (song, artist) = split_song_and_artist(&meta.title);
-            if data.title.is_empty() && !song.is_empty() {
-                data.title = song;
-            }
-            if data.author_name.is_empty() {
-                if !artist.is_empty() {
-                    data.author_name = artist;
-                } else if !meta.author.is_empty() {
-                    data.author_name = meta.author;
-                } else if !meta.description.is_empty() {
-                    if let Some(after) = meta.description.strip_prefix("歌手：") {
-                        let a = after
-                            .split(['。', '，', '.', ','])
-                            .next()
-                            .unwrap_or("")
-                            .trim();
-                        if !a.is_empty() {
-                            data.author_name = a.to_string();
-                        }
-                    } else if let Some((_, after)) = meta.description.split_once("·") {
-                        let a = after.split(['·', '|']).next().unwrap_or("").trim();
-                        if !a.is_empty() {
-                            data.author_name = a.to_string();
-                        }
+        && let Some(html) = curl_fetch_text(&fetch_target, None, 512 * 1024)
+    {
+        let meta = extract_html_meta(&html);
+        let (song, artist) = split_song_and_artist(&meta.title);
+        if data.title.is_empty() && !song.is_empty() {
+            data.title = song;
+        }
+        if data.author_name.is_empty() {
+            if !artist.is_empty() {
+                data.author_name = artist;
+            } else if !meta.author.is_empty() {
+                data.author_name = meta.author;
+            } else if !meta.description.is_empty() {
+                if let Some(after) = meta.description.strip_prefix("歌手：") {
+                    let a = after
+                        .split(['。', '，', '.', ','])
+                        .next()
+                        .unwrap_or("")
+                        .trim();
+                    if !a.is_empty() {
+                        data.author_name = a.to_string();
+                    }
+                } else if let Some((_, after)) = meta.description.split_once("·") {
+                    let a = after.split(['·', '|']).next().unwrap_or("").trim();
+                    if !a.is_empty() {
+                        data.author_name = a.to_string();
                     }
                 }
             }
-            if data.cover_image.is_empty() && !meta.image.is_empty() {
-                let pic = normalize_remote_url(&meta.image, &fetch_target);
-                data.cover_image = cache_remote_image(&pic, None);
-            }
         }
+        if data.cover_image.is_empty() && !meta.image.is_empty() {
+            let pic = normalize_remote_url(&meta.image, &fetch_target);
+            data.cover_image = cache_remote_image(&pic, None);
+        }
+    }
 
     if data.title.is_empty() {
         data.title = label.to_string();
@@ -402,13 +413,13 @@ pub(super) fn parse_x_post(orig_url: &str, final_url: &str) -> LinkPreviewData {
     };
 
     if let Some((_, path)) = extract_host_and_path(final_url)
-        && let Some(first_seg) = path.split('/').find(|s| !s.is_empty()) {
-            let clean = first_seg.split('?').next().unwrap_or(first_seg);
-            if !clean.is_empty() && !matches!(clean, "i" | "home" | "explore" | "search" | "intent")
-            {
-                data.author_handle = format!("@{}", clean);
-            }
+        && let Some(first_seg) = path.split('/').find(|s| !s.is_empty())
+    {
+        let clean = first_seg.split('?').next().unwrap_or(first_seg);
+        if !clean.is_empty() && !matches!(clean, "i" | "home" | "explore" | "search" | "intent") {
+            data.author_handle = format!("@{}", clean);
         }
+    }
 
     let oembed_url = https_url_labels(
         &["publish", "twitter", "com"],
@@ -423,38 +434,41 @@ pub(super) fn parse_x_post(orig_url: &str, final_url: &str) -> LinkPreviewData {
         }
         if let Some(author_url) = json.get("author_url").and_then(|x| x.as_str())
             && let Some(h) = author_url.trim_end_matches('/').rsplit('/').next()
-                && !h.is_empty() {
-                    data.author_handle = format!("@{}", h);
-                }
+            && !h.is_empty()
+        {
+            data.author_handle = format!("@{}", h);
+        }
         if let Some(embed_html) = json.get("html").and_then(|x| x.as_str()) {
             let low = embed_html.to_ascii_lowercase();
             if let Some(p_start) = low.find("<p")
-                && let Some(gt) = low[p_start..].find('>') {
-                    let body_start = p_start + gt + 1;
-                    if let Some(p_end) = low[body_start..].find("</p>") {
-                        data.description = truncate_chars(
-                            &strip_html_tags(&embed_html[body_start..body_start + p_end]),
-                            280,
-                        );
-                    }
+                && let Some(gt) = low[p_start..].find('>')
+            {
+                let body_start = p_start + gt + 1;
+                if let Some(p_end) = low[body_start..].find("</p>") {
+                    data.description = truncate_chars(
+                        &strip_html_tags(&embed_html[body_start..body_start + p_end]),
+                        280,
+                    );
                 }
+            }
         }
     }
 
     if (data.description.is_empty() || data.author_name.is_empty())
-        && let Some(html) = curl_fetch_text(final_url, None, 384 * 1024) {
-            let meta = extract_html_meta(&html);
-            if data.author_name.is_empty() && !meta.title.is_empty() {
-                data.author_name = meta.title.trim_end_matches(" / X").trim().to_string();
-            }
-            if data.description.is_empty() && !meta.description.is_empty() {
-                data.description = truncate_chars(&meta.description, 280);
-            }
-            if data.cover_image.is_empty() && !meta.image.is_empty() {
-                let pic = normalize_remote_url(&meta.image, final_url);
-                data.cover_image = cache_remote_image(&pic, None);
-            }
+        && let Some(html) = curl_fetch_text(final_url, None, 384 * 1024)
+    {
+        let meta = extract_html_meta(&html);
+        if data.author_name.is_empty() && !meta.title.is_empty() {
+            data.author_name = meta.title.trim_end_matches(" / X").trim().to_string();
         }
+        if data.description.is_empty() && !meta.description.is_empty() {
+            data.description = truncate_chars(&meta.description, 280);
+        }
+        if data.cover_image.is_empty() && !meta.image.is_empty() {
+            let pic = normalize_remote_url(&meta.image, final_url);
+            data.cover_image = cache_remote_image(&pic, None);
+        }
+    }
 
     if data.author_name.is_empty() {
         data.author_name = if data.author_handle.is_empty() {
@@ -532,22 +546,24 @@ pub(super) fn parse_youtube(orig_url: &str, final_url: &str) -> LinkPreviewData 
     }
 
     if data.cover_image.is_empty()
-        && let Some(vid) = extract_youtube_id(final_url) {
-            let thumb = https_url_labels(
-                &["i", "ytimg", "com"],
-                &format!("/vi/{}/hqdefault.jpg", vid),
-            );
-            data.cover_image = cache_remote_image(&thumb, None);
-        }
+        && let Some(vid) = extract_youtube_id(final_url)
+    {
+        let thumb = https_url_labels(
+            &["i", "ytimg", "com"],
+            &format!("/vi/{}/hqdefault.jpg", vid),
+        );
+        data.cover_image = cache_remote_image(&thumb, None);
+    }
     if data.title.is_empty()
-        && let Some(html) = curl_fetch_text(final_url, None, 384 * 1024) {
-            let meta = extract_html_meta(&html);
-            data.title = meta.title.trim_end_matches(" - YouTube").trim().to_string();
-            if data.cover_image.is_empty() && !meta.image.is_empty() {
-                data.cover_image =
-                    cache_remote_image(&normalize_remote_url(&meta.image, final_url), None);
-            }
+        && let Some(html) = curl_fetch_text(final_url, None, 384 * 1024)
+    {
+        let meta = extract_html_meta(&html);
+        data.title = meta.title.trim_end_matches(" - YouTube").trim().to_string();
+        if data.cover_image.is_empty() && !meta.image.is_empty() {
+            data.cover_image =
+                cache_remote_image(&normalize_remote_url(&meta.image, final_url), None);
         }
+    }
     if data.title.is_empty() {
         data.title = "YouTube 视频".to_string();
     }
@@ -590,14 +606,16 @@ pub(super) fn parse_hero_video_og(
             data.cover_image = cache_remote_image(&pic, Some(final_url));
         }
     }
-    if data.author_name.is_empty() && platform == "twitch"
+    if data.author_name.is_empty()
+        && platform == "twitch"
         && let Some((_, path)) = extract_host_and_path(final_url)
-            && let Some(ch) = path.split('/').find(|s| !s.is_empty()) {
-                let clean = ch.split('?').next().unwrap_or(ch);
-                if !clean.is_empty() && clean != "videos" {
-                    data.author_name = clean.to_string();
-                }
-            }
+        && let Some(ch) = path.split('/').find(|s| !s.is_empty())
+    {
+        let clean = ch.split('?').next().unwrap_or(ch);
+        if !clean.is_empty() && clean != "videos" {
+            data.author_name = clean.to_string();
+        }
+    }
     if data.title.is_empty() {
         data.title = site_name.to_string();
     }
@@ -676,67 +694,71 @@ pub(super) fn parse_github(orig_url: &str, final_url: &str) -> LinkPreviewData {
             &format!("/repos/{}/{}", segs[0], segs[1]),
         );
         if let Some(json) = curl_fetch_json(&api_url, None, &gh_headers)
-            && let Some(full) = json.get("full_name").and_then(|x| x.as_str()) {
-                data.title = full.to_string();
-                data.description = truncate_chars(
-                    json.get("description")
-                        .and_then(|x| x.as_str())
-                        .unwrap_or(""),
-                    140,
-                );
-                if let Some(owner) = json.get("owner") {
-                    data.author_name = owner
-                        .get("login")
-                        .and_then(|x| x.as_str())
-                        .unwrap_or("")
-                        .to_string();
-                    if let Some(av) = owner.get("avatar_url").and_then(|x| x.as_str()) {
-                        data.author_avatar = cache_remote_image(av, None);
-                    }
-                }
-                if let Some(lang) = json.get("language").and_then(|x| x.as_str())
-                    && !lang.is_empty() {
-                        data.extra_meta
-                            .insert("language".to_string(), lang.to_string());
-                    }
-                if let Some(stars) = json.get("stargazers_count").and_then(|x| x.as_i64()) {
-                    data.extra_meta
-                        .insert("stars".to_string(), format_compact_num(stars));
-                }
-                if let Some(forks) = json.get("forks_count").and_then(|x| x.as_i64()) {
-                    data.extra_meta
-                        .insert("forks".to_string(), format_compact_num(forks));
+            && let Some(full) = json.get("full_name").and_then(|x| x.as_str())
+        {
+            data.title = full.to_string();
+            data.description = truncate_chars(
+                json.get("description")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or(""),
+                140,
+            );
+            if let Some(owner) = json.get("owner") {
+                data.author_name = owner
+                    .get("login")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                if let Some(av) = owner.get("avatar_url").and_then(|x| x.as_str()) {
+                    data.author_avatar = cache_remote_image(av, None);
                 }
             }
+            if let Some(lang) = json.get("language").and_then(|x| x.as_str())
+                && !lang.is_empty()
+            {
+                data.extra_meta
+                    .insert("language".to_string(), lang.to_string());
+            }
+            if let Some(stars) = json.get("stargazers_count").and_then(|x| x.as_i64()) {
+                data.extra_meta
+                    .insert("stars".to_string(), format_compact_num(stars));
+            }
+            if let Some(forks) = json.get("forks_count").and_then(|x| x.as_i64()) {
+                data.extra_meta
+                    .insert("forks".to_string(), format_compact_num(forks));
+            }
+        }
     } else if segs.len() == 1 {
         let api_url = https_url_labels(&["api", "github", "com"], &format!("/users/{}", segs[0]));
         if let Some(json) = curl_fetch_json(&api_url, None, &gh_headers)
-            && let Some(login) = json.get("login").and_then(|x| x.as_str()) {
-                let name = json.get("name").and_then(|x| x.as_str()).unwrap_or(login);
-                data.title = name.to_string();
-                data.author_name = login.to_string();
-                data.author_handle = format!("@{}", login);
-                data.description =
-                    truncate_chars(json.get("bio").and_then(|x| x.as_str()).unwrap_or(""), 140);
-                if let Some(av) = json.get("avatar_url").and_then(|x| x.as_str()) {
-                    data.author_avatar = cache_remote_image(av, None);
-                }
-                if let Some(followers) = json.get("followers").and_then(|x| x.as_i64()) {
-                    data.followers_text = format_cn_followers(followers);
-                }
+            && let Some(login) = json.get("login").and_then(|x| x.as_str())
+        {
+            let name = json.get("name").and_then(|x| x.as_str()).unwrap_or(login);
+            data.title = name.to_string();
+            data.author_name = login.to_string();
+            data.author_handle = format!("@{}", login);
+            data.description =
+                truncate_chars(json.get("bio").and_then(|x| x.as_str()).unwrap_or(""), 140);
+            if let Some(av) = json.get("avatar_url").and_then(|x| x.as_str()) {
+                data.author_avatar = cache_remote_image(av, None);
             }
+            if let Some(followers) = json.get("followers").and_then(|x| x.as_i64()) {
+                data.followers_text = format_cn_followers(followers);
+            }
+        }
     }
 
     if data.title.is_empty()
-        && let Some(html) = curl_fetch_text(final_url, None, 384 * 1024) {
-            let meta = extract_html_meta(&html);
-            data.title = meta.title.trim_end_matches(" · GitHub").trim().to_string();
-            data.description = truncate_chars(&meta.description, 140);
-            if !meta.image.is_empty() {
-                data.cover_image =
-                    cache_remote_image(&normalize_remote_url(&meta.image, final_url), None);
-            }
+        && let Some(html) = curl_fetch_text(final_url, None, 384 * 1024)
+    {
+        let meta = extract_html_meta(&html);
+        data.title = meta.title.trim_end_matches(" · GitHub").trim().to_string();
+        data.description = truncate_chars(&meta.description, 140);
+        if !meta.image.is_empty() {
+            data.cover_image =
+                cache_remote_image(&normalize_remote_url(&meta.image, final_url), None);
         }
+    }
     if data.title.is_empty() {
         data.title = if segs.len() >= 2 {
             format!("{}/{}", segs[0], segs[1])

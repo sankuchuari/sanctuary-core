@@ -101,7 +101,6 @@ pub struct LiveNetworkSnapshot {
     pub origin_relay_status: String,
 }
 
-
 #[derive(Clone, Debug)]
 pub(super) struct LiveNetworkState {
     pub(super) server_net: LivePublicNet,
@@ -228,4 +227,3 @@ pub fn format_mute_hhmmss(secs: i64) -> String {
     let sec = s % 60;
     format!("{:02}:{:02}:{:02}", h, m, sec)
 }
-

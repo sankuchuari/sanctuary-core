@@ -3,7 +3,6 @@
 //! 提供 [`LiveHub`] 状态管理、内置纯 Rust WebRTC WHEP 超低延迟分发、
 //! fMP4/WebM 分片缓存、HTTP-FLV GOP 缓存、LL-HLS 滑动窗口以及实时弹幕防刷屏。
 
-
 mod media_assembly;
 mod origin_relay;
 mod types;
@@ -120,7 +119,6 @@ pub struct LiveHub {
     /// 宿主运行时钩子。
     hooks: Arc<dyn LiveRuntimeHooks>,
 }
-
 
 impl Default for LiveHub {
     fn default() -> Self {
@@ -254,12 +252,13 @@ impl LiveHub {
             return Ok(());
         };
         if let Some(addr) = valid_ip
-            && let Some(&until) = guard.ip_muted_until.get(addr) {
-                if until > now {
-                    return Err((until, false));
-                }
-                guard.ip_muted_until.remove(addr);
+            && let Some(&until) = guard.ip_muted_until.get(addr)
+        {
+            if until > now {
+                return Err((until, false));
             }
+            guard.ip_muted_until.remove(addr);
+        }
         if !guard.timestamps.contains_key(key) && guard.timestamps.len() >= MAX_SPAM_TRACKED_KEYS {
             guard.prune_timestamps(now);
         }
@@ -401,9 +400,10 @@ impl LiveHub {
     ) -> Result<(Option<u32>, u32), (u16, String)> {
         let normalized_fps = if requested_fps >= 45 { 60 } else { 30 };
         if let Some(h) = requested_max_height
-            && !matches!(h, 480 | 720 | 1080 | 2160 | 4320) {
-                return Err((400, format!("不支持的分辨率档位: {}p", h)));
-            }
+            && !matches!(h, 480 | 720 | 1080 | 2160 | 4320)
+        {
+            return Err((400, format!("不支持的分辨率档位: {}p", h)));
+        }
         let mut cur = self.current.write().await;
         let Some(session) = cur.as_mut() else {
             return Err((404, "当前未在直播".into()));
@@ -430,12 +430,11 @@ impl LiveHub {
         session.target_max_height = effective_height;
         session.target_fps = normalized_fps;
         drop(cur);
-        if changed
-            && let Some(tx) = self.deck_quality_tx.lock().await.as_ref() {
-                self.stop_origin_relay().await;
-                self.reset_media_cache();
-                let _ = tx.send((effective_height, normalized_fps));
-            }
+        if changed && let Some(tx) = self.deck_quality_tx.lock().await.as_ref() {
+            self.stop_origin_relay().await;
+            self.reset_media_cache();
+            let _ = tx.send((effective_height, normalized_fps));
+        }
         Ok((effective_height, normalized_fps))
     }
 
@@ -594,7 +593,6 @@ impl LiveHub {
     pub async fn start(&self, title: String, stream_url: Option<String>) {
         self.start_with_tracks(title, stream_url, true, true).await;
     }
-
 
     pub async fn start_with_tracks(
         &self,
@@ -947,24 +945,22 @@ impl LiveHub {
                                     st.fmp4_moof = box_bytes;
                                 }
                             }
-                            b"mdat"
-                                if st.init_ready && !st.fmp4_moof.is_empty() => {
-                                    let is_kf =
-                                        mp4_moof_is_video_keyframe(&st.fmp4_moof) == Some(true);
-                                    if is_kf {
-                                        st.recent_clusters.clear();
-                                        st.recent_bytes = 0;
-                                    }
-                                    let mut seg = std::mem::take(&mut st.fmp4_moof);
-                                    seg.extend_from_slice(&box_bytes);
-                                    if let Some(item) = st.push_complete_segment(
-                                        seg,
-                                        MAX_CACHED_FMP4_COUNT,
-                                        &mut ready_to_broadcast,
-                                    ) {
-                                        st.push_fmp4_llhls_part(item.data, is_kf);
-                                    }
+                            b"mdat" if st.init_ready && !st.fmp4_moof.is_empty() => {
+                                let is_kf = mp4_moof_is_video_keyframe(&st.fmp4_moof) == Some(true);
+                                if is_kf {
+                                    st.recent_clusters.clear();
+                                    st.recent_bytes = 0;
                                 }
+                                let mut seg = std::mem::take(&mut st.fmp4_moof);
+                                seg.extend_from_slice(&box_bytes);
+                                if let Some(item) = st.push_complete_segment(
+                                    seg,
+                                    MAX_CACHED_FMP4_COUNT,
+                                    &mut ready_to_broadcast,
+                                ) {
+                                    st.push_fmp4_llhls_part(item.data, is_kf);
+                                }
+                            }
                             _ => {}
                         }
                     }
@@ -976,12 +972,12 @@ impl LiveHub {
                     if st.init_ready
                         && let Some(ebml_pos) =
                             find_magic(&st.pending, WEBM_CLUSTER_ID.len(), &WEBM_EBML_ID)
-                        {
-                            let tail = st.pending.split_off(ebml_pos);
-                            st.reset_keep_seq();
-                            st.container = StreamContainer::Webm;
-                            st.pending = tail;
-                        }
+                    {
+                        let tail = st.pending.split_off(ebml_pos);
+                        st.reset_keep_seq();
+                        st.container = StreamContainer::Webm;
+                        st.pending = tail;
+                    }
                     if !st.init_ready {
                         if let Some(first_cluster) = find_webm_cluster(&st.pending, 0) {
                             if first_cluster > 0 && first_cluster <= MAX_INIT_SEGMENT_BYTES {
@@ -1065,7 +1061,6 @@ impl LiveHub {
             .map(|g| g.video_seq_header.is_some() || g.audio_seq_header.is_some())
             .unwrap_or(false)
     }
-
 
     /// 获取 LL-HLS 播放列表（支持 RFC 8216bis `_HLS_msn` + `_HLS_part` 阻塞式重载）。
     pub async fn llhls_playlist(

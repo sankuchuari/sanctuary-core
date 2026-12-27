@@ -78,9 +78,10 @@ impl LimiterState {
         self.last_gc = now;
         self.entries.retain(|_, e| {
             if let Some(until) = e.banned_until
-                && now < until {
-                    return true;
-                }
+                && now < until
+            {
+                return true;
+            }
             now.duration_since(e.last_seen) < Duration::from_secs(120)
         });
         if self.entries.len() > self.max_entries {

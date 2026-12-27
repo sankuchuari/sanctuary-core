@@ -110,9 +110,10 @@ pub(crate) async fn login_submit(
             Some("new_password") => new_password = field.text().await.unwrap_or_default(),
             Some("avatar") => {
                 if let Ok(data) = field.bytes().await
-                    && !data.is_empty() {
-                        avatar_bytes = Some(data.to_vec());
-                    }
+                    && !data.is_empty()
+                {
+                    avatar_bytes = Some(data.to_vec());
+                }
             }
             _ => {}
         }
@@ -138,9 +139,9 @@ pub(crate) async fn login_submit(
         if (!old_password.is_empty() || !new_password.is_empty())
             && let Err(msg) =
                 db::update_password(&state.pool, &user.id, &old_password, &new_password).await
-            {
-                return (StatusCode::BAD_REQUEST, msg).into_response();
-            }
+        {
+            return (StatusCode::BAD_REQUEST, msg).into_response();
+        }
         if let Some(bytes) = avatar_bytes {
             match save_user_avatar(&state.pool, &user.id, &bytes).await {
                 Ok(url) => {
@@ -173,9 +174,10 @@ pub(crate) async fn login_submit(
         Ok((uid, token)) => {
             if mode == "register"
                 && let Some(bytes) = avatar_bytes
-                    && let Err((status, msg)) = save_user_avatar(&state.pool, &uid, &bytes).await {
-                        return (status, msg).into_response();
-                    }
+                && let Err((status, msg)) = save_user_avatar(&state.pool, &uid, &bytes).await
+            {
+                return (status, msg).into_response();
+            }
             let mut res = StatusCode::OK.into_response();
             let cookie_val = format!(
                 "sanctuary_session={}; Path=/; HttpOnly; SameSite=Lax{}",
@@ -248,9 +250,10 @@ async fn verify_supabase_x_token(
                 .or_else(|| val.get("error_description"))
                 .or_else(|| val.get("message"))
                 .and_then(|v| v.as_str())
-                && val.get("id").is_none() {
-                    return Err(format!("认证失败: {}", err_msg));
-                }
+                && val.get("id").is_none()
+            {
+                return Err(format!("认证失败: {}", err_msg));
+            }
 
             let supa_uid = val
                 .get("id")
@@ -312,25 +315,25 @@ async fn verify_supabase_x_token(
                                 .or_else(|| id_data.get("preferred_username"))
                                 .or_else(|| id_data.get("screen_name"))
                                 .and_then(|v| v.as_str())
-                            {
-                                screen_name = sn.trim().trim_start_matches('@').to_string();
-                            }
+                        {
+                            screen_name = sn.trim().trim_start_matches('@').to_string();
+                        }
                         if display_name.is_empty()
                             && let Some(dn) = id_data
                                 .get("full_name")
                                 .or_else(|| id_data.get("name"))
                                 .and_then(|v| v.as_str())
-                            {
-                                display_name = dn.trim().to_string();
-                            }
+                        {
+                            display_name = dn.trim().to_string();
+                        }
                         if photo_url.is_empty()
                             && let Some(pu) = id_data
                                 .get("avatar_url")
                                 .or_else(|| id_data.get("picture"))
                                 .and_then(|v| v.as_str())
-                            {
-                                photo_url = pu.trim().to_string();
-                            }
+                        {
+                            photo_url = pu.trim().to_string();
+                        }
                         break;
                     }
                 }

@@ -116,19 +116,20 @@ impl SetupWizardApp {
 
         while i < bytes.len() {
             if bytes[i] == b'`'
-                && let Some(rel_end) = text[i + 1..].find('`') {
-                    flush_buf(&mut job, &mut buf, bold);
-                    let code_str = &text[i + 1..i + 1 + rel_end];
-                    let fmt = egui::TextFormat {
-                        font_id: font_mono((font_size - 0.8).max(11.0)),
-                        color: p.primary,
-                        background: p.surface_container_high,
-                        ..Default::default()
-                    };
-                    job.append(code_str, 0.0, fmt);
-                    i = i + 1 + rel_end + 1;
-                    continue;
-                }
+                && let Some(rel_end) = text[i + 1..].find('`')
+            {
+                flush_buf(&mut job, &mut buf, bold);
+                let code_str = &text[i + 1..i + 1 + rel_end];
+                let fmt = egui::TextFormat {
+                    font_id: font_mono((font_size - 0.8).max(11.0)),
+                    color: p.primary,
+                    background: p.surface_container_high,
+                    ..Default::default()
+                };
+                job.append(code_str, 0.0, fmt);
+                i = i + 1 + rel_end + 1;
+                continue;
+            }
             if i + 1 < bytes.len() && bytes[i] == b'*' && bytes[i + 1] == b'*' {
                 flush_buf(&mut job, &mut buf, bold);
                 bold = !bold;
@@ -1122,7 +1123,8 @@ impl eframe::App for SetupWizardApp {
                     ui.add_space(6.0);
                 }
                 ui.horizontal(|ui| {
-                    if self.step > 0 && self.step < 6
+                    if self.step > 0
+                        && self.step < 6
                         && draw_m3_pill_button(
                             ui,
                             &p,
@@ -1131,10 +1133,10 @@ impl eframe::App for SetupWizardApp {
                             34.0,
                         )
                         .clicked()
-                        {
-                            self.error_banner = None;
-                            self.step -= 1;
-                        }
+                    {
+                        self.error_banner = None;
+                        self.step -= 1;
+                    }
 
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| match self.step {
                         0 => {

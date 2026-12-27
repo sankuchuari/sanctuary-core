@@ -12,7 +12,6 @@
 //!
 //! 所有磁盘写入采用原子替换（`.tmp` + 重命名）与失败自动回滚，避免中途异常留下半成品配置。
 
-
 mod cli_ui;
 mod config_ops;
 #[cfg(feature = "gui")]
@@ -102,22 +101,23 @@ pub fn detect_system_lang() -> WizardLang {
             if let Ok(out) = std::process::Command::new("defaults")
                 .args(["read", "-g", "AppleLanguages"])
                 .output()
-                && out.status.success() {
-                    let s = String::from_utf8_lossy(&out.stdout);
-                    for line in s.lines() {
-                        let t = line
-                            .trim()
-                            .trim_matches(|c| c == '"' || c == ',' || c == ' ');
-                        if t.is_empty() || t == "(" || t == ")" {
-                            continue;
-                        }
-                        return if t.to_ascii_lowercase().starts_with("zh") {
-                            WizardLang::Zh
-                        } else {
-                            WizardLang::En
-                        };
+                && out.status.success()
+            {
+                let s = String::from_utf8_lossy(&out.stdout);
+                for line in s.lines() {
+                    let t = line
+                        .trim()
+                        .trim_matches(|c| c == '"' || c == ',' || c == ' ');
+                    if t.is_empty() || t == "(" || t == ")" {
+                        continue;
                     }
+                    return if t.to_ascii_lowercase().starts_with("zh") {
+                        WizardLang::Zh
+                    } else {
+                        WizardLang::En
+                    };
                 }
+            }
         }
         WizardLang::En
     }

@@ -575,9 +575,8 @@ mod graceful_shutdown_tests {
         };
         let app = axum::Router::new().route("/ping", axum::routing::get(|| async { "pong" }));
         let (tx, rx) = tokio::sync::watch::channel(false);
-        let server_task = tokio::spawn(async move {
-            serve_http_graceful(listener, app, rx, "test-http").await
-        });
+        let server_task =
+            tokio::spawn(async move { serve_http_graceful(listener, app, rx, "test-http").await });
         let _ = tx.send(true);
         let res = tokio::time::timeout(Duration::from_secs(2), server_task)
             .await

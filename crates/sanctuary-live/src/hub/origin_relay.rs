@@ -1,7 +1,9 @@
 //! 源站兜底转封装（RTP -> fMP4 / fMP4 -> HTTP-FLV）与 FFmpeg 管道管理。
 
 use super::LiveHub;
-use super::media_assembly::{FlvByteStreamParser, H264RtpDepayloader, extract_h264_sps_pps_from_rtp};
+use super::media_assembly::{
+    FlvByteStreamParser, H264RtpDepayloader, extract_h264_sps_pps_from_rtp,
+};
 use super::types::{SRTP_KIND_AUDIO, SRTP_KIND_VIDEO};
 use crate::runtime::new_background_tokio_command;
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
@@ -55,7 +57,6 @@ impl OriginRelayFeeder {
     }
 }
 
-
 impl LiveHub {
     /// 停止并清理源站端口（`/ws/live` fMP4）兜底转封装后台任务。
     pub(super) async fn stop_origin_relay(&self) {
@@ -107,13 +108,14 @@ impl LiveHub {
                 _ => return,
             }
             if let (Some(sock), Some(dst)) = (&f.sender, send_target)
-                && sock.send_to(rtp, dst).is_ok() {
-                    if kind == SRTP_KIND_VIDEO {
-                        f.fwd_video_pkts.fetch_add(1, Ordering::Relaxed);
-                    } else {
-                        f.fwd_audio_pkts.fetch_add(1, Ordering::Relaxed);
-                    }
+                && sock.send_to(rtp, dst).is_ok()
+            {
+                if kind == SRTP_KIND_VIDEO {
+                    f.fwd_video_pkts.fetch_add(1, Ordering::Relaxed);
+                } else {
+                    f.fwd_audio_pkts.fetch_add(1, Ordering::Relaxed);
                 }
+            }
         }
         if need_pipe_feed || need_meta_write || (send_target.is_some() && !has_sender) {
             let (sps_opt, pps_opt) = if kind == SRTP_KIND_VIDEO && need_meta_write {
@@ -123,11 +125,13 @@ impl LiveHub {
                 (None, None)
             };
             if let Ok(mut f) = self.origin_relay_feeder.write() {
-                if f.sender.is_none() && (f.video_target.is_some() || f.audio_target.is_some())
-                    && let Ok(sock) = UdpSocket::bind("127.0.0.1:0") {
-                        let _ = sock.set_nonblocking(true);
-                        f.sender = Some(sock);
-                    }
+                if f.sender.is_none()
+                    && (f.video_target.is_some() || f.audio_target.is_some())
+                    && let Ok(sock) = UdpSocket::bind("127.0.0.1:0")
+                {
+                    let _ = sock.set_nonblocking(true);
+                    f.sender = Some(sock);
+                }
                 match kind {
                     SRTP_KIND_VIDEO => {
                         f.video_pt = Some(pt);
@@ -142,21 +146,26 @@ impl LiveHub {
                             if !annex_b.is_empty() {
                                 let len = annex_b.len() as u64;
                                 if let Some(ref tx) = f.pipe_tx
-                                    && tx.try_send(annex_b).is_ok() {
-                                        f.pipe_bytes.fetch_add(len, Ordering::Relaxed);
-                                    }
+                                    && tx.try_send(annex_b).is_ok()
+                                {
+                                    f.pipe_bytes.fetch_add(len, Ordering::Relaxed);
+                                }
                             }
                         } else if let (Some(sock), Some(dst)) = (&f.sender, f.video_target)
-                            && !has_sender && sock.send_to(rtp, dst).is_ok() {
-                                f.fwd_video_pkts.fetch_add(1, Ordering::Relaxed);
-                            }
+                            && !has_sender
+                            && sock.send_to(rtp, dst).is_ok()
+                        {
+                            f.fwd_video_pkts.fetch_add(1, Ordering::Relaxed);
+                        }
                     }
                     SRTP_KIND_AUDIO => {
                         f.audio_pt = Some(pt);
                         if let (Some(sock), Some(dst)) = (&f.sender, f.audio_target)
-                            && !has_sender && sock.send_to(rtp, dst).is_ok() {
-                                f.fwd_audio_pkts.fetch_add(1, Ordering::Relaxed);
-                            }
+                            && !has_sender
+                            && sock.send_to(rtp, dst).is_ok()
+                        {
+                            f.fwd_audio_pkts.fetch_add(1, Ordering::Relaxed);
+                        }
                     }
                     _ => {}
                 }
@@ -179,9 +188,10 @@ impl LiveHub {
         };
         let mut guard = self.origin_relay_task.lock().await;
         if let Some(ref handle) = *guard
-            && !handle.is_finished() {
-                return;
-            }
+            && !handle.is_finished()
+        {
+            return;
+        }
         let Some(ffmpeg_bin) = self.hooks.find_ffmpeg() else {
             self.set_origin_relay_status("服务端未找到 ffmpeg");
             self.hooks
@@ -315,9 +325,10 @@ impl LiveHub {
                                     while let Ok(Some(line)) = lines.next_line().await {
                                         let trimmed = line.trim();
                                         if !trimmed.is_empty()
-                                            && let Ok(mut g) = err_ref.write() {
-                                                *g = trimmed.chars().take(160).collect();
-                                            }
+                                            && let Ok(mut g) = err_ref.write()
+                                        {
+                                            *g = trimmed.chars().take(160).collect();
+                                        }
                                     }
                                 })
                             }));
@@ -501,10 +512,11 @@ impl LiveHub {
                         // 先开启 UDP 目标转发，使即将到来的 RTP 包立即进入 ffmpeg
                         if let Ok(mut f) = hub.origin_relay_feeder.write() {
                             if f.sender.is_none()
-                                && let Ok(sock) = UdpSocket::bind("127.0.0.1:0") {
-                                    let _ = sock.set_nonblocking(true);
-                                    f.sender = Some(sock);
-                                }
+                                && let Ok(sock) = UdpSocket::bind("127.0.0.1:0")
+                            {
+                                let _ = sock.set_nonblocking(true);
+                                f.sender = Some(sock);
+                            }
                             f.fwd_video_pkts.store(0, Ordering::Relaxed);
                             f.fwd_audio_pkts.store(0, Ordering::Relaxed);
                             f.video_target = v_port.map(|p| SocketAddr::from(([127, 0, 0, 1], p)));
@@ -519,9 +531,10 @@ impl LiveHub {
                                 while let Ok(Some(line)) = lines.next_line().await {
                                     let trimmed = line.trim();
                                     if !trimmed.is_empty()
-                                        && let Ok(mut g) = err_ref.write() {
-                                            *g = trimmed.chars().take(160).collect();
-                                        }
+                                        && let Ok(mut g) = err_ref.write()
+                                    {
+                                        *g = trimmed.chars().take(160).collect();
+                                    }
                                 }
                             })
                         }));
@@ -825,9 +838,10 @@ fn pick_even_udp_port(exclude: Option<u16>) -> Option<u16> {
             continue;
         }
         if let Some(ex) = exclude
-            && (even == ex || even == ex.saturating_add(1) || even.saturating_add(1) == ex) {
-                continue;
-            }
+            && (even == ex || even == ex.saturating_add(1) || even.saturating_add(1) == ex)
+        {
+            continue;
+        }
         if let (Ok(s1), Ok(s2)) = (
             UdpSocket::bind(SocketAddr::from(([127, 0, 0, 1], even))),
             UdpSocket::bind(SocketAddr::from(([127, 0, 0, 1], even + 1))),
@@ -993,4 +1007,3 @@ pub fn build_origin_relay_h264_pipe_args() -> Vec<String> {
         "pipe:1".to_string(),
     ]
 }
-

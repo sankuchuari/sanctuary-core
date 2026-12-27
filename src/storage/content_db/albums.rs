@@ -126,19 +126,19 @@ pub async fn remove_single_photo_from_album_and_activity(
         .bind(aid)
         .fetch_one(pool)
         .await
-        {
-            let mut urls: Vec<String> = serde_json::from_str(&act_json).unwrap_or_default();
-            urls.retain(|u| u != photo_url);
-            let new_json = serde_json::to_string(&urls).unwrap_or_else(|_| "[]".into());
-            let new_summary = format!("向相册《{}》更新了 {} 张照片", title, urls.len());
-            sqlx::query("UPDATE activities SET images_json = ?1, summary = ?2 WHERE id = ?3")
-                .bind(&new_json)
-                .bind(&new_summary)
-                .bind(aid)
-                .execute(pool)
-                .await
-                .map_err(|e| e.to_string())?;
-        }
+    {
+        let mut urls: Vec<String> = serde_json::from_str(&act_json).unwrap_or_default();
+        urls.retain(|u| u != photo_url);
+        let new_json = serde_json::to_string(&urls).unwrap_or_else(|_| "[]".into());
+        let new_summary = format!("向相册《{}》更新了 {} 张照片", title, urls.len());
+        sqlx::query("UPDATE activities SET images_json = ?1, summary = ?2 WHERE id = ?3")
+            .bind(&new_json)
+            .bind(&new_summary)
+            .bind(aid)
+            .execute(pool)
+            .await
+            .map_err(|e| e.to_string())?;
+    }
 
     Ok(())
 }

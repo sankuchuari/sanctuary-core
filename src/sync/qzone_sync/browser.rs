@@ -22,9 +22,10 @@ fn find_file_recursive(dir: &Path, targets: &[&str], max_depth: usize) -> Option
             return Some(path);
         }
         if path.is_dir()
-            && let Some(found) = find_file_recursive(&path, targets, max_depth - 1) {
-                return Some(found);
-            }
+            && let Some(found) = find_file_recursive(&path, targets, max_depth - 1)
+        {
+            return Some(found);
+        }
     }
     None
 }
@@ -49,12 +50,13 @@ fn find_existing_chromium() -> Option<PathBuf> {
                 "msedge.exe",
             ],
             7,
-        ) {
-            let s = found.to_string_lossy();
-            if !s.contains("/profile/") && !s.contains("\\profile\\") {
-                return Some(found);
-            }
+        )
+    {
+        let s = found.to_string_lossy();
+        if !s.contains("/profile/") && !s.contains("\\profile\\") {
+            return Some(found);
         }
+    }
 
     // Windows 常见安装路径 + 环境变量探测
     #[cfg(target_os = "windows")]
@@ -219,11 +221,12 @@ pub async fn start_manual_chromium(target_url: Option<String>) -> Result<u16, St
     if existing_port != 0 {
         if let Some(u) = target_url
             && !u.trim().is_empty()
-                && let Ok(ws) = get_cdp_ws_url_once(existing_port).await
-                    && let Ok(mut cdp) = CdpClient::connect(existing_port, &ws).await {
-                        let _ = cdp.call("Page.navigate", json!({ "url": u.trim() })).await;
-                        set_chromium_url(u.trim());
-                    }
+            && let Ok(ws) = get_cdp_ws_url_once(existing_port).await
+            && let Ok(mut cdp) = CdpClient::connect(existing_port, &ws).await
+        {
+            let _ = cdp.call("Page.navigate", json!({ "url": u.trim() })).await;
+            set_chromium_url(u.trim());
+        }
         return Ok(existing_port);
     }
     let exe = tokio::task::spawn_blocking(ensure_chromium)
@@ -357,9 +360,10 @@ fn find_qzone_login_frame_id(node: &Value) -> Option<String> {
                 let name = frame.get("name").and_then(|v| v.as_str()).unwrap_or("");
                 if (url.contains("ptlogin2") || url.contains("xlogin") || name == "login_frame")
                     && let Some(id) = frame.get("id").and_then(|v| v.as_str())
-                        && !id.is_empty() {
-                            return Some(id.to_string());
-                        }
+                    && !id.is_empty()
+                {
+                    return Some(id.to_string());
+                }
             }
             if let Some(found) = find_qzone_login_frame_id(child) {
                 return Some(found);
@@ -428,10 +432,11 @@ pub async fn chromium_capture_qzone_qr_png() -> Result<Vec<u8>, String> {
     for _ in 0..12 {
         if let Ok(tree) = cdp.call("Page.getFrameTree", json!({})).await
             && let Some(ft) = tree.get("frameTree")
-                && let Some(fid) = find_qzone_login_frame_id(ft) {
-                    login_frame_id = Some(fid);
-                    break;
-                }
+            && let Some(fid) = find_qzone_login_frame_id(ft)
+        {
+            login_frame_id = Some(fid);
+            break;
+        }
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
 
@@ -447,55 +452,57 @@ pub async fn chromium_capture_qzone_qr_png() -> Result<Vec<u8>, String> {
                 }),
             )
             .await
-            && let Some(ctx_id) = world.get("executionContextId").and_then(|v| v.as_i64()) {
-                // 若当前停留在账号密码登录标签，切回扫码登录
-                if let Ok(Value::Bool(true)) =
-                    eval_js_in_context(&mut cdp, ctx_id, SWITCH_QR_IN_DOC_JS).await
-                {
-                    tokio::time::sleep(Duration::from_millis(700)).await;
-                }
+        && let Some(ctx_id) = world.get("executionContextId").and_then(|v| v.as_i64())
+    {
+        // 若当前停留在账号密码登录标签，切回扫码登录
+        if let Ok(Value::Bool(true)) =
+            eval_js_in_context(&mut cdp, ctx_id, SWITCH_QR_IN_DOC_JS).await
+        {
+            tokio::time::sleep(Duration::from_millis(700)).await;
+        }
 
-                // 轮询等待二维码图片加载完成并读取其在 iframe 内的相对坐标
-                let mut inner_rect: Option<(f64, f64, f64, f64)> = None;
-                for _ in 0..10 {
-                    if let Ok(v) =
-                        eval_js_in_context(&mut cdp, ctx_id, FIND_QR_RECT_IN_DOC_JS).await
-                        && let (Some(x), Some(y), Some(w), Some(h)) = (
-                            v.get("x").and_then(|n| n.as_f64()),
-                            v.get("y").and_then(|n| n.as_f64()),
-                            v.get("w").and_then(|n| n.as_f64()),
-                            v.get("h").and_then(|n| n.as_f64()),
-                        )
-                            && w >= 60.0 && h >= 60.0 {
-                                inner_rect = Some((x, y, w, h));
-                                break;
-                            }
-                    tokio::time::sleep(Duration::from_millis(500)).await;
-                }
+        // 轮询等待二维码图片加载完成并读取其在 iframe 内的相对坐标
+        let mut inner_rect: Option<(f64, f64, f64, f64)> = None;
+        for _ in 0..10 {
+            if let Ok(v) = eval_js_in_context(&mut cdp, ctx_id, FIND_QR_RECT_IN_DOC_JS).await
+                && let (Some(x), Some(y), Some(w), Some(h)) = (
+                    v.get("x").and_then(|n| n.as_f64()),
+                    v.get("y").and_then(|n| n.as_f64()),
+                    v.get("w").and_then(|n| n.as_f64()),
+                    v.get("h").and_then(|n| n.as_f64()),
+                )
+                && w >= 60.0
+                && h >= 60.0
+            {
+                inner_rect = Some((x, y, w, h));
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
 
-                if let Some((ix, iy, iw, ih)) = inner_rect {
-                    // 获取顶层文档中登录 iframe 的绝对页面偏移量
-                    let frame_offset_js = r#"(() => {
+        if let Some((ix, iy, iw, ih)) = inner_rect {
+            // 获取顶层文档中登录 iframe 的绝对页面偏移量
+            let frame_offset_js = r#"(() => {
                         const f = document.querySelector('#login_frame, iframe[name="login_frame"], iframe[src*="ptlogin2"]');
                         if (!f) return { fx: 0, fy: 0 };
                         const r = f.getBoundingClientRect();
                         return { fx: r.left + window.scrollX, fy: r.top + window.scrollY };
                     })()"#;
-                    let (fx, fy) = cdp
-                        .eval_js(frame_offset_js)
-                        .await
-                        .ok()
-                        .and_then(|v| Some((v.get("fx")?.as_f64()?, v.get("fy")?.as_f64()?)))
-                        .unwrap_or((0.0, 0.0));
-                    clip = Some(json!({
-                        "x": (fx + ix - 6.0).max(0.0),
-                        "y": (fy + iy - 6.0).max(0.0),
-                        "width": iw + 12.0,
-                        "height": ih + 12.0,
-                        "scale": 1.0
-                    }));
-                }
-            }
+            let (fx, fy) = cdp
+                .eval_js(frame_offset_js)
+                .await
+                .ok()
+                .and_then(|v| Some((v.get("fx")?.as_f64()?, v.get("fy")?.as_f64()?)))
+                .unwrap_or((0.0, 0.0));
+            clip = Some(json!({
+                "x": (fx + ix - 6.0).max(0.0),
+                "y": (fy + iy - 6.0).max(0.0),
+                "width": iw + 12.0,
+                "height": ih + 12.0,
+                "scale": 1.0
+            }));
+        }
+    }
 
     // 2. 回退：若未命中跨域 iframe，尝试在顶层文档中直接定位二维码
     if clip.is_none() {
@@ -920,9 +927,10 @@ mod windows_job {
 
 fn register_chromium_pid(pid: u32) {
     if let Ok(mut pids) = chromium_state().active_pids.lock()
-        && !pids.contains(&pid) {
-            pids.push(pid);
-        }
+        && !pids.contains(&pid)
+    {
+        pids.push(pid);
+    }
 }
 
 fn unregister_chromium_pid(pid: u32) {
@@ -1432,16 +1440,18 @@ async fn fetch_cdp_json_list(port: u16) -> Option<Vec<u8>> {
         };
         resp.extend_from_slice(&buf[..n]);
         if header_end.is_none()
-            && let Some(pos) = resp.windows(4).position(|w| w == b"\r\n\r\n") {
-                header_end = Some(pos);
-                let head = String::from_utf8_lossy(&resp[..pos]);
-                for line in head.lines() {
-                    if let Some((k, v)) = line.split_once(':')
-                        && k.trim().eq_ignore_ascii_case("content-length") {
-                            content_len = v.trim().parse::<usize>().ok();
-                        }
+            && let Some(pos) = resp.windows(4).position(|w| w == b"\r\n\r\n")
+        {
+            header_end = Some(pos);
+            let head = String::from_utf8_lossy(&resp[..pos]);
+            for line in head.lines() {
+                if let Some((k, v)) = line.split_once(':')
+                    && k.trim().eq_ignore_ascii_case("content-length")
+                {
+                    content_len = v.trim().parse::<usize>().ok();
                 }
             }
+        }
         if let (Some(he), Some(cl)) = (header_end, content_len) {
             if resp.len() >= he + 4 + cl {
                 break;
@@ -1477,16 +1487,16 @@ async fn wait_for_cdp_ws_url(guard: &mut BrowserGuard) -> Result<String, String>
         }
         if let Some(body) = fetch_cdp_json_list(port).await
             && let Ok(list) = serde_json::from_slice::<Value>(&body)
-                && let Some(ws) = list
-                    .as_array()
-                    .and_then(|arr| {
-                        arr.iter()
-                            .find(|t| t.get("type").and_then(|v| v.as_str()) == Some("page"))
-                    })
-                    .and_then(|t| t.get("webSocketDebuggerUrl").and_then(|v| v.as_str()))
-                {
-                    return Ok(ws.to_string());
-                }
+            && let Some(ws) = list
+                .as_array()
+                .and_then(|arr| {
+                    arr.iter()
+                        .find(|t| t.get("type").and_then(|v| v.as_str()) == Some("page"))
+                })
+                .and_then(|t| t.get("webSocketDebuggerUrl").and_then(|v| v.as_str()))
+        {
+            return Ok(ws.to_string());
+        }
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
     Err(format!("等待 Chrome 调试端口 {} 超时（20s）", port))

@@ -159,9 +159,10 @@ async fn resolve_link_preview(raw_url: &str) -> Option<LinkPreviewData> {
 
     if let Ok(guard) = mem_cache().read()
         && let Some((ts, cached)) = guard.get(&key)
-            && now.saturating_sub(*ts) < CACHE_TTL_SECS {
-                return Some(cached.clone());
-            }
+        && now.saturating_sub(*ts) < CACHE_TTL_SECS
+    {
+        return Some(cached.clone());
+    }
 
     let meta_path = preview_meta_dir().join(format!("{}.json", key));
     if let Ok(meta) = tokio::fs::metadata(&meta_path).await {
@@ -173,12 +174,13 @@ async fn resolve_link_preview(raw_url: &str) -> Option<LinkPreviewData> {
             .unwrap_or(false);
         if fresh
             && let Ok(raw) = tokio::fs::read(&meta_path).await
-                && let Ok(parsed) = serde_json::from_slice::<LinkPreviewData>(&raw) {
-                    if let Ok(mut guard) = mem_cache().write() {
-                        guard.insert(key, (now, parsed.clone()));
-                    }
-                    return Some(parsed);
-                }
+            && let Ok(parsed) = serde_json::from_slice::<LinkPreviewData>(&raw)
+        {
+            if let Ok(mut guard) = mem_cache().write() {
+                guard.insert(key, (now, parsed.clone()));
+            }
+            return Some(parsed);
+        }
     }
 
     let _permit = fetch_semaphore().acquire().await.ok()?;

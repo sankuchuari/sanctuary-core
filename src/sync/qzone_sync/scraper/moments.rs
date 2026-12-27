@@ -1,9 +1,9 @@
 //! QQ 空间说说采集（JSONP API 与 CDP DOM 降级）。
 
-use super::*;
 use super::super::browser::*;
 use super::super::url_norm::join_host;
 use super::super::*;
+use super::*;
 
 async fn enrich_moments_time_from_main(
     cdp: &mut CdpClient,
@@ -122,9 +122,10 @@ async fn enrich_moments_time_from_main(
             }
         }
         if matched_ts > 0
-            && let Some(obj) = item.as_object_mut() {
-                obj.insert("created_at".into(), json!(matched_ts));
-            }
+            && let Some(obj) = item.as_object_mut()
+        {
+            obj.insert("created_at".into(), json!(matched_ts));
+        }
     }
 }
 
@@ -166,10 +167,11 @@ async fn scrape_moments_via_api(
         );
         let data = fetch_qzone_api_jsonp(&api_url, base, &cookie_header).await?;
         if let Some(code) = data.get("code").and_then(|v| v.as_i64())
-            && code != 0 {
-                let msg = data.get("message").and_then(|v| v.as_str()).unwrap_or("");
-                return Err(format!("code {} {}", code, msg));
-            }
+            && code != 0
+        {
+            let msg = data.get("message").and_then(|v| v.as_str()).unwrap_or("");
+            return Err(format!("code {} {}", code, msg));
+        }
         let total = data.get("total").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
         let Some(list) = data.get("msglist").and_then(|v| v.as_array()) else {
             break;
@@ -190,10 +192,12 @@ async fn scrape_moments_via_api(
                 .trim();
             let created_at = m.get("created_time").and_then(|v| v.as_i64()).unwrap_or(0);
             if let Some(min_ts) = since_ts
-                && created_at > 0 && created_at < min_ts {
-                    hit_old = true;
-                    continue;
-                }
+                && created_at > 0
+                && created_at < min_ts
+            {
+                hit_old = true;
+                continue;
+            }
             page_newer += 1;
             if tid.is_empty() || seen.contains(tid) {
                 continue;
@@ -284,17 +288,17 @@ async fn scrape_moments_via_api(
                 && let Some(conlist) = rt_con_obj
                     .and_then(|o| o.get("conlist"))
                     .and_then(|v| v.as_array())
-                {
-                    let parts: Vec<&str> = conlist
-                        .iter()
-                        .filter_map(|item| item.get("con").and_then(|v| v.as_str()))
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .collect();
-                    if !parts.is_empty() {
-                        rt_text = parts.join("");
-                    }
+            {
+                let parts: Vec<&str> = conlist
+                    .iter()
+                    .filter_map(|item| item.get("con").and_then(|v| v.as_str()))
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                if !parts.is_empty() {
+                    rt_text = parts.join("");
                 }
+            }
             if rt_text.is_empty() {
                 rt_text = m
                     .get("rt_sum")
@@ -667,19 +671,22 @@ pub(crate) async fn scrape_moments(
             if let Some(arr) = val.get("ids").and_then(|v| v.as_array()) {
                 for idv in arr {
                     if let Some(id) = idv.as_str()
-                        && seen_probe_ids.insert(id.to_string()) {
-                            round_unseen_total += 1;
-                            if !existing_ids.contains(id) {
-                                round_new += 1;
-                            }
+                        && seen_probe_ids.insert(id.to_string())
+                    {
+                        round_unseen_total += 1;
+                        if !existing_ids.contains(id) {
+                            round_new += 1;
                         }
+                    }
                 }
             }
             if let Some(min_ts) = since_ts
-                && oldest_ts > 0 && oldest_ts < min_ts {
-                    hit_old = true;
-                    break;
-                }
+                && oldest_ts > 0
+                && oldest_ts < min_ts
+            {
+                hit_old = true;
+                break;
+            }
             if max_items > 0 && total >= max_items as usize {
                 break;
             }
@@ -734,9 +741,10 @@ pub(crate) async fn scrape_moments(
     }})()"#
     );
     if let Ok(Value::Number(n)) = cdp.eval_js(&expand_js).await
-        && n.as_i64().unwrap_or(0) > 0 {
-            tokio::time::sleep(Duration::from_millis(700)).await;
-        }
+        && n.as_i64().unwrap_or(0) > 0
+    {
+        tokio::time::sleep(Duration::from_millis(700)).await;
+    }
 
     let js = format!(
         r#"(() => {{
@@ -1078,11 +1086,13 @@ pub(crate) async fn scrape_moments(
                 if let Ok(Value::Array(arr)) = cdp.eval_js(&snap_js).await {
                     for v in arr {
                         if let Some(u) = v.as_str()
-                            && u.starts_with("http") && !known_urls.contains(u) {
-                                captured = u.to_string();
-                                known_urls.insert(u.to_string());
-                                break;
-                            }
+                            && u.starts_with("http")
+                            && !known_urls.contains(u)
+                        {
+                            captured = u.to_string();
+                            known_urls.insert(u.to_string());
+                            break;
+                        }
                     }
                 }
                 if !captured.is_empty() {
@@ -1104,13 +1114,14 @@ pub(crate) async fn scrape_moments(
             let _ = cdp.eval_js(&close_dialog_js).await;
 
             if !captured.is_empty()
-                && let Some(media_arr) = item.get_mut("media").and_then(|v| v.as_array_mut()) {
-                    if slot_idx < media_arr.len() {
-                        media_arr[slot_idx] = json!({ "url": captured, "is_video": true });
-                    } else {
-                        media_arr.push(json!({ "url": captured, "is_video": true }));
-                    }
+                && let Some(media_arr) = item.get_mut("media").and_then(|v| v.as_array_mut())
+            {
+                if slot_idx < media_arr.len() {
+                    media_arr[slot_idx] = json!({ "url": captured, "is_video": true });
+                } else {
+                    media_arr.push(json!({ "url": captured, "is_video": true }));
                 }
+            }
         }
     }
 

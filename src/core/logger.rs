@@ -56,17 +56,18 @@ impl LogEntry {
 pub fn extract_tag(raw: &str) -> String {
     let trimmed = raw.trim_start();
     if let Some(rest) = trimmed.strip_prefix('[')
-        && let Some(end) = rest.find(']') {
-            let candidate = rest[..end].trim();
-            if !candidate.is_empty()
-                && candidate.len() <= 28
-                && !candidate.contains('\n')
-                && !candidate.contains('\r')
-                && !candidate.contains('[')
-            {
-                return candidate.to_string();
-            }
+        && let Some(end) = rest.find(']')
+    {
+        let candidate = rest[..end].trim();
+        if !candidate.is_empty()
+            && candidate.len() <= 28
+            && !candidate.contains('\n')
+            && !candidate.contains('\r')
+            && !candidate.contains('[')
+        {
+            return candidate.to_string();
         }
+    }
     "main".to_string()
 }
 

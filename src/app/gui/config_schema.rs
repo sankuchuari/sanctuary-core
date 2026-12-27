@@ -76,7 +76,6 @@ impl ConfigField {
     }
 }
 
-
 const APP_SETTING_SCHEMA: &[(&str, &str, &str, FieldValueKind)] = &[
     (
         "language",

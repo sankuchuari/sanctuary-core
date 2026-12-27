@@ -75,13 +75,14 @@ pub(crate) fn parse_flac_meta(data: &[u8]) -> ParsedAudioMeta {
                             break;
                         }
                         if let Ok(s) = std::str::from_utf8(&block[vp..vp + clen])
-                            && let Some((k, v)) = s.split_once('=') {
-                                if k.eq_ignore_ascii_case("TITLE") && title.is_none() {
-                                    title = Some(v.trim().to_string());
-                                } else if k.eq_ignore_ascii_case("ARTIST") && artist.is_none() {
-                                    artist = Some(v.trim().to_string());
-                                }
+                            && let Some((k, v)) = s.split_once('=')
+                        {
+                            if k.eq_ignore_ascii_case("TITLE") && title.is_none() {
+                                title = Some(v.trim().to_string());
+                            } else if k.eq_ignore_ascii_case("ARTIST") && artist.is_none() {
+                                artist = Some(v.trim().to_string());
                             }
+                        }
                         vp += clen;
                     }
                 }
@@ -168,9 +169,10 @@ pub(crate) fn parse_mp3_meta(data: &[u8]) -> ParsedAudioMeta {
                 artist = decode_id3_text(frame);
             } else if fid == b"TLEN" {
                 if let Some(ms_str) = decode_id3_text(frame)
-                    && let Ok(ms) = ms_str.trim().parse::<u64>() {
-                        duration_sec = (ms / 1000) as u32;
-                    }
+                    && let Ok(ms) = ms_str.trim().parse::<u64>()
+                {
+                    duration_sec = (ms / 1000) as u32;
+                }
             } else if fid == b"APIC" && cover.is_none() && frame.len() > 4 {
                 cover = decode_id3_apic(frame);
             }

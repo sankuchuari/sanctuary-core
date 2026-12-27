@@ -6,7 +6,6 @@ use crate::manifest::{
 };
 use std::path::{Component, Path, PathBuf};
 
-
 /// 校验样式包内部相对路径安全（拒绝 `..`、绝对路径及盘符前缀）。
 pub fn is_safe_relative_asset_path(rel: &str) -> bool {
     let trimmed = rel.trim();
@@ -383,7 +382,6 @@ pub fn is_allowed_runtime_asset_path(rel: &str, expected_dir: &str, expected_ext
     let expected_suffix = expected_ext.to_ascii_lowercase();
     trimmed.to_ascii_lowercase().ends_with(&expected_suffix)
 }
-
 
 /// 将样式包名规范化为 `<name>.style` 目录名（兼容传入带或不带 `.style` 后缀的名称）。
 pub fn normalize_style_pack_dir_name(name: &str) -> String {

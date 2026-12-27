@@ -465,8 +465,8 @@ fn open_style_asset_rejects_symlink_dir_and_reads_valid_file() {
     }
 
     // 合法嵌套文件可通过 dirfd/openat2 句柄打开并读取
-    let (mut file, resolved) = open_style_asset(&pack_dir, "assets/icons/ok.png")
-        .expect("valid nested asset should open");
+    let (mut file, resolved) =
+        open_style_asset(&pack_dir, "assets/icons/ok.png").expect("valid nested asset should open");
     assert!(resolved.ends_with("assets/icons/ok.png"));
     let mut buf = Vec::new();
     std::io::Read::read_to_end(&mut file, &mut buf).unwrap();
@@ -515,12 +515,8 @@ fn read_pack_text_uses_safe_handle_and_rejects_symlink_dirs() {
     // 2. 磁盘上干净缺失的内置文件允许回退内嵌默认样式
     assert!(read_pack_text(Some(&pack_dir), "styles/base.css", "styles", ".css").is_some());
     // 3. 通过目录符号链接逃逸的 CSS/JS 必须被直接拒绝
-    assert!(
-        read_pack_text(Some(&pack_dir), "styles/linked/evil.css", "styles", ".css").is_none()
-    );
-    assert!(
-        read_pack_text(Some(&pack_dir), "scripts/linked/evil.js", "scripts", ".js").is_none()
-    );
+    assert!(read_pack_text(Some(&pack_dir), "styles/linked/evil.css", "styles", ".css").is_none());
+    assert!(read_pack_text(Some(&pack_dir), "scripts/linked/evil.js", "scripts", ".js").is_none());
 
     let _ = std::fs::remove_dir_all(&root);
 }

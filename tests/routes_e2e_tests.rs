@@ -57,9 +57,10 @@ impl HttpResp {
         let set_cookies = self.headers.get("set-cookie")?;
         for sc in set_cookies {
             if let Some(pair) = sc.split(';').next()
-                && pair.trim().starts_with("sanctuary_session=") {
-                    return Some(pair.trim().to_string());
-                }
+                && pair.trim().starts_with("sanctuary_session=")
+            {
+                return Some(pair.trim().to_string());
+            }
         }
         None
     }
@@ -1317,10 +1318,7 @@ async fn owner_backup_endpoints_auth_and_snapshot_e2e() {
     seed_sample_content(&server.state.content_pool).await;
 
     // 1. 未认证与错误密钥均返回 403
-    for (method, path) in [
-        ("POST", "/api/owner/backup"),
-        ("GET", "/api/owner/backups"),
-    ] {
+    for (method, path) in [("POST", "/api/owner/backup"), ("GET", "/api/owner/backups")] {
         let anon = send_http(&server, method, path, &[], &[]).await;
         assert_eq!(anon.status, 403, "{method} {path} 未认证应返回 403");
 

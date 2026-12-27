@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-27
+
 ### Added
 - **页面语义路由与布局契约（`data-sc-route` / `data-sc-layout`）**：
   - 在 `src/web/page/shell.rs` 及全部 12 个核心 SSR 页面（首页、说说、日志、相册、留言板、匿问我答、直播、登录及各类编辑页）统一输出语义化路由与布局属性，并在 `docs/THEME_CONTRACT.md` 同步契约说明；
@@ -22,7 +24,7 @@
   - `src/app/setup_wizard.rs` → `src/app/setup_wizard/`（4 个子模块）
   - `crates/sanctuary-style/src/lib.rs` → `crates/sanctuary-style/src/{manifest,css,fs_safe,loader,tests}.rs`
 - **全工作区 Clippy 零警告治理**：修复 292 处自动告警与 31 处手动告警，默认特性与 `--no-default-features` 均通过 `cargo clippy --all-targets -- -D warnings`。
-- **版本号升级至 `1.3.0`**：同步更新根目录 `Cargo.toml`（含 `[package.metadata.bundle]`）、`crates/sanctuary-live/Cargo.toml`、`crates/sanctuary-style/Cargo.toml`、`packaging/windows/sanctuary-installer/Cargo.toml` 与 `Cargo.lock`。
+- **版本号与文档同步升级至 `1.3.0`**：统一更新 4 个 `Cargo.toml`（含 `[package.metadata.bundle]`）与 `Cargo.lock`、`styles/Material-Design-3.style` 与 `Minimal-Template.style` 清单、脚手架默认模板、Windows / macOS / Linux 跨平台打包清单，以及中英文 `README`。
 
 ### Fixed
 - **SQLite 启动错误传播与全链路优雅停机**：`db` 与 `content_db` 初始化入口改为返回 `Result` 而非直接 `panic!`，并将服务端主循环、监听套接字与后台任务接入统一优雅停机信号处理。

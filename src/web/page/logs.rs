@@ -77,7 +77,9 @@ pub async fn logs_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
     }
 
     let logs_layout_html = if diaries.is_empty() {
-        cards_html = r#"<section class="m3-card empty-meteor">主人还没有写下长文日志～📖</section>"#.to_string();
+        cards_html =
+            r#"<section class="m3-card empty-meteor">主人还没有写下长文日志～📖</section>"#
+                .to_string();
         format!(
             r#"<div class="logs-layout" style="grid-template-columns:1fr;"><div class="logs-cards-col">{cards_html}</div></div>"#,
             cards_html = cards_html

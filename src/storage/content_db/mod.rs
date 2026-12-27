@@ -101,9 +101,10 @@ pub(super) async fn cleanup_local_media_urls(urls: &[String], allowed_subdir: &s
         let file_path = base_dir.join(rel);
         let _ = fs::remove_file(&file_path).await;
         if let Some(parent) = file_path.parent()
-            && parent.parent() == Some(base_dir.as_path()) {
-                candidate_dirs.insert(parent.to_path_buf());
-            }
+            && parent.parent() == Some(base_dir.as_path())
+        {
+            candidate_dirs.insert(parent.to_path_buf());
+        }
     }
     for dir in candidate_dirs {
         let _ = fs::remove_dir(dir).await;
@@ -114,9 +115,10 @@ pub(super) fn collect_quoted_media_urls(val: &serde_json::Value, out: &mut Vec<S
     if let Some(arr) = val.get("media_urls").and_then(|v| v.as_array()) {
         for item in arr {
             if let Some(s) = item.as_str()
-                && !s.trim().is_empty() {
-                    out.push(s.trim().to_string());
-                }
+                && !s.trim().is_empty()
+            {
+                out.push(s.trim().to_string());
+            }
         }
     }
     if let Some(nested) = val.get("quoted") {

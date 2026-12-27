@@ -1,8 +1,8 @@
 //! QQ 空间日志采集。
 
-use super::*;
 use super::super::browser::*;
 use super::super::*;
+use super::*;
 
 pub(crate) async fn scrape_diaries(
     cdp: &mut CdpClient,
@@ -134,19 +134,21 @@ pub(crate) async fn scrape_diaries(
             }})()"#
             );
             if let Ok(val) = cdp.eval_js(&body_js).await
-                && let Some(obj) = item.as_object_mut() {
-                    if let Some(html) = val.get("html").and_then(|v| v.as_str()) {
-                        obj.insert("html".into(), json!(html));
-                    }
-                    if let Some(t) = val.get("title").and_then(|v| v.as_str())
-                        && !t.is_empty() {
-                            obj.insert("title".into(), json!(t));
-                        }
-                    let detail_ts = val.get("created_at").and_then(|v| v.as_i64()).unwrap_or(0);
-                    if detail_ts > 0 {
-                        obj.insert("created_at".into(), json!(detail_ts));
-                    }
+                && let Some(obj) = item.as_object_mut()
+            {
+                if let Some(html) = val.get("html").and_then(|v| v.as_str()) {
+                    obj.insert("html".into(), json!(html));
                 }
+                if let Some(t) = val.get("title").and_then(|v| v.as_str())
+                    && !t.is_empty()
+                {
+                    obj.insert("title".into(), json!(t));
+                }
+                let detail_ts = val.get("created_at").and_then(|v| v.as_i64()).unwrap_or(0);
+                if detail_ts > 0 {
+                    obj.insert("created_at".into(), json!(detail_ts));
+                }
+            }
         }
         let html_len = item
             .get("html")

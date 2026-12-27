@@ -42,18 +42,19 @@ pub async fn api_moments_page(
     let mut limit = q.limit.unwrap_or(FEED_PAGE_SIZE).clamp(1, 200);
     let mut jumped = false;
     if let Some(ym) = q.ym.as_deref()
-        && let Some(ym_end_ts) = utc8_ym_end_ts(ym) {
-            let after_cnt =
-                content_db::count_moments_after_ts(&state.content_pool, ym_end_ts - 1).await;
-            if q.jump == Some(1) {
-                offset = after_cnt.max(0);
-                limit = q.limit.unwrap_or(FEED_PAGE_SIZE).clamp(1, 50);
-                jumped = true;
-            } else {
-                let want = (after_cnt + FEED_PAGE_SIZE - offset).clamp(FEED_PAGE_SIZE, 5000);
-                limit = limit.max(want);
-            }
+        && let Some(ym_end_ts) = utc8_ym_end_ts(ym)
+    {
+        let after_cnt =
+            content_db::count_moments_after_ts(&state.content_pool, ym_end_ts - 1).await;
+        if q.jump == Some(1) {
+            offset = after_cnt.max(0);
+            limit = q.limit.unwrap_or(FEED_PAGE_SIZE).clamp(1, 50);
+            jumped = true;
+        } else {
+            let want = (after_cnt + FEED_PAGE_SIZE - offset).clamp(FEED_PAGE_SIZE, 5000);
+            limit = limit.max(want);
         }
+    }
 
     let total = content_db::count_moments(&state.content_pool).await;
     let moments = content_db::list_moments_page(&state.content_pool, limit, offset).await;
@@ -239,7 +240,8 @@ pub async fn moments_page(State(state): State<AppState>, headers: HeaderMap) -> 
     }
 
     if cards_html.is_empty() {
-        cards_html = r#"<section class="m3-card empty-meteor">还没有发布过说说～✨</section>"#.to_string();
+        cards_html =
+            r#"<section class="m3-card empty-meteor">还没有发布过说说～✨</section>"#.to_string();
     }
 
     let modal_html = if is_owner {

@@ -5,11 +5,7 @@ use super::types::{
     MAX_LLHLS_SEGMENTS, MAX_PENDING_BYTES, SequencedCluster, SequencedFlvTag, StreamContainer,
     WEBM_CLUSTER_ID,
 };
-use std::{
-    collections::VecDeque,
-    sync::Arc,
-    time::Instant,
-};
+use std::{collections::VecDeque, sync::Arc, time::Instant};
 use webrtc::rtp::packet::Packet as RtpPacket;
 
 /// 纯 Rust RFC 6184 H.264 RTP 解包器：将单 NAL、STAP-A 与 FU-A 分片重组为标准 Annex-B（`00 00 00 01`）裸流，
@@ -120,7 +116,6 @@ impl H264RtpDepayloader {
         out
     }
 }
-
 
 #[derive(Default)]
 pub(super) struct FlvAssemblyState {
@@ -315,15 +310,16 @@ impl StreamAssemblyState {
         };
         if should_roll {
             if let Some(prev) = self.llhls_segments.back_mut()
-                && !prev.complete {
-                    prev.complete = true;
-                    let total_len: usize = prev.parts.iter().map(|p| p.data.len()).sum();
-                    let mut buf = Vec::with_capacity(total_len);
-                    for p in &prev.parts {
-                        buf.extend_from_slice(&p.data);
-                    }
-                    prev.full_data = Some(Arc::new(buf));
+                && !prev.complete
+            {
+                prev.complete = true;
+                let total_len: usize = prev.parts.iter().map(|p| p.data.len()).sum();
+                let mut buf = Vec::with_capacity(total_len);
+                for p in &prev.parts {
+                    buf.extend_from_slice(&p.data);
                 }
+                prev.full_data = Some(Arc::new(buf));
+            }
             let msn = self.llhls_next_msn;
             self.llhls_next_msn += 1;
             self.llhls_segments.push_back(LlhlsSegment {
@@ -681,7 +677,6 @@ pub fn extract_h264_sps_pps_from_rtp(rtp: &[u8]) -> (Option<u8>, Option<Vec<u8>>
     }
     (Some(pt), sps, pps)
 }
-
 
 /// 将单个 FLV Tag（类型 + 32 位毫秒时间戳 + 载荷）编码为标准 FLV 字节块（含末尾 4 字节 PreviousTagSize）。
 pub fn encode_flv_tag(tag_type: u8, timestamp_ms: u32, payload: &[u8]) -> Vec<u8> {

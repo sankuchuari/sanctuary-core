@@ -967,7 +967,10 @@ fn live_spam_guard_evicts_expired_and_caps_tracked_keys_and_muted_ips() {
         .as_secs() as i64
         + 3600;
     for i in 0..(MAX_MUTED_IPS + 64) {
-        hub.set_ip_mute(&format!("10.{}.{}.{}", (i >> 16) & 255, (i >> 8) & 255, i & 255), future + i as i64);
+        hub.set_ip_mute(
+            &format!("10.{}.{}.{}", (i >> 16) & 255, (i >> 8) & 255, i & 255),
+            future + i as i64,
+        );
     }
     let guard = hub.chat_spam.read().unwrap();
     assert!(guard.ip_muted_until.len() <= MAX_MUTED_IPS);

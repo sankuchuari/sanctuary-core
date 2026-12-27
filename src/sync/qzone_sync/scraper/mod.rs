@@ -70,7 +70,6 @@ function normMediaUrl(u) {
 }
 "#;
 
-
 #[allow(dead_code)]
 const QZONE_API_HELPERS_JS: &str = r#"
 function getQzoneCookie(name) {
@@ -115,9 +114,10 @@ fn calc_qzone_gtk(skey: &str) -> u32 {
 fn parse_jsonp_value(raw: &str) -> Result<Value, String> {
     let s = raw.trim();
     if let (Some(l), Some(r)) = (s.find('('), s.rfind(')'))
-        && r > l {
-            return serde_json::from_str(&s[l + 1..r]).map_err(|e| e.to_string());
-        }
+        && r > l
+    {
+        return serde_json::from_str(&s[l + 1..r]).map_err(|e| e.to_string());
+    }
     serde_json::from_str(s).map_err(|e| e.to_string())
 }
 
@@ -168,7 +168,6 @@ pub(crate) struct ScrapeResult {
     pub(crate) complete_scan: bool,
 }
 
-
 #[derive(Debug, Clone)]
 pub(crate) struct MediaAlbumItem {
     pub(crate) url: String,
@@ -203,15 +202,17 @@ fn parse_qzone_api_ts(val: Option<&Value>) -> i64 {
         use chrono::TimeZone;
         if let Ok(ndt) = chrono::NaiveDateTime::parse_from_str(trimmed, "%Y-%m-%d %H:%M:%S")
             && let Some(offset) = chrono::FixedOffset::east_opt(8 * 3600)
-                && let Some(dt) = offset.from_local_datetime(&ndt).single() {
-                    return dt.timestamp();
-                }
+            && let Some(dt) = offset.from_local_datetime(&ndt).single()
+        {
+            return dt.timestamp();
+        }
         if let Ok(nd) = chrono::NaiveDate::parse_from_str(trimmed, "%Y-%m-%d")
             && let Some(ndt) = nd.and_hms_opt(0, 0, 0)
-                && let Some(offset) = chrono::FixedOffset::east_opt(8 * 3600)
-                    && let Some(dt) = offset.from_local_datetime(&ndt).single() {
-                        return dt.timestamp();
-                    }
+            && let Some(offset) = chrono::FixedOffset::east_opt(8 * 3600)
+            && let Some(dt) = offset.from_local_datetime(&ndt).single()
+        {
+            return dt.timestamp();
+        }
     }
     0
 }
@@ -407,28 +408,28 @@ pub(super) async fn fetch_private_media_album_items(
                                 .get("data")
                                 .and_then(|d| d.get("photos"))
                                 .and_then(|v| v.as_array())
+                        {
+                            let target = fp_list
+                                .iter()
+                                .find(|fp| {
+                                    fp.get("lloc").and_then(|v| v.as_str()) == Some(pic_key)
+                                        || fp.get("sloc").and_then(|v| v.as_str()) == Some(pic_key)
+                                })
+                                .or_else(|| fp_list.first());
+                            if let Some(fp) = target
+                                && let Some(found_v) = fp.get("video_info").and_then(|vi| {
+                                    ["video_url", "url", "play_url", "org_url"].iter().find_map(
+                                        |k| {
+                                            vi.get(*k)
+                                                .and_then(|v| v.as_str())
+                                                .filter(|s| !s.trim().is_empty())
+                                        },
+                                    )
+                                })
                             {
-                                let target = fp_list
-                                    .iter()
-                                    .find(|fp| {
-                                        fp.get("lloc").and_then(|v| v.as_str()) == Some(pic_key)
-                                            || fp.get("sloc").and_then(|v| v.as_str())
-                                                == Some(pic_key)
-                                    })
-                                    .or_else(|| fp_list.first());
-                                if let Some(fp) = target
-                                    && let Some(found_v) = fp.get("video_info").and_then(|vi| {
-                                        ["video_url", "url", "play_url", "org_url"].iter().find_map(
-                                            |k| {
-                                                vi.get(*k)
-                                                    .and_then(|v| v.as_str())
-                                                    .filter(|s| !s.trim().is_empty())
-                                            },
-                                        )
-                                    }) {
-                                        v_url = found_v.to_string();
-                                    }
+                                v_url = found_v.to_string();
                             }
+                        }
                     }
                 }
                 if !v_url.is_empty() {

@@ -401,7 +401,8 @@ pub(super) fn render_comments_section(
             t_id = target_id,
         )
     } else {
-        r####"<div class="sc-comment-login-hint"><a href="/login">登录</a> 后可参与评论</div>"####.to_string()
+        r####"<div class="sc-comment-login-hint"><a href="/login">登录</a> 后可参与评论</div>"####
+            .to_string()
     };
 
     format!("{}{}", items_html, input_html)
@@ -921,7 +922,7 @@ pub(super) fn render_moment_card(
           </div>
         </div>
         "#
-            .to_string()
+        .to_string()
     };
 
     let like_cls = if liked { " liked" } else { "" };

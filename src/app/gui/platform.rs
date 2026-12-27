@@ -9,7 +9,6 @@ use egui::{
 /// 内置项目应用图标（编译期直接嵌入二进制，用于侧栏圆形图标与系统/Dock 圆角图标）。
 const EMBEDDED_PROJECT_ICON: &[u8] = include_bytes!("../../../project_icon.jpg");
 
-
 pub(super) fn open_url_in_browser(url: &str) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     let status = crate::core::new_background_command("open").arg(url).spawn();
@@ -703,13 +702,14 @@ pub(super) mod macos_native {
                         continue;
                     }
                     if let Some(title) = ns_string_to_rust(f0(item, sel(b"title\0")))
-                        && title.contains(&proc_name) {
-                            let replaced = title.replace(&proc_name, app_name);
-                            let ns_new = ns_string(&replaced);
-                            if !ns_new.is_null() {
-                                f_void1(item, sel(b"setTitle:\0"), ns_new);
-                            }
+                        && title.contains(&proc_name)
+                    {
+                        let replaced = title.replace(&proc_name, app_name);
+                        let ns_new = ns_string(&replaced);
+                        if !ns_new.is_null() {
+                            f_void1(item, sel(b"setTitle:\0"), ns_new);
                         }
+                    }
                 }
             }
             true

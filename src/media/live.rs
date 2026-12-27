@@ -273,9 +273,10 @@ mod enabled {
         if !is_preview {
             for old in hub.recent_chats().await {
                 if let Ok(text) = serde_json::to_string(&old)
-                    && socket.send(Message::Text(text)).await.is_err() {
-                        return;
-                    }
+                    && socket.send(Message::Text(text)).await.is_err()
+                {
+                    return;
+                }
             }
         }
 
@@ -410,7 +411,6 @@ mod enabled {
                 }
             }
         }
-
     }
 
     /// `GET /api/live/flv` — HTTP-FLV 低延迟持续流式分发。
@@ -463,9 +463,9 @@ mod enabled {
                     .send(Ok(Bytes::from_static(&FLV_HEADER_BYTES)))
                     .await
                     .is_err()
-                {
-                    return;
-                }
+            {
+                return;
+            }
 
             loop {
                 tokio::select! {

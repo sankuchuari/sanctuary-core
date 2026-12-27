@@ -232,11 +232,7 @@ pub(super) fn strip_tco_links(text: &str) -> String {
             idx += tok_end;
         }
         if removed_any {
-            out.push(
-                rebuilt
-                    .trim_end_matches([' ', '\t'])
-                    .to_string(),
-            );
+            out.push(rebuilt.trim_end_matches([' ', '\t']).to_string());
         } else {
             out.push(rebuilt);
         }

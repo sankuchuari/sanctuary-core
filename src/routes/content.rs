@@ -93,18 +93,19 @@ pub(crate) async fn api_add_comment(
             .into_response();
     };
     if !config::is_owner_username(&user.username)
-        && let Some(until) = check_effective_mute(&state, Some(&user.id), &client_ip).await {
-            let now = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_secs() as i64;
-            let msg = format!("您已被禁言 {}", format_hhmmss(until - now));
-            return (
-                StatusCode::FORBIDDEN,
-                Json(serde_json::json!({ "error": msg, "muted_until": until })),
-            )
-                .into_response();
-        }
+        && let Some(until) = check_effective_mute(&state, Some(&user.id), &client_ip).await
+    {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs() as i64;
+        let msg = format!("您已被禁言 {}", format_hhmmss(until - now));
+        return (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({ "error": msg, "muted_until": until })),
+        )
+            .into_response();
+    }
     match content_db::add_comment(
         &state.content_pool,
         &req.target_type,
@@ -200,21 +201,22 @@ pub(crate) async fn guestbook_submit(
         return (StatusCode::UNAUTHORIZED, "请先登录后再留言").into_response();
     };
     if !config::is_owner_username(&user.username)
-        && let Some(until) = check_effective_mute(&state, Some(&user.id), &client_ip).await {
-            let now = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_secs() as i64;
-            let msg = format!("您已被禁言 {}", format_hhmmss(until - now));
-            if wants_json {
-                return (
-                    StatusCode::FORBIDDEN,
-                    Json(serde_json::json!({ "error": msg, "muted_until": until })),
-                )
-                    .into_response();
-            }
-            return (StatusCode::FORBIDDEN, msg).into_response();
+        && let Some(until) = check_effective_mute(&state, Some(&user.id), &client_ip).await
+    {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs() as i64;
+        let msg = format!("您已被禁言 {}", format_hhmmss(until - now));
+        if wants_json {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(serde_json::json!({ "error": msg, "muted_until": until })),
+            )
+                .into_response();
         }
+        return (StatusCode::FORBIDDEN, msg).into_response();
+    }
 
     match db::add_guestbook_entry(
         &state.pool,
@@ -713,18 +715,19 @@ pub(crate) async fn api_create_ama(
             .into_response();
     };
     if !config::is_owner_username(&user.username)
-        && let Some(until) = check_effective_mute(&state, Some(&user.id), &client_ip).await {
-            let now = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_secs() as i64;
-            let msg = format!("您已被禁言 {}", format_hhmmss(until - now));
-            return (
-                StatusCode::FORBIDDEN,
-                Json(serde_json::json!({ "error": msg, "muted_until": until })),
-            )
-                .into_response();
-        }
+        && let Some(until) = check_effective_mute(&state, Some(&user.id), &client_ip).await
+    {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs() as i64;
+        let msg = format!("您已被禁言 {}", format_hhmmss(until - now));
+        return (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({ "error": msg, "muted_until": until })),
+        )
+            .into_response();
+    }
 
     const PALETTE: &[&str] = &[
         "#F28B82", "#FBBC04", "#81C995", "#78D9EC", "#A8C7FA", "#C58AF9", "#F48FB1", "#FFAB91",

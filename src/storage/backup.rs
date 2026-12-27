@@ -8,10 +8,7 @@
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::{
-    Connection, SqliteConnection, SqlitePool,
-    sqlite::SqliteConnectOptions,
-};
+use sqlx::{Connection, SqliteConnection, SqlitePool, sqlite::SqliteConnectOptions};
 use std::{
     path::{Component, Path, PathBuf},
     sync::OnceLock,
@@ -129,11 +126,7 @@ async fn verify_sqlite_backup_file(path: &Path) -> Result<(), String> {
     if rows.len() == 1 && rows[0].0.eq_ignore_ascii_case("ok") {
         Ok(())
     } else {
-        let detail = rows
-            .into_iter()
-            .map(|r| r.0)
-            .collect::<Vec<_>>()
-            .join("; ");
+        let detail = rows.into_iter().map(|r| r.0).collect::<Vec<_>>().join("; ");
         Err(format!(
             "备份文件完整性校验未通过 ({}): {}",
             path.display(),
@@ -395,17 +388,18 @@ pub async fn list_backup_snapshots(
         let dir = entry.path();
         let manifest_path = dir.join(MANIFEST_FILENAME);
         if let Ok(raw) = fs::read_to_string(&manifest_path).await
-            && let Ok(rep) = serde_json::from_str::<BackupSnapshotReport>(&raw) {
-                summaries.push(BackupSnapshotSummary {
-                    snapshot_id,
-                    snapshot_dir: dir.display().to_string(),
-                    created_at_utc: Some(rep.created_at_utc),
-                    created_at_unix: Some(rep.created_at_unix),
-                    total_bytes: rep.total_bytes,
-                    files: rep.files.into_iter().map(|f| f.name).collect(),
-                });
-                continue;
-            }
+            && let Ok(rep) = serde_json::from_str::<BackupSnapshotReport>(&raw)
+        {
+            summaries.push(BackupSnapshotSummary {
+                snapshot_id,
+                snapshot_dir: dir.display().to_string(),
+                created_at_utc: Some(rep.created_at_utc),
+                created_at_unix: Some(rep.created_at_unix),
+                total_bytes: rep.total_bytes,
+                files: rep.files.into_iter().map(|f| f.name).collect(),
+            });
+            continue;
+        }
 
         // 无 manifest.json 时回退扫描目录内 .db 文件
         let mut files = Vec::new();
@@ -513,9 +507,18 @@ mod tests {
             .expect("backup_all_databases should succeed");
 
         assert_eq!(report.files.len(), 2);
-        assert!(report.files.iter().all(|f| f.integrity_ok && f.size_bytes > 0));
+        assert!(
+            report
+                .files
+                .iter()
+                .all(|f| f.integrity_ok && f.size_bytes > 0)
+        );
         assert!(report.total_bytes > 0);
-        assert!(Path::new(&report.snapshot_dir).join(MANIFEST_FILENAME).is_file());
+        assert!(
+            Path::new(&report.snapshot_dir)
+                .join(MANIFEST_FILENAME)
+                .is_file()
+        );
 
         // 验证备份副本独立可读、通过 PRAGMA integrity_check 且包含全部 WAL 写入数据
         let backed_user_path = Path::new(&report.snapshot_dir).join(USER_DB_FILENAME);

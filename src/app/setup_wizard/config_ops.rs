@@ -29,7 +29,10 @@ pub fn validate_core_step(draft: &WizardDraft) -> Result<u16, String> {
     validate_core_step_lang(draft, WizardLang::Zh)
 }
 
-pub(super) fn validate_core_step_lang(draft: &WizardDraft, lang: WizardLang) -> Result<u16, String> {
+pub(super) fn validate_core_step_lang(
+    draft: &WizardDraft,
+    lang: WizardLang,
+) -> Result<u16, String> {
     let username = draft.owner_username.trim();
     if username.is_empty() || username.len() > 32 || username.chars().any(char::is_whitespace) {
         return Err(lang
@@ -300,7 +303,10 @@ pub fn apply_wizard_config(draft: &WizardDraft) -> Result<(), String> {
     apply_wizard_config_lang(draft, detect_system_lang())
 }
 
-pub(super) fn apply_wizard_config_lang(draft: &WizardDraft, lang: WizardLang) -> Result<(), String> {
+pub(super) fn apply_wizard_config_lang(
+    draft: &WizardDraft,
+    lang: WizardLang,
+) -> Result<(), String> {
     let port = validate_core_step_lang(draft, lang)?;
     let (spam_1m, spam_5m, spam_mute) = validate_community_step_lang(draft, lang)?;
 
@@ -396,9 +402,10 @@ pub(super) fn apply_wizard_config_lang(draft: &WizardDraft, lang: WizardLang) ->
         let _ = ensure_docs_deployed(lang);
 
         if draft.create_desktop_shortcut
-            && let Some(lnk) = create_desktop_shortcut()? {
-                created_shortcut = Some(lnk);
-            }
+            && let Some(lnk) = create_desktop_shortcut()?
+        {
+            created_shortcut = Some(lnk);
+        }
 
         let marker = paths::setup_done_marker_path();
         let marker_tmp = marker.with_extension("tmp");

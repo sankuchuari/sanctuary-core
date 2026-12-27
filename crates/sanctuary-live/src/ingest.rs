@@ -53,15 +53,18 @@ pub fn verify_stream_key(candidate: &str, expected: &str) -> bool {
         return true;
     }
     if let Some(extracted) = extract_srt_stream_key(raw)
-        && extracted == expected {
-            return true;
-        }
+        && extracted == expected
+    {
+        return true;
+    }
     if let Some((_, query)) = raw.split_once('?') {
         for pair in query.split('&') {
             if let Some((k, v)) = pair.split_once('=')
-                && matches!(k, "key" | "token" | "secret" | "streamkey") && v.trim() == expected {
-                    return true;
-                }
+                && matches!(k, "key" | "token" | "secret" | "streamkey")
+                && v.trim() == expected
+            {
+                return true;
+            }
         }
     }
     if let Some(last) = raw.rsplit('/').next() {
@@ -82,12 +85,13 @@ pub fn extract_srt_stream_key(stream_id: &str) -> Option<String> {
     if let Some(rest) = s.strip_prefix("#!::") {
         for part in rest.split(',') {
             if let Some((k, v)) = part.split_once('=')
-                && matches!(k.trim(), "r" | "h" | "u" | "key") {
-                    let clean = v.trim().rsplit('/').next().unwrap_or(v.trim());
-                    if !clean.is_empty() {
-                        return Some(clean.to_string());
-                    }
+                && matches!(k.trim(), "r" | "h" | "u" | "key")
+            {
+                let clean = v.trim().rsplit('/').next().unwrap_or(v.trim());
+                if !clean.is_empty() {
+                    return Some(clean.to_string());
                 }
+            }
         }
         return None;
     }
@@ -283,8 +287,7 @@ impl Default for RtmpChunkDemuxer {
 
 impl RtmpChunkDemuxer {
     fn total_buffered_bytes(&self) -> usize {
-        self.pending.len()
-            + self.streams.values().map(|s| s.buf.len()).sum::<usize>()
+        self.pending.len() + self.streams.values().map(|s| s.buf.len()).sum::<usize>()
     }
 
     fn push(&mut self, data: &[u8]) -> Vec<RtmpMessage> {
@@ -1046,10 +1049,11 @@ async fn handle_rtmp_client(
 
     drop(flv_pipe_tx);
     if let Some(session_id) = my_session_id
-        && live.stop_if_session(session_id).await {
-            live.hooks()
-                .log_info(format!("[RTMP] OBS 推流已结束: {}", peer));
-        }
+        && live.stop_if_session(session_id).await
+    {
+        live.hooks()
+            .log_info(format!("[RTMP] OBS 推流已结束: {}", peer));
+    }
     result
 }
 
@@ -1239,13 +1243,14 @@ pub async fn serve_srt_socket(sock: UdpSocket, live: LiveHub) {
         let now = Instant::now();
 
         if let Some(ref sess) = active
-            && now.duration_since(sess.last_seen) > Duration::from_secs(8) {
-                let old_sid = sess.session_id;
-                live.hooks()
-                    .log_info(format!("[SRT] 推流连接 {} 超时结束", sess.peer));
-                active = None;
-                let _ = live.stop_if_session(old_sid).await;
-            }
+            && now.duration_since(sess.last_seen) > Duration::from_secs(8)
+        {
+            let old_sid = sess.session_id;
+            live.hooks()
+                .log_info(format!("[SRT] 推流连接 {} 超时结束", sess.peer));
+            active = None;
+            let _ = live.stop_if_session(old_sid).await;
+        }
 
         let Ok(Ok((n, peer))) = recv_res else {
             continue;
@@ -1325,23 +1330,23 @@ pub async fn serve_srt_socket(sock: UdpSocket, live: LiveHub) {
                 }
                 0x0001 => {
                     if let Some(ref mut sess) = active
-                        && sess.peer == peer {
-                            sess.last_seen = now;
-                            let mut ka = Vec::with_capacity(16);
-                            ka.extend_from_slice(&0x8001_0000u32.to_be_bytes());
-                            ka.extend_from_slice(&0u32.to_be_bytes());
-                            ka.extend_from_slice(&0u32.to_be_bytes());
-                            ka.extend_from_slice(&sess.peer_socket_id.to_be_bytes());
-                            let _ = sock.send_to(&ka, peer).await;
-                        }
-                }
-                0x0005
-                    if active.as_ref().is_some_and(|s| s.peer == peer) => {
-                        let old_sid = active.take().map(|s| s.session_id).unwrap_or(0);
-                        let _ = live.stop_if_session(old_sid).await;
-                        live.hooks()
-                            .log_info(format!("[SRT] OBS SRT 推流正常断开: {}", peer));
+                        && sess.peer == peer
+                    {
+                        sess.last_seen = now;
+                        let mut ka = Vec::with_capacity(16);
+                        ka.extend_from_slice(&0x8001_0000u32.to_be_bytes());
+                        ka.extend_from_slice(&0u32.to_be_bytes());
+                        ka.extend_from_slice(&0u32.to_be_bytes());
+                        ka.extend_from_slice(&sess.peer_socket_id.to_be_bytes());
+                        let _ = sock.send_to(&ka, peer).await;
                     }
+                }
+                0x0005 if active.as_ref().is_some_and(|s| s.peer == peer) => {
+                    let old_sid = active.take().map(|s| s.session_id).unwrap_or(0);
+                    let _ = live.stop_if_session(old_sid).await;
+                    live.hooks()
+                        .log_info(format!("[SRT] OBS SRT 推流正常断开: {}", peer));
+                }
                 _ => {}
             }
         } else if let Some(ref mut sess) = active {
@@ -1351,9 +1356,10 @@ pub async fn serve_srt_socket(sock: UdpSocket, live: LiveHub) {
                 sess.last_seq = seq;
                 sess.last_seen = now;
                 if n > 16
-                    && let Some(ref tx) = sess.ts_tx {
-                        let _ = tx.try_send(pkt[16..].to_vec());
-                    }
+                    && let Some(ref tx) = sess.ts_tx
+                {
+                    let _ = tx.try_send(pkt[16..].to_vec());
+                }
                 if now.duration_since(sess.last_ack) >= Duration::from_millis(25) {
                     sess.last_ack = now;
                     let ack = srt_build_ack(

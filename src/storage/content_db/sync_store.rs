@@ -138,9 +138,10 @@ pub async fn set_x_last_tweet_id(pool: &SqlitePool, tweet_id: &str) -> Result<()
     }
     if let Some(existing) = get_x_last_tweet_id(pool).await
         && let (Ok(new_num), Ok(old_num)) = (tid.parse::<u128>(), existing.parse::<u128>())
-            && new_num <= old_num {
-                return Ok(());
-            }
+        && new_num <= old_num
+    {
+        return Ok(());
+    }
     sqlx::query(
         "INSERT INTO sync_state (key, value) VALUES ('x_last_tweet_id', ?1)
          ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -243,16 +244,17 @@ pub async fn create_qzone_moment(
             .join(&ts_dir)
             .join("content.txt");
         if let Ok(old_text) = fs::read_to_string(&content_path).await
-            && text.trim().chars().count() > old_text.trim().chars().count() {
-                let _ = fs::write(&content_path, text).await;
-                let _ = sqlx::query(
+            && text.trim().chars().count() > old_text.trim().chars().count()
+        {
+            let _ = fs::write(&content_path, text).await;
+            let _ = sqlx::query(
                     "UPDATE activities SET summary = ?1 WHERE target_type = 'moment' AND target_id = ?2",
                 )
                 .bind(text)
                 .bind(existing_id)
                 .execute(pool)
                 .await;
-            }
+        }
         // 若旧时间精确到日（00:00 CST）而新时间来自 /main 且包含具体时分，则升级发布时间
         if created_at > 0
             && is_cst_midnight(old_created_at)
@@ -670,17 +672,18 @@ pub async fn is_qzone_moment_complete(
     }
     let mut urls = serde_json::from_str::<Vec<String>>(&imgs_json).unwrap_or_default();
     if !quoted_json.trim().is_empty()
-        && let Ok(qval) = serde_json::from_str::<serde_json::Value>(&quoted_json) {
-            let mut quoted_media = Vec::new();
-            collect_quoted_media_urls(&qval, &mut quoted_media);
-            if quoted_media
-                .iter()
-                .any(|u| u.starts_with("http://") || u.starts_with("https://"))
-            {
-                return false;
-            }
-            urls.extend(quoted_media);
+        && let Ok(qval) = serde_json::from_str::<serde_json::Value>(&quoted_json)
+    {
+        let mut quoted_media = Vec::new();
+        collect_quoted_media_urls(&qval, &mut quoted_media);
+        if quoted_media
+            .iter()
+            .any(|u| u.starts_with("http://") || u.starts_with("https://"))
+        {
+            return false;
         }
+        urls.extend(quoted_media);
+    }
     if urls.len() < expected_media_count {
         return false;
     }
@@ -824,9 +827,10 @@ pub async fn replace_qzone_album_media(
         new_image_urls.iter().map(|s| s.as_str()).collect();
     for old_u in &old_urls {
         if !new_set.contains(old_u.as_str())
-            && let Some(rel) = old_u.strip_prefix('/') {
-                let _ = fs::remove_file(PathBuf::from(rel)).await;
-            }
+            && let Some(rel) = old_u.strip_prefix('/')
+        {
+            let _ = fs::remove_file(PathBuf::from(rel)).await;
+        }
     }
 
     let new_images_json = serde_json::to_string(new_image_urls).unwrap_or_else(|_| "[]".into());

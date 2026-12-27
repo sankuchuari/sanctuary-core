@@ -473,4 +473,3 @@ pub fn resolve_background_file(pack_dir: &Path, rel_path: &str) -> Option<PathBu
     }
     resolve_style_asset(pack_dir, rel)
 }
-

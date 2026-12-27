@@ -582,22 +582,23 @@ pub fn detect_system_ui_lang() -> UiLang {
         if let Ok(out) = std::process::Command::new("defaults")
             .args(["read", "-g", "AppleLanguages"])
             .output()
-            && out.status.success() {
-                let text = String::from_utf8_lossy(&out.stdout);
-                for line in text.lines() {
-                    let trimmed = line
-                        .trim()
-                        .trim_matches(|c| c == '"' || c == ',' || c == '(' || c == ')');
-                    if trimmed.is_empty() {
-                        continue;
-                    }
-                    if trimmed.to_ascii_lowercase().starts_with("zh") {
-                        return UiLang::Zh;
-                    } else {
-                        return UiLang::En;
-                    }
+            && out.status.success()
+        {
+            let text = String::from_utf8_lossy(&out.stdout);
+            for line in text.lines() {
+                let trimmed = line
+                    .trim()
+                    .trim_matches(|c| c == '"' || c == ',' || c == '(' || c == ')');
+                if trimmed.is_empty() {
+                    continue;
+                }
+                if trimmed.to_ascii_lowercase().starts_with("zh") {
+                    return UiLang::Zh;
+                } else {
+                    return UiLang::En;
                 }
             }
+        }
     }
     for key in [
         "SANCTUARY_LANG",
@@ -638,9 +639,10 @@ pub fn setting_language_raw() -> String {
     let path = setting_json_path();
     if let Ok(content) = std::fs::read_to_string(&path)
         && let Ok(val) = serde_json::from_str::<serde_json::Value>(&content)
-            && let Some(raw) = val.get("language").and_then(|v| v.as_str()) {
-                return normalize_language_setting(raw).to_string();
-            }
+        && let Some(raw) = val.get("language").and_then(|v| v.as_str())
+    {
+        return normalize_language_setting(raw).to_string();
+    }
     "auto".to_string()
 }
 
@@ -682,9 +684,10 @@ pub fn normalize_site_url(raw: &str) -> String {
         return String::new();
     }
     if let Some((scheme, _)) = trimmed.split_once("://")
-        && (scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")) {
-            return trimmed.to_string();
-        }
+        && (scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
+    {
+        return trimmed.to_string();
+    }
     format!("{}://{}", "https", trimmed)
 }
 

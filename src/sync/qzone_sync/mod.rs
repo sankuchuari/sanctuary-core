@@ -88,9 +88,10 @@ fn canonical_media_key(raw_url: &str) -> String {
     };
     // 剥离 QQ 空间 HLS/视频直链中随每次请求变化的动态签名段（如 /dis_kt_<hash>_<ts>/1075_xxx.f300.m3u8）
     if stable_path.starts_with("/dis_")
-        && let Some(rest) = stable_path[1..].split_once('/').map(|(_, r)| r) {
-            return format!("/{}", rest);
-        }
+        && let Some(rest) = stable_path[1..].split_once('/').map(|(_, r)| r)
+    {
+        return format!("/{}", rest);
+    }
     stable_path.to_string()
 }
 
@@ -120,7 +121,9 @@ pub(super) fn is_qzone_device_tail(raw: &str) -> bool {
     if model.is_empty() {
         return false;
     }
-    !model.chars().any(|c| matches!(c, '。' | '，' | '！' | '？' | '；'))
+    !model
+        .chars()
+        .any(|c| matches!(c, '。' | '，' | '！' | '？' | '；'))
 }
 
 /// 判断 URL 是否为 QQ 空间设备型号角标上的客户端推广链接（如 `http://z.qzone.com?from=androidgrzxpl`）。
@@ -426,13 +429,15 @@ async fn sync_qzone_content_inner(
                         min_remote_ts = parsed_ts;
                     }
                     if let Some(min_ts) = since_ts
-                        && parsed_ts > 0 && parsed_ts < min_ts {
-                            eprintln!(
-                                "[QZone Sync] 跳过早于时间限制的说说 tid='{}' ts={} min_ts={}",
-                                tid, parsed_ts, min_ts
-                            );
-                            continue;
-                        }
+                        && parsed_ts > 0
+                        && parsed_ts < min_ts
+                    {
+                        eprintln!(
+                            "[QZone Sync] 跳过早于时间限制的说说 tid='{}' ts={} min_ts={}",
+                            tid, parsed_ts, min_ts
+                        );
+                        continue;
+                    }
                     let sig_key = format!("qzone_moment_sig:{}", tid);
                     let new_sig = moment_remote_sig(&m, text, parsed_ts, is_repost);
                     let remote_media_count = m
@@ -508,30 +513,31 @@ async fn sync_qzone_content_inner(
                                         ts,
                                         is_vid,
                                         86400,
-                                    ) {
-                                        let cand = &private_media_album_items[cand_idx];
-                                        if let Some(local) = download_qzone_media(
-                                            &cand.url,
-                                            &dest_dir,
-                                            &stem,
-                                            &url_prefix,
-                                            &base_url,
-                                            &cookie_header,
-                                            cand.is_video,
-                                        )
-                                        .await
-                                        {
-                                            used_album_indices.insert(cand_idx);
-                                            println!(
-                                                "[QZone Sync] 说说 {} 第 {} 项{}已从私密相册「{}」补齐",
-                                                tid,
-                                                idx + 1,
-                                                if cand.is_video { "视频" } else { "图片" },
-                                                media_album_name
-                                            );
-                                            saved = Some(local);
-                                        }
+                                    )
+                                {
+                                    let cand = &private_media_album_items[cand_idx];
+                                    if let Some(local) = download_qzone_media(
+                                        &cand.url,
+                                        &dest_dir,
+                                        &stem,
+                                        &url_prefix,
+                                        &base_url,
+                                        &cookie_header,
+                                        cand.is_video,
+                                    )
+                                    .await
+                                    {
+                                        used_album_indices.insert(cand_idx);
+                                        println!(
+                                            "[QZone Sync] 说说 {} 第 {} 项{}已从私密相册「{}」补齐",
+                                            tid,
+                                            idx + 1,
+                                            if cand.is_video { "视频" } else { "图片" },
+                                            media_album_name
+                                        );
+                                        saved = Some(local);
                                     }
+                                }
                             }
                             if let Some(local) = saved {
                                 let lower_local = local.to_lowercase();
@@ -664,9 +670,10 @@ async fn sync_qzone_content_inner(
                     let mut to_delete: Vec<(i64, String)> = Vec::new();
                     for (local_id, ext_id, created_at) in existing_moments {
                         if let Some(min_ts) = since_ts
-                            && created_at < min_ts {
-                                continue;
-                            }
+                            && created_at < min_ts
+                        {
+                            continue;
+                        }
                         if remote_tids.contains(&ext_id) {
                             continue;
                         }
@@ -758,16 +765,19 @@ async fn sync_qzone_content_inner(
                         continue;
                     }
                     if let Some(min_ts) = since_ts
-                        && parsed_ts > 0 && parsed_ts < min_ts {
-                            continue;
-                        }
+                        && parsed_ts > 0
+                        && parsed_ts < min_ts
+                    {
+                        continue;
+                    }
                     let sig_key = format!("qzone_diary_sig:{}", bid);
                     let new_sig = diary_remote_sig(title, raw_html, parsed_ts);
                     if existing_diary_ids.contains(bid)
                         && let Some(prev_sig) = content_db::get_sync_state(pool, &sig_key).await
-                            && prev_sig == new_sig {
-                                continue;
-                            }
+                        && prev_sig == new_sig
+                    {
+                        continue;
+                    }
                     let ts = if parsed_ts > 0 { parsed_ts } else { now };
                     let private_media_album_items = ensure_private_media_album_loaded(
                         &mut private_media_album_cache,
@@ -809,9 +819,10 @@ async fn sync_qzone_content_inner(
                     let mut to_delete: Vec<(i64, String)> = Vec::new();
                     for (local_id, ext_id, created_at) in existing_diaries {
                         if let Some(min_ts) = since_ts
-                            && created_at < min_ts {
-                                continue;
-                            }
+                            && created_at < min_ts
+                        {
+                            continue;
+                        }
                         if remote_bids.contains(&ext_id) {
                             continue;
                         }
@@ -904,9 +915,11 @@ async fn sync_qzone_content_inner(
                         continue;
                     }
                     if let Some(min_ts) = since_ts
-                        && parsed_ts > 0 && parsed_ts < min_ts {
-                            continue;
-                        }
+                        && parsed_ts > 0
+                        && parsed_ts < min_ts
+                    {
+                        continue;
+                    }
                     let meta_sig = a
                         .get("meta_sig")
                         .and_then(|v| v.as_str())
@@ -1073,9 +1086,10 @@ async fn sync_qzone_content_inner(
                     let mut to_delete: Vec<(i64, String)> = Vec::new();
                     for (local_id, ext_id, created_at) in existing_albums {
                         if let Some(min_ts) = since_ts
-                            && created_at < min_ts {
-                                continue;
-                            }
+                            && created_at < min_ts
+                        {
+                            continue;
+                        }
                         if remote_aids.contains(&ext_id) {
                             continue;
                         }
@@ -1140,9 +1154,10 @@ pub fn spawn_qzone_sync_loop(pool: SqlitePool) {
         tokio::time::sleep(Duration::from_secs(15)).await;
         loop {
             if config::qzone_sync_enabled()
-                && let Err(e) = sync_qzone_content(&pool).await {
-                    eprintln!("[QZone Sync] 同步失败: {}", e);
-                }
+                && let Err(e) = sync_qzone_content(&pool).await
+            {
+                eprintln!("[QZone Sync] 同步失败: {}", e);
+            }
             tokio::time::sleep(Duration::from_secs(config::qzone_sync_interval_secs())).await;
         }
     });
@@ -1195,13 +1210,8 @@ mod tests {
         assert!(author.is_empty() && text.is_empty() && tid.is_empty() && url.is_empty());
 
         // 原创多图说说若被误标 is_repost=true 且只带设备角标推广链接，应降级为普通原创说说
-        let (is_rt_empty, _, _, _, _) = sanitize_qzone_repost_fields(
-            true,
-            "",
-            "",
-            "",
-            "http://z.qzone.com?from=androidgrzxpl",
-        );
+        let (is_rt_empty, _, _, _, _) =
+            sanitize_qzone_repost_fields(true, "", "", "", "http://z.qzone.com?from=androidgrzxpl");
         assert!(!is_rt_empty);
     }
 

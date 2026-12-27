@@ -15,8 +15,7 @@ use webrtc::{
     ice_transport::ice_connection_state::RTCIceConnectionState,
     interceptor::registry::Registry,
     peer_connection::{
-        configuration::RTCConfiguration,
-        peer_connection_state::RTCPeerConnectionState,
+        configuration::RTCConfiguration, peer_connection_state::RTCPeerConnectionState,
         sdp::session_description::RTCSessionDescription,
     },
     rtp_transceiver::{
@@ -180,7 +179,6 @@ pub(super) fn build_live_setting_engine(allow_loopback: bool) -> SettingEngine {
     }));
     se
 }
-
 
 impl LiveHub {
     /// 完成一次观众端 WebRTC WHEP Offer -> Answer 协商（默认自动模式）。
@@ -377,18 +375,17 @@ impl LiveHub {
                     }
                     tokio::spawn(async move {
                         if matches!(s, RTCPeerConnectionState::Failed)
-                            && let Some(p) = pc_w.upgrade() {
-                                let _ =
-                                    tokio::time::timeout(Duration::from_millis(500), p.close())
-                                        .await;
-                            }
+                            && let Some(p) = pc_w.upgrade()
+                        {
+                            let _ =
+                                tokio::time::timeout(Duration::from_millis(500), p.close()).await;
+                        }
                         let mut peers = peers_ref.lock().await;
                         peers.retain(|p| {
                             (Arc::as_ptr(p) as usize) != pc_ptr
                                 && !matches!(
                                     p.connection_state(),
-                                    RTCPeerConnectionState::Closed
-                                        | RTCPeerConnectionState::Failed
+                                    RTCPeerConnectionState::Closed | RTCPeerConnectionState::Failed
                                 )
                         });
                     });

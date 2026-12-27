@@ -1,8 +1,8 @@
 //! QQ 空间相册采集（JSONP API 与 CDP 相册页降级）。
 
-use super::*;
 use super::super::browser::*;
 use super::super::*;
+use super::*;
 
 /// 使用与 QzonePhoto (11273/QzonePhoto) 同源的 QQ 空间官方接口拉取相册列表、完整简介、原图 URL 与视频直链（Rust 侧 curl 直调）
 async fn scrape_albums_via_api(
@@ -37,9 +37,10 @@ async fn scrape_albums_via_api(
     );
     let list_data = fetch_qzone_api_jsonp(&list_url, base, &cookie_header).await?;
     if let Some(code) = list_data.get("code").and_then(|v| v.as_i64())
-        && code != 0 {
-            return Err(format!("album list code {}", code));
-        }
+        && code != 0
+    {
+        return Err(format!("album list code {}", code));
+    }
     let raw_albums = list_data
         .get("data")
         .and_then(|d| {
@@ -57,9 +58,10 @@ async fn scrape_albums_via_api(
         }
         // 仅同步公开相册（priv === 1）
         if let Some(priv_val) = alb.get("priv").and_then(|v| v.as_i64())
-            && priv_val != 1 {
-                continue;
-            }
+            && priv_val != 1
+        {
+            continue;
+        }
         let id = alb.get("id").and_then(|v| v.as_str()).unwrap_or("").trim();
         if id.is_empty() {
             continue;
@@ -81,9 +83,11 @@ async fn scrape_albums_via_api(
             .and_then(|v| v.as_i64())
             .unwrap_or(0);
         if let Some(min_ts) = since_ts
-            && created_at > 0 && created_at < min_ts {
-                continue;
-            }
+            && created_at > 0
+            && created_at < min_ts
+        {
+            continue;
+        }
 
         let total_val = alb.get("total").and_then(|v| v.as_i64()).unwrap_or(0);
         let modify_ts = alb.get("modifytime").and_then(|v| v.as_i64()).unwrap_or(0);
@@ -223,28 +227,29 @@ async fn scrape_albums_via_api(
                                     .get("data")
                                     .and_then(|d| d.get("photos"))
                                     .and_then(|v| v.as_array())
+                            {
+                                let target = fp_list
+                                    .iter()
+                                    .find(|fp| {
+                                        fp.get("lloc").and_then(|v| v.as_str()) == Some(pic_key)
+                                            || fp.get("sloc").and_then(|v| v.as_str())
+                                                == Some(pic_key)
+                                    })
+                                    .or_else(|| fp_list.first());
+                                if let Some(fp) = target
+                                    && let Some(found_v) = fp.get("video_info").and_then(|vi| {
+                                        ["video_url", "url", "play_url", "org_url"].iter().find_map(
+                                            |k| {
+                                                vi.get(*k)
+                                                    .and_then(|v| v.as_str())
+                                                    .filter(|s| !s.trim().is_empty())
+                                            },
+                                        )
+                                    })
                                 {
-                                    let target = fp_list
-                                        .iter()
-                                        .find(|fp| {
-                                            fp.get("lloc").and_then(|v| v.as_str()) == Some(pic_key)
-                                                || fp.get("sloc").and_then(|v| v.as_str())
-                                                    == Some(pic_key)
-                                        })
-                                        .or_else(|| fp_list.first());
-                                    if let Some(fp) = target
-                                        && let Some(found_v) = fp.get("video_info").and_then(|vi| {
-                                            ["video_url", "url", "play_url", "org_url"]
-                                                .iter()
-                                                .find_map(|k| {
-                                                    vi.get(*k)
-                                                        .and_then(|v| v.as_str())
-                                                        .filter(|s| !s.trim().is_empty())
-                                                })
-                                        }) {
-                                            v_url = found_v.to_string();
-                                        }
+                                    v_url = found_v.to_string();
                                 }
+                            }
                         }
                     }
                     if !v_url.is_empty() {
@@ -267,14 +272,16 @@ async fn scrape_albums_via_api(
                     page_added += 1;
                 }
             }
-            if page_added == 0 && !photos.is_empty()
-                && let Some(obj) = photos[0].as_object() {
-                    let keys: Vec<&str> = obj.keys().map(|k| k.as_str()).collect();
-                    eprintln!(
-                        "[QZone Sync] 相册「{}」未提取到媒体 URL，首项字段: {:?}",
-                        name, keys
-                    );
-                }
+            if page_added == 0
+                && !photos.is_empty()
+                && let Some(obj) = photos[0].as_object()
+            {
+                let keys: Vec<&str> = obj.keys().map(|k| k.as_str()).collect();
+                eprintln!(
+                    "[QZone Sync] 相册「{}」未提取到媒体 URL，首项字段: {:?}",
+                    name, keys
+                );
+            }
             let total_in_album = pd
                 .get("data")
                 .and_then(|d| d.get("totalInAlbum"))
@@ -517,9 +524,10 @@ pub(crate) async fn scrape_albums(
             if let Ok(val) = cdp.eval_js(&media_js).await {
                 if let Some(d) = val.get("desc").and_then(|v| v.as_str())
                     && !d.trim().is_empty()
-                        && let Some(obj) = item.as_object_mut() {
-                            obj.insert("desc".into(), json!(d.trim()));
-                        }
+                    && let Some(obj) = item.as_object_mut()
+                {
+                    obj.insert("desc".into(), json!(d.trim()));
+                }
                 let mut media_arr = val
                     .get("media")
                     .and_then(|v| v.as_array())
@@ -610,11 +618,13 @@ pub(crate) async fn scrape_albums(
                             if let Ok(Value::Array(arr)) = cdp.eval_js(snap_js).await {
                                 for v in arr {
                                     if let Some(u) = v.as_str()
-                                        && u.starts_with("http") && !known_urls.contains(u) {
-                                            captured = u.to_string();
-                                            known_urls.insert(u.to_string());
-                                            break;
-                                        }
+                                        && u.starts_with("http")
+                                        && !known_urls.contains(u)
+                                    {
+                                        captured = u.to_string();
+                                        known_urls.insert(u.to_string());
+                                        break;
+                                    }
                                 }
                             }
                             if !captured.is_empty() {
@@ -728,15 +738,17 @@ pub(crate) async fn scrape_albums(
                     for _ in 0..8 {
                         tokio::time::sleep(Duration::from_millis(150)).await;
                         if let Ok(Value::String(orig)) = cdp.eval_js(find_orig_js).await
-                            && orig.starts_with("http") {
-                                orig_found = orig;
-                                break;
-                            }
+                            && orig.starts_with("http")
+                        {
+                            orig_found = orig;
+                            break;
+                        }
                     }
                     if !orig_found.is_empty()
-                        && let Some(obj) = entry.as_object_mut() {
-                            obj.insert("url".into(), json!(orig_found));
-                        }
+                        && let Some(obj) = entry.as_object_mut()
+                    {
+                        obj.insert("url".into(), json!(orig_found));
+                    }
                     let _ = cdp.eval_js(r#"(() => {
                       const docs = [document];
                       document.querySelectorAll('iframe').forEach(f => { try { const d = f.contentDocument || f.contentWindow?.document; if (d) docs.push(d); } catch (_) {} });
@@ -760,10 +772,12 @@ pub(crate) async fn scrape_albums(
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .to_string();
-        if cover.starts_with("http") && !cover.to_lowercase().contains("pic-none.png")
-            && let Some(obj) = item.as_object_mut() {
-                obj.insert("media".into(), json!([{ "url": cover, "is_video": false }]));
-            }
+        if cover.starts_with("http")
+            && !cover.to_lowercase().contains("pic-none.png")
+            && let Some(obj) = item.as_object_mut()
+        {
+            obj.insert("media".into(), json!([{ "url": cover, "is_video": false }]));
+        }
     }
 
     Ok(ScrapeResult {
@@ -772,4 +786,3 @@ pub(crate) async fn scrape_albums(
         complete_scan: false,
     })
 }
-

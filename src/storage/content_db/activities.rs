@@ -72,35 +72,33 @@ pub async fn delete_activity_cascade(
             delete_diary_by_id(pool, target_id).await?;
             return Ok(());
         }
-        "album_create" | "album_append"
-            if delete_media && !urls.is_empty() => {
-                for url in &urls {
-                    if let Some(rel) = url.strip_prefix('/') {
-                        let _ = fs::remove_file(PathBuf::from(rel)).await;
-                    }
-                }
-                if let Ok((old_json,)) =
-                    sqlx::query_as::<_, (String,)>("SELECT images_json FROM albums WHERE id = ?1")
-                        .bind(target_id)
-                        .fetch_one(pool)
-                        .await
-                {
-                    let mut album_urls: Vec<String> =
-                        serde_json::from_str(&old_json).unwrap_or_default();
-                    album_urls.retain(|u| !urls.contains(u));
-                    let new_count = album_urls.len() as i64;
-                    let new_json =
-                        serde_json::to_string(&album_urls).unwrap_or_else(|_| "[]".into());
-                    let _ = sqlx::query(
-                        "UPDATE albums SET image_count = ?1, images_json = ?2 WHERE id = ?3",
-                    )
-                    .bind(new_count)
-                    .bind(&new_json)
-                    .bind(target_id)
-                    .execute(pool)
-                    .await;
+        "album_create" | "album_append" if delete_media && !urls.is_empty() => {
+            for url in &urls {
+                if let Some(rel) = url.strip_prefix('/') {
+                    let _ = fs::remove_file(PathBuf::from(rel)).await;
                 }
             }
+            if let Ok((old_json,)) =
+                sqlx::query_as::<_, (String,)>("SELECT images_json FROM albums WHERE id = ?1")
+                    .bind(target_id)
+                    .fetch_one(pool)
+                    .await
+            {
+                let mut album_urls: Vec<String> =
+                    serde_json::from_str(&old_json).unwrap_or_default();
+                album_urls.retain(|u| !urls.contains(u));
+                let new_count = album_urls.len() as i64;
+                let new_json = serde_json::to_string(&album_urls).unwrap_or_else(|_| "[]".into());
+                let _ = sqlx::query(
+                    "UPDATE albums SET image_count = ?1, images_json = ?2 WHERE id = ?3",
+                )
+                .bind(new_count)
+                .bind(&new_json)
+                .bind(target_id)
+                .execute(pool)
+                .await;
+            }
+        }
         _ => {}
     }
 

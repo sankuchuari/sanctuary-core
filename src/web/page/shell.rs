@@ -309,7 +309,11 @@ pub(super) fn m3_shell_with_context(
         crate::style_pack::active_accessibility_config(),
     );
     let route_raw = ctx.route.trim();
-    let route_attr = escape_html(if route_raw.is_empty() { "default" } else { route_raw });
+    let route_attr = escape_html(if route_raw.is_empty() {
+        "default"
+    } else {
+        route_raw
+    });
     let layout_attr = ctx.layout.as_str();
     format!(
         r#"<!DOCTYPE html>
@@ -937,9 +941,8 @@ mod tests {
                 PageShellContext::new(route, layout),
                 None,
             );
-            let expected = format!(
-                "<body data-sc-route=\"{route}\" data-sc-layout=\"{expected_layout}\">"
-            );
+            let expected =
+                format!("<body data-sc-route=\"{route}\" data-sc-layout=\"{expected_layout}\">");
             assert!(
                 html.contains(&expected),
                 "m3_shell_with_context 未输出预期语义布局属性: {expected}"
@@ -955,7 +958,9 @@ mod tests {
             PageShellContext::new("   ", PageLayout::Blank),
             None,
         );
-        assert!(blank_route_html.contains("<body data-sc-route=\"default\" data-sc-layout=\"blank\">"));
+        assert!(
+            blank_route_html.contains("<body data-sc-route=\"default\" data-sc-layout=\"blank\">")
+        );
 
         let escaped_route_html = m3_shell_with_context(
             "测试页",
@@ -968,7 +973,9 @@ mod tests {
         assert!(escaped_route_html.contains("data-sc-route=\"a&quot;b&lt;c&gt;\""));
 
         let forbidden = forbidden_edit_page("Sanctuary").0;
-        assert!(forbidden.contains("<body data-sc-route=\"forbidden\" data-sc-layout=\"default\">"));
+        assert!(
+            forbidden.contains("<body data-sc-route=\"forbidden\" data-sc-layout=\"default\">")
+        );
 
         // core.js PJAX 导航需同步 document.body 上的语义属性
         let core_js = include_str!("../../../styles/Material-Design-3.style/scripts/core.js");

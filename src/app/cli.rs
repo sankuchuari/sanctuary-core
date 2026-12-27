@@ -88,9 +88,10 @@ pub fn remove_daemon_state_file() {
     let p = daemon_state_path();
     if let Ok(raw) = std::fs::read_to_string(&p)
         && let Ok(st) = serde_json::from_str::<DaemonState>(&raw)
-            && st.pid != std::process::id() {
-                return;
-            }
+        && st.pid != std::process::id()
+    {
+        return;
+    }
     let _ = std::fs::remove_file(&p);
 }
 
@@ -317,9 +318,10 @@ async fn handle_control_conn(
                 .await;
             let _ = write_half.flush().await;
             if let Ok(mut guard) = shutdown_slot.lock()
-                && let Some(tx) = guard.take() {
-                    let _ = tx.send(());
-                }
+                && let Some(tx) = guard.take()
+            {
+                let _ = tx.send(());
+            }
             return;
         }
         _ => json!({ "ok": false, "error": format!("unknown command: {}", cmd) }),
@@ -728,47 +730,48 @@ fn handle_settings_menu() {
                 if let Ok(val) = prompt_line(lang.tr(
                     "请输入新端口 (1-65535，留空取消): ",
                     "Enter new port (1-65535, blank to cancel): ",
-                ))
-                    && !val.is_empty() {
-                        match val.parse::<u16>() {
-                            Ok(p) if p > 0 => {
-                                if let Err(e) = update_setting_json_key("server_port", json!(p)) {
-                                    println!("[ERR] {}", e);
-                                } else {
-                                    println!(
-                                        "[OK] {}",
-                                        lang.tr(
-                                            "端口已保存，请重启后台 Daemon 生效。",
-                                            "Port saved. Restart the daemon to take effect."
-                                        )
-                                    );
-                                }
+                )) && !val.is_empty()
+                {
+                    match val.parse::<u16>() {
+                        Ok(p) if p > 0 => {
+                            if let Err(e) = update_setting_json_key("server_port", json!(p)) {
+                                println!("[ERR] {}", e);
+                            } else {
+                                println!(
+                                    "[OK] {}",
+                                    lang.tr(
+                                        "端口已保存，请重启后台 Daemon 生效。",
+                                        "Port saved. Restart the daemon to take effect."
+                                    )
+                                );
                             }
-                            _ => println!(
-                                "[ERR] {}",
-                                lang.tr("端口必须是 1..=65535 的整数。", "Port must be 1..=65535.")
-                            ),
                         }
+                        _ => println!(
+                            "[ERR] {}",
+                            lang.tr("端口必须是 1..=65535 的整数。", "Port must be 1..=65535.")
+                        ),
                     }
+                }
             }
             "3" => {
                 if let Ok(val) = prompt_line(lang.tr(
                     "请输入新博主用户名 (留空取消): ",
                     "Enter new owner_username (blank to cancel): ",
-                ))
-                    && !val.is_empty() && !val.chars().any(char::is_whitespace) {
-                        if let Err(e) = update_setting_json_key("owner_username", json!(val)) {
-                            println!("[ERR] {}", e);
-                        } else {
-                            println!(
-                                "[OK] {}",
-                                lang.tr(
-                                    "博主用户名已保存，请重启后台 Daemon 生效。",
-                                    "Owner username saved. Restart the daemon to take effect."
-                                )
-                            );
-                        }
+                )) && !val.is_empty()
+                    && !val.chars().any(char::is_whitespace)
+                {
+                    if let Err(e) = update_setting_json_key("owner_username", json!(val)) {
+                        println!("[ERR] {}", e);
+                    } else {
+                        println!(
+                            "[OK] {}",
+                            lang.tr(
+                                "博主用户名已保存，请重启后台 Daemon 生效。",
+                                "Owner username saved. Restart the daemon to take effect."
+                            )
+                        );
                     }
+                }
             }
             "4" => {
                 println!(

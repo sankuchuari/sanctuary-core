@@ -9,7 +9,6 @@
 //! - **编译期内嵌兜底**：自动回退至仓库内置的 `Material-Design-3.style`，保证独立分发二进制开箱即用；
 //! - **轻量压缩器（[`minify`]）**：移除注释与多余空白，同时严格保护字符串、正则与模板字面量。
 
-
 mod css;
 mod fs_safe;
 mod loader;
@@ -24,16 +23,16 @@ pub use css::{
     is_safe_css_token_name, is_safe_css_value, is_safe_relative_asset_path,
     normalize_style_pack_dir_name, style_pack_dir_in,
 };
-pub(crate) use fs_safe::{
-    ManifestReadError, has_hidden_segment, is_cleanly_absent_on_disk, open_file_within_pack_dir,
-    read_pack_manifest_safe,
-};
 pub use fs_safe::{
     MAX_MANIFEST_BYTES, MAX_MANIFEST_ENTRIES, MAX_PACK_CSS_BYTES, MAX_PACK_JS_BYTES,
     MAX_PACK_TEXT_BYTES, open_style_asset, resolve_background_file, resolve_style_asset,
 };
-pub(crate) use loader::{embedded_fallback_asset_len, is_embedded_fallback_asset};
+pub(crate) use fs_safe::{
+    ManifestReadError, has_hidden_segment, is_cleanly_absent_on_disk, open_file_within_pack_dir,
+    read_pack_manifest_safe,
+};
 pub use loader::{LoadedStylePack, load_style_pack};
+pub(crate) use loader::{embedded_fallback_asset_len, is_embedded_fallback_asset};
 pub use manifest::{
     DEFAULT_STYLE_PACK, STYLES_DIR, StyleAccessibilityConfig, StyleBackgroundConfig,
     StyleEffectsConfig, StyleMotionConfig, StylePackManifest,

@@ -140,9 +140,7 @@ pub async fn try_init_db() -> Result<SqlitePool, String> {
 
 /// 初始化 SQLite 连接池与数据表（1.x 兼容封装；新调用请优先使用 [`try_init_db`]）。
 pub async fn init_db() -> SqlitePool {
-    try_init_db()
-        .await
-        .unwrap_or_else(|e| panic!("{}", e))
+    try_init_db().await.unwrap_or_else(|e| panic!("{}", e))
 }
 
 /// 生成 10 位数字 + 字母混合 UID

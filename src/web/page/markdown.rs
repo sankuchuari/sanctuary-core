@@ -29,68 +29,67 @@ pub(super) fn parse_diary_front_matter(markdown: &str, fallback_id: i64) -> Diar
     let mut body = normalized.clone();
 
     if let Some(rest) = trimmed.strip_prefix("---\n")
-        && let Some(end_idx) = rest.find("\n---") {
-            let yaml_block = &rest[..end_idx];
-            let after_yaml = &rest[end_idx + 4..];
-            body = after_yaml
-                .strip_prefix('\n')
-                .unwrap_or(after_yaml)
-                .to_string();
+        && let Some(end_idx) = rest.find("\n---")
+    {
+        let yaml_block = &rest[..end_idx];
+        let after_yaml = &rest[end_idx + 4..];
+        body = after_yaml
+            .strip_prefix('\n')
+            .unwrap_or(after_yaml)
+            .to_string();
 
-            let mut in_tags_list = false;
-            for raw_line in yaml_block.lines() {
-                let line = raw_line.trim();
-                if line.is_empty() || line.starts_with('#') {
+        let mut in_tags_list = false;
+        for raw_line in yaml_block.lines() {
+            let line = raw_line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+
+            // 支持 YAML 多行数组写法:
+            // tags:
+            //   - markdown
+            //   - 工具
+            if in_tags_list {
+                if let Some(item) = line.strip_prefix("- ") {
+                    let clean = item.trim().trim_matches('"').trim_matches('\'').to_string();
+                    if !clean.is_empty() {
+                        tags.push(clean);
+                    }
                     continue;
+                } else {
+                    in_tags_list = false;
                 }
+            }
 
-                // 支持 YAML 多行数组写法:
-                // tags:
-                //   - markdown
-                //   - 工具
-                if in_tags_list {
-                    if let Some(item) = line.strip_prefix("- ") {
-                        let clean = item.trim().trim_matches('"').trim_matches('\'').to_string();
-                        if !clean.is_empty() {
-                            tags.push(clean);
-                        }
-                        continue;
-                    } else {
-                        in_tags_list = false;
+            if let Some((k, v)) = line.split_once(':') {
+                let key = k.trim();
+                let val = v.trim();
+                match key {
+                    "title" => {
+                        title = val.trim_matches('"').trim_matches('\'').to_string();
                     }
-                }
-
-                if let Some((k, v)) = line.split_once(':') {
-                    let key = k.trim();
-                    let val = v.trim();
-                    match key {
-                        "title" => {
-                            title = val.trim_matches('"').trim_matches('\'').to_string();
+                    "description" | "summary" => {
+                        if summary.is_empty() || key == "description" {
+                            summary = val.trim_matches('"').trim_matches('\'').to_string();
                         }
-                        "description" | "summary" => {
-                            if summary.is_empty() || key == "description" {
-                                summary = val.trim_matches('"').trim_matches('\'').to_string();
-                            }
-                        }
-                        "tags" => {
-                            if val.is_empty() {
-                                in_tags_list = true;
-                            } else {
-                                let inner = val.trim_start_matches('[').trim_end_matches(']');
-                                tags = inner
-                                    .split([',', '，'])
-                                    .map(|s| {
-                                        s.trim().trim_matches('"').trim_matches('\'').to_string()
-                                    })
-                                    .filter(|s| !s.is_empty())
-                                    .collect();
-                            }
-                        }
-                        _ => {}
                     }
+                    "tags" => {
+                        if val.is_empty() {
+                            in_tags_list = true;
+                        } else {
+                            let inner = val.trim_start_matches('[').trim_end_matches(']');
+                            tags = inner
+                                .split([',', '，'])
+                                .map(|s| s.trim().trim_matches('"').trim_matches('\'').to_string())
+                                .filter(|s| !s.is_empty())
+                                .collect();
+                        }
+                    }
+                    _ => {}
                 }
             }
         }
+    }
 
     // 兜底：若 YAML 未写 title，则取正文第一行非空文本
     if title.is_empty() {
@@ -194,24 +193,25 @@ pub(super) fn strip_qzone_hidden_placeholders(raw: &str) -> String {
             && pos + 4 <= len
             && bytes[pos..pos + 4].eq_ignore_ascii_case(b"<div")
             && (pos + 4 == len || bytes[pos + 4].is_ascii_whitespace() || bytes[pos + 4] == b'>')
-            && let Some(gt_rel) = raw[pos..].find('>') {
-                let open_end = pos + gt_rel + 1;
-                let open_tag_lower = raw[pos..open_end].to_ascii_lowercase();
-                if open_tag_lower.contains("sx-ct-s")
-                    || open_tag_lower.contains("sx-ct-e")
-                    || open_tag_lower.contains("sx-pr-s")
-                    || open_tag_lower.contains("sx-pr-e")
-                {
-                    let mut k = open_end;
-                    while k < len && bytes[k].is_ascii_whitespace() {
-                        k += 1;
-                    }
-                    if k + 6 <= len && bytes[k..k + 6].eq_ignore_ascii_case(b"</div>") {
-                        pos = k + 6;
-                        continue;
-                    }
+            && let Some(gt_rel) = raw[pos..].find('>')
+        {
+            let open_end = pos + gt_rel + 1;
+            let open_tag_lower = raw[pos..open_end].to_ascii_lowercase();
+            if open_tag_lower.contains("sx-ct-s")
+                || open_tag_lower.contains("sx-ct-e")
+                || open_tag_lower.contains("sx-pr-s")
+                || open_tag_lower.contains("sx-pr-e")
+            {
+                let mut k = open_end;
+                while k < len && bytes[k].is_ascii_whitespace() {
+                    k += 1;
+                }
+                if k + 6 <= len && bytes[k..k + 6].eq_ignore_ascii_case(b"</div>") {
+                    pos = k + 6;
+                    continue;
                 }
             }
+        }
         let ch = raw[pos..].chars().next().unwrap();
         out.push(ch);
         pos += ch.len_utf8();
@@ -460,135 +460,145 @@ pub(super) fn render_inline_markdown_ssr(raw: &str) -> String {
 
         // 1. Safe inline HTML tag pass-through
         if rest.starts_with('<')
-            && let Some(gt) = rest.find('>') {
-                let candidate = &rest[..=gt];
-                let inner = candidate[1..gt].trim();
-                let inner_no_slash = inner.strip_prefix('/').unwrap_or(inner).trim_start();
-                let name_end = inner_no_slash
-                    .find(|c: char| !c.is_ascii_alphanumeric())
-                    .unwrap_or(inner_no_slash.len());
-                let tag_name = inner_no_slash[..name_end].to_ascii_lowercase();
-                if !tag_name.is_empty() && is_safe_inline_html_tag(&tag_name) {
-                    out.push_str(&sanitize_embed_html_ssr(candidate));
-                    i += gt + 1;
-                    continue;
-                }
+            && let Some(gt) = rest.find('>')
+        {
+            let candidate = &rest[..=gt];
+            let inner = candidate[1..gt].trim();
+            let inner_no_slash = inner.strip_prefix('/').unwrap_or(inner).trim_start();
+            let name_end = inner_no_slash
+                .find(|c: char| !c.is_ascii_alphanumeric())
+                .unwrap_or(inner_no_slash.len());
+            let tag_name = inner_no_slash[..name_end].to_ascii_lowercase();
+            if !tag_name.is_empty() && is_safe_inline_html_tag(&tag_name) {
+                out.push_str(&sanitize_embed_html_ssr(candidate));
+                i += gt + 1;
+                continue;
             }
+        }
 
         // 2. Inline code `...`
         if rest.starts_with('`')
             && let Some(end) = rest[1..].find('`')
-                && end > 0 {
-                    out.push_str("<code>");
-                    out.push_str(&escape_html(&rest[1..1 + end]));
-                    out.push_str("</code>");
-                    i += end + 2;
-                    continue;
-                }
+            && end > 0
+        {
+            out.push_str("<code>");
+            out.push_str(&escape_html(&rest[1..1 + end]));
+            out.push_str("</code>");
+            i += end + 2;
+            continue;
+        }
 
         // 3. Nested badge link [![alt](imgUrl)](linkUrl)
         if rest.starts_with("[![")
-            && let Some(alt_end) = rest[3..].find("](") {
-                let alt = &rest[3..3 + alt_end];
-                let after_img_open = &rest[3 + alt_end + 2..];
-                if let Some(img_end) = after_img_open.find(")](") {
-                    let img_url = after_img_open[..img_end].replace("\\&", "&");
-                    let after_link_open = &after_img_open[img_end + 3..];
-                    if let Some(link_end) = after_link_open.find(')') {
-                        let link_url = after_link_open[..link_end].replace("\\&", "&");
-                        if is_safe_url_ssr(&img_url) && is_safe_url_ssr(&link_url) {
-                            out.push_str(&format!(
+            && let Some(alt_end) = rest[3..].find("](")
+        {
+            let alt = &rest[3..3 + alt_end];
+            let after_img_open = &rest[3 + alt_end + 2..];
+            if let Some(img_end) = after_img_open.find(")](") {
+                let img_url = after_img_open[..img_end].replace("\\&", "&");
+                let after_link_open = &after_img_open[img_end + 3..];
+                if let Some(link_end) = after_link_open.find(')') {
+                    let link_url = after_link_open[..link_end].replace("\\&", "&");
+                    if is_safe_url_ssr(&img_url) && is_safe_url_ssr(&link_url) {
+                        out.push_str(&format!(
                                 r#"<a href="{}" target="_blank" rel="noopener" style="display:inline-block;vertical-align:middle;margin:2px 4px 2px 0;"><img src="{}" alt="{}" loading="lazy" decoding="async" style="height:24px;width:auto;border-radius:4px;margin:0;"></a>"#,
                                 escape_html(&link_url),
                                 escape_html(&img_url),
                                 escape_html(alt),
                             ));
-                            i += 3 + alt_end + 2 + img_end + 3 + link_end + 1;
-                            continue;
-                        }
-                    }
-                }
-            }
-
-        // 4. Markdown image ![alt](url)
-        if rest.starts_with("![")
-            && let Some(alt_end) = rest[2..].find("](") {
-                let alt = &rest[2..2 + alt_end];
-                let after_open = &rest[2 + alt_end + 2..];
-                if let Some(url_end) = after_open.find(')') {
-                    let img_url = after_open[..url_end].replace("\\&", "&");
-                    if is_safe_url_ssr(&img_url) {
-                        let is_badge = img_url.contains("shields.io") || img_url.contains("badge");
-                        let style = if is_badge {
-                            "height:24px;width:auto;border-radius:4px;display:inline-block;vertical-align:middle;margin:2px 4px 2px 0;"
-                        } else {
-                            "max-width:100%;border-radius:12px;margin:6px 0;"
-                        };
-                        out.push_str(&format!(
-                            r#"<img src="{}" alt="{}" loading="lazy" decoding="async" style="{}">"#,
-                            ext_img_proxy_url(&img_url),
-                            escape_html(alt),
-                            style,
-                        ));
-                        i += 2 + alt_end + 2 + url_end + 1;
+                        i += 3 + alt_end + 2 + img_end + 3 + link_end + 1;
                         continue;
                     }
                 }
             }
+        }
+
+        // 4. Markdown image ![alt](url)
+        if rest.starts_with("![")
+            && let Some(alt_end) = rest[2..].find("](")
+        {
+            let alt = &rest[2..2 + alt_end];
+            let after_open = &rest[2 + alt_end + 2..];
+            if let Some(url_end) = after_open.find(')') {
+                let img_url = after_open[..url_end].replace("\\&", "&");
+                if is_safe_url_ssr(&img_url) {
+                    let is_badge = img_url.contains("shields.io") || img_url.contains("badge");
+                    let style = if is_badge {
+                        "height:24px;width:auto;border-radius:4px;display:inline-block;vertical-align:middle;margin:2px 4px 2px 0;"
+                    } else {
+                        "max-width:100%;border-radius:12px;margin:6px 0;"
+                    };
+                    out.push_str(&format!(
+                        r#"<img src="{}" alt="{}" loading="lazy" decoding="async" style="{}">"#,
+                        ext_img_proxy_url(&img_url),
+                        escape_html(alt),
+                        style,
+                    ));
+                    i += 2 + alt_end + 2 + url_end + 1;
+                    continue;
+                }
+            }
+        }
 
         // 5. Markdown link [text](url)
         if rest.starts_with('[')
-            && let Some(txt_end) = rest[1..].find("](") {
-                let txt = &rest[1..1 + txt_end];
-                if !txt.contains('[') {
-                    let after_open = &rest[1 + txt_end + 2..];
-                    if let Some(url_end) = after_open.find(')') {
-                        let href = after_open[..url_end].trim();
-                        if !href.is_empty() && is_safe_url_ssr(href) {
-                            out.push_str(&format!(
-                                r#"<a href="{}" target="_blank" rel="noopener">{}</a>"#,
-                                escape_html(href),
-                                render_inline_markdown_ssr(txt),
-                            ));
-                            i += 1 + txt_end + 2 + url_end + 1;
-                            continue;
-                        }
+            && let Some(txt_end) = rest[1..].find("](")
+        {
+            let txt = &rest[1..1 + txt_end];
+            if !txt.contains('[') {
+                let after_open = &rest[1 + txt_end + 2..];
+                if let Some(url_end) = after_open.find(')') {
+                    let href = after_open[..url_end].trim();
+                    if !href.is_empty() && is_safe_url_ssr(href) {
+                        out.push_str(&format!(
+                            r#"<a href="{}" target="_blank" rel="noopener">{}</a>"#,
+                            escape_html(href),
+                            render_inline_markdown_ssr(txt),
+                        ));
+                        i += 1 + txt_end + 2 + url_end + 1;
+                        continue;
                     }
                 }
             }
+        }
 
         // 6. Bold **...**
         if rest.starts_with("**")
             && let Some(end) = rest[2..].find("**")
-                && end > 0 {
-                    out.push_str("<strong>");
-                    out.push_str(&render_inline_markdown_ssr(&rest[2..2 + end]));
-                    out.push_str("</strong>");
-                    i += end + 4;
-                    continue;
-                }
+            && end > 0
+        {
+            out.push_str("<strong>");
+            out.push_str(&render_inline_markdown_ssr(&rest[2..2 + end]));
+            out.push_str("</strong>");
+            i += end + 4;
+            continue;
+        }
 
         // 7. Strikethrough ~~...~~
         if rest.starts_with("~~")
             && let Some(end) = rest[2..].find("~~")
-                && end > 0 {
-                    out.push_str("<del>");
-                    out.push_str(&render_inline_markdown_ssr(&rest[2..2 + end]));
-                    out.push_str("</del>");
-                    i += end + 4;
-                    continue;
-                }
+            && end > 0
+        {
+            out.push_str("<del>");
+            out.push_str(&render_inline_markdown_ssr(&rest[2..2 + end]));
+            out.push_str("</del>");
+            i += end + 4;
+            continue;
+        }
 
         // 8. Italic *...*
-        if rest.starts_with('*') && !rest.starts_with("**")
+        if rest.starts_with('*')
+            && !rest.starts_with("**")
             && let Some(end) = rest[1..].find('*')
-                && end > 0 && !rest[1..1 + end].starts_with(' ') {
-                    out.push_str("<em>");
-                    out.push_str(&render_inline_markdown_ssr(&rest[1..1 + end]));
-                    out.push_str("</em>");
-                    i += end + 2;
-                    continue;
-                }
+            && end > 0
+            && !rest[1..1 + end].starts_with(' ')
+        {
+            out.push_str("<em>");
+            out.push_str(&render_inline_markdown_ssr(&rest[1..1 + end]));
+            out.push_str("</em>");
+            i += end + 2;
+            continue;
+        }
 
         let ch = rest.chars().next().unwrap();
         match ch {
