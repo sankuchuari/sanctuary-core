@@ -31,7 +31,7 @@ pub async fn guestbook_page(State(state): State<AppState>, headers: HeaderMap) -
     };
 
     let list_html = if entries.is_empty() {
-        r#"<section class="m3-card empty-meteor" style="padding:56px 16px;">这里只有流星划过～✨</section>"#.to_string()
+        r#"<section class="m3-card empty-meteor is-narrow">这里只有流星划过～✨</section>"#.to_string()
     } else {
         entries
             .iter()
@@ -49,7 +49,7 @@ pub async fn guestbook_page(State(state): State<AppState>, headers: HeaderMap) -
                     )
                 };
                 format!(
-                    r#"<section class="m3-card" style="padding:16px 18px;">
+                    r#"<section class="m3-card sc-card-compact">
                          <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;">
                            {avatar}
                            <div style="font-size:14px;font-weight:600;">{user}</div>
@@ -215,7 +215,7 @@ pub async fn guestbook_page(State(state): State<AppState>, headers: HeaderMap) -
         ),
         None => format!(
             r#"
-            <div style="position:fixed;left:0;right:0;bottom:0;z-index:50;background:var(--md-sys-color-background);border-top:1px solid var(--md-sys-color-outline-variant);padding:10px 16px calc(10px + env(safe-area-inset-bottom));display:flex;justify-content:center;">
+            <div class="bottom-composer-bar">
               <div style="width:100%;max-width:min(68vw, 1328px);display:flex;align-items:center;gap:10px;">
                 <a href="/login" style="flex:1;height:44px;border-radius:999px;background:var(--md-sys-color-surface-container);border:1px solid var(--md-sys-color-outline-variant);padding:0 16px;display:flex;align-items:center;gap:10px;text-decoration:none;color:var(--md-sys-color-outline);font-size:14px;">
                   <span>登录后即可留个言给 {owner_name}~</span>
@@ -232,13 +232,13 @@ pub async fn guestbook_page(State(state): State<AppState>, headers: HeaderMap) -
         r#"<div style="padding-bottom:68px;">
              <div style="display:flex;align-items:center;justify-content:space-between;padding:4px 4px 14px;">
                <a href="/" class="back-link">← 返回</a>
-               <h1 style="font-size:18px;font-weight:700;margin:0;">留言板</h1>
+               <h1 class="sc-page-title">留言板</h1>
                <span id="gbCountLabel" style="font-size:13px;color:var(--md-sys-color-on-surface-variant);min-width:64px;text-align:right;">{count_label}</span>
              </div>
-             <section class="m3-card" style="padding:16px 18px;">
+             <section class="m3-card sc-card-compact">
                <div class="wall-header" style="margin-bottom:6px;">
                  <span class="wall-title">横向滚动留言墙</span>
-                 <span style="font-size:12px;color:var(--md-sys-color-outline);">··· →</span>
+                 <span class="sc-muted-xs">··· →</span>
                </div>
                {marquee}
              </section>

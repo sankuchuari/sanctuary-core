@@ -28,7 +28,7 @@ pub async fn ama_page(State(state): State<AppState>, headers: HeaderMap) -> Html
     let count_label = format!("{} 问答", questions.len());
 
     let cards_html = if questions.is_empty() {
-        r#"<section id="amaEmptyState" class="m3-card empty-meteor" style="padding:56px 16px;">还没有人匿名提问过哦～快来抢沙发✨</section>"#.to_string()
+        r#"<section id="amaEmptyState" class="m3-card empty-meteor is-narrow">还没有人匿名提问过哦～快来抢沙发✨</section>"#.to_string()
     } else {
         let mut items = Vec::with_capacity(questions.len());
         for q in &questions {
@@ -59,7 +59,7 @@ pub async fn ama_page(State(state): State<AppState>, headers: HeaderMap) -> Html
 
             let del_btn_html = if is_owner {
                 format!(
-                    r#"<button type="button" onclick="deleteAmaCard({id}, this)" style="margin-left:auto;border:none;background:transparent;color:var(--md-sys-color-error);font-size:12px;cursor:pointer;padding:2px 6px;border-radius:8px;flex-shrink:0;">删除</button>"#,
+                    r#"<button type="button" onclick="deleteAmaCard({id}, this)" class="sc-ama-delete-btn">删除</button>"#,
                     id = q.id
                 )
             } else {
@@ -82,9 +82,9 @@ pub async fn ama_page(State(state): State<AppState>, headers: HeaderMap) -> Html
                 if is_owner {
                     format!(
                         r#"
-                        <div class="ama-a-row" style="flex-direction:column;align-items:stretch;gap:8px;">
-                          <textarea id="amaAnswerInput-{id}" rows="3" placeholder="回答这个疑问..." style="width:100%;padding:10px 12px;border-radius:14px;border:1px solid var(--md-sys-color-outline-variant);background:var(--md-sys-color-surface);color:var(--md-sys-color-on-surface);font-size:14px;resize:vertical;outline:none;font-family:inherit;"></textarea>
-                          <div style="display:flex;justify-content:flex-end;">
+                        <div class="ama-a-row sc-ama-answer-box">
+                          <textarea id="amaAnswerInput-{id}" rows="3" placeholder="回答这个疑问..." class="sc-ama-textarea"></textarea>
+                          <div class="sc-row-end">
                             <button type="button" class="m3-btn" style="height:34px;padding:0 16px;font-size:13px;" onclick="submitAmaAnswer({id}, this)">回答</button>
                           </div>
                         </div>
@@ -93,14 +93,14 @@ pub async fn ama_page(State(state): State<AppState>, headers: HeaderMap) -> Html
                     )
                 } else {
                     format!(
-                        r#"<div style="padding:10px 4px;text-align:center;font-size:13px;color:var(--md-sys-color-on-surface-variant);">{owner} 暂未回答哦~</div>"#,
+                        r#"<div class="sc-ama-pending">{owner} 暂未回答哦~</div>"#,
                         owner = escape_html(&owner_name)
                     )
                 }
             } else {
                 let dbl_attr = if is_owner {
                     format!(
-                        r#" ondblclick="editAmaAnswer({id}, this)" title="双击编辑回答" style="cursor:pointer;""#,
+                        r#" ondblclick="editAmaAnswer({id}, this)" title="双击编辑回答" class="sc-clickable""#,
                         id = q.id
                     )
                 } else {
@@ -110,7 +110,7 @@ pub async fn ama_page(State(state): State<AppState>, headers: HeaderMap) -> Html
                     r#"
                     <div class="ama-a-row">
                       <img src="/api/thumb?src=%2Fowner_source%2Favatar.jpg&w=96" alt="{owner}" class="avatar-sm" width="34" height="34" loading="lazy" decoding="async" style="width:34px;height:34px;flex-shrink:0;">
-                      <div style="flex:1;min-width:0;font-size:14px;line-height:1.65;word-break:break-word;">
+                      <div class="sc-ama-text">
                         <span style="font-weight:600;color:var(--md-sys-color-primary);">答：</span><span class="ama-answer-text" id="amaAnswerText-{id}"{dbl_attr}>{ans}</span>
                       </div>
                     </div>
@@ -127,12 +127,12 @@ pub async fn ama_page(State(state): State<AppState>, headers: HeaderMap) -> Html
             items.push(format!(
                 r#"
                 <div class="ama-card-wrap" id="amaCard-{id}">
-                  <section class="m3-card qz-moment-card{style_cls}" style="padding:16px 18px;">
+                  <section class="m3-card sc-card-compact qz-moment-card{style_cls}">
                     <div class="ama-q-row">
                       <div class="ama-anon-avatar" style="background:{bg};">
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a5 5 0 0 0-5 5c0 1.4.6 2.7 1.5 3.6A7.97 7.97 0 0 0 4 17.8V20h16v-2.2a7.97 7.97 0 0 0-4.5-7.2A5 5 0 0 0 17 7a5 5 0 0 0-5-5z"/></svg>
                       </div>
-                      <div style="flex:1;min-width:0;font-size:14px;line-height:1.65;word-break:break-word;">
+                      <div class="sc-ama-text">
                         <span style="font-weight:600;">问：</span>{question}
                       </div>
                       {del_btn_html}
@@ -144,7 +144,7 @@ pub async fn ama_page(State(state): State<AppState>, headers: HeaderMap) -> Html
                         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
                         <span>浏览 {views} 次</span>
                       </div>
-                      <div style="display:flex;align-items:center;gap:8px;">
+                      <div class="sc-row">
                         {like_btn}
                         <button type="button" class="like-pill-btn" onclick="toggleAmaComments({id})" title="展开评论">
                           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
@@ -198,7 +198,7 @@ pub async fn ama_page(State(state): State<AppState>, headers: HeaderMap) -> Html
             owner = escape_html(&owner_name)
         ),
         None => r#"
-            <div style="position:fixed;left:0;right:0;bottom:0;z-index:50;background:var(--md-sys-color-background);border-top:1px solid var(--md-sys-color-outline-variant);padding:12px 16px calc(12px + env(safe-area-inset-bottom));display:flex;justify-content:center;">
+            <div class="sc-bottom-auth-bar">
               <a href="/login" class="m3-btn" style="height:42px;padding:0 24px;">登录后即可匿名提问 ~</a>
             </div>
         "#.to_string(),
@@ -210,11 +210,11 @@ pub async fn ama_page(State(state): State<AppState>, headers: HeaderMap) -> Html
         <div class="subpage-layout">
           {nav_bar}
           <div class="subpage-header">
-            <div style="display:flex;align-items:center;gap:10px;">
+            <div class="sc-row-md">
               <h1 style="font-size:1.5em;font-weight:700;margin:0;">匿问我答</h1>
               <span id="amaCountBadge" class="m3-badge">{count_label}</span>
             </div>
-            <a href="/" class="m3-btn m3-btn-tonal" style="height:36px;padding:0 16px;font-size:13px;">← 返回主页</a>
+            <a href="/" class="m3-btn m3-btn-tonal sc-btn-md">← 返回主页</a>
           </div>
           <div id="amaListContainer" style="padding-bottom:92px;">
             {cards_html}
@@ -366,27 +366,27 @@ pub async fn ama_page(State(state): State<AppState>, headers: HeaderMap) -> Html
                   const styleSlug = (data.card_style && data.card_style !== 'default') ? ` qz-style-${{data.card_style}}` : '';
                   const qId = data.id;
                   const delHtml = isOwnerFlag
-                    ? `<button type="button" onclick="deleteAmaCard(${{qId}}, this)" style="margin-left:auto;border:none;background:transparent;color:var(--md-sys-color-error);font-size:12px;cursor:pointer;padding:2px 6px;border-radius:8px;flex-shrink:0;">删除</button>`
+                    ? `<button type="button" onclick="deleteAmaCard(${{qId}}, this)" class="sc-ama-delete-btn">删除</button>`
                     : '';
                   const ansHtml = isOwnerFlag
-                    ? `<div class="ama-a-row" style="flex-direction:column;align-items:stretch;gap:8px;">
-                         <textarea id="amaAnswerInput-${{qId}}" rows="3" placeholder="回答这个疑问..." style="width:100%;padding:10px 12px;border-radius:14px;border:1px solid var(--md-sys-color-outline-variant);background:var(--md-sys-color-surface);color:var(--md-sys-color-on-surface);font-size:14px;resize:vertical;outline:none;font-family:inherit;"></textarea>
-                         <div style="display:flex;justify-content:flex-end;">
+                    ? `<div class="ama-a-row sc-ama-answer-box">
+                         <textarea id="amaAnswerInput-${{qId}}" rows="3" placeholder="回答这个疑问..." class="sc-ama-textarea"></textarea>
+                         <div class="sc-row-end">
                            <button type="button" class="m3-btn" style="height:34px;padding:0 16px;font-size:13px;" onclick="submitAmaAnswer(${{qId}}, this)">回答</button>
                          </div>
                        </div>`
-                    : `<div style="padding:10px 4px;text-align:center;font-size:13px;color:var(--md-sys-color-on-surface-variant);">${{escHtml(ownerDisplayName)}} 暂未回答哦~</div>`;
+                    : `<div class="sc-ama-pending">${{escHtml(ownerDisplayName)}} 暂未回答哦~</div>`;
 
                   const wrap = document.createElement('div');
                   wrap.className = 'ama-card-wrap ama-card-float-in';
                   wrap.id = 'amaCard-' + qId;
                   wrap.innerHTML = `
-                    <section class="m3-card qz-moment-card${{styleSlug}}" style="padding:16px 18px;">
+                    <section class="m3-card sc-card-compact qz-moment-card${{styleSlug}}">
                       <div class="ama-q-row">
                         <div class="ama-anon-avatar" style="background:${{escHtml(data.avatar_bg || '#81C995')}};">
                           <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a5 5 0 0 0-5 5c0 1.4.6 2.7 1.5 3.6A7.97 7.97 0 0 0 4 17.8V20h16v-2.2a7.97 7.97 0 0 0-4.5-7.2A5 5 0 0 0 17 7a5 5 0 0 0-5-5z"/></svg>
                         </div>
-                        <div style="flex:1;min-width:0;font-size:14px;line-height:1.65;word-break:break-word;">
+                        <div class="sc-ama-text">
                           <span style="font-weight:600;">问：</span>${{escHtml(data.question || q)}}
                         </div>
                         ${{delHtml}}
@@ -398,7 +398,7 @@ pub async fn ama_page(State(state): State<AppState>, headers: HeaderMap) -> Html
                           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
                           <span>浏览 ${{data.views || 1}} 次</span>
                         </div>
-                        <div style="display:flex;align-items:center;gap:8px;">
+                        <div class="sc-row">
                           <button type="button" class="like-pill-btn" onclick="event.stopPropagation();sendLike('ama', ${{qId}}, this)"><svg class="like-heart-svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg><span class="like-count">0</span></button>
                           <button type="button" class="like-pill-btn" onclick="toggleAmaComments(${{qId}})" title="展开评论">
                             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>

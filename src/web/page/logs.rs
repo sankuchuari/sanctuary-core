@@ -33,7 +33,7 @@ pub async fn logs_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
         let _created_str = format_cn_full_date(d.created_at);
         let _updated_str = if d.updated_at > d.created_at + 60 {
             format!(
-                r#"<span class="log-meta-updated" style="display:inline-flex;align-items:center;gap:4px;">{}更新于 {}</span>"#,
+                r#"<span class="log-meta-updated sc-inline-row-xs">{}更新于 {}</span>"#,
                 refresh_svg(),
                 format_cn_full_date(d.updated_at)
             )
@@ -77,7 +77,7 @@ pub async fn logs_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
     }
 
     let logs_layout_html = if diaries.is_empty() {
-        cards_html = r#"<section class="m3-card empty-meteor" style="padding:56px 20px;">主人还没有写下长文日志～📖</section>"#.to_string();
+        cards_html = r#"<section class="m3-card empty-meteor">主人还没有写下长文日志～📖</section>"#.to_string();
         format!(
             r#"<div class="logs-layout" style="grid-template-columns:1fr;"><div class="logs-cards-col">{cards_html}</div></div>"#,
             cards_html = cards_html
@@ -559,7 +559,7 @@ pub async fn log_detail_page(
     let _created_str = format_cn_full_date(diary.created_at);
     let _updated_str = if diary.updated_at > diary.created_at + 60 {
         format!(
-            r#"<span style="display:inline-flex;align-items:center;gap:4px;">{}更新于 {}</span>"#,
+            r#"<span class="sc-inline-row-xs">{}更新于 {}</span>"#,
             refresh_svg(),
             format_cn_full_date(diary.updated_at)
         )
@@ -766,7 +766,7 @@ pub async fn log_detail_page(
         {nav}
         <div class="subpage-header">
           <a href="/logs" class="back-link">← 返回日志列表</a>
-          <div style="display:flex;align-items:center;gap:8px;">
+          <div class="sc-row">
             {edit_btn_html}
           </div>
         </div>

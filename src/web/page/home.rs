@@ -110,12 +110,12 @@ async fn render_home_feed_cards(
                 };
                 let owner_btns = if is_owner {
                     format!(
-                        r#"<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:14px;padding-top:10px;border-top:1px solid var(--md-sys-color-outline-variant);flex-wrap:wrap;">
-                        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                        r#"<div class="sc-card-footer">
+                        <div class="sc-row-wrap">
                           <a href="/moments#moment-{id}" class="back-link">查看说说 →</a>
                           {x_origin_btn}
-                          <a href="/edit/moments?id={id}" class="like-pill-btn" style="text-decoration:none;">修改</a>
-                          <button type="button" class="like-pill-btn" style="color:var(--md-sys-color-error);border-color:var(--md-sys-color-error);" onclick="deleteHomeActivity('moment', {id}, 0)">删除</button>
+                          <a href="/edit/moments?id={id}" class="like-pill-btn is-link">修改</a>
+                          <button type="button" class="like-pill-btn is-danger" onclick="deleteHomeActivity('moment', {id}, 0)">删除</button>
                         </div>
                         {like_btn}
                       </div>"#,
@@ -125,8 +125,8 @@ async fn render_home_feed_cards(
                     )
                 } else {
                     format!(
-                        r#"<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:14px;padding-top:10px;border-top:1px solid var(--md-sys-color-outline-variant);flex-wrap:wrap;">
-                        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                        r#"<div class="sc-card-footer">
+                        <div class="sc-row-wrap">
                           <a href="/moments#moment-{id}" class="back-link">查看说说 →</a>
                           {x_origin_btn}
                         </div>
@@ -141,7 +141,7 @@ async fn render_home_feed_cards(
                 format!(
                     r#"
                 <article class="m3-card" id="home-moment-{id}">
-                  <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 10px;margin-bottom:10px;">
+                  <div class="sc-card-head">
                     <div style="display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px;min-width:0;">
                       <img class="avatar-sm" src="{avatar_src}" onerror="this.style.display='none'" alt="头像" width="32" height="32" loading="lazy" decoding="async">
                       <span style="font-size:14px;font-weight:600;white-space:nowrap;">{owner_name}</span>
@@ -150,7 +150,7 @@ async fn render_home_feed_cards(
                     </div>
                     <span style="font-size:12px;color:var(--md-sys-color-on-surface-variant);white-space:nowrap;flex-shrink:0;">{time_str}</span>
                   </div>
-                  <div class="home-moment-body" style="font-size:15px;line-height:1.65;white-space:pre-wrap;word-break:break-word;">{body_text}</div>
+                  <div class="home-moment-body sc-card-body-text">{body_text}</div>
                   {imgs_html}
                   {quoted_html}
                   {owner_btns}
@@ -183,11 +183,11 @@ async fn render_home_feed_cards(
                         let esc_url = escape_html(url);
                         let thumb_media = if is_video_url(url) {
                             format!(
-                                r#"<video src="{esc_url}#t=0.1" muted playsinline preload="metadata" style="width:100%;height:100%;object-fit:cover;display:block;background:#000;"></video>"#
+                                r#"<video src="{esc_url}#t=0.1" muted playsinline preload="metadata" class="sc-media-cover is-video"></video>"#
                             )
                         } else {
                             format!(
-                                r#"<img src="{esc_url}" alt="相册封面" width="320" height="240" loading="lazy" decoding="async" style="width:100%;height:100%;object-fit:cover;display:block;">"#
+                                r#"<img src="{esc_url}" alt="相册封面" width="320" height="240" loading="lazy" decoding="async" class="sc-media-cover">"#
                             )
                         };
                         edit_items.push_str(&format!(
@@ -210,7 +210,7 @@ async fn render_home_feed_cards(
                     format!(
                         r#"
                     <div id="album-edit-panel-{aid}" style="display:none;margin-top:12px;">
-                      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+                      <div class="sc-row-wrap-md">
                         {edit_items}
                         <label style="width:116px;height:116px;border-radius:14px;border:1.5px dashed var(--md-sys-color-outline);background:var(--md-sys-color-surface-container-low);display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:pointer;color:var(--md-sys-color-on-surface-variant);">
                           <input type="file" multiple accept="image/*,video/*,.heic,.heif,.avif,.jxl,.mkv" style="display:none;" onchange="appendPhotosToAlbumActivity({tid}, {aid}, this)">
@@ -249,11 +249,11 @@ async fn render_home_feed_cards(
 
                 let owner_btns = if is_owner {
                     format!(
-                        r#"<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:14px;padding-top:10px;border-top:1px solid var(--md-sys-color-outline-variant);flex-wrap:wrap;">
-                        <div style="display:flex;align-items:center;gap:8px;">
+                        r#"<div class="sc-card-footer">
+                        <div class="sc-row">
                           <a href="/album/{tid}" class="back-link">进入相册 →</a>
                           <button type="button" class="like-pill-btn" onclick="toggleAlbumActivityEdit({aid}, true)">修改</button>
-                          <button type="button" class="like-pill-btn" style="color:var(--md-sys-color-error);border-color:var(--md-sys-color-error);" onclick="deleteHomeActivity('album', {tid}, {aid})">删除</button>
+                          <button type="button" class="like-pill-btn is-danger" onclick="deleteHomeActivity('album', {tid}, {aid})">删除</button>
                         </div>
                         {like_btn}
                       </div>"#,
@@ -263,7 +263,7 @@ async fn render_home_feed_cards(
                     )
                 } else {
                     format!(
-                        r#"<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:14px;padding-top:10px;border-top:1px solid var(--md-sys-color-outline-variant);flex-wrap:wrap;">
+                        r#"<div class="sc-card-footer">
                         <a href="/album/{tid}" class="back-link">进入相册 →</a>
                         {like_btn}
                       </div>"#,
@@ -276,7 +276,7 @@ async fn render_home_feed_cards(
                     r#"
                 <article class="m3-card" id="activity-{aid}">
                   <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
-                    <div style="display:flex;align-items:center;gap:8px;">
+                    <div class="sc-row">
                       <img class="avatar-sm" src="{avatar_src}" onerror="this.style.display='none'" alt="头像" width="32" height="32" loading="lazy" decoding="async">
                       <span style="font-size:14px;font-weight:600;">{owner_name}</span>
                       <span class="activity-tag">相册</span>
@@ -461,8 +461,8 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
     let load_more_html = if has_more_feed {
         let remaining = (total_feed - loaded_feed).max(0);
         format!(
-            r#"<div id="home-load-more-wrap" style="display:flex;justify-content:center;margin:18px 0 10px;">
-              <button type="button" id="home-load-more-btn" class="m3-btn m3-btn-tonal" style="border-radius:999px;padding:0 24px;height:40px;font-size:14px;" data-offset="{loaded_feed}" data-total="{total_feed}" onclick="loadMoreHomeFeed(this)">加载更多动态（剩余 {remaining} 条）</button>
+            r#"<div id="home-load-more-wrap" class="sc-load-more-wrap">
+              <button type="button" id="home-load-more-btn" class="m3-btn m3-btn-tonal sc-load-more-btn" data-offset="{loaded_feed}" data-total="{total_feed}" onclick="loadMoreHomeFeed(this)">加载更多动态（剩余 {remaining} 条）</button>
             </div>"#,
             loaded_feed = loaded_feed,
             total_feed = total_feed,
@@ -598,7 +598,7 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
           <div class="owner-profile">
             <img class="owner-avatar" src="{avatar_src}" onerror="this.style.display='none'" alt="{owner_name} 的头像" width="84" height="84" fetchpriority="high" decoding="async">
             <div>
-              <h1 class="owner-name" style="margin:0;">
+              <h1 class="owner-name sc-m-0">
                 <span>{owner_name}</span>
                 {badge_html}
               </h1>
@@ -611,7 +611,7 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
 
         {nav}
 
-        <section class="m3-card" style="padding:16px 18px;">
+        <section class="m3-card sc-card-compact">
           <div class="wall-header" style="margin-bottom:6px;">
             <span class="wall-title">最新留言</span>
             <a href="/guestbook" style="font-size:12px;color:var(--md-sys-color-primary);text-decoration:none;">点这儿留个言吧～</a>
@@ -701,7 +701,7 @@ pub async fn activity_detail_page(
                 r#"
                 <div class="subpage-header">
                   <a href="/" class="back-link">← 返回主页</a>
-                  <span style="font-size:13px;color:var(--md-sys-color-on-surface-variant);">动态详情</span>
+                  <span class="sc-muted-sm">动态详情</span>
                 </div>
                 {card}
                 {del_modal}
@@ -712,7 +712,7 @@ pub async fn activity_detail_page(
             <div class="subpage-header">
               <a href="/" class="back-link">← 返回主页</a>
             </div>
-            <section class="m3-card empty-meteor" style="padding:56px 20px;">
+            <section class="m3-card empty-meteor">
               该动态不存在或已被删除～✨
             </section>
             "#

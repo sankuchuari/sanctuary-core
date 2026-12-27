@@ -40,7 +40,7 @@ fn avatar_section_html(current_avatar: &str, hidden_by_default: bool) -> String 
           <div id="uploadTriggerCard" style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;border-radius:16px;background:var(--md-sys-color-surface-container);border:1px dashed var(--md-sys-color-outline);cursor:pointer;">
             <div style="display:flex;align-items:center;gap:12px;min-width:0;">
               {preview_inner}
-              <div style="min-width:0;">
+              <div class="sc-min-w-0">
                 <div id="uploadFileName" style="font-size:14px;font-weight:500;color:var(--md-sys-color-on-surface);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
                   选择头像图片
                 </div>
@@ -49,7 +49,7 @@ fn avatar_section_html(current_avatar: &str, hidden_by_default: bool) -> String 
                 </div>
               </div>
             </div>
-            <span class="m3-btn m3-btn-tonal" style="height:34px;padding:0 14px;font-size:13px;flex-shrink:0;">浏览</span>
+            <span class="m3-btn m3-btn-tonal sc-btn-sm sc-shrink-0">浏览</span>
           </div>
           <div id="cropperPanel" class="cropper-panel">
             <div id="cropStage" class="crop-stage">
@@ -94,19 +94,19 @@ pub async fn login_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
                       </p>
                       <div class="m3-field">
                         <label>博客标题 (blog_name)</label>
-                        <input id="zsBlogName" class="m3-input" style="padding-right:16px;" type="text" value="{blog_name}">
+                        <input id="zsBlogName" class="m3-input sc-input-clean" type="text" value="{blog_name}">
                       </div>
                       <div class="m3-field">
                         <label>主人昵称 (nickname)</label>
-                        <input id="zsNickname" class="m3-input" style="padding-right:16px;" type="text" value="{nickname}">
+                        <input id="zsNickname" class="m3-input sc-input-clean" type="text" value="{nickname}">
                       </div>
                       <div class="m3-field">
                         <label>个性徽章 (badge，留空不显示)</label>
-                        <input id="zsBadge" class="m3-input" style="padding-right:16px;" type="text" value="{badge}">
+                        <input id="zsBadge" class="m3-input sc-input-clean" type="text" value="{badge}">
                       </div>
                       <div class="m3-field">
                         <label>说说卡片样式 (moment_card_style)</label>
-                        <select id="zsMomentCardStyle" class="m3-input" style="padding-right:16px;">
+                        <select id="zsMomentCardStyle" class="m3-input sc-input-clean">
                           <option value="default" {sel_default}>默认简约</option>
                           <option value="stars" {sel_stars}>星辰</option>
                           <option value="ocean" {sel_ocean}>海洋</option>
@@ -146,7 +146,7 @@ pub async fn login_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
                         if (!introTa || !introPreview) return;
                         const val = introTa.value;
                         if (!val.trim()) {{
-                          introPreview.innerHTML = '<span style="font-size:12px;color:var(--md-sys-color-outline);">留空时主页不显示此区块</span>';
+                          introPreview.innerHTML = '<span class="sc-muted-xs">留空时主页不显示此区块</span>';
                         }} else {{
                           introPreview.innerHTML = renderMarkdownFull(val);
                         }}
@@ -263,7 +263,7 @@ pub async fn login_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
                 <form id="authForm">
                   <div class="m3-field">
                     <label>昵称</label>
-                    <input class="m3-input" style="padding-right:16px;" type="text" name="username" value="{username}" required>
+                    <input class="m3-input sc-input-clean" type="text" name="username" value="{username}" required>
                   </div>
 
                   {avatar_block}
@@ -272,7 +272,7 @@ pub async fn login_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
                     <div style="font-size:14px;font-weight:600;margin-bottom:12px;">修改密码（不改请留空）</div>
                     <div class="m3-field">
                       <label>原密码</label>
-                      <input class="m3-input" style="padding-right:16px;" type="password" name="old_password" placeholder="输入当前使用的密码">
+                      <input class="m3-input sc-input-clean" type="password" name="old_password" placeholder="输入当前使用的密码">
                     </div>
                     <div class="m3-field">
                       <label>新密码</label>
@@ -357,7 +357,7 @@ pub async fn login_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
 
               {avatar_block}
 
-              <button id="submitBtn" type="submit" class="m3-btn" style="width:100%;justify-content:center;margin-top:8px;" disabled>登录</button>
+              <button id="submitBtn" type="submit" class="m3-btn sc-btn-full" disabled>登录</button>
             </form>
 
             <div style="display:flex;align-items:center;gap:10px;margin:18px 0 14px;color:var(--md-sys-color-on-surface-variant);font-size:12px;">

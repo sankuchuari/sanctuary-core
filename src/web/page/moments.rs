@@ -128,24 +128,24 @@ pub async fn moments_page(State(state): State<AppState>, headers: HeaderMap) -> 
             r#"
             <section id="moment-publisher-card" class="m3-card" style="margin-bottom:16px;">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
-                <div style="display:flex;align-items:center;gap:8px;">
+                <div class="sc-row">
                   {edit_svg}
                   <strong style="font-size:15px;">发布新说说</strong>
                 </div>
-                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <div class="sc-row-wrap">
                   <button type="button" class="like-pill-btn" id="globalRescanMomentsBtn" onclick="triggerGlobalRescan(this)" title="重新扫描起始时间后的所有 QQ 空间说说与 X 推文并补录遗漏动态" style="height:28px;font-size:12px;">{rescan_svg}<span>重新扫描未同步动态</span></button>
                   <a href="/edit/moments?manage=1" class="back-link">批量管理 →</a>
                 </div>
               </div>
               <textarea id="new-moment-text" rows="3" placeholder="记录此刻的想法..." style="width:100%;padding:12px 14px;border-radius:16px;border:1px solid var(--md-sys-color-outline-variant);background:var(--md-sys-color-surface-container-low);color:var(--md-sys-color-on-surface);font-size:14px;line-height:1.6;resize:vertical;outline:none;margin-bottom:12px;"></textarea>
               <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
-                <div style="display:flex;align-items:center;gap:10px;">
+                <div class="sc-row-md">
                   <input type="file" id="new-moment-files" multiple accept="image/*,video/*,.heic,.heif,.avif,.jxl,.mkv" style="display:none;" onchange="updateMomentFileLabel(this)">
                   <button type="button" class="m3-btn m3-btn-tonal" style="height:36px;padding:0 16px;font-size:13px;display:inline-flex;align-items:center;gap:6px;border-radius:999px;" onclick="document.getElementById('new-moment-files').click()">
                     {image_svg}
                     <span>添加图片/视频</span>
                   </button>
-                  <span id="moment-file-count" style="font-size:13px;color:var(--md-sys-color-on-surface-variant);">未选择文件</span>
+                  <span id="moment-file-count" class="sc-muted-sm">未选择文件</span>
                 </div>
                 <button type="button" class="m3-btn" style="height:36px;padding:0 20px;font-size:13px;border-radius:999px;" onclick="submitNewMoment(this)">发布说说</button>
               </div>
@@ -208,8 +208,8 @@ pub async fn moments_page(State(state): State<AppState>, headers: HeaderMap) -> 
     let load_more_moments_html = if has_more_moments {
         let remaining = (total_moments - loaded_moments).max(0);
         format!(
-            r#"<div id="moments-load-more-wrap" style="display:flex;justify-content:center;margin:18px 0 10px;">
-              <button type="button" id="moments-load-more-btn" class="m3-btn m3-btn-tonal" style="border-radius:999px;padding:0 24px;height:40px;font-size:14px;" data-offset="{loaded_moments}" data-total="{total_moments}" onclick="loadMoreMoments(this)">加载更多说说（剩余 {remaining} 条）</button>
+            r#"<div id="moments-load-more-wrap" class="sc-load-more-wrap">
+              <button type="button" id="moments-load-more-btn" class="m3-btn m3-btn-tonal sc-load-more-btn" data-offset="{loaded_moments}" data-total="{total_moments}" onclick="loadMoreMoments(this)">加载更多说说（剩余 {remaining} 条）</button>
             </div>"#,
             loaded_moments = loaded_moments,
             total_moments = total_moments,
@@ -244,7 +244,7 @@ pub async fn moments_page(State(state): State<AppState>, headers: HeaderMap) -> 
     }
 
     if cards_html.is_empty() {
-        cards_html = r#"<section class="m3-card empty-meteor" style="padding:56px 20px;">还没有发布过说说～✨</section>"#.to_string();
+        cards_html = r#"<section class="m3-card empty-meteor">还没有发布过说说～✨</section>"#.to_string();
     }
 
     let modal_html = if is_owner {
@@ -315,14 +315,14 @@ pub async fn moments_page(State(state): State<AppState>, headers: HeaderMap) -> 
                 <div class="qz-header">
                   <div class="qz-user-left">
                     <div class="qz-avatar-wrap"><div class="qz-avatar-ring"><img src="/api/thumb?src=%2Fowner_source%2Favatar.jpg&w=96" onerror="this.style.display='none'" alt="头像" width="44" height="44" loading="lazy" decoding="async"></div></div>
-                    <div style="min-width:0;">
+                    <div class="sc-min-w-0">
                       <div class="qz-name-row"><span class="qz-username">${escHtml(window.__CURRENT_USERNAME__ || '博主')}</span></div>
                       <div class="qz-meta-line"><span>刚刚</span></div>
                     </div>
                   </div>
                   <div class="qz-owner-actions">
-                    <a href="/edit/moments?id=${newId}" class="like-pill-btn" style="text-decoration:none;height:28px;font-size:12px;">修改</a>
-                    <button type="button" class="like-pill-btn" style="height:28px;font-size:12px;color:var(--md-sys-color-error);border-color:var(--md-sys-color-error);" onclick="deleteMomentCard(${newId})">删除</button>
+                    <a href="/edit/moments?id=${newId}" class="like-pill-btn is-link is-compact">修改</a>
+                    <button type="button" class="like-pill-btn is-danger is-compact" onclick="deleteMomentCard(${newId})">删除</button>
                   </div>
                 </div>
                 <div class="qz-body-text">${escHtml(text)}</div>
@@ -341,9 +341,9 @@ pub async fn moments_page(State(state): State<AppState>, headers: HeaderMap) -> 
                 <div class="qz-divider"></div>
                 <div class="qz-likes-row" id="qz-likes-row-${newId}" style="display:none;"></div>
                 <div class="qz-comments-list" id="qz-comments-list-${newId}" style="display:none;"></div>
-                <div id="qz-reply-bar-${newId}" style="display:none;align-items:center;justify-content:space-between;margin:8px 0 4px;padding:4px 10px;border-radius:10px;background:var(--md-sys-color-surface-container);font-size:12px;color:var(--md-sys-color-on-surface-variant);">
-                  <span>正在回复 <strong class="reply-target-name" style="color:var(--md-sys-color-primary);"></strong></span>
-                  <button type="button" style="border:none;background:transparent;color:var(--md-sys-color-outline);font-size:12px;cursor:pointer;" onclick="clearCommentReply('moment', ${newId})">取消</button>
+                <div id="qz-reply-bar-${newId}" class="sc-reply-bar is-qz" style="display:none;">
+                  <span>正在回复 <strong class="reply-target-name sc-primary-text"></strong></span>
+                  <button type="button" class="sc-reply-cancel" onclick="clearCommentReply('moment', ${newId})">取消</button>
                 </div>
                 <div class="qz-comment-box">
                   <div class="qz-input-pill">
@@ -522,7 +522,7 @@ pub async fn moments_page(State(state): State<AppState>, headers: HeaderMap) -> 
         <script>window.__CURRENT_USERNAME__={viewer_json};window.__IS_OWNER__={is_owner_js};window.__MOMENT_CARD_STYLE__={style_json};</script>
         {nav}
         <div class="subpage-header">
-          <h1 style="font-size:18px;font-weight:700;margin:0;">说说</h1>
+          <h1 class="sc-page-title">说说</h1>
           <a href="/" class="back-link">← 返回主页</a>
         </div>
         {moments_layout_html}
@@ -573,7 +573,7 @@ pub async fn moments_page(State(state): State<AppState>, headers: HeaderMap) -> 
               wrap = document.createElement('div');
               wrap.id = 'moments-load-more-wrap';
               wrap.style.cssText = 'text-align:center;margin:20px 0 8px;';
-              wrap.innerHTML = '<button type="button" id="moments-load-more-btn" class="m3-btn m3-btn-tonal" style="border-radius:999px;padding:0 24px;height:40px;font-size:14px;" data-offset="0" data-total="0" onclick="loadMoreMoments(this)">加载更多说说</button>';
+              wrap.innerHTML = '<button type="button" id="moments-load-more-btn" class="m3-btn m3-btn-tonal sc-load-more-btn" data-offset="0" data-total="0" onclick="loadMoreMoments(this)">加载更多说说</button>';
               list.insertAdjacentElement('afterend', wrap);
             }}
             return wrap;

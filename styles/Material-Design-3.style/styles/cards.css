@@ -2570,3 +2570,225 @@ html[data-theme="dark"] .qz-moment-card.qz-style-meadow {
     font-size: 13.5px;
   }
 }
+
+/* ==========================================================================
+ * Sanctuary Core 卡片、评论、空状态与子模块语义类（替代高频行内 style）
+ * ========================================================================== */
+.m3-card.empty-meteor {
+  padding: 56px 20px;
+}
+.m3-card.empty-meteor.is-narrow {
+  padding: 56px 16px;
+}
+.m3-card.empty-meteor.is-grid-full {
+  grid-column: 1 / -1;
+  padding: 44px 12px;
+}
+.m3-card.sc-card-compact {
+  padding: 16px 18px;
+}
+.sc-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin-bottom: 10px;
+}
+.sc-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid var(--md-sys-color-outline-variant);
+  flex-wrap: wrap;
+}
+.sc-card-footer.is-subtle {
+  border-top-color: var(--md-sys-color-surface-container);
+}
+.sc-card-body-text {
+  font-size: 15px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* 卡片评论区与回复条 */
+.card-comments-list {
+  margin-top: 10px;
+  padding: 8px 12px;
+  border-radius: 14px;
+  background: var(--md-sys-color-surface-container);
+}
+.card-comment-item {
+  font-size: 13px;
+  line-height: 1.5;
+  padding: 4px 0;
+}
+.sc-comment-reply-tag {
+  color: var(--md-sys-color-outline);
+  font-size: 12px;
+}
+.sc-comment-action {
+  border: none;
+  background: transparent;
+  color: var(--md-sys-color-primary);
+  font-size: 11px;
+  cursor: pointer;
+  margin-left: 8px;
+  padding: 0;
+}
+.sc-comment-action.is-danger {
+  color: var(--md-sys-color-error);
+  margin-left: 6px;
+}
+.sc-reply-bar {
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 8px;
+  padding: 4px 10px;
+  border-radius: 10px;
+  background: var(--md-sys-color-surface-container);
+  font-size: 12px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+.sc-reply-bar.is-qz {
+  margin: 8px 0 4px;
+}
+.sc-reply-cancel {
+  border: none;
+  background: transparent;
+  color: var(--md-sys-color-outline);
+  font-size: 12px;
+  cursor: pointer;
+}
+.sc-comment-form-row {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+.sc-comment-input {
+  flex: 1;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container);
+  color: var(--md-sys-color-on-surface);
+  font-size: 13px;
+  outline: none;
+}
+.sc-comment-submit {
+  height: 34px;
+  padding: 0 14px;
+  font-size: 12px;
+}
+.sc-comment-login-hint {
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--md-sys-color-outline);
+}
+.sc-comment-login-hint a {
+  color: var(--md-sys-color-primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.qz-viewer-avatar.is-initial {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+/* 匿问我答（AMA）与相册回收站复用类 */
+.sc-ama-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 1.65;
+  word-break: break-word;
+}
+.sc-ama-delete-btn {
+  margin-left: auto;
+  border: none;
+  background: transparent;
+  color: var(--md-sys-color-error);
+  font-size: 12px;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 8px;
+  flex-shrink: 0;
+}
+.sc-ama-answer-box {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+.sc-ama-textarea {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface);
+  color: var(--md-sys-color-on-surface);
+  font-size: 14px;
+  resize: vertical;
+  outline: none;
+  font-family: inherit;
+}
+.sc-ama-pending {
+  padding: 10px 4px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+.sc-trash-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 16px;
+  background: var(--md-sys-color-surface-container);
+}
+.sc-trash-thumb {
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  object-fit: cover;
+  flex-shrink: 0;
+  border: 1px solid var(--md-sys-color-outline-variant);
+}
+.sc-trash-thumb.is-empty {
+  background: var(--md-sys-color-surface-container);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  color: var(--md-sys-color-outline);
+}
+.sc-trash-thumb.is-video {
+  background: #000;
+}
+.sc-trash-name {
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sc-trash-meta {
+  font-size: 11.5px;
+  color: var(--md-sys-color-on-surface-variant);
+  margin-top: 2px;
+}
+.sc-trash-empty {
+  text-align: center;
+  padding: 36px 12px;
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 13px;
+}
+

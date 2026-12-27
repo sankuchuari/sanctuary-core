@@ -24,7 +24,7 @@ pub(super) fn render_diary_meta_items(
     let mut parts = Vec::new();
     if let Some(name) = author {
         parts.push(format!(
-            r#"<span style="display:inline-flex;align-items:center;gap:4px;"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="opacity:0.86;flex-shrink:0;"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>{}</span>"#,
+            r#"<span class="sc-inline-row-xs"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="opacity:0.86;flex-shrink:0;"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>{}</span>"#,
             escape_html(name)
         ));
     }
@@ -34,7 +34,7 @@ pub(super) fn render_diary_meta_items(
     ));
     if updated_at > created_at + 60 {
         parts.push(format!(
-            r#"<span style="display:inline-flex;align-items:center;gap:4px;">{}更新于 {}</span>"#,
+            r#"<span class="sc-inline-row-xs">{}更新于 {}</span>"#,
             refresh_svg(),
             format_cn_full_date(updated_at)
         ));
@@ -75,8 +75,8 @@ pub(super) fn render_diary_preview_card(
     let owner_btns = if is_owner {
         format!(
             r#"
-            <a href="/edit/diaries?id={id}" class="like-pill-btn" style="text-decoration:none;">编辑</a>
-            <button type="button" class="like-pill-btn" style="color:var(--md-sys-color-error);border-color:var(--md-sys-color-error);" onclick="deleteDiaryCard({id}, this)">删除</button>
+            <a href="/edit/diaries?id={id}" class="like-pill-btn is-link">编辑</a>
+            <button type="button" class="like-pill-btn is-danger" onclick="deleteDiaryCard({id}, this)">删除</button>
             "#,
             id = d.id
         )
@@ -96,7 +96,7 @@ pub(super) fn render_diary_preview_card(
           </a>
           {summary_html}
           <div class="log-card-footer">
-            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <div class="sc-row-wrap-md">
               <a href="/log/{id}" class="log-read-more">阅读全文 →</a>
               {owner_btns}
             </div>
@@ -314,7 +314,7 @@ pub(super) fn render_comments_section(
 ) -> String {
     let items_html: String = if comments.is_empty() {
         format!(
-            r####"<div id="card-comments-list-{t_type}-{t_id}" class="card-comments-list" style="display:none;margin-top:10px;padding:8px 12px;border-radius:14px;background:var(--md-sys-color-surface-container);"></div>"####,
+            r####"<div id="card-comments-list-{t_type}-{t_id}" class="card-comments-list" style="display:none;"></div>"####,
             t_type = escape_html(target_type),
             t_id = target_id,
         )
@@ -331,14 +331,14 @@ pub(super) fn render_comments_section(
                     .filter(|s| !s.trim().is_empty())
                     .map(|r| {
                         format!(
-                            r####" <span style="color:var(--md-sys-color-outline);font-size:12px;">回复 @{}</span>"####,
+                            r####" <span class="sc-comment-reply-tag">回复 @{}</span>"####,
                             escape_html(r)
                         )
                     })
                     .unwrap_or_default();
                 let reply_btn = if can_comment && !c.comment_uid.is_empty() {
                     format!(
-                        r####"<button type="button" style="border:none;background:transparent;color:var(--md-sys-color-primary);font-size:11px;cursor:pointer;margin-left:8px;padding:0;" onclick="setCommentReply('{target_type}', {target_id}, '{uid}', '{user_js}')">回复</button>"####,
+                        r####"<button type="button" class="sc-comment-action" onclick="setCommentReply('{target_type}', {target_id}, '{uid}', '{user_js}')">回复</button>"####,
                         target_type = escape_html(target_type),
                         target_id = target_id,
                         uid = uid_esc,
@@ -353,7 +353,7 @@ pub(super) fn render_comments_section(
                     && !c.comment_uid.is_empty();
                 let del_btn = if can_del {
                     format!(
-                        r####"<button type="button" style="border:none;background:transparent;color:var(--md-sys-color-error);font-size:11px;cursor:pointer;margin-left:6px;padding:0;" onclick="deleteComment('{uid}', this)">删除</button>"####,
+                        r####"<button type="button" class="sc-comment-action is-danger" onclick="deleteComment('{uid}', this)">删除</button>"####,
                         uid = uid_esc,
                     )
                 } else {
@@ -365,8 +365,8 @@ pub(super) fn render_comments_section(
                     format!(r####" id="comment-{}""####, uid_esc)
                 };
                 format!(
-                    r####"<div class="card-comment-item"{id_attr} style="font-size:13px;line-height:1.5;padding:4px 0;">
-                            <strong style="color:var(--md-sys-color-primary);">{user}</strong>{reply_html}：<span>{content}</span>{reply_btn}{del_btn}
+                    r####"<div class="card-comment-item"{id_attr}>
+                            <strong class="sc-primary-text">{user}</strong>{reply_html}：<span>{content}</span>{reply_btn}{del_btn}
                           </div>"####,
                     id_attr = id_attr,
                     user = user_esc,
@@ -378,7 +378,7 @@ pub(super) fn render_comments_section(
             })
             .collect();
         format!(
-            r####"<div id="card-comments-list-{t_type}-{t_id}" class="card-comments-list" style="margin-top:10px;padding:8px 12px;border-radius:14px;background:var(--md-sys-color-surface-container);">{rows}</div>"####,
+            r####"<div id="card-comments-list-{t_type}-{t_id}" class="card-comments-list">{rows}</div>"####,
             t_type = escape_html(target_type),
             t_id = target_id,
             rows = rows,
@@ -388,15 +388,14 @@ pub(super) fn render_comments_section(
     let input_html = if can_comment {
         format!(
             r####"
-            <div id="card-reply-bar-{t_type}-{t_id}" style="display:none;align-items:center;justify-content:space-between;margin-top:8px;padding:4px 10px;border-radius:10px;background:var(--md-sys-color-surface-container);font-size:12px;color:var(--md-sys-color-on-surface-variant);">
-              <span>正在回复 <strong class="reply-target-name" style="color:var(--md-sys-color-primary);"></strong></span>
-              <button type="button" style="border:none;background:transparent;color:var(--md-sys-color-outline);font-size:12px;cursor:pointer;" onclick="clearCommentReply('{t_type}', {t_id})">取消</button>
+            <div id="card-reply-bar-{t_type}-{t_id}" class="sc-reply-bar" style="display:none;">
+              <span>正在回复 <strong class="reply-target-name sc-primary-text"></strong></span>
+              <button type="button" class="sc-reply-cancel" onclick="clearCommentReply('{t_type}', {t_id})">取消</button>
             </div>
-            <div style="display:flex;gap:8px;margin-top:10px;">
-              <input type="text" id="card-comment-input-{t_type}-{t_id}" maxlength="200" placeholder="写下评论..." class="comment-input-box"
-                     onkeydown="if(event.key==='Enter'){{event.preventDefault();submitCardComment('{t_type}', {t_id}, this.nextElementSibling);}}"
-                     style="flex:1;height:34px;padding:0 12px;border-radius:999px;border:1px solid var(--md-sys-color-outline-variant);background:var(--md-sys-color-surface-container);color:var(--md-sys-color-on-surface);font-size:13px;outline:none;">
-              <button type="button" class="m3-btn" style="height:34px;padding:0 14px;font-size:12px;"
+            <div class="sc-comment-form-row">
+              <input type="text" id="card-comment-input-{t_type}-{t_id}" maxlength="200" placeholder="写下评论..." class="comment-input-box sc-comment-input"
+                     onkeydown="if(event.key==='Enter'){{event.preventDefault();submitCardComment('{t_type}', {t_id}, this.nextElementSibling);}}">
+              <button type="button" class="m3-btn sc-comment-submit"
                       onclick="submitCardComment('{t_type}', {t_id}, this)">发送</button>
             </div>
             "####,
@@ -404,7 +403,7 @@ pub(super) fn render_comments_section(
             t_id = target_id,
         )
     } else {
-        r####"<div style="margin-top:8px;font-size:12px;color:var(--md-sys-color-outline);"><a href="/login" style="color:var(--md-sys-color-primary);text-decoration:underline;text-underline-offset:2px;">登录</a> 后可参与评论</div>"####.to_string()
+        r####"<div class="sc-comment-login-hint"><a href="/login">登录</a> 后可参与评论</div>"####.to_string()
     };
 
     format!("{}{}", items_html, input_html)
@@ -449,12 +448,12 @@ pub(super) fn render_media_grid(urls: &[String]) -> String {
             if is_video_url(url) {
                 match video_poster_url(url) {
                     Some(p) => format!(
-                        r#"<div class="m3-media-tile grid-item" data-lb-src="{u}" data-lb-video="1" onclick="event.stopPropagation();openFeedLightbox(this)"><img src="{p}" loading="lazy" decoding="async" alt="视频封面" width="480" height="360" class="m3-video-poster-img" style="width:100%;height:100%;object-fit:cover;display:block;"><span class="m3-video-play-badge" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 20 12 7 20 7 4"/></svg></span></div>"#,
+                        r#"<div class="m3-media-tile grid-item" data-lb-src="{u}" data-lb-video="1" onclick="event.stopPropagation();openFeedLightbox(this)"><img src="{p}" loading="lazy" decoding="async" alt="视频封面" width="480" height="360" class="m3-video-poster-img sc-media-cover"><span class="m3-video-play-badge" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 20 12 7 20 7 4"/></svg></span></div>"#,
                         u = esc,
                         p = p,
                     ),
                     None => format!(
-                        r#"<div class="m3-media-tile grid-item" data-lb-src="{u}" data-lb-video="1" onclick="event.stopPropagation();openFeedLightbox(this)"><video src="{u}#t=0.1" muted playsinline preload="metadata" style="width:100%;height:100%;object-fit:cover;display:block;"></video><span class="m3-video-play-badge" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 20 12 7 20 7 4"/></svg></span></div>"#,
+                        r#"<div class="m3-media-tile grid-item" data-lb-src="{u}" data-lb-video="1" onclick="event.stopPropagation();openFeedLightbox(this)"><video src="{u}#t=0.1" muted playsinline preload="metadata" class="sc-media-cover"></video><span class="m3-video-play-badge" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 20 12 7 20 7 4"/></svg></span></div>"#,
                         u = esc,
                     ),
                 }
@@ -698,9 +697,9 @@ pub(super) fn render_moment_card(
     let owner_menu = if is_owner {
         format!(
             r#"
-            <div style="display:flex;align-items:center;gap:6px;">
-              <a href="/edit/moments?id={id}" class="like-pill-btn" style="text-decoration:none;font-size:12px;">编辑</a>
-              <button type="button" class="like-pill-btn" style="font-size:12px;color:var(--md-sys-color-error);border-color:var(--md-sys-color-error);"
+            <div class="sc-row-sm">
+              <a href="/edit/moments?id={id}" class="like-pill-btn is-link">编辑</a>
+              <button type="button" class="like-pill-btn is-danger"
                       onclick="deleteMomentCard({id}, this)">删除</button>
             </div>
             "#,
@@ -830,14 +829,14 @@ pub(super) fn render_moment_card(
                 .filter(|s| !s.trim().is_empty())
                 .map(|r| {
                     format!(
-                        r#" <span style="color:var(--md-sys-color-outline);font-size:12px;">回复 @{}</span>"#,
+                        r#" <span class="sc-comment-reply-tag">回复 @{}</span>"#,
                         escape_html(r)
                     )
                 })
                 .unwrap_or_default();
             let reply_btn = if can_comment && !c.comment_uid.is_empty() {
                 format!(
-                    r#"<button type="button" style="border:none;background:transparent;color:var(--md-sys-color-primary);font-size:11px;cursor:pointer;margin-left:8px;padding:0;" onclick="setCommentReply('moment', {id}, '{uid}', '{user_js}')">回复</button>"#,
+                    r#"<button type="button" class="sc-comment-action" onclick="setCommentReply('moment', {id}, '{uid}', '{user_js}')">回复</button>"#,
                     id = m.id,
                     uid = uid_esc,
                     user_js = user_js,
@@ -851,7 +850,7 @@ pub(super) fn render_moment_card(
                 && !c.comment_uid.is_empty();
             let del_btn = if can_del {
                 format!(
-                    r#"<button type="button" style="border:none;background:transparent;color:var(--md-sys-color-error);font-size:11px;cursor:pointer;margin-left:6px;padding:0;" onclick="deleteComment('{uid}', this)">删除</button>"#,
+                    r#"<button type="button" class="sc-comment-action is-danger" onclick="deleteComment('{uid}', this)">删除</button>"#,
                     uid = uid_esc,
                 )
             } else {
@@ -887,20 +886,20 @@ pub(super) fn render_moment_card(
         } else {
             let initial = u.username.chars().next().unwrap_or('我').to_string();
             format!(
-                r#"<div class="qz-viewer-avatar" style="display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;">{}</div>"#,
+                r#"<div class="qz-viewer-avatar is-initial">{}</div>"#,
                 escape_html(&initial)
             )
         }
     } else {
-        r#"<div class="qz-viewer-avatar" style="display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;">我</div>"#.to_string()
+        r#"<div class="qz-viewer-avatar is-initial">我</div>"#.to_string()
     };
 
     let comment_bar = if can_comment {
         format!(
             r#"
-            <div id="qz-reply-bar-{id}" style="display:none;align-items:center;justify-content:space-between;margin:8px 0 4px;padding:4px 10px;border-radius:10px;background:var(--md-sys-color-surface-container);font-size:12px;color:var(--md-sys-color-on-surface-variant);">
-              <span>正在回复 <strong class="reply-target-name" style="color:var(--md-sys-color-primary);"></strong></span>
-              <button type="button" style="border:none;background:transparent;color:var(--md-sys-color-outline);font-size:12px;cursor:pointer;" onclick="clearCommentReply('moment', {id})">取消</button>
+            <div id="qz-reply-bar-{id}" class="sc-reply-bar is-qz" style="display:none;">
+              <span>正在回复 <strong class="reply-target-name sc-primary-text"></strong></span>
+              <button type="button" class="sc-reply-cancel" onclick="clearCommentReply('moment', {id})">取消</button>
             </div>
             <div class="qz-comment-box">
               {viewer_avatar}
@@ -916,10 +915,10 @@ pub(super) fn render_moment_card(
         )
     } else {
         r#"
-        <div class="qz-comment-box" onclick="location.href='/login'" style="cursor:pointer;">
-          <div class="qz-viewer-avatar" style="display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;">访</div>
+        <div class="qz-comment-box sc-clickable" onclick="location.href='/login'">
+          <div class="qz-viewer-avatar is-initial">访</div>
           <div class="qz-input-pill">
-            <input type="text" placeholder="登录后说点什么吧..." readonly style="cursor:pointer;">
+            <input type="text" placeholder="登录后说点什么吧..." readonly class="sc-clickable">
           </div>
         </div>
         "#
@@ -962,7 +961,7 @@ pub(super) fn render_moment_card(
                     <img src="{avatar_src}" onerror="this.style.display='none'" alt="头像" width="44" height="44" loading="lazy" decoding="async">
                 </div>
               </div>
-              <div style="min-width:0;">
+              <div class="sc-min-w-0">
                 <div class="qz-name-row">
                   <span class="qz-username">{owner}</span>
                   {x_badge}
@@ -980,7 +979,7 @@ pub(super) fn render_moment_card(
           {quoted_html}
 
           <div class="qz-action-bar">
-            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <div class="sc-row-wrap-md">
               <span class="qz-views-text" id="qz-heat-{id}" data-comments="{comment_cnt}" data-likes="{likes}" data-views="{views}">{heat_svg}热度 {heat}°C</span>
               {x_origin_btn}
             </div>
@@ -1071,19 +1070,19 @@ pub(super) fn render_activity_card(
     let owner_ops_html = if is_owner {
         let edit_btn = match item.kind.as_str() {
             "moment" => format!(
-                r#"<a href="/edit/moments?id={}" onclick="event.stopPropagation()" class="like-pill-btn" style="text-decoration:none;">修改</a>"#,
+                r#"<a href="/edit/moments?id={}" onclick="event.stopPropagation()" class="like-pill-btn is-link">修改</a>"#,
                 item.target_id
             ),
             "diary" => format!(
-                r#"<a href="/edit/diaries?id={}" onclick="event.stopPropagation()" class="like-pill-btn" style="text-decoration:none;">修改</a>"#,
+                r#"<a href="/edit/diaries?id={}" onclick="event.stopPropagation()" class="like-pill-btn is-link">修改</a>"#,
                 item.target_id
             ),
             _ => String::new(),
         };
         format!(
-            r#"<div style="display:inline-flex;align-items:center;gap:6px;" onclick="event.stopPropagation()">
+            r#"<div class="sc-inline-row" onclick="event.stopPropagation()">
                  {edit_btn}
-                 <button type="button" class="like-pill-btn" style="color:var(--md-sys-color-error);border-color:var(--md-sys-color-error);" onclick="openDeleteActivityModal({act_id}, '{act_kind}')">删除</button>
+                 <button type="button" class="like-pill-btn is-danger" onclick="openDeleteActivityModal({act_id}, '{act_kind}')">删除</button>
                </div>"#,
             edit_btn = edit_btn,
             act_id = item.id,
@@ -1106,7 +1105,7 @@ pub(super) fn render_activity_card(
                     </div>
                     "#
                 ),
-                r#"<a href="/logs" onclick="event.stopPropagation()" style="font-size:12px;color:var(--md-sys-color-primary);text-decoration:none;font-weight:500;">查看完整日志 →</a>"#,
+                r#"<a href="/logs" onclick="event.stopPropagation()" class="sc-link-sm">查看完整日志 →</a>"#,
             )
         }
         "album_create" => {
@@ -1128,7 +1127,7 @@ pub(super) fn render_activity_card(
                     "#,
                     escape_html(&item.title)
                 ),
-                r#"<a href="/albums" onclick="event.stopPropagation()" style="font-size:12px;color:var(--md-sys-color-primary);text-decoration:none;font-weight:500;">进入相册 →</a>"#,
+                r#"<a href="/albums" onclick="event.stopPropagation()" class="sc-link-sm">进入相册 →</a>"#,
             )
         }
         "album_append" => (
@@ -1140,13 +1139,13 @@ pub(super) fn render_activity_card(
                 "#,
                 escape_html(&item.summary)
             ),
-            r#"<a href="/albums" onclick="event.stopPropagation()" style="font-size:12px;color:var(--md-sys-color-primary);text-decoration:none;font-weight:500;">查看该相册 →</a>"#,
+            r#"<a href="/albums" onclick="event.stopPropagation()" class="sc-link-sm">查看该相册 →</a>"#,
         ),
         _ => (
             "发布了说说",
             format!(
                 r#"
-                <div style="font-size:15px;line-height:1.65;white-space:pre-wrap;word-break:break-word;">{}</div>
+                <div class="sc-card-body-text">{}</div>
                 {imgs_html}
                 "#,
                 render_text_with_qzone_em(&item.summary)
@@ -1157,20 +1156,20 @@ pub(super) fn render_activity_card(
 
     format!(
         r#"
-        <section class="m3-card" style="cursor:pointer;" onclick="if(!event.target.closest('button,a,input,video,label')) location.href='/activity/{act_id}'">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;">
-            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <section class="m3-card sc-clickable" onclick="if(!event.target.closest('button,a,input,video,label')) location.href='/activity/{act_id}'">
+          <div class="sc-card-head">
+            <div class="sc-row-wrap">
               <span class="activity-tag">{badge_text}</span>
-              <span style="font-size:12px;color:var(--md-sys-color-outline);">{time_label}</span>
+              <span class="sc-muted-xs">{time_label}</span>
             </div>
-            <div style="display:flex;align-items:center;gap:8px;">
+            <div class="sc-row">
               {link_html}
               {owner_ops_html}
             </div>
           </div>
           {body_html}
-          <div style="display:flex;align-items:center;justify-content:space-between;margin-top:14px;padding-top:10px;border-top:1px solid var(--md-sys-color-surface-container);">
-            <span style="font-size:12px;color:var(--md-sys-color-outline);">浏览 {views} 次</span>
+          <div class="sc-card-footer is-subtle">
+            <span class="sc-muted-xs">浏览 {views} 次</span>
             {like_btn_html}
           </div>
           <div onclick="event.stopPropagation()">

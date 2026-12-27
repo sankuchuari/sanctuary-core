@@ -124,7 +124,7 @@ pub async fn albums_page(State(state): State<AppState>, headers: HeaderMap) -> H
     }
 
     if cards_html.is_empty() {
-        cards_html = r#"<section class="m3-card empty-meteor" style="grid-column:1/-1;padding:44px 12px;">相册里还没有照片～📷</section>"#.to_string();
+        cards_html = r#"<section class="m3-card empty-meteor is-grid-full">相册里还没有照片～📷</section>"#.to_string();
     }
 
     // 博主专属：+ 新建相册 左侧加入「回收站」按钮及恢复弹窗
@@ -142,29 +142,29 @@ pub async fn albums_page(State(state): State<AppState>, headers: HeaderMap) -> H
 
         let btns = format!(
             r#"
-            <button type="button" onclick="openAlbumTrashModal()" class="m3-btn m3-btn-tonal" style="height:34px;padding:0 14px;font-size:13px;">
+            <button type="button" onclick="openAlbumTrashModal()" class="m3-btn m3-btn-tonal sc-btn-sm">
               回收站{count_pill}
             </button>
-            <a href="/edit/albums" class="m3-btn" style="height:34px;padding:0 14px;font-size:13px;">+ 新建相册</a>
+            <a href="/edit/albums" class="m3-btn sc-btn-sm">+ 新建相册</a>
             "#
         );
 
         let trash_list_html = if deleted_albums.is_empty() {
-            r#"<div style="text-align:center;padding:36px 12px;color:var(--md-sys-color-on-surface-variant);font-size:13px;">回收站空空如也～✨</div>"#.to_string()
+            r#"<div class="sc-trash-empty">回收站空空如也～✨</div>"#.to_string()
         } else {
             deleted_albums
                 .iter()
                 .map(|da| {
                     let thumb = match da.images.first() {
                         Some(u) if !u.is_empty() && is_video_url(u) => format!(
-                            r#"<video src="{}#t=0.1" muted playsinline preload="metadata" style="width:48px;height:48px;border-radius:12px;object-fit:cover;flex-shrink:0;background:#000;border:1px solid var(--md-sys-color-outline-variant);"></video>"#,
+                            r#"<video src="{}#t=0.1" muted playsinline preload="metadata" class="sc-trash-thumb is-video"></video>"#,
                             escape_html(u)
                         ),
                         Some(u) if !u.is_empty() => format!(
-                            r#"<img src="{}" width="48" height="48" loading="lazy" decoding="async" style="width:48px;height:48px;border-radius:12px;object-fit:cover;flex-shrink:0;border:1px solid var(--md-sys-color-outline-variant);" alt="相册缩略图">"#,
+                            r#"<img src="{}" width="48" height="48" loading="lazy" decoding="async" class="sc-trash-thumb" alt="相册缩略图">"#,
                             escape_html(u)
                         ),
-                        _ => r#"<div style="width:48px;height:48px;border-radius:12px;background:var(--md-sys-color-surface-container);display:flex;align-items:center;justify-content:center;font-size:11px;color:var(--md-sys-color-outline);flex-shrink:0;">无图</div>"#.to_string(),
+                        _ => r#"<div class="sc-trash-thumb is-empty">无图</div>"#.to_string(),
                     };
                     let del_time = da
                         .deleted_at
@@ -172,17 +172,17 @@ pub async fn albums_page(State(state): State<AppState>, headers: HeaderMap) -> H
                         .unwrap_or_default();
                     format!(
                         r#"
-                        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border-radius:16px;background:var(--md-sys-color-surface-container);">
-                          <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+                        <div class="sc-trash-item">
+                          <div class="sc-row-md sc-min-w-0">
                             {thumb}
-                            <div style="min-width:0;">
-                              <div style="font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{name}</div>
-                              <div style="font-size:11.5px;color:var(--md-sys-color-on-surface-variant);margin-top:2px;">共 {cnt} 张 · 删除于 {del_time}</div>
+                            <div class="sc-min-w-0">
+                              <div class="sc-trash-name">{name}</div>
+                              <div class="sc-trash-meta">共 {cnt} 张 · 删除于 {del_time}</div>
                             </div>
                           </div>
-                          <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+                          <div class="sc-row-sm sc-shrink-0">
                             <button type="button" class="m3-btn" style="height:30px;padding:0 12px;font-size:12px;" onclick="restoreAlbum({id}, this)">恢复</button>
-                            <button type="button" class="like-pill-btn" style="height:30px;color:var(--md-sys-color-error);border-color:var(--md-sys-color-error);" onclick="permDeleteAlbum({id}, this)">彻底删除</button>
+                            <button type="button" class="like-pill-btn is-danger" onclick="permDeleteAlbum({id}, this)">彻底删除</button>
                           </div>
                         </div>
                         "#,
@@ -200,8 +200,8 @@ pub async fn albums_page(State(state): State<AppState>, headers: HeaderMap) -> H
         let modal = format!(
             r#"
             <div id="albumTrashModal" data-sc-dialog="album-trash" role="dialog" aria-modal="true" onclick="if(event.target===this)closeAlbumTrashModal()"
-                 style="display:none;position:fixed;inset:0;z-index:200;background:rgba(0,0,0,0.62);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);align-items:center;justify-content:center;padding:20px;">
-              <div class="m3-card" data-sc-dialog-panel style="width:100%;max-width:460px;max-height:80vh;display:flex;flex-direction:column;margin:0;padding:22px;border-radius:28px;box-shadow:0 16px 40px rgba(0,0,0,0.36);">
+                 class="sc-dialog-backdrop" style="display:none;">
+              <div class="m3-card sc-dialog-panel is-wide" data-sc-dialog-panel>
                 <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;">
                   <div>
                     <div style="font-size:18px;font-weight:700;">相册回收站</div>
@@ -306,7 +306,7 @@ pub async fn albums_page(State(state): State<AppState>, headers: HeaderMap) -> H
         {nav}
         <div class="albums-header">
           <div>
-            <h1 class="albums-header-title" style="margin:0;">
+            <h1 class="albums-header-title sc-m-0">
               <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="var(--md-sys-color-primary)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>
               <span>相册</span>
             </h1>
@@ -368,7 +368,7 @@ pub async fn album_detail_page(
             <div class="subpage-header">
               <a href="/albums" class="back-link">← 返回相册</a>
             </div>
-            <section class="m3-card empty-meteor" style="padding:56px 20px;">
+            <section class="m3-card empty-meteor">
               该相册不存在或已移入回收站～✨
             </section>
             "#,
@@ -449,7 +449,7 @@ pub async fn album_detail_page(
     );
 
     let (owner_manage_btn, owner_manage_modal_and_js) = if is_owner {
-        let btn = r#"<div style="display:flex;align-items:center;gap:8px;">
+        let btn = r#"<div class="sc-row">
           <button type="button" id="deleteAlbumHeroBtn" class="album-hero-edit-btn" style="display:none;background:rgba(198,40,40,0.88);border-color:rgba(255,255,255,0.35);color:#fff;" onclick="confirmDeleteAlbum()">删除相册</button>
           <button type="button" id="toggleAlbumManageBtn" class="album-hero-edit-btn" onclick="toggleAlbumManageMode()">管理</button>
         </div>"#;
@@ -482,7 +482,7 @@ pub async fn album_detail_page(
             photos_html.push_str(&format!(
                 r#"
                 <div class="album-square-tile album-media-tile" data-idx="{idx}" data-url="{u}" onclick="openPhotoLightbox(Number(this.dataset.idx), this)">
-                  <video src="{u}#t=0.1" muted playsinline preload="metadata" style="width:100%;height:100%;object-fit:cover;background:#000;"></video>
+                  <video src="{u}#t=0.1" muted playsinline preload="metadata" class="sc-media-cover is-video"></video>
                   {del_tile_btn}
                 </div>
                 "#,

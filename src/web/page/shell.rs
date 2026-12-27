@@ -373,7 +373,7 @@ pub(super) fn m3_shell_with_context(
         <div id="musicPlayerWrap" class="mp-wrap" data-sc-player="music">
           <div class="mp-pill" data-sc-player-controls>
             <button type="button" id="mpCoverBtn" class="mp-cover-btn" title="播放 / 暂停">
-              <span id="mpCoverSlot" style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;">
+              <span id="mpCoverSlot" class="mp-cover-slot">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
               </span>
               <span class="mp-cover-play-overlay">
@@ -423,8 +423,8 @@ pub(super) fn m3_shell_with_context(
       </div>
 
       <div id="themePopover" class="theme-popover" data-sc-popover="theme">
-        <div style="font-size:13px;font-weight:600;color:var(--md-sys-color-on-surface);">自定义空间色调</div>
-        <div style="font-size:11px;color:var(--md-sys-color-on-surface-variant);margin-top:2px;">仅保存在你的当前浏览器中</div>
+        <div class="theme-popover-title">自定义空间色调</div>
+        <div class="theme-popover-sub">仅保存在你的当前浏览器中</div>
         <div class="swatch-row">
           <button type="button" class="swatch-btn" data-hue="95" style="background:hsl(95, 28%, 42%);" title="莫奈鼠尾草"></button>
           <button type="button" class="swatch-btn" data-hue="210" style="background:hsl(210, 48%, 48%);" title="晴空湛蓝"></button>
@@ -432,7 +432,7 @@ pub(super) fn m3_shell_with_context(
           <button type="button" class="swatch-btn" data-hue="265" style="background:hsl(265, 42%, 52%);" title="暮色薰衣草"></button>
           <button type="button" class="swatch-btn" data-hue="32" style="background:hsl(32, 55%, 48%);" title="暖阳琥珀"></button>
         </div>
-        <div style="display:flex;align-items:center;justify-content:space-between;font-size:12px;color:var(--md-sys-color-on-surface-variant);margin-bottom:6px;">
+        <div class="theme-popover-hue-row">
           <span>自由色相调节</span>
           <span id="hueValueLabel">32°</span>
         </div>
@@ -487,11 +487,11 @@ pub(super) async fn owner_fab_html(
 
     format!(
         r####"
-        <button type="button" id="ownerFabBtn" title="新建内容" style="position:fixed;right:24px;bottom:{bottom_px}px;width:56px;height:56px;border-radius:50%;border:none;background:var(--md-sys-color-primary);color:var(--md-sys-color-on-primary);font-size:28px;line-height:1;box-shadow:0 6px 20px rgba(0,0,0,0.24);cursor:pointer;z-index:95;display:flex;align-items:center;justify-content:center;transition:transform 0.2s ease;">
+        <button type="button" id="ownerFabBtn" class="sc-owner-fab" title="新建内容" style="bottom:{bottom_px}px;">
           +
         </button>
 
-        <div id="ownerFabMenu" style="display:none;position:fixed;right:92px;bottom:{menu_bottom_px}px;width:196px;padding:8px;border-radius:20px;background:var(--md-sys-color-surface);border:1px solid var(--md-sys-color-outline-variant);box-shadow:0 10px 28px rgba(0,0,0,0.18);z-index:94;flex-direction:column;gap:4px;">
+        <div id="ownerFabMenu" class="sc-owner-fab-menu" style="display:none;bottom:{menu_bottom_px}px;">
           <a href="/edit/moments" class="fab-menu-item">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
             <span>发说说</span>
@@ -590,18 +590,17 @@ pub(super) fn nav_grid_html(active_tab: &str) -> String {
 
 pub(super) fn global_confirm_modal_html() -> String {
     r#"
-    <div id="sanctuaryConfirmModal" data-sc-dialog="confirm" role="dialog" aria-modal="true" onclick="if(event.target===this)closeSanctuaryDeleteModal()"
-         style="display:none;position:fixed;inset:0;z-index:220;background:rgba(0,0,0,0.62);backdrop-filter:blur(6px);align-items:center;justify-content:center;padding:20px;">
-      <div class="m3-card" data-sc-dialog-panel style="width:100%;max-width:340px;margin:0;padding:24px;border-radius:28px;">
-        <div id="scModalTitle" style="font-size:18px;font-weight:700;margin-bottom:8px;">确认删除？</div>
-        <p id="scModalDesc" style="font-size:13px;color:var(--md-sys-color-on-surface-variant);line-height:1.55;margin-bottom:16px;"></p>
-        <label id="scModalChkRow" style="display:none;align-items:center;gap:8px;font-size:13px;margin-bottom:18px;cursor:pointer;">
+    <div id="sanctuaryConfirmModal" class="sc-dialog-backdrop is-confirm" data-sc-dialog="confirm" role="dialog" aria-modal="true" onclick="if(event.target===this)closeSanctuaryDeleteModal()" style="display:none;">
+      <div class="m3-card sc-dialog-panel" data-sc-dialog-panel>
+        <div id="scModalTitle" class="sc-dialog-title">确认删除？</div>
+        <p id="scModalDesc" class="sc-dialog-desc"></p>
+        <label id="scModalChkRow" class="sc-dialog-chk-row" style="display:none;">
           <input type="checkbox" id="scModalChk">
           <span id="scModalChkLabel">同步删除相册中的对应照片</span>
         </label>
-        <div style="display:flex;justify-content:flex-end;gap:8px;">
-          <button type="button" onclick="closeSanctuaryDeleteModal()" class="m3-btn m3-btn-tonal" style="height:36px;padding:0 16px;">取消</button>
-          <button type="button" id="scModalConfirmBtn" class="m3-btn" style="height:36px;padding:0 18px;background:#C62828;color:#fff;">确认删除</button>
+        <div class="sc-dialog-actions">
+          <button type="button" onclick="closeSanctuaryDeleteModal()" class="m3-btn m3-btn-tonal sc-btn-md">取消</button>
+          <button type="button" id="scModalConfirmBtn" class="m3-btn sc-btn-danger">确认删除</button>
         </div>
       </div>
     </div>
@@ -676,26 +675,23 @@ pub(super) fn owner_delete_modal_html() -> &'static str {
       }
     </style>
 
-    <div id="delActivityModal" data-sc-dialog="delete-activity" role="dialog" aria-modal="true" onclick="if(event.target===this)closeDeleteActivityModal()"
-         style="display:none;position:fixed;inset:0;z-index:200;background:rgba(0,0,0,0.62);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);align-items:center;justify-content:center;padding:20px;">
-      <div class="m3-card" data-sc-dialog-panel style="width:100%;max-width:320px;margin:0;padding:24px;border-radius:28px;box-shadow:0 16px 40px rgba(0,0,0,0.36);">
-        <div style="font-size:18px;font-weight:700;letter-spacing:-0.2px;margin-bottom:8px;">删除这条动态？</div>
-        <p style="font-size:13px;color:var(--md-sys-color-on-surface-variant);line-height:1.55;margin-bottom:18px;">
+    <div id="delActivityModal" class="sc-dialog-backdrop" data-sc-dialog="delete-activity" role="dialog" aria-modal="true" onclick="if(event.target===this)closeDeleteActivityModal()" style="display:none;">
+      <div class="m3-card sc-dialog-panel is-compact" data-sc-dialog-panel>
+        <div class="sc-dialog-title">删除这条动态？</div>
+        <p class="sc-dialog-desc">
           删除后无法恢复，相关评论也会一并移除。
         </p>
 
-        <label id="delSyncMediaRow" style="display:none;align-items:center;gap:10px;font-size:13px;color:var(--md-sys-color-on-surface-variant);cursor:pointer;user-select:none;margin-bottom:22px;">
+        <label id="delSyncMediaRow" class="sc-dialog-chk-row" style="display:none;">
           <input type="checkbox" id="delSyncMediaChk" class="m3-circle-chk">
           <span>同步删除相册中的对应照片</span>
         </label>
 
-        <div style="display:flex;justify-content:flex-end;gap:8px;">
-          <button type="button" onclick="closeDeleteActivityModal()"
-                  style="height:38px;padding:0 16px;border-radius:999px;border:none;background:transparent;color:var(--md-sys-color-primary);font-size:14px;font-weight:600;cursor:pointer;">
+        <div class="sc-dialog-actions">
+          <button type="button" onclick="closeDeleteActivityModal()" class="sc-btn-text">
             取消
           </button>
-          <button type="button" id="confirmDelActivityBtn"
-                  style="height:38px;padding:0 18px;border-radius:999px;border:none;background:#C62828;color:#FFFFFF;font-size:14px;font-weight:600;cursor:pointer;">
+          <button type="button" id="confirmDelActivityBtn" class="sc-btn-danger-pill">
             删除
           </button>
         </div>
@@ -752,7 +748,7 @@ pub(super) fn forbidden_edit_page(blog_title: &str) -> Html<String> {
         blog_title,
         "",
         r####"
-        <section class="m3-card empty-meteor" style="padding:56px 20px;">
+        <section class="m3-card empty-meteor">
           仅博主账号可访问编辑页面～
           <div style="margin-top:16px;"><a href="/login" class="m3-btn">前往登录</a></div>
         </section>
