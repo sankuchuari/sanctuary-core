@@ -316,11 +316,13 @@ pub async fn edit_moments_page(
             init_images_json = init_images_json,
         );
 
-        return Html(m3_shell(
+        return Html(m3_shell_with_context(
             &format!("{} - {}", page_title, blog_title),
             blog_title,
             &action_btn,
             &body,
+            PageShellContext::new("edit-moments", PageLayout::Editor),
+            None,
         ))
         .into_response();
     }
@@ -493,11 +495,13 @@ pub async fn edit_moments_page(
         "#
     );
 
-    Html(m3_shell(
+    Html(m3_shell_with_context(
         &format!("管理说说 - {}", blog_title),
         blog_title,
         &action_btn,
         &body,
+        PageShellContext::new("edit-moments", PageLayout::Editor),
+        None,
     ))
     .into_response()
 }

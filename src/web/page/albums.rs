@@ -332,11 +332,13 @@ pub async fn albums_page(State(state): State<AppState>, headers: HeaderMap) -> H
         fab = fab,
     );
 
-    Html(m3_shell(
+    Html(m3_shell_with_context(
         &format!("相册 - {}", blog_title),
         blog_title,
         &action_btn,
         &body,
+        PageShellContext::new("albums", PageLayout::Default),
+        None,
     ))
 }
 
@@ -358,7 +360,7 @@ pub async fn album_detail_page(
     let can_comment = current_user.is_some();
 
     let Some(album) = content_db::get_album_by_id(&state.content_pool, id).await else {
-        return Html(m3_shell(
+        return Html(m3_shell_with_context(
             &format!("相册不存在 - {}", blog_title),
             blog_title,
             &action_btn,
@@ -370,6 +372,8 @@ pub async fn album_detail_page(
               该相册不存在或已移入回收站～✨
             </section>
             "#,
+            PageShellContext::new("album-not-found", PageLayout::Default),
+            None,
         ));
     };
 
@@ -596,10 +600,12 @@ pub async fn album_detail_page(
         fab = fab,
     );
 
-    Html(m3_shell(
+    Html(m3_shell_with_context(
         &format!("{} - {}", album.album_name, blog_title),
         blog_title,
         &action_btn,
         &body,
+        PageShellContext::new("album-detail", PageLayout::Default),
+        None,
     ))
 }

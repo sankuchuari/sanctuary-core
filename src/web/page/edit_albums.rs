@@ -166,10 +166,12 @@ pub async fn edit_albums_page(State(state): State<AppState>, headers: HeaderMap)
         "####
     );
 
-    Html(m3_shell(
+    Html(m3_shell_with_context(
         &format!("相册管理 - {}", blog_title),
         blog_title,
         &action_btn,
         &body,
+        PageShellContext::new("edit-albums", PageLayout::Editor),
+        None,
     ))
 }

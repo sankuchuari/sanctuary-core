@@ -253,10 +253,12 @@ pub async fn guestbook_page(State(state): State<AppState>, headers: HeaderMap) -
         fab = fab,
     );
 
-    Html(m3_shell(
+    Html(m3_shell_with_context(
         &format!("留言板 - {}", blog_title),
         blog_title,
         &action_btn,
         &body,
+        PageShellContext::new("guestbook", PageLayout::Default),
+        None,
     ))
 }

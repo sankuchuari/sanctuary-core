@@ -20,6 +20,50 @@ pub(super) struct ArticleSeoMeta<'a> {
     pub(super) modified_iso: &'a str,
 }
 
+/// 页面语义布局契约（映射至 `<body data-sc-layout="...">`）。
+///
+/// 核心标准布局：`default` / `wide` / `blank`；同时保留细粒度布局 `article` / `editor`
+/// 供主题包精确控制侧栏、阅读宽度与编辑区沉浸模式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)]
+pub(super) enum PageLayout {
+    Default,
+    Wide,
+    Blank,
+    Article,
+    Editor,
+}
+
+impl PageLayout {
+    pub(super) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::Wide => "wide",
+            Self::Blank => "blank",
+            Self::Article => "article",
+            Self::Editor => "editor",
+        }
+    }
+}
+
+/// 页面壳层语义上下文（映射至 `<body data-sc-route="..." data-sc-layout="...">`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct PageShellContext<'a> {
+    pub(super) route: &'a str,
+    pub(super) layout: PageLayout,
+}
+
+impl<'a> PageShellContext<'a> {
+    pub(super) const DEFAULT: Self = Self {
+        route: "default",
+        layout: PageLayout::Default,
+    };
+
+    pub(super) const fn new(route: &'a str, layout: PageLayout) -> Self {
+        Self { route, layout }
+    }
+}
+
 /// 生成 `<head>` 主题/动效/无障碍初始化脚本。
 ///
 /// 动效优先级：主题强制总开关（`motion.enabled = false`） > 用户手动设置（`sanctuary_motion`） > 操作系统偏好（受 `respect_reduced_motion` 控制）。
@@ -77,20 +121,47 @@ fn build_theme_policy_init_script(
     )
 }
 
+#[allow(dead_code)]
 pub(super) fn m3_shell(
     page_title: &str,
     blog_title: &str,
     right_action_html: &str,
     body_html: &str,
 ) -> String {
-    m3_shell_with_seo(page_title, blog_title, right_action_html, body_html, None)
+    m3_shell_with_context(
+        page_title,
+        blog_title,
+        right_action_html,
+        body_html,
+        PageShellContext::DEFAULT,
+        None,
+    )
 }
 
+#[allow(dead_code)]
 pub(super) fn m3_shell_with_seo(
     page_title: &str,
     blog_title: &str,
     right_action_html: &str,
     body_html: &str,
+    article_seo: Option<ArticleSeoMeta<'_>>,
+) -> String {
+    m3_shell_with_context(
+        page_title,
+        blog_title,
+        right_action_html,
+        body_html,
+        PageShellContext::DEFAULT,
+        article_seo,
+    )
+}
+
+pub(super) fn m3_shell_with_context(
+    page_title: &str,
+    blog_title: &str,
+    right_action_html: &str,
+    body_html: &str,
+    ctx: PageShellContext<'_>,
     article_seo: Option<ArticleSeoMeta<'_>>,
 ) -> String {
     let zone = crate::config::load_zone_setting_sync();
@@ -237,6 +308,9 @@ pub(super) fn m3_shell_with_seo(
         crate::style_pack::active_motion_config(),
         crate::style_pack::active_accessibility_config(),
     );
+    let route_raw = ctx.route.trim();
+    let route_attr = escape_html(if route_raw.is_empty() { "default" } else { route_raw });
+    let layout_attr = ctx.layout.as_str();
     format!(
         r#"<!DOCTYPE html>
 <html lang="zh-CN">
@@ -269,7 +343,7 @@ pub(super) fn m3_shell_with_seo(
 </script>
 <noscript><style>#sanctuarySplash,#sanctuarySplashCanvas{{display:none!important;}}</style></noscript>
 </head>
-<body>
+<body data-sc-route="{route_attr}" data-sc-layout="{layout_attr}">
   <div id="sanctuarySplash" aria-hidden="true">
     <div class="splash-center">
       <div class="splash-welcome">
@@ -673,7 +747,7 @@ pub(super) fn owner_delete_modal_html() -> &'static str {
 }
 
 pub(super) fn forbidden_edit_page(blog_title: &str) -> Html<String> {
-    Html(m3_shell(
+    Html(m3_shell_with_context(
         &format!("无权限 - {}", blog_title),
         blog_title,
         "",
@@ -683,6 +757,8 @@ pub(super) fn forbidden_edit_page(blog_title: &str) -> Html<String> {
           <div style="margin-top:16px;"><a href="/login" class="m3-btn">前往登录</a></div>
         </section>
         "####,
+        PageShellContext::new("forbidden", PageLayout::Default),
+        None,
     ))
 }
 
@@ -831,6 +907,7 @@ mod tests {
     fn shell_embeds_core_dom_contract_hooks() {
         let html = m3_shell("测试页", "Sanctuary", "", "<p>hello</p>");
         for hook in [
+            "<body data-sc-route=\"default\" data-sc-layout=\"default\">",
             "data-sc-container",
             "data-sc-nav=\"topbar\"",
             "data-sc-player=\"music\"",
@@ -845,6 +922,62 @@ mod tests {
         ] {
             assert!(html.contains(hook), "m3_shell 缺少 DOM 契约钩子: {hook}");
         }
+    }
+
+    #[test]
+    fn shell_emits_semantic_route_and_layout_contract() {
+        for (route, layout, expected_layout) in [
+            ("home", PageLayout::Default, "default"),
+            ("live", PageLayout::Wide, "wide"),
+            ("custom-blank", PageLayout::Blank, "blank"),
+            ("log-detail", PageLayout::Article, "article"),
+            ("edit-diaries", PageLayout::Editor, "editor"),
+        ] {
+            let html = m3_shell_with_context(
+                "测试页",
+                "Sanctuary",
+                "",
+                "<p>ok</p>",
+                PageShellContext::new(route, layout),
+                None,
+            );
+            let expected = format!(
+                "<body data-sc-route=\"{route}\" data-sc-layout=\"{expected_layout}\">"
+            );
+            assert!(
+                html.contains(&expected),
+                "m3_shell_with_context 未输出预期语义布局属性: {expected}"
+            );
+        }
+
+        // 空白 route 回退至 default，特殊字符需做 HTML 转义
+        let blank_route_html = m3_shell_with_context(
+            "测试页",
+            "Sanctuary",
+            "",
+            "",
+            PageShellContext::new("   ", PageLayout::Blank),
+            None,
+        );
+        assert!(blank_route_html.contains("<body data-sc-route=\"default\" data-sc-layout=\"blank\">"));
+
+        let escaped_route_html = m3_shell_with_context(
+            "测试页",
+            "Sanctuary",
+            "",
+            "",
+            PageShellContext::new("a\"b<c>", PageLayout::Default),
+            None,
+        );
+        assert!(escaped_route_html.contains("data-sc-route=\"a&quot;b&lt;c&gt;\""));
+
+        let forbidden = forbidden_edit_page("Sanctuary").0;
+        assert!(forbidden.contains("<body data-sc-route=\"forbidden\" data-sc-layout=\"default\">"));
+
+        // core.js PJAX 导航需同步 document.body 上的语义属性
+        let core_js = include_str!("../../../styles/Material-Design-3.style/scripts/core.js");
+        assert!(core_js.contains("'data-sc-route'"));
+        assert!(core_js.contains("'data-sc-layout'"));
     }
 
     #[test]

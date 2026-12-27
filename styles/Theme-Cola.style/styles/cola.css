@@ -394,11 +394,18 @@ html[data-theme="dark"] .cola-search-btn {
 }
 
 /* Article reading page: hide right sidebar just like Theme-Cola .is-article */
+body[data-sc-layout="article"] .cola-right,
 html.cola-is-article .cola-right {
   display: none !important;
 }
 
-/* Diary editor & Live room routes: hide both sidebars */
+/* Wide / blank / diary editor / live room routes: hide both sidebars */
+body[data-sc-layout="wide"] .cola-left,
+body[data-sc-layout="wide"] .cola-right,
+body[data-sc-layout="blank"] .cola-left,
+body[data-sc-layout="blank"] .cola-right,
+body[data-sc-route="edit-diaries"] .cola-left,
+body[data-sc-route="edit-diaries"] .cola-right,
 html.cola-hide-sidebars .cola-left,
 html.cola-hide-sidebars .cola-right,
 .container:has(.live-room-shell) .cola-left,
@@ -406,12 +413,16 @@ html.cola-hide-sidebars .cola-right,
   display: none !important;
 }
 
+body[data-sc-layout="wide"] .container,
+body[data-sc-layout="blank"] .container,
+body[data-sc-route="edit-diaries"] .container,
 html.cola-hide-sidebars .container {
   max-width: min(100%, 1440px) !important;
   padding: 115px 20px 40px !important;
 }
 
 /* Live room route: full-viewport height & flex chain */
+body[data-sc-route="live"] .container,
 html.cola-is-live .container,
 .container:has(.live-room-shell) {
   max-width: 100% !important;
@@ -422,6 +433,7 @@ html.cola-is-live .container,
   overflow: hidden !important;
 }
 
+body[data-sc-route="live"] .cola-main-grid,
 html.cola-is-live .cola-main-grid,
 .container:has(.live-room-shell) .cola-main-grid {
   flex: 1 1 0% !important;
@@ -430,6 +442,7 @@ html.cola-is-live .cola-main-grid,
   width: 100% !important;
 }
 
+body[data-sc-route="live"] #pjaxMain,
 html.cola-is-live #pjaxMain,
 .container:has(.live-room-shell) #pjaxMain {
   flex: 1 1 0% !important;
@@ -967,10 +980,14 @@ html.cola-is-live #pjaxMain,
   }
 
   .container,
+  body[data-sc-layout="wide"] .container,
+  body[data-sc-layout="blank"] .container,
+  body[data-sc-route="edit-diaries"] .container,
   html.cola-hide-sidebars .container {
     padding: 78px 12px 40px !important;
   }
 
+  body[data-sc-route="live"] .container,
   html.cola-is-live .container,
   .container:has(.live-room-shell) {
     padding: 64px 0 0 !important;

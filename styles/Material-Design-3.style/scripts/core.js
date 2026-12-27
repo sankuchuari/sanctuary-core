@@ -2392,6 +2392,14 @@
         }
         window.__pjaxBeforeNavigate = null;
 
+        if (doc.body && document.body) {
+          ['data-sc-route', 'data-sc-layout'].forEach((attr) => {
+            const val = doc.body.getAttribute(attr);
+            if (val !== null) document.body.setAttribute(attr, val);
+            else document.body.removeAttribute(attr);
+          });
+        }
+
         curMain.innerHTML = nextMain.innerHTML;
         document.title = doc.title || document.title;
         const nextDesc = doc.querySelector('meta[name="description"]');

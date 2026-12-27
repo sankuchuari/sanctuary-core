@@ -503,11 +503,13 @@ pub async fn logs_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
         fab = fab,
     );
 
-    Html(m3_shell(
+    Html(m3_shell_with_context(
         &format!("日志 - {}", blog_title),
         blog_title,
         &action_btn,
         &body,
+        PageShellContext::new("logs", PageLayout::Default),
+        None,
     ))
 }
 
@@ -542,11 +544,13 @@ pub async fn log_detail_page(
         );
         return (
             axum::http::StatusCode::NOT_FOUND,
-            Html(m3_shell(
+            Html(m3_shell_with_context(
                 &format!("未找到日志 - {}", blog_title),
                 blog_title,
                 &action_btn,
                 &not_found,
+                PageShellContext::new("log-not-found", PageLayout::Default),
+                None,
             )),
         );
     };
@@ -919,11 +923,12 @@ pub async fn log_detail_page(
 
     (
         axum::http::StatusCode::OK,
-        Html(m3_shell_with_seo(
+        Html(m3_shell_with_context(
             &format!("{} - {}", meta.title, blog_title),
             blog_title,
             &action_btn,
             &body,
+            PageShellContext::new("log-detail", PageLayout::Article),
             Some(ArticleSeoMeta {
                 canonical_path: &canonical_path,
                 description: &article_desc,

@@ -277,5 +277,12 @@ pub fn render_edit_diaries_page(
         "####
     );
 
-    m3_shell(page_heading, blog_title, action_btn, &body)
+    m3_shell_with_context(
+        page_heading,
+        blog_title,
+        action_btn,
+        &body,
+        PageShellContext::new("edit-diaries", PageLayout::Editor),
+        None,
+    )
 }

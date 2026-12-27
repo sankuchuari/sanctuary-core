@@ -97,6 +97,7 @@ sanctuary-core --validate-style styles/My-Theme.style
 
 | 区域 | 属性钩子 | 所在节点 / 说明 |
 | :--- | :--- | :--- |
+| **页面语义布局契约** | `body[data-sc-route="<route>"]` + `body[data-sc-layout="default\|wide\|blank\|article\|editor"]` | 全站 `<body>` 节点自动输出当前页面路由与语义布局类型；PJAX 导航与浏览器前进/后退时由核心运行时自动同步 `document.body` 属性（内置路由：`home`、`activity-detail`、`moments`、`logs`、`log-detail`、`log-not-found`、`albums`、`album-detail`、`album-not-found`、`ama`、`guestbook`、`live`、`login`、`edit-moments`、`edit-diaries`、`edit-albums`、`forbidden`） |
 | **全局容器** | `[data-sc-container]` | 主壳层 `.container` |
 | **导航栏** | `[data-sc-nav="topbar"]` / `[data-sc-nav="tabs"]` / `[data-sc-nav-item="moments\|logs\|albums\|ama"]` | 顶栏 `<header>`、分区导航 `<nav>` 及 4 个分区链接 |
 | **侧边栏** | `[data-sc-sidebar="expanded\|collapsed"]` + `[data-sc-sidebar-kind="timeline\|moments-timeline\|toc\|editor-outline\|live-chat"]` | 日志/说说时间轴、文章目录、编辑器大纲、直播聊天侧栏 |

@@ -645,7 +645,14 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
         fab = fab,
     );
 
-    Html(m3_shell(blog_title, blog_title, &action_btn, &body))
+    Html(m3_shell_with_context(
+        blog_title,
+        blog_title,
+        &action_btn,
+        &body,
+        PageShellContext::new("home", PageLayout::Default),
+        None,
+    ))
 }
 
 /// 独立动态详情页 `/activity/:id`（每次访问 views + 1）
@@ -712,10 +719,12 @@ pub async fn activity_detail_page(
         .to_string(),
     };
 
-    Html(m3_shell(
+    Html(m3_shell_with_context(
         &format!("动态详情 - {}", blog_title),
         blog_title,
         &action_btn,
         &body,
+        PageShellContext::new("activity-detail", PageLayout::Default),
+        None,
     ))
 }

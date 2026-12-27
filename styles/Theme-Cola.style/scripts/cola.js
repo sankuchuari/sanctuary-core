@@ -470,10 +470,14 @@
 
   function syncRouteState() {
     var path = normalizePath(window.location.pathname);
-    var isLive = path === '/live' || path.indexOf('/live/') === 0 || !!document.querySelector('.live-room-shell');
-    document.documentElement.classList.toggle('cola-hide-sidebars', path.indexOf('/edit/diaries') === 0 || isLive);
+    var route = (document.body && document.body.getAttribute('data-sc-route')) || '';
+    var layout = (document.body && document.body.getAttribute('data-sc-layout')) || '';
+    var isLive = route === 'live' || path === '/live' || path.indexOf('/live/') === 0 || !!document.querySelector('.live-room-shell');
+    var hideSidebars = layout === 'wide' || layout === 'blank' || route === 'edit-diaries' || path.indexOf('/edit/diaries') === 0 || isLive;
+    var isArticle = layout === 'article' || route === 'log-detail' || path.indexOf('/log/') === 0;
+    document.documentElement.classList.toggle('cola-hide-sidebars', hideSidebars);
     document.documentElement.classList.toggle('cola-is-live', isLive);
-    document.documentElement.classList.toggle('cola-is-article', path.indexOf('/log/') === 0);
+    document.documentElement.classList.toggle('cola-is-article', isArticle);
 
     var navItems = document.querySelectorAll('[data-cola-nav]');
     for (var i = 0; i < navItems.length; i++) {

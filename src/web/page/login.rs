@@ -838,10 +838,12 @@ pub async fn login_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
             .unwrap_or_else(|_| "\"\"".into()),
     );
 
-    Html(m3_shell(
+    Html(m3_shell_with_context(
         &format!("登录 / 注册 - {}", blog_title),
         blog_title,
         "",
         &body,
+        PageShellContext::new("login", PageLayout::Default),
+        None,
     ))
 }

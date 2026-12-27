@@ -325,10 +325,12 @@ pub async fn live_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
         None => render_offline_live_body(owner_name),
     };
 
-    Html(m3_shell(
+    Html(m3_shell_with_context(
         &format!("直播间 - {}", blog_title),
         blog_title,
         &action_btn,
         &body,
+        PageShellContext::new("live", PageLayout::Wide),
+        None,
     ))
 }

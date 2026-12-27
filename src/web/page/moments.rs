@@ -779,10 +779,12 @@ pub async fn moments_page(State(state): State<AppState>, headers: HeaderMap) -> 
         fab = fab,
     );
 
-    Html(m3_shell(
+    Html(m3_shell_with_context(
         &format!("说说 - {}", blog_title),
         blog_title,
         &action_btn,
         &body,
+        PageShellContext::new("moments", PageLayout::Default),
+        None,
     ))
 }

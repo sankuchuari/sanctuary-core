@@ -1020,6 +1020,8 @@ async fn dom_contract_all_pages() {
 
     #[cfg(feature = "live")]
     let live_hooks: &[&str] = &[
+        "data-sc-route=\"live\"",
+        "data-sc-layout=\"wide\"",
         "data-sc-container",
         "data-sc-player=\"live\"",
         "data-sc-player-controls",
@@ -1029,12 +1031,20 @@ async fn dom_contract_all_pages() {
         "id=\"liveStage\"",
     ];
     #[cfg(not(feature = "live"))]
-    let live_hooks: &[&str] = &["data-sc-container", "subpage-header", "empty-meteor"];
+    let live_hooks: &[&str] = &[
+        "data-sc-route=\"live\"",
+        "data-sc-layout=\"wide\"",
+        "data-sc-container",
+        "subpage-header",
+        "empty-meteor",
+    ];
 
     let page_contracts: &[(&str, &[&str])] = &[
         (
             "/",
             &[
+                "data-sc-route=\"home\"",
+                "data-sc-layout=\"default\"",
                 "data-sc-container",
                 "data-sc-nav=\"topbar\"",
                 "data-sc-nav=\"tabs\"",
@@ -1046,8 +1056,18 @@ async fn dom_contract_all_pages() {
             ],
         ),
         (
+            "/activity/1",
+            &[
+                "data-sc-route=\"activity-detail\"",
+                "data-sc-layout=\"default\"",
+                "data-sc-container",
+            ],
+        ),
+        (
             "/moments",
             &[
+                "data-sc-route=\"moments\"",
+                "data-sc-layout=\"default\"",
                 "data-sc-container",
                 "data-sc-nav=\"tabs\"",
                 "data-sc-sidebar=\"expanded\"",
@@ -1058,6 +1078,8 @@ async fn dom_contract_all_pages() {
         (
             "/logs",
             &[
+                "data-sc-route=\"logs\"",
+                "data-sc-layout=\"default\"",
                 "data-sc-container",
                 "data-sc-nav=\"tabs\"",
                 "data-sc-sidebar=\"expanded\"",
@@ -1068,6 +1090,8 @@ async fn dom_contract_all_pages() {
         (
             "/log/1",
             &[
+                "data-sc-route=\"log-detail\"",
+                "data-sc-layout=\"article\"",
                 "data-sc-reader-layout",
                 "data-sc-reader=\"article\"",
                 "data-sc-reader-body",
@@ -1080,6 +1104,8 @@ async fn dom_contract_all_pages() {
         (
             "/albums",
             &[
+                "data-sc-route=\"albums\"",
+                "data-sc-layout=\"default\"",
                 "data-sc-container",
                 "data-sc-nav=\"tabs\"",
                 "albums-showcase-grid",
@@ -1088,6 +1114,8 @@ async fn dom_contract_all_pages() {
         (
             "/album/1",
             &[
+                "data-sc-route=\"album-detail\"",
+                "data-sc-layout=\"default\"",
                 "data-sc-container",
                 "data-sc-dialog=\"lightbox\"",
                 "data-sc-dialog-panel",
@@ -1095,8 +1123,18 @@ async fn dom_contract_all_pages() {
             ],
         ),
         (
+            "/album/99999",
+            &[
+                "data-sc-route=\"album-not-found\"",
+                "data-sc-layout=\"default\"",
+                "data-sc-container",
+            ],
+        ),
+        (
             "/ama",
             &[
+                "data-sc-route=\"ama\"",
+                "data-sc-layout=\"default\"",
                 "data-sc-container",
                 "data-sc-nav=\"tabs\"",
                 "id=\"amaCountBadge\"",
@@ -1106,6 +1144,8 @@ async fn dom_contract_all_pages() {
         (
             "/guestbook",
             &[
+                "data-sc-route=\"guestbook\"",
+                "data-sc-layout=\"default\"",
                 "data-sc-container",
                 "id=\"guestbookList\"",
                 "id=\"gbCountLabel\"",
@@ -1115,6 +1155,8 @@ async fn dom_contract_all_pages() {
         (
             "/login",
             &[
+                "data-sc-route=\"login\"",
+                "data-sc-layout=\"default\"",
                 "data-sc-container",
                 "id=\"authForm\"",
                 "id=\"usernameInput\"",
@@ -1134,6 +1176,13 @@ async fn dom_contract_all_pages() {
             );
         }
     }
+
+    // 404 日志页也应输出语义化路由与布局属性
+    let log_404 = send_http(&server, "GET", "/log/99999", &[], &[]).await;
+    assert_eq!(log_404.status, 404);
+    let log_404_html = log_404.text();
+    assert!(log_404_html.contains("data-sc-route=\"log-not-found\""));
+    assert!(log_404_html.contains("data-sc-layout=\"default\""));
 
     // 登录后验证 /ama 与 /guestbook 的底部输入栏契约钩子
     let boundary = "SanctuaryDomContractAuth";

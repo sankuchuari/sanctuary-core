@@ -444,10 +444,12 @@ pub async fn ama_page(State(state): State<AppState>, headers: HeaderMap) -> Html
         owner_js = format!("{:?}", owner_name)
     );
 
-    Html(m3_shell(
+    Html(m3_shell_with_context(
         &format!("匿问我答 - {}", blog_title),
         blog_title,
         &action_btn,
         &body,
+        PageShellContext::new("ama", PageLayout::Default),
+        None,
     ))
 }
