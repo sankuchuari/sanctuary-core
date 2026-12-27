@@ -16,12 +16,13 @@ use std::{
     collections::HashMap,
     net::SocketAddr,
     process::Stdio,
+    sync::Arc,
     time::{Duration, Instant},
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream, UdpSocket},
-    sync::mpsc,
+    sync::{Semaphore, mpsc},
 };
 
 /// 启动后台 RTMP（TCP）与 SRT（UDP）推流监听服务。端口为 `0` 或被占用时仅记录日志，不影响主站启动。
@@ -260,6 +261,13 @@ struct ChunkStreamState {
     buf: Vec<u8>,
 }
 
+/// 单个 RTMP 连接允许同时追踪的最大 Chunk Stream ID 数量（防止恶意构造大量 csid 耗尽内存）。
+const MAX_RTMP_CHUNK_STREAMS: usize = 64;
+/// 单个 RTMP 连接所有未组装完成分片与待解析缓冲的总字节上限（16 MiB）。
+const MAX_RTMP_TOTAL_BUFFER_BYTES: usize = 16 * 1024 * 1024;
+/// RTMP 推流监听允许的最大并发 TCP 连接数。
+const MAX_RTMP_CONCURRENT_CONNS: usize = 16;
+
 struct RtmpChunkDemuxer {
     in_chunk_size: usize,
     streams: HashMap<u32, ChunkStreamState>,
@@ -277,7 +285,17 @@ impl Default for RtmpChunkDemuxer {
 }
 
 impl RtmpChunkDemuxer {
+    fn total_buffered_bytes(&self) -> usize {
+        self.pending.len()
+            + self.streams.values().map(|s| s.buf.len()).sum::<usize>()
+    }
+
     fn push(&mut self, data: &[u8]) -> Vec<RtmpMessage> {
+        if self.total_buffered_bytes().saturating_add(data.len()) > MAX_RTMP_TOTAL_BUFFER_BYTES {
+            self.pending.clear();
+            self.streams.clear();
+            return Vec::new();
+        }
         self.pending.extend_from_slice(data);
         let mut out = Vec::new();
         loop {
@@ -293,7 +311,7 @@ impl RtmpChunkDemuxer {
                         msg.payload[2],
                         msg.payload[3],
                     ]) & 0x7FFF_FFFF;
-                    self.in_chunk_size = (sz as usize).clamp(128, 16 * 1024 * 1024);
+                    self.in_chunk_size = (sz as usize).clamp(128, MAX_RTMP_TOTAL_BUFFER_BYTES);
                 }
                 out.push(msg);
             }
@@ -325,6 +343,13 @@ impl RtmpChunkDemuxer {
             }
             v => v as u32,
         };
+        if !self.streams.contains_key(&csid) && self.streams.len() >= MAX_RTMP_CHUNK_STREAMS {
+            self.streams.retain(|_, s| !s.buf.is_empty());
+            if self.streams.len() >= MAX_RTMP_CHUNK_STREAMS {
+                self.pending.clear();
+                return None;
+            }
+        }
 
         let header_len = match fmt {
             0 => 11,
@@ -429,7 +454,7 @@ impl RtmpChunkDemuxer {
             }
         }
 
-        if st.msg_len > 16 * 1024 * 1024 {
+        if st.msg_len > MAX_RTMP_TOTAL_BUFFER_BYTES {
             self.pending.clear();
             return None;
         }
@@ -687,11 +712,21 @@ impl AvccRtpPacketizer {
 
 /// 在已绑定的 TCP 监听器上持续接受 OBS RTMP 1.0 推流连接（可用于生产双栈服务与本地回环集成测试）。
 pub async fn serve_rtmp_listener(listener: TcpListener, live: LiveHub) {
+    let sem = Arc::new(Semaphore::new(MAX_RTMP_CONCURRENT_CONNS));
     loop {
         match listener.accept().await {
             Ok((stream, peer)) => {
+                let Ok(permit) = Arc::clone(&sem).try_acquire_owned() else {
+                    live.hooks().log_warn(format!(
+                        "[RTMP] 拒绝推流连接 {}：并发连接数已达上限（{}）",
+                        peer, MAX_RTMP_CONCURRENT_CONNS
+                    ));
+                    drop(stream);
+                    continue;
+                };
                 let hub = live.clone();
                 tokio::spawn(async move {
+                    let _permit = permit;
                     if let Err(e) = handle_rtmp_client(stream, peer, hub.clone()).await {
                         hub.hooks()
                             .log_warn(format!("[RTMP] 推流连接 {} 结束: {}", peer, e));
@@ -808,6 +843,7 @@ async fn handle_rtmp_client(
     let mut demuxer = RtmpChunkDemuxer::default();
     let mut out_chunk_size = 4096usize;
     let mut published = false;
+    let mut my_session_id: Option<u64> = None;
     let mut flv_pipe_tx: Option<mpsc::Sender<Vec<u8>>> = None;
     let mut rtp_packetizer = AvccRtpPacketizer::default();
     let mut buf = [0u8; 32 * 1024];
@@ -981,6 +1017,7 @@ async fn handle_rtmp_client(
                                 true,
                             )
                             .await;
+                            my_session_id = Some(live.active_session_id());
                             published = true;
                             flv_pipe_tx = spawn_ffmpeg_remux_to_fmp4(live.clone(), "flv");
                             if let Some(ref tx) = flv_pipe_tx {
@@ -1014,15 +1051,8 @@ async fn handle_rtmp_client(
     };
 
     drop(flv_pipe_tx);
-    if published {
-        let should_stop = live
-            .current
-            .read()
-            .await
-            .as_ref()
-            .is_some_and(|s| s.ingest_source == "obs_rtmp");
-        if should_stop {
-            live.stop().await;
+    if let Some(session_id) = my_session_id {
+        if live.stop_if_session(session_id).await {
             live.hooks()
                 .log_info(format!("[RTMP] OBS 推流已结束: {}", peer));
         }
@@ -1041,6 +1071,7 @@ struct SrtClientSession {
     peer: SocketAddr,
     peer_socket_id: u32,
     local_socket_id: u32,
+    session_id: u64,
     last_seq: u32,
     ack_seq: u32,
     last_seen: Instant,
@@ -1216,18 +1247,11 @@ pub async fn serve_srt_socket(sock: UdpSocket, live: LiveHub) {
 
         if let Some(ref sess) = active {
             if now.duration_since(sess.last_seen) > Duration::from_secs(8) {
+                let old_sid = sess.session_id;
                 live.hooks()
                     .log_info(format!("[SRT] 推流连接 {} 超时结束", sess.peer));
                 active = None;
-                let should_stop = live
-                    .current
-                    .read()
-                    .await
-                    .as_ref()
-                    .is_some_and(|s| s.ingest_source == "obs_srt");
-                if should_stop {
-                    live.stop().await;
-                }
+                let _ = live.stop_if_session(old_sid).await;
             }
         }
 
@@ -1290,11 +1314,13 @@ pub async fn serve_srt_socket(sock: UdpSocket, live: LiveHub) {
                             true,
                         )
                         .await;
+                        let session_id = live.active_session_id();
                         let ts_tx = spawn_ffmpeg_remux_to_fmp4(live.clone(), "mpegts");
                         active = Some(SrtClientSession {
                             peer,
                             peer_socket_id: peer_sock_id,
                             local_socket_id: local_id,
+                            session_id,
                             last_seq: u32::from_be_bytes([pkt[24], pkt[25], pkt[26], pkt[27]]),
                             ack_seq: 1,
                             last_seen: now,
@@ -1320,16 +1346,8 @@ pub async fn serve_srt_socket(sock: UdpSocket, live: LiveHub) {
                 }
                 0x0005 => {
                     if active.as_ref().is_some_and(|s| s.peer == peer) {
-                        active = None;
-                        let should_stop = live
-                            .current
-                            .read()
-                            .await
-                            .as_ref()
-                            .is_some_and(|s| s.ingest_source == "obs_srt");
-                        if should_stop {
-                            live.stop().await;
-                        }
+                        let old_sid = active.take().map(|s| s.session_id).unwrap_or(0);
+                        let _ = live.stop_if_session(old_sid).await;
                         live.hooks()
                             .log_info(format!("[SRT] OBS SRT 推流正常断开: {}", peer));
                     }
@@ -1534,5 +1552,30 @@ mod tests {
         let parsed = srt_parse_extensions_for_sid(&pkt).expect("应解析出 SID");
         assert_eq!(parsed, "#!::r=abc,m=pub");
         assert_eq!(extract_srt_stream_key(&parsed).as_deref(), Some("abc"));
+    }
+
+    #[test]
+    fn rtmp_chunk_demuxer_caps_chunk_streams_and_total_buffer() {
+        let mut demux = RtmpChunkDemuxer::default();
+        // 为超过 MAX_RTMP_CHUNK_STREAMS 个不同 csid 发送未完结首片（msg_len=256，首片仅给 128B）
+        for i in 0..(MAX_RTMP_CHUNK_STREAMS + 20) {
+            let csid = (64 + i) as u32;
+            let mut chunk = Vec::with_capacity(142);
+            chunk.push(0x00); // fmt=0, csid 编码=0（2 字节 csid）
+            chunk.push((csid - 64) as u8);
+            chunk.extend_from_slice(&[0x00, 0x00, 0x00]); // ts
+            chunk.extend_from_slice(&[0x00, 0x01, 0x00]); // msg_len = 256
+            chunk.push(9); // video
+            chunk.extend_from_slice(&1u32.to_le_bytes()); // stream_id
+            chunk.extend_from_slice(&vec![0xAA; 128]);
+            let _ = demux.push(&chunk);
+        }
+        assert!(demux.streams.len() <= MAX_RTMP_CHUNK_STREAMS);
+
+        // 超出总缓冲上限（16 MiB）时应安全清空而不继续增长
+        let huge = vec![0x00u8; MAX_RTMP_TOTAL_BUFFER_BYTES + 1];
+        assert!(demux.push(&huge).is_empty());
+        assert_eq!(demux.total_buffered_bytes(), 0);
+        assert!(demux.streams.is_empty());
     }
 }

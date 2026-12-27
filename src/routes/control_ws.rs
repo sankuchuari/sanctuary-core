@@ -77,7 +77,9 @@ pub(crate) async fn deck_ws_handler(
     ws: WebSocketUpgrade,
     State(state): State<AppState>,
 ) -> impl IntoResponse {
-    ws.on_upgrade(move |socket| handle_deck_socket(socket, state))
+    ws.max_message_size(16 * 1024 * 1024)
+        .max_frame_size(16 * 1024 * 1024)
+        .on_upgrade(move |socket| handle_deck_socket(socket, state))
 }
 
 async fn handle_deck_socket(mut socket: WebSocket, state: AppState) {
@@ -162,8 +164,9 @@ async fn handle_deck_socket(mut socket: WebSocket, state: AppState) {
                 if let Ok(packet) = serde_json::from_str::<DeckPacket>(&text) {
                     match packet {
                         DeckPacket::Ping => {
-                            let reply = serde_json::to_string(&DeckPacket::Pong).unwrap();
-                            let _ = socket.send(Message::Text(reply)).await;
+                            if let Ok(reply) = serde_json::to_string(&DeckPacket::Pong) {
+                                let _ = socket.send(Message::Text(reply)).await;
+                            }
                         }
                         DeckPacket::RequestFullSync => {
                             send_full_sync(&mut socket, &state).await;
@@ -221,9 +224,9 @@ async fn handle_deck_socket(mut socket: WebSocket, state: AppState) {
                                     message: e,
                                 },
                             };
-                            let _ = socket
-                                .send(Message::Text(serde_json::to_string(&resp).unwrap()))
-                                .await;
+                            if let Ok(raw) = serde_json::to_string(&resp) {
+                                let _ = socket.send(Message::Text(raw)).await;
+                            }
                             send_full_sync(&mut socket, &state).await;
                         }
                         DeckPacket::PublishMoment { text, images } => {
@@ -243,9 +246,9 @@ async fn handle_deck_socket(mut socket: WebSocket, state: AppState) {
                                     message: e,
                                 },
                             };
-                            let _ = socket
-                                .send(Message::Text(serde_json::to_string(&resp).unwrap()))
-                                .await;
+                            if let Ok(raw) = serde_json::to_string(&resp) {
+                                let _ = socket.send(Message::Text(raw)).await;
+                            }
                             send_full_sync(&mut socket, &state).await;
                         }
                         DeckPacket::PublishDiary {
@@ -268,9 +271,9 @@ async fn handle_deck_socket(mut socket: WebSocket, state: AppState) {
                                     message: e,
                                 },
                             };
-                            let _ = socket
-                                .send(Message::Text(serde_json::to_string(&resp).unwrap()))
-                                .await;
+                            if let Ok(raw) = serde_json::to_string(&resp) {
+                                let _ = socket.send(Message::Text(raw)).await;
+                            }
                             send_full_sync(&mut socket, &state).await;
                         }
                         DeckPacket::PublishAlbum {
@@ -295,9 +298,9 @@ async fn handle_deck_socket(mut socket: WebSocket, state: AppState) {
                                     message: e,
                                 },
                             };
-                            let _ = socket
-                                .send(Message::Text(serde_json::to_string(&resp).unwrap()))
-                                .await;
+                            if let Ok(raw) = serde_json::to_string(&resp) {
+                                let _ = socket.send(Message::Text(raw)).await;
+                            }
                             send_full_sync(&mut socket, &state).await;
                         }
                         DeckPacket::StartLive {

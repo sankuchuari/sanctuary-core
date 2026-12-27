@@ -38,26 +38,51 @@ pub(crate) async fn check_username_api(
     Json(CheckUserResp { exists })
 }
 
+/// 单个访客头像允许的最大字节数（4 MiB）。
+const MAX_AVATAR_BYTES: usize = 4 * 1024 * 1024;
+
+/// 校验上传的头像字节大小与光栅图片魔数，禁止 SVG 及伪装文件。
+pub(crate) fn validate_avatar_bytes(bytes: &[u8]) -> Result<&'static str, &'static str> {
+    if bytes.is_empty() {
+        return Err("头像文件不能为空");
+    }
+    if bytes.len() > MAX_AVATAR_BYTES {
+        return Err("头像文件大小不能超过 4MB");
+    }
+    match crate::routes::media_assets::sniff_image_ext(bytes) {
+        Some(ext @ ("jpg" | "png" | "webp" | "gif" | "avif")) => Ok(ext),
+        _ => Err("仅支持上传 JPG、PNG、WebP、GIF 或 AVIF 格式的头像图片"),
+    }
+}
+
+fn set_cookie_header(res: &mut Response, cookie_val: &str) {
+    if let Ok(hv) = HeaderValue::from_str(cookie_val) {
+        res.headers_mut().insert(header::SET_COOKIE, hv);
+    }
+}
+
 async fn save_user_avatar(
     pool: &SqlitePool,
     uid: &str,
     bytes: &[u8],
-) -> Result<String, &'static str> {
+) -> Result<String, (StatusCode, &'static str)> {
+    let ext = validate_avatar_bytes(bytes).map_err(|msg| (StatusCode::BAD_REQUEST, msg))?;
+
     let user_dir = PathBuf::from(USER_SOURCE_DIR).join(uid);
     fs::create_dir_all(&user_dir)
         .await
-        .map_err(|_| "创建用户资源目录失败")?;
+        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "创建用户资源目录失败"))?;
 
     let ts = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();
-    let filename = format!("avatar_{}.jpg", ts);
+    let filename = format!("avatar_{}.{}", ts, ext);
     let file_path = user_dir.join(&filename);
 
     fs::write(&file_path, bytes)
         .await
-        .map_err(|_| "保存头像文件失败")?;
+        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "保存头像文件失败"))?;
 
     let public_url = format!("/{}/{}/{}", USER_SOURCE_DIR, uid, filename);
     db::update_avatar(pool, uid, &public_url).await;
@@ -124,7 +149,7 @@ pub(crate) async fn login_submit(
                     latest_avatar = url;
                     profile_changed = true;
                 }
-                Err(msg) => return (StatusCode::INTERNAL_SERVER_ERROR, msg).into_response(),
+                Err((status, msg)) => return (status, msg).into_response(),
             }
         }
         if profile_changed {
@@ -150,8 +175,8 @@ pub(crate) async fn login_submit(
         Ok((uid, token)) => {
             if mode == "register" {
                 if let Some(bytes) = avatar_bytes {
-                    if let Err(msg) = save_user_avatar(&state.pool, &uid, &bytes).await {
-                        return (StatusCode::INTERNAL_SERVER_ERROR, msg).into_response();
+                    if let Err((status, msg)) = save_user_avatar(&state.pool, &uid, &bytes).await {
+                        return (status, msg).into_response();
                     }
                 }
             }
@@ -161,10 +186,7 @@ pub(crate) async fn login_submit(
                 token,
                 cookie_secure_attr()
             );
-            res.headers_mut().insert(
-                header::SET_COOKIE,
-                HeaderValue::from_str(&cookie_val).unwrap(),
-            );
+            set_cookie_header(&mut res, &cookie_val);
             res
         }
         Err(msg) => (StatusCode::BAD_REQUEST, msg).into_response(),
@@ -177,10 +199,7 @@ pub(crate) async fn logout_action() -> Response {
         "sanctuary_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0{}",
         cookie_secure_attr()
     );
-    res.headers_mut().insert(
-        header::SET_COOKIE,
-        HeaderValue::from_str(&cookie_val).unwrap(),
-    );
+    set_cookie_header(&mut res, &cookie_val);
     res
 }
 
@@ -366,10 +385,7 @@ pub(crate) async fn api_auth_x(
                 token,
                 cookie_secure_attr()
             );
-            res.headers_mut().insert(
-                header::SET_COOKIE,
-                HeaderValue::from_str(&cookie_val).unwrap(),
-            );
+            set_cookie_header(&mut res, &cookie_val);
             res
         }
         Err(msg) => (StatusCode::BAD_REQUEST, msg).into_response(),
@@ -403,5 +419,34 @@ pub(crate) async fn api_bind_x(
     match db::bind_x_to_user(&state.pool, &user.id, &x_uid, &final_handle).await {
         Ok(_) => Json(serde_json::json!({ "ok": true, "x_handle": final_handle })).into_response(),
         Err(msg) => (StatusCode::BAD_REQUEST, msg).into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validate_avatar_bytes_enforces_size_and_raster_magic_bytes() {
+        assert!(validate_avatar_bytes(b"").is_err());
+        assert_eq!(
+            validate_avatar_bytes(&[0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, b'J', b'F', b'I', b'F']),
+            Ok("jpg")
+        );
+        assert_eq!(
+            validate_avatar_bytes(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00]),
+            Ok("png")
+        );
+        assert_eq!(
+            validate_avatar_bytes(b"RIFF\x00\x00\x00\x00WEBP"),
+            Ok("webp")
+        );
+        // 拒绝 SVG 与伪装脚本
+        assert!(validate_avatar_bytes(b"<svg xmlns='http://www.w3.org/2000/svg'></svg>").is_err());
+        assert!(validate_avatar_bytes(b"<html><script>alert(1)</script></html>").is_err());
+        // 拒绝超过 4 MiB 的载荷
+        let mut oversized = vec![0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, b'J', b'F'];
+        oversized.resize(MAX_AVATAR_BYTES + 1, 0x00);
+        assert!(validate_avatar_bytes(&oversized).is_err());
     }
 }

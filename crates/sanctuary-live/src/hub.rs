@@ -840,6 +840,12 @@ pub const LIVE_SPAM_LIMIT_2M: usize = 25;
 pub const LIVE_SPAM_LIMIT_5M: usize = 40;
 /// 触发直播间刷屏规则后的全站禁言时长（2 小时 = 7200 秒）。
 pub const LIVE_SPAM_MUTE_SECS: i64 = 7200;
+/// 直播间刷屏检测最多同时追踪的发言键数（防止高并发随机 IP/账号撑爆内存）。
+pub const MAX_SPAM_TRACKED_KEYS: usize = 2048;
+/// 直播间全站禁言 IP 表最大容量。
+pub const MAX_MUTED_IPS: usize = 4096;
+/// 单场直播服务端 WebRTC 并发观众 PeerConnection 上限（防内存与 UDP 句柄耗尽）。
+pub const MAX_WEBRTC_PEERS: usize = 64;
 
 #[derive(Default)]
 struct LiveChatSpamGuard {
@@ -847,6 +853,52 @@ struct LiveChatSpamGuard {
     timestamps: HashMap<String, VecDeque<i64>>,
     /// 按 IP 记录触发全站禁言后的截止时间戳（秒）。
     ip_muted_until: HashMap<String, i64>,
+}
+
+impl LiveChatSpamGuard {
+    fn prune_timestamps(&mut self, now: i64) {
+        let cutoff = now - 300;
+        self.timestamps.retain(|_, q| {
+            while let Some(&front) = q.front() {
+                if front < cutoff {
+                    q.pop_front();
+                } else {
+                    break;
+                }
+            }
+            !q.is_empty()
+        });
+        while self.timestamps.len() >= MAX_SPAM_TRACKED_KEYS {
+            let oldest_key = self
+                .timestamps
+                .iter()
+                .min_by_key(|(_, q)| q.back().copied().unwrap_or(i64::MIN))
+                .map(|(k, _)| k.clone());
+            match oldest_key {
+                Some(k) => {
+                    self.timestamps.remove(&k);
+                }
+                None => break,
+            }
+        }
+    }
+
+    fn prune_muted_ips(&mut self, now: i64) {
+        self.ip_muted_until.retain(|_, &mut until| until > now);
+        while self.ip_muted_until.len() >= MAX_MUTED_IPS {
+            let earliest_ip = self
+                .ip_muted_until
+                .iter()
+                .min_by_key(|(_, until)| **until)
+                .map(|(ip, _)| ip.clone());
+            match earliest_ip {
+                Some(ip) => {
+                    self.ip_muted_until.remove(&ip);
+                }
+                None => break,
+            }
+        }
+    }
 }
 
 pub fn format_mute_hhmmss(secs: i64) -> String {
@@ -920,6 +972,8 @@ pub struct LiveHub {
     llhls_notify: Arc<Notify>,
     /// 直播会话代际通知通道（每次停播自增，立即唤醒所有观众 WebSocket 与后台转封装任务退出）。
     session_gen: Arc<watch::Sender<u64>>,
+    /// 当前活跃直播会话的单调递增 ID（开播、切换推流源或停播时均递增，用于防旧连接误杀新会话）。
+    active_session_id: Arc<AtomicU64>,
     /// 直播间滑动窗口刷屏检测与 IP 级全站禁言状态。
     chat_spam: Arc<StdRwLock<LiveChatSpamGuard>>,
     /// 宿主运行时钩子。
@@ -1153,6 +1207,7 @@ impl LiveHub {
             flv_relay_active: Arc::new(AtomicBool::new(false)),
             llhls_notify: Arc::new(Notify::new()),
             session_gen: Arc::new(session_gen),
+            active_session_id: Arc::new(AtomicU64::new(0)),
             chat_spam: Arc::new(StdRwLock::new(LiveChatSpamGuard::default())),
             hooks,
         }
@@ -1185,7 +1240,18 @@ impl LiveHub {
         if ip.is_empty() || ip == "unknown" {
             return;
         }
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs() as i64;
+        if until <= now {
+            return;
+        }
         if let Ok(mut guard) = self.chat_spam.write() {
+            if !guard.ip_muted_until.contains_key(ip) && guard.ip_muted_until.len() >= MAX_MUTED_IPS
+            {
+                guard.prune_muted_ips(now);
+            }
             let entry = guard.ip_muted_until.entry(ip.to_string()).or_insert(0);
             if until > *entry {
                 *entry = until;
@@ -1220,6 +1286,9 @@ impl LiveHub {
                 guard.ip_muted_until.remove(addr);
             }
         }
+        if !guard.timestamps.contains_key(key) && guard.timestamps.len() >= MAX_SPAM_TRACKED_KEYS {
+            guard.prune_timestamps(now);
+        }
         let deque = guard.timestamps.entry(key.to_string()).or_default();
         deque.push_back(now);
         while let Some(&front) = deque.front() {
@@ -1236,6 +1305,11 @@ impl LiveHub {
             let until = now + LIVE_SPAM_MUTE_SECS;
             deque.clear();
             if let Some(addr) = valid_ip {
+                if !guard.ip_muted_until.contains_key(addr)
+                    && guard.ip_muted_until.len() >= MAX_MUTED_IPS
+                {
+                    guard.prune_muted_ips(now);
+                }
                 guard.ip_muted_until.insert(addr.to_string(), until);
             }
             return Err((until, true));
@@ -2224,6 +2298,7 @@ impl LiveHub {
             Some(s) => (s.started_at, s.target_max_height, s.target_fps),
             None => (started_at, None, if source_fps >= 45 { 60 } else { 30 }),
         };
+        self.active_session_id.fetch_add(1, Ordering::AcqRel);
         *cur = Some(LiveSession {
             title,
             description: clean_desc,
@@ -2263,6 +2338,7 @@ impl LiveHub {
         self.reset_media_cache();
         let mut cur = self.current.write().await;
         let was_active = cur.is_some();
+        self.active_session_id.fetch_add(1, Ordering::AcqRel);
         *cur = Some(LiveSession {
             title,
             description: clean_desc,
@@ -2283,8 +2359,38 @@ impl LiveHub {
         }
     }
 
+    /// 返回当前活跃直播会话的单调递增 ID（供外部推流连接在断开时校验，避免旧连接误杀新会话）。
+    pub fn active_session_id(&self) -> u64 {
+        self.active_session_id.load(Ordering::Acquire)
+    }
+
+    /// 仅当当前直播会话 ID 与 `expected_id` 一致时执行停播，返回是否实际触发了停播。
+    pub async fn stop_if_session(&self, expected_id: u64) -> bool {
+        if expected_id == 0 {
+            return false;
+        }
+        {
+            let mut cur = self.current.write().await;
+            if self.active_session_id.load(Ordering::Acquire) != expected_id || cur.is_none() {
+                return false;
+            }
+            self.active_session_id.fetch_add(1, Ordering::AcqRel);
+            *cur = None;
+        }
+        self.finish_stop_cleanup().await;
+        true
+    }
+
     pub async fn stop(&self) {
-        *self.current.write().await = None;
+        {
+            let mut cur = self.current.write().await;
+            self.active_session_id.fetch_add(1, Ordering::AcqRel);
+            *cur = None;
+        }
+        self.finish_stop_cleanup().await;
+    }
+
+    async fn finish_stop_cleanup(&self) {
         self.session_gen.send_modify(|g| *g = g.wrapping_add(1));
         if let Ok(mut g) = self.video_rtp_norm.lock() {
             g.reset();
@@ -2950,6 +3056,22 @@ impl LiveHub {
             return Err((503, "服务端未启用独立内网穿透通道".into()));
         }
 
+        {
+            let mut peers = self.webrtc_peers.lock().await;
+            peers.retain(|p| {
+                !matches!(
+                    p.connection_state(),
+                    RTCPeerConnectionState::Closed | RTCPeerConnectionState::Failed
+                )
+            });
+            if peers.len() >= MAX_WEBRTC_PEERS {
+                return Err((
+                    503,
+                    format!("当前 WebRTC 观众连接数已达上限（{}）", MAX_WEBRTC_PEERS),
+                ));
+            }
+        }
+
         let mut media_engine = MediaEngine::default();
         register_live_codecs(&mut media_engine)
             .map_err(|e| (500, format!("注册 WebRTC 编解码器失败: {}", e)))?;
@@ -3060,10 +3182,13 @@ impl LiveHub {
             }));
 
         let pc_weak = Arc::downgrade(&pc);
+        let pc_ptr = Arc::as_ptr(&pc) as usize;
+        let peers_ref = Arc::clone(&self.webrtc_peers);
         let pc_state_ref = Arc::clone(&self.webrtc_server_pc);
         let pc_hooks = Arc::clone(&self.hooks);
         pc.on_peer_connection_state_change(Box::new(move |s: RTCPeerConnectionState| {
             let pc_w = pc_weak.clone();
+            let peers_ref = Arc::clone(&peers_ref);
             let pc_ref = Arc::clone(&pc_state_ref);
             let hooks = Arc::clone(&pc_hooks);
             Box::pin(async move {
@@ -3071,14 +3196,33 @@ impl LiveHub {
                 if let Ok(mut g) = pc_ref.write() {
                     *g = label.clone();
                 }
-                if matches!(s, RTCPeerConnectionState::Failed) {
-                    hooks.log_warn(format!("[WebRTC] PeerConnection 状态 -> {}", label));
-                    if let Some(p) = pc_w.upgrade() {
-                        tokio::spawn(async move {
-                            let _ =
-                                tokio::time::timeout(Duration::from_millis(500), p.close()).await;
-                        });
+                if matches!(
+                    s,
+                    RTCPeerConnectionState::Failed | RTCPeerConnectionState::Closed
+                ) {
+                    if matches!(s, RTCPeerConnectionState::Failed) {
+                        hooks.log_warn(format!("[WebRTC] PeerConnection 状态 -> {}", label));
+                    } else {
+                        hooks.log_info(format!("[WebRTC] PeerConnection 状态 -> {}", label));
                     }
+                    tokio::spawn(async move {
+                        if matches!(s, RTCPeerConnectionState::Failed) {
+                            if let Some(p) = pc_w.upgrade() {
+                                let _ =
+                                    tokio::time::timeout(Duration::from_millis(500), p.close())
+                                        .await;
+                            }
+                        }
+                        let mut peers = peers_ref.lock().await;
+                        peers.retain(|p| {
+                            (Arc::as_ptr(p) as usize) != pc_ptr
+                                && !matches!(
+                                    p.connection_state(),
+                                    RTCPeerConnectionState::Closed
+                                        | RTCPeerConnectionState::Failed
+                                )
+                        });
+                    });
                 } else {
                     hooks.log_info(format!("[WebRTC] PeerConnection 状态 -> {}", label));
                 }
@@ -3119,6 +3263,14 @@ impl LiveHub {
                     RTCPeerConnectionState::Closed | RTCPeerConnectionState::Failed
                 )
             });
+            if peers.len() >= MAX_WEBRTC_PEERS {
+                drop(peers);
+                let _ = pc.close().await;
+                return Err((
+                    503,
+                    format!("当前 WebRTC 观众连接数已达上限（{}）", MAX_WEBRTC_PEERS),
+                ));
+            }
             peers.push(pc);
         }
 
@@ -4364,5 +4516,71 @@ mod tests {
             hub.check_and_record_chat_at("u:d", Some("10.0.0.4"), t0 + 350)
                 .is_ok()
         );
+    }
+
+    #[test]
+    fn live_spam_guard_evicts_expired_and_caps_tracked_keys_and_muted_ips() {
+        let hub = LiveHub::new();
+        let t0 = 1_800_000_000i64;
+        for i in 0..(MAX_SPAM_TRACKED_KEYS + 128) {
+            assert!(
+                hub.check_and_record_chat_at(&format!("u:{}", i), None, t0 + (i as i64 % 10))
+                    .is_ok()
+            );
+        }
+        {
+            let guard = hub.chat_spam.read().unwrap();
+            assert!(guard.timestamps.len() <= MAX_SPAM_TRACKED_KEYS);
+        }
+        // 超过 5 分钟窗口后，再次写入新键应自动清理所有过期键
+        assert!(
+            hub.check_and_record_chat_at("u:fresh", None, t0 + 400)
+                .is_ok()
+        );
+        {
+            let guard = hub.chat_spam.read().unwrap();
+            assert!(guard.timestamps.len() <= MAX_SPAM_TRACKED_KEYS);
+            assert!(guard.timestamps.contains_key("u:fresh"));
+        }
+
+        // 禁言 IP 表同样受容量上限约束
+        let future = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs() as i64
+            + 3600;
+        for i in 0..(MAX_MUTED_IPS + 64) {
+            hub.set_ip_mute(&format!("10.{}.{}.{}", (i >> 16) & 255, (i >> 8) & 255, i & 255), future + i as i64);
+        }
+        let guard = hub.chat_spam.read().unwrap();
+        assert!(guard.ip_muted_until.len() <= MAX_MUTED_IPS);
+    }
+
+    #[tokio::test]
+    async fn stop_if_session_protects_newer_session_from_stale_disconnect() {
+        let hub = LiveHub::new();
+        hub.start_external_ingest("obs_rtmp", "会话 A".into(), String::new(), true, true)
+            .await;
+        let sid_a = hub.active_session_id();
+        assert!(sid_a > 0);
+
+        // 新连接重连顶替旧会话
+        hub.start_external_ingest("obs_rtmp", "会话 B".into(), String::new(), true, true)
+            .await;
+        let sid_b = hub.active_session_id();
+        assert!(sid_b > sid_a);
+
+        // 旧会话 A 断开时调用 stop_if_session(sid_a) 必须被忽略，不能误杀会话 B
+        assert!(!hub.stop_if_session(sid_a).await);
+        assert_eq!(
+            hub.current.read().await.as_ref().map(|s| s.title.as_str()),
+            Some("会话 B")
+        );
+
+        // 会话 B 自身断开时应正常停播
+        assert!(hub.stop_if_session(sid_b).await);
+        assert!(hub.current.read().await.is_none());
+        // 重复调用应幂等返回 false
+        assert!(!hub.stop_if_session(sid_b).await);
     }
 }

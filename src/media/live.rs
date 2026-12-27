@@ -167,6 +167,29 @@ mod enabled {
         }
     }
 
+    /// RAII 观众在线计数守卫：离开作用域时自动扣减 `hub.viewers`，避免任意提前返回或 panic 导致计数漂移。
+    struct ViewerGuard {
+        hub: LiveHub,
+        active: bool,
+    }
+
+    impl ViewerGuard {
+        fn new(hub: LiveHub, active: bool) -> Self {
+            if active {
+                hub.viewers.fetch_add(1, Ordering::Relaxed);
+            }
+            Self { hub, active }
+        }
+    }
+
+    impl Drop for ViewerGuard {
+        fn drop(&mut self) {
+            if self.active {
+                self.hub.viewers.fetch_sub(1, Ordering::Relaxed);
+            }
+        }
+    }
+
     /// 访客观看直播流与实时评论 WebSocket：`/ws/live`。
     pub async fn viewer_ws_handler(
         headers: HeaderMap,
@@ -180,16 +203,18 @@ mod enabled {
         let chat_only = mode == "chat";
         let cookie = headers.get(header::COOKIE).and_then(|v| v.to_str().ok());
         let current_user = crate::db::get_user_by_cookie(&state.pool, cookie).await;
-        ws.on_upgrade(move |socket| {
-            handle_viewer_socket(
-                socket,
-                state,
-                current_user,
-                client_ip,
-                is_preview,
-                chat_only,
-            )
-        })
+        ws.max_message_size(64 * 1024)
+            .max_frame_size(64 * 1024)
+            .on_upgrade(move |socket| {
+                handle_viewer_socket(
+                    socket,
+                    state,
+                    current_user,
+                    client_ip,
+                    is_preview,
+                    chat_only,
+                )
+            })
     }
 
     async fn handle_viewer_socket(
@@ -201,18 +226,13 @@ mod enabled {
         chat_only: bool,
     ) {
         let hub = state.live.clone();
-        if !is_preview {
-            hub.viewers.fetch_add(1, Ordering::Relaxed);
-        }
+        let _viewer_guard = ViewerGuard::new(hub.clone(), !is_preview);
         let mut session_gen_rx = hub.subscribe_session_gen();
         if hub.current.read().await.is_none() {
             let _ = socket
                 .send(Message::Text(r#"{"type":"live_ended"}"#.to_string()))
                 .await;
             let _ = socket.send(Message::Close(None)).await;
-            if !is_preview {
-                hub.viewers.fetch_sub(1, Ordering::Relaxed);
-            }
             return;
         }
         let mut chunk_rx = hub.chunk_tx.subscribe();
@@ -235,9 +255,6 @@ mod enabled {
             last_sent_seq = seq;
             if let Some(init_bytes) = init_seg {
                 if socket.send(Message::Binary(init_bytes)).await.is_err() {
-                    if !is_preview {
-                        hub.viewers.fetch_sub(1, Ordering::Relaxed);
-                    }
                     return;
                 }
                 sent_init = true;
@@ -247,9 +264,6 @@ mod enabled {
                         .await
                         .is_err()
                     {
-                        if !is_preview {
-                            hub.viewers.fetch_sub(1, Ordering::Relaxed);
-                        }
                         return;
                     }
                 }
@@ -260,7 +274,6 @@ mod enabled {
             for old in hub.recent_chats().await {
                 if let Ok(text) = serde_json::to_string(&old) {
                     if socket.send(Message::Text(text)).await.is_err() {
-                        hub.viewers.fetch_sub(1, Ordering::Relaxed);
                         return;
                     }
                 }
@@ -401,9 +414,6 @@ mod enabled {
             }
         }
 
-        if !is_preview {
-            hub.viewers.fetch_sub(1, Ordering::Relaxed);
-        }
     }
 
     /// `GET /api/live/flv` — HTTP-FLV 低延迟持续流式分发。
