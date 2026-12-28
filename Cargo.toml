@@ -48,7 +48,7 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 tower-http = { version = "0.7", features = ["compression-br", "compression-gzip"] }
 tokio-stream = "0.1"
 bytes = "1"
-sha2 = "0.10"
+sha2 = "0.11"
 minijinja = { version = "2", features = ["builtins", "fuel"] }
 wasmtime = { version = "52", default-features = false, features = ["cranelift", "component-model", "runtime", "std"], optional = true }
 wasmtime-wasi = { version = "52", default-features = false, features = ["p2"], optional = true }
