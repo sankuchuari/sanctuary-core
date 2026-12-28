@@ -10,6 +10,10 @@
   - 新增 `DbPools` SQLite 读写分离连接池（单连接串行写池 + 多连接 `read_only` 只读池），接入 `AppState` 及搜索、站点地图、说说列表等只读路径，并统一启用 `PRAGMA foreign_keys = ON`；
   - 新增插件命名空间隔离键值存储表 `plugin_kv(plugin_id, key, value, updated_at)` 与 CRUD 接口（`get_plugin_kv` / `set_plugin_kv` / `delete_plugin_kv` / `list_plugin_kv`）；
   - 新增基于 SQLite FTS5 `trigram` 分词器的全文检索虚拟表（`moments_fts`、`diaries_fts`）与增删改自动同步触发器，提供 `content_db::search_content` 及公开接口 `GET /api/search?q=...&limit=...`。
+- **M2 插件化运行时底座（`PLUGIN_ARCHITECTURE` Phase 1 & Phase 2）**：
+  - 新增 `src/plugin/ingest.rs`：将 `QuotedTweet` 泛化为平台无关的 `QuoteCard`，定义标准 `MomentInput` / `MomentOp` / `MomentBatch` 契约与宿主 `ContentSink` 入库服务（强制锁定 `source = plugin_id`、校验 `IngestRegistry` 权限、基于 `UNIQUE(source, external_id)` 事务幂等 `upsert`、删除对账半数熔断保护）；
+  - 新增 `src/plugin/manifest.rs`：定义 `PluginManifest` 清单结构、严格 UUIDv7 身份校验（`id` / `build_uuid` / `requires_plugins[].id`）、SemVer 兼容匹配，以及四步归并筛选器（同 ID `author` 防抄袭绑定、版本与 `build_uuid` 择优、严格/宽松跨 ID 同名冲突策略、依赖拓扑排序与环检测）；
+  - 新增 `src/plugin/registry.rs` 与 `src/routes/plugin.rs`：落地 `RegistryTree`（`设置 -> 插件配置` 动态节点挂载）、`TaskRegistry`、`IngestRegistry`、独立配置存储 `PluginConfigStore`（`config/plugins/<plugin_id>.json` 防路径穿越）及博主鉴权 API（`GET /api/owner/registry/tree`、`GET /api/owner/plugins/tasks`、`GET/PUT /api/owner/plugins/{plugin_id}/config`）。
 
 ### Changed
 - **进入 `v2.0.0-alpha.1` 开发周期（M0 依赖基线升级）**：

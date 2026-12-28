@@ -18,6 +18,7 @@ pub mod app;
 pub mod core;
 pub mod media;
 pub mod net;
+pub mod plugin;
 mod routes;
 pub mod storage;
 pub mod sync;
@@ -67,6 +68,8 @@ pub struct AppState {
     pub content_read_pool: SqlitePool,
     /// 直播状态与二进制分片广播中心。
     pub live: LiveHub,
+    /// 插件运行时注册表树、事务调度表、数据输入权限表与独立配置存储。
+    pub plugins: plugin::PluginRuntime,
 }
 
 /// 等待共享停机信号变为 `true`（或发送端关闭）。
@@ -516,12 +519,15 @@ where
         None
     };
 
+    let plugins = plugin::PluginRuntime::default();
+    plugins.register_builtin_defaults();
     let state = AppState {
         pool: pool.clone(),
         read_pool: read_pool.clone(),
         content_pool: content_pool.clone(),
         content_read_pool: content_read_pool.clone(),
         live: live::new_live_hub(),
+        plugins,
     };
     let live_for_shutdown = state.live.clone();
     live_ingest::spawn_ingest_servers(state.live.clone());

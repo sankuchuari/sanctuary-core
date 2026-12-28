@@ -6,6 +6,7 @@ pub(crate) mod control_ws;
 pub(crate) mod live;
 pub(crate) mod media_assets;
 pub(crate) mod middleware;
+pub(crate) mod plugin;
 pub(crate) mod seo_static;
 
 use crate::{AppState, auth as core_auth, backup, config, content_db, db, ddos, page, sync};
@@ -363,6 +364,18 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/owner/backup", post(api_owner_create_backup))
         .route("/api/owner/backups", get(api_owner_list_backups))
         .route(
+            "/api/owner/registry/tree",
+            get(plugin::api_owner_registry_tree),
+        )
+        .route(
+            "/api/owner/plugins/tasks",
+            get(plugin::api_owner_plugin_tasks),
+        )
+        .route(
+            "/api/owner/plugins/{plugin_id}/config",
+            get(plugin::api_owner_get_plugin_config).put(plugin::api_owner_put_plugin_config),
+        )
+        .route(
             "/api/owner/upload_media",
             post(media_assets::api_owner_upload_media)
                 .layer(DefaultBodyLimit::max(config::max_upload_bytes())),
@@ -477,12 +490,15 @@ mod tests {
             .await
             .unwrap();
 
+        let plugins = crate::plugin::PluginRuntime::default();
+        plugins.register_builtin_defaults();
         AppState {
             read_pool: pool.clone(),
             pool,
             content_read_pool: content_pool.clone(),
             content_pool,
             live: crate::live::new_live_hub(),
+            plugins,
         }
     }
 

@@ -97,12 +97,15 @@ async fn init_test_content_pool() -> SqlitePool {
 async fn spawn_test_server() -> TestServer {
     let pool = init_test_user_pool().await;
     let content_pool = init_test_content_pool().await;
+    let plugins = sanctuary_core::plugin::PluginRuntime::default();
+    plugins.register_builtin_defaults();
     let state = AppState {
         read_pool: pool.clone(),
         pool,
         content_read_pool: content_pool.clone(),
         content_pool,
         live: sanctuary_core::live::new_live_hub(),
+        plugins,
     };
     let app = build_router(state.clone());
     let oct = NEXT_CLIENT_OCTET.fetch_add(1, Ordering::Relaxed);
@@ -582,6 +585,10 @@ async fn owner_auth_boundaries_and_ama_moderation_e2e() {
             "/api/owner/activity/1",
             r#"{"delete_media":false}"#,
         ),
+        ("GET", "/api/owner/registry/tree", ""),
+        ("GET", "/api/owner/plugins/tasks", ""),
+        ("GET", "/api/owner/plugins/x/config", ""),
+        ("PUT", "/api/owner/plugins/x/config", r#"{"enabled":false}"#),
     ] {
         let resp = send_http(
             &server,
@@ -1229,12 +1236,15 @@ async fn owner_backup_endpoints_auth_and_snapshot_e2e() {
         .await
         .expect("init file-backed content pools failed");
 
+    let plugins = sanctuary_core::plugin::PluginRuntime::default();
+    plugins.register_builtin_defaults();
     let state = AppState {
         pool: user_pools.write.clone(),
         read_pool: user_pools.read.clone(),
         content_pool: content_pools.write.clone(),
         content_read_pool: content_pools.read.clone(),
         live: sanctuary_core::live::new_live_hub(),
+        plugins,
     };
     let app = build_router(state.clone());
     let oct = NEXT_CLIENT_OCTET.fetch_add(1, Ordering::Relaxed);
