@@ -99,6 +99,7 @@ sanctuary-core --validate-style styles/My-Theme.style
 | :--- | :--- | :--- |
 | **页面语义布局契约** | `body[data-sc-route="<route>"]` + `body[data-sc-layout="default\|wide\|blank\|article\|editor"]` | 全站 `<body>` 节点自动输出当前页面路由与语义布局类型；PJAX 导航与浏览器前进/后退时由核心运行时自动同步 `document.body` 属性（内置路由：`home`、`activity-detail`、`moments`、`logs`、`log-detail`、`log-not-found`、`albums`、`album-detail`、`album-not-found`、`ama`、`guestbook`、`live`、`login`、`edit-moments`、`edit-diaries`、`edit-albums`、`forbidden`） |
 | **全局容器** | `[data-sc-container]` | 主壳层 `.container` |
+| **语义区域（v2）** | `[data-sc-region="header"]` / `[data-sc-region="main"]` | 顶栏 `<header>` 与主内容区 `<main id="pjaxMain">`，用于主题布局与插件挂载定位 |
 | **导航栏** | `[data-sc-nav="topbar"]` / `[data-sc-nav="tabs"]` / `[data-sc-nav-item="moments\|logs\|albums\|ama"]` | 顶栏 `<header>`、分区导航 `<nav>` 及 4 个分区链接 |
 | **侧边栏** | `[data-sc-sidebar="expanded\|collapsed"]` + `[data-sc-sidebar-kind="timeline\|moments-timeline\|toc\|editor-outline\|live-chat"]` | 日志/说说时间轴、文章目录、编辑器大纲、直播聊天侧栏 |
 | **文章阅读器** | `[data-sc-reader-layout]` / `[data-sc-reader="article"]` / `[data-sc-reader-body]` / `[data-sc-reader-toc]` | 日志详情页双栏布局、正文卡片、Markdown 正文容器与目录侧栏 |
@@ -106,6 +107,7 @@ sanctuary-core --validate-style styles/My-Theme.style
 | **通知提示** | `[data-sc-toast-host]` / `[data-sc-toast]` / `[data-sc-toast-type]` | `#sanctuaryToastHost` 宿主与运行时 `window.showSanctuaryToast(message, { type, duration })` |
 | **媒体播放器** | `[data-sc-player="music\|video\|live"]` / `[data-sc-player-controls]` / `[data-sc-player-play]` / `[data-sc-player-progress]` | 顶栏音乐胶囊、自定义视频播放器、直播间播放器控件 |
 | **浮层面板** | `[data-sc-popover="theme"]` | 顶栏色调自定义浮层 `#themePopover` |
+| **声明式事件委托（v2）** | `[data-sc-action="<action>"]` | 由宿主内置 `/static/runtime/{hash}.js` 统一捕获点击事件（内置 `like`、`theme-toggle`，支持主题通过 `SanctuaryTheme.registerAction` 扩展） |
 | **无障碍与主题状态** | `html[data-theme="dark"]` / `html[data-motion="reduced"]` / `html[data-contrast="high"]` | 首屏脚本与 `matchMedia` 实时同步（支持 `localStorage` 键 `sanctuary_theme` / `sanctuary_motion` / `sanctuary_contrast` 覆盖） |
 
 3. **稳定状态与交互属性**：
@@ -115,14 +117,17 @@ sanctuary-core --validate-style styles/My-Theme.style
    - 完整按页面与组件拆分的 DOM 节点清单（含全部路由、节点 ID、默认类名及运行时注入组件）请参见 [`docs/zh/style-pack.md` 第 6 节](./zh/style-pack.md#6-sanctuary-core-全站网页-dom-组件清单)（[English](./en/style-pack.md#6-complete-web-dom-component-inventory)）。
 4. **职责边界与安全信任模型**：
    - **`.style` 是可信代码包，而非不可信插件沙箱**：`scripts` 会作为站点同源脚本执行，`/style-assets/*` 路径白名单与 CSS 令牌校验不能限制主题 JS 的执行权限；严禁允许普通访客上传并直接激活主题包，第三方主题发布与安装前必须经过代码审核；
+   - **`.wasm` 安全红线（v2 起强制）**：`.style` 样式包严禁携带任何 `.wasm` 文件（校验器会返回阻断性错误 `DISALLOWED_WASM_IN_STYLE`），后端扩展逻辑必须通过独立插件分发；
    - **CSS 只负责展示**，不通过 CSS 隐藏或阻断关键业务表单与鉴权交互；
    - **主题 JS 不应覆写核心业务 API**（登录、点赞、评论、媒体上传、直播播放）；
    - **进程级缓存与重启重载**：`src/web/style_pack.rs` 通过 `OnceLock<LoadedStylePack>` 在进程首次加载时拼装、压缩并缓存 CSS/JS，修改 `manifest.json`、CSS/JS 或切换 `style_pack` 后需重启进程生效；
    - **容错兜底**：主题磁盘目录缺失或 `manifest.json` 解析失败时，`sanctuary-style` 自动回退至编译期内嵌的 `Material-Design-3.style`。
 
-## 5. 演进路线（规划至 `2.0.0` 大版本）
+## 5. `v2.0.0-alpha.1` 主题契约 v2 底座与演进
 
-按照 [docs/VERSIONING.md](./VERSIONING.md)，以下涉及运行时契约升级的大改动将在 `2.0.0` 中统一推出（`1.x` 保持完全向后兼容）：
+自 `v2.0.0-alpha.1` 起，Sanctuary Core 在保持 `.style` v1 100% 向后兼容的前提下，已落地以下主题契约 v2 基础能力（详见 [docs/PAGE_CUSTOMIZATION_V2.md](./PAGE_CUSTOMIZATION_V2.md)）：
 
-- 将核心业务交互脚本从 `.style/scripts/core.js` 剥离至主程序内置运行时，使主题脚本彻底只关注视觉与动效；
-- 引入 `manifest_version: 2`，支持 `"extends"` 主题继承（轻量主题无需复制完整 CSS）与独立的 `mount()` / `unmount()` 主题生命周期隔离。
+- **`manifest_version: 2` 清单扩展**：支持 `manifest_version`（默认 `1`，允许 `1 | 2`）、可选 RFC 9562 UUIDv7 `id`、`api_version`、`recommended_plugins`（逐项强校验 UUIDv7）与 `settings_schema`；
+- **CSS Cascade Layers 声明**：`build_theme_override_css` 顶部统一声明 `@layer reset, base, components, plugin, theme, utilities;`，消除 `!important` 样式覆盖冲突；
+- **宿主内置运行时 `/static/runtime/{hash}.js`**：由服务端以 `immutable` + ETag 304 托管并在 `shell-js` 之前注入，提供 `window.SanctuaryTheme.register({ mount, unmount, onRouteChange, onThemeModeChange })`、按路由自动取消的 `AbortController`、`data-sc-action` 事件委托与主题模式观察；
+- **后续演进（`v2.0.0` 正式版前）**：将陆续引入 `MiniJinja` 模板两级覆写、`--dev` 热重载与主题设置面板自动渲染。

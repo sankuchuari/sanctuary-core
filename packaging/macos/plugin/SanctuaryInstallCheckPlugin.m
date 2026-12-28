@@ -437,7 +437,7 @@ static BOOL SanctuaryDetectDefaultIsZh(void) {
 
     NSString *pkgVer = [self.bundle objectForInfoDictionaryKey:@"SanctuaryPackageVersion"];
     if (!pkgVer || pkgVer.length == 0) {
-        pkgVer = [self.bundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"1.3.0";
+        pkgVer = [self.bundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"2.0.0-alpha.1";
     }
     _packageVersion = pkgVer;
     _detectedState = SanctuaryInstallStateNone;

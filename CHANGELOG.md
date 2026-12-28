@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [2.0.0-alpha.1] - 2026-12-28
+
 ### Added
 - **M1 存储层演进（`STORAGE_V2`）**：
   - 引入基于 `sqlx::migrate!` 的版本化数据库迁移体系（`migrations/user/`、`migrations/content/`），启动时在检测到待执行迁移且存量数据库非空时自动执行 `VACUUM INTO` 迁移前热备份；生产环境与测试套件共用同一套迁移脚本；
@@ -18,6 +20,9 @@
   - 扩展 `sanctuary-style`（`StylePackManifest` 与 `validate_style_pack`）以 100% 向后兼容 v1 的方式支持 `.style` v2 清单字段（`manifest_version`、`id` UUIDv7、`api_version`、`recommended_plugins` UUIDv7 强制校验、`settings_schema`），新增 `.style` 安全红线校验（禁止主题包携带任何 `.wasm` 二进制文件，错误码 `DISALLOWED_WASM_IN_STYLE`）；
   - 在 `build_theme_override_css` 顶部统一声明 CSS Cascade Layers 层级顺序（`@layer reset, base, components, plugin, theme, utilities;`）；
   - 新增宿主内置运行时 `src/web/runtime.rs` 及强缓存路由 `GET /static/runtime/{file}`（支持 ETag 304），提供 `window.SanctuaryTheme.register({ mount, unmount, onRouteChange, onThemeModeChange })` 生命周期注册、`AbortController` 路由级资源清理、`data-sc-action` 事件委托与主题模式变更观察，并在 `src/web/page/shell.rs` 注入 `runtime.js` 与语义区域属性 `data-sc-region="header"` / `data-sc-region="main"`。
+- **M4 发版准备与迁移文档**：
+  - 新增 [docs/MIGRATION_V1_TO_V2.md](./docs/MIGRATION_V1_TO_V2.md)（`v1.3.x` → `v2.0.0-alpha.1` 迁移指南）并同步更新 [docs/THEME_CONTRACT.md](./docs/THEME_CONTRACT.md)；
+  - 同步 macOS / Linux (Arch / RPM) / Windows 打包清单与安装器版本号至 `2.0.0-alpha.1`。
 
 ### Changed
 - **进入 `v2.0.0-alpha.1` 开发周期（M0 依赖基线升级）**：
