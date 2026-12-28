@@ -69,6 +69,11 @@
 - **现象**：启用 `gui` 特性在 Linux 目标上构建时，`eframe 0.29.1` → `egui-winit 0.29.1` → `accesskit_winit` → `accesskit_unix` → `atspi-common` → `zbus_xml 4.0.0` 间接锁定 `quick-xml 0.30.0`，触发属性查重二次复杂度（`RUSTSEC-2026-0194`）与命名空间声明无界分配（`RUSTSEC-2026-0195`）两项 DoS 通告。
 - **影响评估与处理策略**：`zbus_xml` 仅用于 Linux 桌面端本地 AT-SPI 辅助功能的 D-Bus 自省 XML，不接触任何来自公网的不受信任 XML 输入；所有无头服务器与 OpenWrt 构建均不包含该依赖。已在 `deny.toml` 豁免，待后续随 `eframe` 大版本升级一并消解。
 
+### `zbus 4.4.0`（RUSTSEC-2026-0724，仅 Linux `gui` 特性）
+
+- **现象**：启用 `gui` 特性在 Linux 目标上构建时，`eframe 0.29.1` → `egui-winit 0.29.1` → `accesskit_winit 0.22.4` → `accesskit_unix 0.12.3` 及 `atspi-* 0.6.0` 间接锁定 `zbus 4.4.0`（版本约束 `^4.2` / `^4.4`）。受影响版本的 `zbus` 在收到含未知头字段（或未知标志位）的 D-Bus 消息时会停止读取连接，导致程序与总线断开；上游修复位于 `zbus 5.19.1+`，在 `eframe 0.29` 依赖树下无法直接升级。
+- **影响评估与处理策略**：该漏洞的高危场景是运行在 **system bus** 上且以高权限提供公共接口的 D-Bus 常驻服务被本地其他用户 DoS；本项目仅在 Linux 桌面 GUI 模式下作为普通本地用户进程连接**个人会话总线（session bus）**用于 AT-SPI 无障碍辅助功能，并非系统总线服务，且所有无头服务器与 OpenWrt 构建（关闭 `gui` 特性）均不包含 `zbus`。已在 `deny.toml` 登记豁免，待后续随 `eframe` 大版本升级或评估关闭 `accesskit` 特性时一并移除。
+
 ### `libsqlite3-sys 0.30.1`（CVE-2026-119375 / RUSTSEC-2026-0459）
 
 - **现象**：`sqlx-sqlite 0.8.6` 锁定 `libsqlite3-sys 0.30.1`（内置 SQLite `< 3.54.0`），打开页大小不匹配的本地数据库与恶意构造的同名 `-wal` 文件时可能泄露未初始化页缓存内存。

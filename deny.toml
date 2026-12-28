@@ -23,6 +23,9 @@ ignore = [
     # 仅用于 Linux 桌面端本地 AT-SPI D-Bus 辅助功能自省，不解析不受信任的网络 XML，无头构建不受影响。
     { id = "RUSTSEC-2026-0194", reason = "Transitive dep via eframe 0.29 Linux AT-SPI D-Bus (zbus_xml 4.0.0); local trusted D-Bus only, headless unaffected" },
     { id = "RUSTSEC-2026-0195", reason = "Transitive dep via eframe 0.29 Linux AT-SPI D-Bus (zbus_xml 4.0.0); local trusted D-Bus only, headless unaffected" },
+    # eframe 0.29 -> accesskit_unix 0.12.3 / atspi 0.22.0 锁定 zbus ^4.2/^4.4（修复在 zbus 5.19.1+）；
+    # 仅在 Linux 桌面 GUI 启用时连接本地用户会话 D-Bus（AT-SPI 辅助功能），非系统总线 root 服务，无头构建不受影响。
+    { id = "RUSTSEC-2026-0724", reason = "Transitive dep via eframe 0.29 Linux AT-SPI D-Bus (zbus 4.4.0); local user session bus only, not a system D-Bus service, headless unaffected" },
     # sqlx-sqlite 0.8.6 锁定 libsqlite3-sys 0.30.1（内置 SQLite < 3.54.0）；
     # 漏洞触发需打开不受信任的本地 DB 与构造的同名 -wal 文件，本项目仅打开自有本地 SQLite 数据库，待 sqlx 上游升级。
     { id = "RUSTSEC-2026-0459", reason = "Transitive dep via sqlx-sqlite 0.8.6 (libsqlite3-sys 0.30.1); requires untrusted local DB+WAL file, app only opens its own DB" },
