@@ -426,6 +426,16 @@ pub async fn run_with_shutdown<F>(shutdown: F)
 where
     F: std::future::Future<Output = ()> + Send + 'static,
 {
+    run_with_shutdown_and_plugin_dirs(shutdown, Vec::new()).await;
+}
+
+/// 启动 Sanctuary Core HTTP/HTTPS 服务，并附加额外插件调试目录（来自 CLI `--plugin-dir`）。
+pub async fn run_with_shutdown_and_plugin_dirs<F>(
+    shutdown: F,
+    extra_plugin_dirs: Vec<std::path::PathBuf>,
+) where
+    F: std::future::Future<Output = ()> + Send + 'static,
+{
     #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
     let _ = tokio::join!(
@@ -521,8 +531,10 @@ where
 
     let plugins = plugin::PluginRuntime::default();
     plugins.register_builtin_defaults();
-    let plugin_report = plugin::scan_and_load_plugins_dir(
-        std::path::Path::new("plugins"),
+    let mut plugin_roots = vec![std::path::PathBuf::from("plugins")];
+    plugin_roots.extend(extra_plugin_dirs);
+    let plugin_report = plugin::scan_and_load_plugin_dirs(
+        &plugin_roots,
         env!("CARGO_PKG_VERSION"),
         plugin::NameConflictPolicy::Strict,
         &plugins,

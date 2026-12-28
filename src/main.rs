@@ -88,6 +88,9 @@ fn print_usage() {
              \x20 --init-style <PATH_OR_NAME>      生成最小自定义 .style 主题包骨架并退出\n\
              \x20 --init-owner-password <PASSWORD> 创建或更新当前配置博主账号的登录密码并退出\n\
              \x20 --backup-db [OUT_DIR]            使用 SQLite VACUUM INTO 在线热备份双库至默认或指定目录并退出\n\
+             \x20 --plugin-dir <DIR>               附加本地插件调试目录（可多次传入，直接加载单个插件或插件父目录）\n\
+             \x20 plugin check <DIR>               对指定插件目录执行 L1–L4 安全与沙箱 describe() 校验并退出\n\
+             \x20 plugin pack <DIR> [--out <FILE>] 校验插件目录、生成 checksums.json 并打包为 .sanctuary-plugin.tar.gz\n\
              \x20 --purge-user-data                清理当前用户全部配置、数据、数据库、日志与文档（支持失败回滚）\n\
              \x20 -h, --help                       显示此帮助信息并退出\n",
             env!("CARGO_PKG_VERSION")
@@ -108,6 +111,9 @@ fn print_usage() {
              \x20 --init-style <PATH_OR_NAME>      Scaffold a minimal custom .style theme pack and exit\n\
              \x20 --init-owner-password <PASSWORD> Create/update owner login password and exit\n\
              \x20 --backup-db [OUT_DIR]            Hot-backup both SQLite DBs via VACUUM INTO and exit\n\
+             \x20 --plugin-dir <DIR>               Load an extra local plugin directory for debugging (repeatable)\n\
+             \x20 plugin check <DIR>               Run L1–L4 security & sandboxed describe() audit on a plugin directory\n\
+             \x20 plugin pack <DIR> [--out <FILE>] Validate, write checksums.json, and pack into .sanctuary-plugin.tar.gz\n\
              \x20 --purge-user-data                Purge all user config, data, database, logs & docs (with rollback)\n\
              \x20 -h, --help                       Show this help message and exit\n",
             env!("CARGO_PKG_VERSION")
@@ -152,6 +158,9 @@ fn main() -> ExitCode {
     let mut init_style_arg: Option<String> = None;
     let mut init_owner_pwd: Option<String> = None;
     let mut backup_db_out: Option<Option<String>> = None;
+    let mut extra_plugin_dirs: Vec<std::path::PathBuf> = Vec::new();
+    let mut plugin_check_dir: Option<std::path::PathBuf> = None;
+    let mut plugin_pack_args: Option<(std::path::PathBuf, Option<std::path::PathBuf>)> = None;
     let mut args = std::env::args().skip(1).peekable();
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -160,6 +169,52 @@ fn main() -> ExitCode {
             "--setup-wizard" => force_setup_wizard = true,
             "--print-paths" => print_paths = true,
             "--purge-user-data" => purge_user_data = true,
+            "--plugin-dir" => match args.next() {
+                Some(dir) if !dir.trim().is_empty() => {
+                    extra_plugin_dirs.push(std::path::PathBuf::from(dir));
+                }
+                _ => {
+                    eprintln!("--plugin-dir requires a directory path");
+                    return ExitCode::from(2);
+                }
+            },
+            "plugin" => match args.next().as_deref() {
+                Some("check") => match args.next() {
+                    Some(dir) if !dir.trim().is_empty() => {
+                        plugin_check_dir = Some(std::path::PathBuf::from(dir));
+                    }
+                    _ => {
+                        eprintln!("usage: sanctuary-core plugin check <DIR>");
+                        return ExitCode::from(2);
+                    }
+                },
+                Some("pack") => match args.next() {
+                    Some(dir) if !dir.trim().is_empty() => {
+                        let mut out_file: Option<std::path::PathBuf> = None;
+                        if args.peek().map(|s| s.as_str()) == Some("--out") {
+                            let _ = args.next();
+                            match args.next() {
+                                Some(p) if !p.trim().is_empty() => {
+                                    out_file = Some(std::path::PathBuf::from(p));
+                                }
+                                _ => {
+                                    eprintln!("--out requires an output file path");
+                                    return ExitCode::from(2);
+                                }
+                            }
+                        }
+                        plugin_pack_args = Some((std::path::PathBuf::from(dir), out_file));
+                    }
+                    _ => {
+                        eprintln!("usage: sanctuary-core plugin pack <DIR> [--out <FILE>]");
+                        return ExitCode::from(2);
+                    }
+                },
+                _ => {
+                    eprintln!("usage: sanctuary-core plugin <check|pack> <DIR> [--out <FILE>]");
+                    return ExitCode::from(2);
+                }
+            },
             "--validate-style" => match args.next() {
                 Some(target) if !target.trim().is_empty() => validate_style_arg = Some(target),
                 _ => {
@@ -206,6 +261,64 @@ fn main() -> ExitCode {
                 return ExitCode::from(2);
             }
         }
+    }
+
+    if let Some(dir) = plugin_check_dir {
+        return match sanctuary_core::plugin::check_single_plugin_dir(
+            &dir,
+            env!("CARGO_PKG_VERSION"),
+        ) {
+            Ok(rec) => {
+                println!("插件 L1–L4 校验通过: {}", rec.dir);
+                println!("  id:              {}", rec.id);
+                println!(
+                    "  name:            {} (author={})",
+                    rec.resolved_name, rec.author
+                );
+                println!("  version:         {}", rec.version);
+                println!("  mode:            {:?}", rec.mode);
+                println!("  sha256:          {}", rec.sha256);
+                println!("  permissions:     {}", rec.permissions.join(", "));
+                println!("  allowed_domains: {}", rec.allowed_domains.join(", "));
+                println!("  ingest_types:    {}", rec.ingest_types.join(", "));
+                if let Some(desc) = &rec.descriptor {
+                    println!("  tasks:           {} 个", desc.tasks.len());
+                    for t in &desc.tasks {
+                        println!(
+                            "    - {} ({:?}, interval={:?}s, timeout={}s, enabled={})",
+                            t.task_id, t.kind, t.interval_secs, t.timeout_secs, t.enabled
+                        );
+                    }
+                }
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("插件校验失败: {}", e);
+                ExitCode::FAILURE
+            }
+        };
+    }
+
+    if let Some((dir, out_file)) = plugin_pack_args {
+        return match sanctuary_core::plugin::pack_plugin_dir(
+            &dir,
+            out_file.as_deref(),
+            env!("CARGO_PKG_VERSION"),
+        ) {
+            Ok((archive, rec)) => {
+                println!("插件打包完成: {}", archive.display());
+                println!(
+                    "  plugin: {} v{} ({})",
+                    rec.resolved_name, rec.version, rec.id
+                );
+                println!("  sha256: {}", rec.sha256);
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("插件打包失败: {}", e);
+                ExitCode::FAILURE
+            }
+        };
     }
 
     if let Some(target) = validate_style_arg {
@@ -449,16 +562,20 @@ fn main() -> ExitCode {
                     {
                         logger::tagged_error("Daemon", e);
                     }
-                    sanctuary_core::run_with_shutdown(async move {
-                        tokio::select! {
-                            _ = wait_for_shutdown_signal() => {
-                                logger::tagged_info("Daemon", "收到退出信号，正在优雅关闭 HTTP 服务与后台资源...");
+                    let daemon_plugin_dirs = extra_plugin_dirs.clone();
+                    sanctuary_core::run_with_shutdown_and_plugin_dirs(
+                        async move {
+                            tokio::select! {
+                                _ = wait_for_shutdown_signal() => {
+                                    logger::tagged_info("Daemon", "收到退出信号，正在优雅关闭 HTTP 服务与后台资源...");
+                                }
+                                _ = shutdown_rx => {
+                                    logger::tagged_info("Daemon", "收到 CLI 停止指令，正在优雅关闭 HTTP 服务与后台资源...");
+                                }
                             }
-                            _ = shutdown_rx => {
-                                logger::tagged_info("Daemon", "收到 CLI 停止指令，正在优雅关闭 HTTP 服务与后台资源...");
-                            }
-                        }
-                    })
+                        },
+                        daemon_plugin_dirs,
+                    )
                     .await;
                     sanctuary_core::qzone_sync::shutdown_all_chromium();
                     sanctuary_core::cli::remove_daemon_state_file();
@@ -508,26 +625,30 @@ fn main() -> ExitCode {
             }
             logger::tagged_info("main", "正在启动 Sanctuary Core 服务端与原生 GUI 界面...");
             let (gui_close_tx, gui_close_rx) = tokio::sync::oneshot::channel::<()>();
+            let gui_plugin_dirs = extra_plugin_dirs.clone();
             let server_thread = std::thread::Builder::new()
                 .name("sanctuary-server".to_string())
                 .spawn(move || match build_runtime() {
                     Ok(rt) => rt.block_on(async {
-                        sanctuary_core::run_with_shutdown(async move {
-                            tokio::select! {
-                                _ = wait_for_shutdown_signal() => {
-                                    logger::tagged_info(
-                                        "main",
-                                        "收到退出信号，正在优雅关闭 HTTP 服务与后台资源...",
-                                    );
+                        sanctuary_core::run_with_shutdown_and_plugin_dirs(
+                            async move {
+                                tokio::select! {
+                                    _ = wait_for_shutdown_signal() => {
+                                        logger::tagged_info(
+                                            "main",
+                                            "收到退出信号，正在优雅关闭 HTTP 服务与后台资源...",
+                                        );
+                                    }
+                                    _ = gui_close_rx => {
+                                        logger::tagged_info(
+                                            "main",
+                                            "GUI 窗口已关闭，正在优雅关闭 HTTP 服务与后台资源...",
+                                        );
+                                    }
                                 }
-                                _ = gui_close_rx => {
-                                    logger::tagged_info(
-                                        "main",
-                                        "GUI 窗口已关闭，正在优雅关闭 HTTP 服务与后台资源...",
-                                    );
-                                }
-                            }
-                        })
+                            },
+                            gui_plugin_dirs,
+                        )
                         .await;
                     }),
                     Err(e) => {

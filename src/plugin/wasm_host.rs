@@ -18,8 +18,9 @@ use sanctuary_plugin_sdk::{
 use std::collections::BTreeSet;
 use wasmtime::{
     Config, Engine, Store, StoreLimits, StoreLimitsBuilder,
-    component::{Component, HasSelf, Linker},
+    component::{Component, HasSelf, Linker, ResourceTable},
 };
+use wasmtime_wasi::{WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 use wit_bindings::SyncPlugin;
 use wit_bindings::sanctuary::plugin::types as wit_types;
 
@@ -43,6 +44,37 @@ impl Default for WasmLimits {
             max_instances: 10,
         }
     }
+}
+
+/// 允许 Rust `std` 编译为 `wasm32-wasip2` 时引入的最小无权 WASI p2 运行时桩接口。
+///
+/// 宿主通过空 `WasiCtxBuilder::new().build()` 绑定（零预打开目录、零继承环境变量、零网络套接字），
+/// 严格禁止 `wasi:sockets/*`、`wasi:http/*` 及任何未授权外部导入。
+fn is_allowed_sandboxed_wasi_import(imp: &str) -> bool {
+    let base = imp.split('@').next().unwrap_or(imp).trim();
+    matches!(
+        base,
+        "wasi:io/error"
+            | "wasi:io/poll"
+            | "wasi:io/streams"
+            | "wasi:clocks/monotonic-clock"
+            | "wasi:clocks/wall-clock"
+            | "wasi:random/random"
+            | "wasi:random/insecure"
+            | "wasi:random/insecure-seed"
+            | "wasi:cli/environment"
+            | "wasi:cli/exit"
+            | "wasi:cli/stdin"
+            | "wasi:cli/stdout"
+            | "wasi:cli/stderr"
+            | "wasi:cli/terminal-input"
+            | "wasi:cli/terminal-output"
+            | "wasi:cli/terminal-stdin"
+            | "wasi:cli/terminal-stdout"
+            | "wasi:cli/terminal-stderr"
+            | "wasi:filesystem/types"
+            | "wasi:filesystem/preopens"
+    )
 }
 
 /// 纯函数形式的 L3 静态导入/导出权限审计（便于在宿主与单元测试中复用）。
@@ -75,6 +107,8 @@ pub fn audit_component_imports_and_exports(
                     ));
                 }
             }
+        } else if is_allowed_sandboxed_wasi_import(imp) {
+            // 仅绑定至零权限空 WasiCtx（无预打开目录、无环境变量、无套接字）
         } else {
             return Err(format!(
                 "L3 静态权限审计失败：禁止导入未授权的外部接口 `{imp}`"
@@ -95,6 +129,8 @@ pub fn audit_component_imports_and_exports(
 
 struct WasmPluginState {
     limits: StoreLimits,
+    wasi: WasiCtx,
+    table: ResourceTable,
     plugin_name: String,
     capabilities: Option<PluginCapabilities>,
 }
@@ -103,6 +139,8 @@ impl WasmPluginState {
     fn describe_only(plugin_name: impl Into<String>, limits: StoreLimits) -> Self {
         Self {
             limits,
+            wasi: WasiCtxBuilder::new().build(),
+            table: ResourceTable::new(),
             plugin_name: plugin_name.into(),
             capabilities: None,
         }
@@ -112,8 +150,19 @@ impl WasmPluginState {
         let plugin_name = capabilities.plugin_name.clone();
         Self {
             limits,
+            wasi: WasiCtxBuilder::new().build(),
+            table: ResourceTable::new(),
             plugin_name,
             capabilities: Some(capabilities),
+        }
+    }
+}
+
+impl WasiView for WasmPluginState {
+    fn ctx(&mut self) -> WasiCtxView<'_> {
+        WasiCtxView {
+            ctx: &mut self.wasi,
+            table: &mut self.table,
         }
     }
 }
@@ -366,6 +415,8 @@ impl WasmPluginEngine {
 
     fn build_linker(&self) -> Result<Linker<WasmPluginState>, String> {
         let mut linker = Linker::new(&self.engine);
+        wasmtime_wasi::p2::add_to_linker_sync(&mut linker)
+            .map_err(|e| format!("注册零权限 WASI p2 沙箱到 Linker 失败: {e}"))?;
         SyncPlugin::add_to_linker::<_, HasSelf<_>>(&mut linker, |state| state)
             .map_err(|e| format!("注册 WIT 宿主能力到 Linker 失败: {e}"))?;
         Ok(linker)
@@ -486,16 +537,38 @@ mod tests {
         )
         .unwrap();
 
-        // 尝试导入未授权 WASI 文件系统接口 -> 拒绝
+        // 尝试导入未授权 WASI 套接字接口 -> 拒绝
         let mut bad_wasi = imports.clone();
-        bad_wasi.push("wasi:filesystem/types@0.2.0".to_string());
+        bad_wasi.push("wasi:sockets/tcp@0.2.0".to_string());
         let wasi_err = audit_component_imports_and_exports(
             &bad_wasi,
             &exports,
             &["http-client".to_string(), "kv-state".to_string()],
         )
-        .expect_err("unauthorized wasi import should fail L3 audit");
+        .expect_err("unauthorized wasi:sockets import should fail L3 audit");
         assert!(wasi_err.contains("禁止导入"));
+
+        // 尝试导入未授权 WASI HTTP 接口 -> 拒绝（必须走 sanctuary:plugin/http-client）
+        let mut bad_http = imports.clone();
+        bad_http.push("wasi:http/outgoing-handler@0.2.0".to_string());
+        let http_err = audit_component_imports_and_exports(
+            &bad_http,
+            &exports,
+            &["http-client".to_string(), "kv-state".to_string()],
+        )
+        .expect_err("unauthorized wasi:http import should fail L3 audit");
+        assert!(http_err.contains("禁止导入"));
+
+        // 允许零权限 WASI p2 运行时桩（Rust std 必需）
+        let mut with_std_wasi = imports.clone();
+        with_std_wasi.push("wasi:io/streams@0.2.0".to_string());
+        with_std_wasi.push("wasi:clocks/wall-clock@0.2.0".to_string());
+        audit_component_imports_and_exports(
+            &with_std_wasi,
+            &exports,
+            &["http-client".to_string(), "kv-state".to_string()],
+        )
+        .unwrap();
 
         // 缺少 run-task 导出 -> 拒绝
         let missing_export = audit_component_imports_and_exports(

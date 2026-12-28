@@ -24,7 +24,8 @@ pub use ingest::{
 };
 pub use loader::{
     LoadedPluginMode, LoadedPluginRecord, MAX_PLUGIN_WASM_BYTES, PluginLoadReport,
-    compute_sha256_hex, scan_and_load_plugins_dir,
+    check_single_plugin_dir, compute_sha256_hex, pack_plugin_dir, scan_and_load_plugin_dirs,
+    scan_and_load_plugins_dir,
 };
 pub use manifest::{
     MergeReport, NameConflictPolicy, PluginDependency, PluginManifest, PluginTaskSpec,

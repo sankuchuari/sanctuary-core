@@ -171,49 +171,61 @@ fn merge_descriptor_into_manifest(manifest: &mut PluginManifest, desc: &PluginDe
     }
 }
 
-/// 扫描 `plugins_dir` 下的所有插件目录，执行四步归并筛选与 L1–L4 门禁，并将胜出插件挂载到 `runtime`。
-pub fn scan_and_load_plugins_dir(
-    plugins_dir: &Path,
-    host_api_version: &str,
-    name_policy: NameConflictPolicy,
-    runtime: &PluginRuntime,
-) -> PluginLoadReport {
-    let mut report = PluginLoadReport::default();
-    if !plugins_dir.exists() {
-        return report;
+fn collect_plugin_dirs_from_root(
+    root: &Path,
+    candidates: &mut Vec<PluginManifest>,
+    dir_by_key: &mut BTreeMap<(String, String, Option<String>), PathBuf>,
+    rejected: &mut Vec<(String, String)>,
+) {
+    if !root.exists() {
+        return;
+    }
+    let Ok(root_meta) = std::fs::symlink_metadata(root) else {
+        return;
+    };
+    if root_meta.file_type().is_symlink() || !root_meta.is_dir() {
+        rejected.push((
+            root.display().to_string(),
+            "L1 安全拒绝：插件目录必须是普通目录且禁止符号链接".to_string(),
+        ));
+        return;
     }
 
-    let entries = match std::fs::read_dir(plugins_dir) {
-        Ok(rd) => rd,
-        Err(e) => {
-            report.rejected.push((
-                plugins_dir.display().to_string(),
-                format!("读取 plugins 目录失败: {e}"),
-            ));
-            return report;
+    // 支持直接传入单个插件目录（包含 plugin.toml）或包含多个子插件目录的父目录
+    let mut dirs_to_scan = Vec::new();
+    if root.join("plugin.toml").exists() {
+        dirs_to_scan.push(root.to_path_buf());
+    } else {
+        match std::fs::read_dir(root) {
+            Ok(rd) => {
+                for entry in rd.flatten() {
+                    let path = entry.path();
+                    if let Ok(meta) = std::fs::symlink_metadata(&path)
+                        && !meta.file_type().is_symlink()
+                        && meta.is_dir()
+                        && path.join("plugin.toml").exists()
+                    {
+                        dirs_to_scan.push(path);
+                    }
+                }
+            }
+            Err(e) => {
+                rejected.push((
+                    root.display().to_string(),
+                    format!("读取 plugins 目录失败: {e}"),
+                ));
+                return;
+            }
         }
-    };
+    }
 
-    let mut candidates: Vec<PluginManifest> = Vec::new();
-    let mut dir_by_key: BTreeMap<(String, String, Option<String>), PathBuf> = BTreeMap::new();
-
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let Ok(meta) = std::fs::symlink_metadata(&path) else {
-            continue;
-        };
-        if meta.file_type().is_symlink() || !meta.is_dir() {
-            continue;
-        }
+    for path in dirs_to_scan {
         let toml_path = path.join("plugin.toml");
-        if !toml_path.exists() {
-            continue;
-        }
         let Ok(toml_meta) = std::fs::symlink_metadata(&toml_path) else {
             continue;
         };
         if toml_meta.file_type().is_symlink() || !toml_meta.is_file() {
-            report.rejected.push((
+            rejected.push((
                 path.display().to_string(),
                 "L1 安全拒绝：plugin.toml 禁止使用符号链接".to_string(),
             ));
@@ -235,9 +247,40 @@ pub fn scan_and_load_plugins_dir(
                 candidates.push(manifest);
             }
             Err(err) => {
-                report.rejected.push((path.display().to_string(), err));
+                rejected.push((path.display().to_string(), err));
             }
         }
+    }
+}
+
+/// 扫描单个 `plugins_dir` 下的所有插件目录，执行四步归并筛选与 L1–L4 门禁，并将胜出插件挂载到 `runtime`。
+pub fn scan_and_load_plugins_dir(
+    plugins_dir: &Path,
+    host_api_version: &str,
+    name_policy: NameConflictPolicy,
+    runtime: &PluginRuntime,
+) -> PluginLoadReport {
+    scan_and_load_plugin_dirs(
+        &[plugins_dir.to_path_buf()],
+        host_api_version,
+        name_policy,
+        runtime,
+    )
+}
+
+/// 扫描多个插件根目录（如默认 `./plugins` 与 CLI `--plugin-dir` 调试路径），统一执行四步归并筛选与 L1–L4 门禁。
+pub fn scan_and_load_plugin_dirs(
+    plugin_roots: &[PathBuf],
+    host_api_version: &str,
+    name_policy: NameConflictPolicy,
+    runtime: &PluginRuntime,
+) -> PluginLoadReport {
+    let mut report = PluginLoadReport::default();
+    let mut candidates: Vec<PluginManifest> = Vec::new();
+    let mut dir_by_key: BTreeMap<(String, String, Option<String>), PathBuf> = BTreeMap::new();
+
+    for root in plugin_roots {
+        collect_plugin_dirs_from_root(root, &mut candidates, &mut dir_by_key, &mut report.rejected);
     }
 
     let merged = merge_and_deduplicate_manifests(candidates, host_api_version, name_policy);
@@ -320,6 +363,100 @@ pub fn scan_and_load_plugins_dir(
     }
 
     report
+}
+
+/// 对单个插件目录执行完整的 L1–L4 校验（供 `sanctuary-core plugin check` 与 `plugin pack` 调用）。
+pub fn check_single_plugin_dir(
+    plugin_dir: &Path,
+    host_api_version: &str,
+) -> Result<LoadedPluginRecord, String> {
+    if !plugin_dir.exists() {
+        return Err(format!("插件目录不存在: {}", plugin_dir.display()));
+    }
+    if !plugin_dir.join("plugin.toml").exists() {
+        return Err(format!(
+            "插件目录缺少 plugin.toml: {}",
+            plugin_dir.display()
+        ));
+    }
+    let tmp_rt = PluginRuntime::default();
+    let report = scan_and_load_plugin_dirs(
+        &[plugin_dir.to_path_buf()],
+        host_api_version,
+        NameConflictPolicy::Strict,
+        &tmp_rt,
+    );
+    if let Some((_, reason)) = report.rejected.first() {
+        return Err(reason.clone());
+    }
+    report
+        .loaded
+        .into_iter()
+        .next()
+        .ok_or_else(|| format!("未在 {} 中检测到有效插件", plugin_dir.display()))
+}
+
+/// 校验插件目录、生成 `checksums.json` 并打包为 `<name>-<version>.sanctuary-plugin.tar.gz`。
+pub fn pack_plugin_dir(
+    plugin_dir: &Path,
+    out_path: Option<&Path>,
+    host_api_version: &str,
+) -> Result<(PathBuf, LoadedPluginRecord), String> {
+    let record = check_single_plugin_dir(plugin_dir, host_api_version)?;
+    let checksums = serde_json::json!({
+        "plugin.wasm": record.sha256,
+    });
+    let checksums_str = serde_json::to_string_pretty(&checksums)
+        .map_err(|e| format!("序列化 checksums.json 失败: {e}"))?;
+    let checksums_path = plugin_dir.join("checksums.json");
+    std::fs::write(&checksums_path, checksums_str)
+        .map_err(|e| format!("写入 checksums.json 失败: {e}"))?;
+
+    let safe_name: String = record
+        .resolved_name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let archive_path = match out_path {
+        Some(p) => p.to_path_buf(),
+        None => plugin_dir.join(format!(
+            "{}-{}.sanctuary-plugin.tar.gz",
+            safe_name, record.version
+        )),
+    };
+    let archive_abs = if archive_path.is_absolute() {
+        archive_path
+    } else {
+        std::env::current_dir()
+            .map_err(|e| format!("获取当前目录失败: {e}"))?
+            .join(&archive_path)
+    };
+    if let Some(parent) = archive_abs.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("创建输出目录 {} 失败: {e}", parent.display()))?;
+    }
+
+    let out = crate::core::new_background_command("tar")
+        .arg("-czf")
+        .arg(&archive_abs)
+        .arg("-C")
+        .arg(plugin_dir)
+        .args(["plugin.toml", "plugin.wasm", "checksums.json"])
+        .output()
+        .map_err(|e| format!("调用 tar 打包插件失败: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "tar 打包失败: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok((archive_abs, record))
 }
 
 #[cfg(test)]
