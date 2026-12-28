@@ -260,11 +260,7 @@ pub(super) fn m3_shell_with_context(
     } else {
         format!("{}{}", site_origin, canonical_path)
     };
-    let seo_url = escape_html(&full_url);
-    let seo_title = escape_html(&seo_title_raw);
-    let seo_desc = escape_html(&seo_desc_raw);
-    let seo_site = escape_html(blog_title.trim());
-    let seo_img = escape_html(&format!("{}/owner_source/avatar.jpg", site_origin));
+    let seo_img_raw = format!("{}/owner_source/avatar.jpg", site_origin);
     let og_type = if article_seo.is_some() {
         "article"
     } else {
@@ -285,7 +281,7 @@ pub(super) fn m3_shell_with_context(
                 "@type": "Person",
                 "name": owner_label,
                 "url": site_origin,
-                "image": format!("{}/owner_source/avatar.jpg", site_origin)
+                "image": &seo_img_raw
             }
         })
     } else {
@@ -299,7 +295,7 @@ pub(super) fn m3_shell_with_context(
                 "@type": "Person",
                 "name": owner_label,
                 "url": site_origin,
-                "image": format!("{}/owner_source/avatar.jpg", site_origin)
+                "image": &seo_img_raw
             }
         })
     }
@@ -310,153 +306,31 @@ pub(super) fn m3_shell_with_context(
         crate::style_pack::active_accessibility_config(),
     );
     let route_raw = ctx.route.trim();
-    let route_attr = escape_html(if route_raw.is_empty() {
+    let route_val = if route_raw.is_empty() {
         "default"
     } else {
         route_raw
-    });
-    let layout_attr = ctx.layout.as_str();
-    format!(
-        r#"<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-<meta charset="UTF-8">
-<link rel="stylesheet" href="/static/shell-css/{shell_css_hash}.css">
-<link rel="preload" href="/static/runtime/{runtime_js_hash}.js" as="script">
-<link rel="preload" href="/static/shell-js/{shell_js_hash}.js" as="script">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content">
-<link rel="icon" href="/favicon.ico" sizes="48x48" type="image/x-icon">
-<link rel="icon" href="/favicon-96.png" sizes="96x96" type="image/png">
-<link rel="shortcut icon" href="/favicon.ico" type="image/x-icon">
-<link rel="apple-touch-icon" href="/owner_source/avatar.jpg">
-<link rel="canonical" href="{seo_url}">
-<title>{seo_title}</title>
-<meta name="description" content="{seo_desc}">
-<meta name="robots" content="index, follow">
-<meta property="og:type" content="{og_type}">
-<meta property="og:url" content="{seo_url}">
-<meta property="og:site_name" content="{seo_site}">
-<meta property="og:title" content="{seo_title}">
-<meta property="og:description" content="{seo_desc}">
-<meta property="og:image" content="{seo_img}">
-<meta name="twitter:card" content="summary">
-<meta name="twitter:title" content="{seo_title}">
-<meta name="twitter:description" content="{seo_desc}">
-<meta name="twitter:image" content="{seo_img}">
-<script type="application/ld+json">{schema_json}</script>
-<script>
-{theme_policy_init_script}
-</script>
-<noscript><style>#sanctuarySplash,#sanctuarySplashCanvas{{display:none!important;}}</style></noscript>
-</head>
-<body data-sc-route="{route_attr}" data-sc-layout="{layout_attr}">
-  <div id="sanctuarySplash" aria-hidden="true">
-    <div class="splash-center">
-      <div class="splash-welcome">
-        <span>Welcome</span>
-        <span>to</span>
-        <span class="splash-blog-name">{blog_title}</span>
-      </div>
-      <div class="splash-loading-row">
-        <span class="splash-ring"></span>
-        <span class="splash-loading-text">loading</span>
-      </div>
-    </div>
-  </div>
-  <div id="pjaxProgressBar" aria-hidden="true"></div>
-  <canvas id="sanctuarySplashCanvas" aria-hidden="true"></canvas>
-  <div id="sanctuaryBgImage" aria-hidden="true"></div>
-  <canvas id="bgTrianglesCanvas" aria-hidden="true"></canvas>
-  <div id="sanctuaryCursorDot" aria-hidden="true"></div>
-  <div id="sanctuaryCursorRing" aria-hidden="true"></div>
-  <div class="container" data-sc-container>
-    <header class="top-bar" data-sc-nav="topbar" data-sc-region="header">
-      <div class="top-left-group">
-        <a href="/" class="blog-title">{blog_title}</a>
-        <span id="stdClock" class="top-clock" title="标准授时中心校准 · 本地时区">--:--:--</span>
-      </div>
-      <div class="top-actions">
-        <div id="musicPlayerWrap" class="mp-wrap" data-sc-player="music">
-          <div class="mp-pill" data-sc-player-controls>
-            <button type="button" id="mpCoverBtn" class="mp-cover-btn" title="播放 / 暂停">
-              <span id="mpCoverSlot" class="mp-cover-slot">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
-              </span>
-              <span class="mp-cover-play-overlay">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 20 12 7 20 7 4"/></svg>
-              </span>
-            </button>
-            <div class="mp-expanded-body">
-              <div class="mp-ctrl-row">
-                <button type="button" id="mpPrevBtn" class="mp-icon-btn" title="上一首">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="5" width="2.5" height="14" rx="1"/><polygon points="19 5 8 12 19 19 19 5"/></svg>
-                </button>
-                <button type="button" id="mpPlayPauseBtn" class="mp-icon-btn" data-sc-player-play title="播放 / 暂停">
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 20 12 7 20 7 4"/></svg>
-                </button>
-                <button type="button" id="mpNextBtn" class="mp-icon-btn" title="下一首">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 5 16 12 5 19 5 5"/><rect x="17.5" y="5" width="2.5" height="14" rx="1"/></svg>
-                </button>
-              </div>
-              <div class="mp-prog-row">
-                <span id="mpTimeText" class="mp-time">0:00/0:00</span>
-                <input id="mpSeekBar" class="mp-seek" data-sc-player-progress type="range" min="0" max="1000" value="0" aria-label="播放进度">
-              </div>
-            </div>
-            <button type="button" id="mpListBtn" class="mp-list-btn" title="播放列表">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>
-            </button>
-          </div>
-          <div id="mpPlaylistPop" class="mp-playlist-pop"></div>
-        </div>
-        <button type="button" id="paletteToggleBtn" class="icon-pill-btn" title="自定义网站色调" aria-label="自定义网站色调">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/>
-            <path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/>
-          </svg>
-        </button>
-
-        <button type="button" id="themeModeBtn" class="icon-pill-btn" title="切换日/夜间模式" aria-label="切换日/夜间模式">
-          <svg id="iconSun" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:none;">
-            <circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>
-          </svg>
-          <svg id="iconMoon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
-          </svg>
-        </button>
-
-        {right_action_html}
-      </div>
-
-      <div id="themePopover" class="theme-popover" data-sc-popover="theme">
-        <div class="theme-popover-title">自定义空间色调</div>
-        <div class="theme-popover-sub">仅保存在你的当前浏览器中</div>
-        <div class="swatch-row">
-          <button type="button" class="swatch-btn" data-hue="95" style="background:hsl(95, 28%, 42%);" title="莫奈鼠尾草"></button>
-          <button type="button" class="swatch-btn" data-hue="210" style="background:hsl(210, 48%, 48%);" title="晴空湛蓝"></button>
-          <button type="button" class="swatch-btn" data-hue="345" style="background:hsl(345, 48%, 52%);" title="樱落绯红"></button>
-          <button type="button" class="swatch-btn" data-hue="265" style="background:hsl(265, 42%, 52%);" title="暮色薰衣草"></button>
-          <button type="button" class="swatch-btn" data-hue="32" style="background:hsl(32, 55%, 48%);" title="暖阳琥珀"></button>
-        </div>
-        <div class="theme-popover-hue-row">
-          <span>自由色相调节</span>
-          <span id="hueValueLabel">32°</span>
-        </div>
-        <input id="hueRangeInput" class="hue-slider" type="range" min="0" max="360" value="32" aria-label="主题色相">
-      </div>
-    </header>
-
-    <main id="pjaxMain" data-sc-region="main">{body_html}</main>
-  </div>
-
-  <div id="sanctuaryToastHost" class="sc-toast-host" data-sc-toast-host aria-live="polite" aria-atomic="true"></div>
-
-  <script defer src="https://cdn.jsdelivr.net/npm/@twemoji/api@15.1.0/dist/twemoji.min.js" crossorigin="anonymous"></script>
-  <script defer src="/static/runtime/{runtime_js_hash}.js"></script>
-  <script defer src="/static/shell-js/{shell_js_hash}.js"></script>
-</body>
-</html>"#
-    )
+    };
+    let vm = crate::web::template_engine::LayoutViewModel {
+        shell_css_hash: shell_css_hash.to_string(),
+        shell_js_hash: shell_js_hash.to_string(),
+        runtime_js_hash: runtime_js_hash.to_string(),
+        seo_url: full_url,
+        seo_title: seo_title_raw,
+        seo_desc: seo_desc_raw,
+        seo_site: blog_title.trim().to_string(),
+        seo_img: seo_img_raw,
+        og_type: og_type.to_string(),
+        schema_json,
+        theme_policy_init_script,
+        route: route_val.to_string(),
+        layout: ctx.layout.as_str().to_string(),
+        blog_title: blog_title.to_string(),
+        right_action_html: right_action_html.to_string(),
+        body_html: body_html.to_string(),
+    };
+    crate::web::template_engine::TemplateEngine::from_active_runtime()
+        .render_with_fallback(crate::web::template_engine::TEMPLATE_LAYOUT, &vm)
 }
 
 /// 生成右上角访客登录/资料胶囊按钮

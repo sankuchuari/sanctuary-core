@@ -40,8 +40,7 @@ pub struct LoadedStylePack {
     js_hash: String,
     js_body: String,
     pack_dir: Option<PathBuf>,
-    motion: StyleMotionConfig,
-    accessibility: StyleAccessibilityConfig,
+    manifest: StylePackManifest,
     validation_errors: Vec<ValidationIssue>,
 }
 
@@ -61,14 +60,19 @@ impl LoadedStylePack {
         self.pack_dir.as_deref()
     }
 
+    /// 返回当前生效样式包的完整清单。
+    pub fn manifest(&self) -> &StylePackManifest {
+        &self.manifest
+    }
+
     /// 返回当前生效样式包的动效配置。
     pub fn motion_config(&self) -> &StyleMotionConfig {
-        &self.motion
+        &self.manifest.motion
     }
 
     /// 返回当前生效样式包的无障碍配置。
     pub fn accessibility_config(&self) -> &StyleAccessibilityConfig {
-        &self.accessibility
+        &self.manifest.accessibility
     }
 
     /// 返回运行时加载磁盘样式包时检出的完整校验错误列表（回退内嵌包或无错误时为空）。
@@ -232,8 +236,7 @@ fn assemble_style_pack(
         js_hash,
         js_body,
         pack_dir,
-        motion: manifest.motion,
-        accessibility: manifest.accessibility,
+        manifest,
         validation_errors,
     })
 }

@@ -393,388 +393,42 @@ pub async fn moments_page(State(state): State<AppState>, headers: HeaderMap) -> 
     )
     .unwrap_or_default();
     let style_json = serde_json::to_string(card_style).unwrap_or_default();
-    let moments_layout_html = if has_moments {
-        format!(
-            r#"
-            <div class="moments-layout">
-              <aside class="moments-timeline-aside" data-sc-sidebar="expanded" data-sc-sidebar-kind="moments-timeline" aria-label="说说时间轴">
-                <nav class="moments-tl-nav" id="momentsTimelineNav">
-                  {timeline_html}
-                </nav>
-              </aside>
-              <div class="moments-cards-col">
-                {publisher_html}
-                <div id="moments-cards-list">{cards_html}</div>
-                {load_more_moments_html}
-              </div>
-            </div>
-            "#,
-            timeline_html = timeline_html,
-            publisher_html = publisher_html,
-            cards_html = cards_html,
-            load_more_moments_html = load_more_moments_html,
-        )
-    } else {
-        format!(
-            r#"
-            <div class="moments-layout" style="grid-template-columns:1fr;">
-              <div class="moments-cards-col">
-                {publisher_html}
-                {cards_html}
-              </div>
-            </div>
-            "#,
-            publisher_html = publisher_html,
-            cards_html = cards_html,
-        )
+    let timeline_groups_vm: Vec<crate::web::template_engine::MomentsTimelineGroupViewModel> =
+        ym_groups
+            .into_iter()
+            .map(
+                |(year, months)| crate::web::template_engine::MomentsTimelineGroupViewModel {
+                    year,
+                    months,
+                },
+            )
+            .collect();
+
+    let moments_vm = crate::web::template_engine::MomentsViewModel {
+        owner_name: owner_name.to_string(),
+        blog_title: blog_title.to_string(),
+        has_moments,
+        total_moments,
+        loaded_moments,
+        has_more_moments,
+        card_style: card_style.to_string(),
+        is_owner,
+        timeline_groups: timeline_groups_vm,
+        viewer_json,
+        is_owner_js: if is_owner { "true" } else { "false" }.to_string(),
+        style_json,
+        nav_html: nav_grid_html("moments"),
+        timeline_html,
+        publisher_html,
+        cards_html,
+        load_more_html: load_more_moments_html,
+        modal_html,
+        owner_script_html: owner_script.to_string(),
+        fab_html: fab,
     };
-    let body = format!(
-        r#"
-        <style>
-          .moments-layout {{
-            display: grid;
-            grid-template-columns: 108px minmax(0, 1fr);
-            gap: 22px;
-            align-items: start;
-            margin-top: 4px;
-          }}
-          @media (max-width: 720px) {{
-            .moments-layout {{
-              grid-template-columns: 1fr;
-            }}
-            .moments-timeline-aside {{
-              display: none;
-            }}
-          }}
-          .moments-timeline-aside {{
-            position: sticky;
-            top: 20px;
-            max-height: calc(100vh - 40px);
-            overflow-y: auto;
-            overflow-x: hidden;
-            overscroll-behavior: contain;
-            scrollbar-width: none;
-            -ms-overflow-style: none;
-            padding: 6px 0 18px;
-          }}
-          .moments-timeline-aside::-webkit-scrollbar {{
-            display: none;
-          }}
-          .moments-tl-nav {{
-            display: flex;
-            flex-direction: column;
-            align-items: flex-start;
-            gap: 4px;
-            padding-left: 4px;
-          }}
-          .moments-tl-year {{
-            font-size: 13.5px;
-            font-weight: 700;
-            color: var(--md-sys-color-on-surface-variant);
-            margin-top: 10px;
-            margin-bottom: 2px;
-            padding: 2px 6px;
-            transition: color 0.2s;
-          }}
-          .moments-tl-year:first-child {{
-            margin-top: 0;
-          }}
-          .moments-tl-year.active {{
-            color: var(--md-sys-color-primary);
-          }}
-          .moments-tl-month {{
-            display: inline-flex;
-            align-items: baseline;
-            gap: 3px;
-            padding: 4px 10px;
-            border: none;
-            border-radius: 10px;
-            background: transparent;
-            color: var(--md-sys-color-on-surface-variant);
-            cursor: pointer;
-            font-variant-numeric: tabular-nums;
-            transition: color 0.2s, background 0.2s, transform 0.15s;
-          }}
-          .moments-tl-month:hover {{
-            color: var(--md-sys-color-on-surface);
-            background: var(--md-sys-color-surface-container-high);
-          }}
-          .moments-tl-month.active {{
-            color: var(--md-sys-color-primary);
-            background: hsla(var(--brand-hue), 55%, 52%, 0.14);
-          }}
-          .moments-tl-num {{
-            font-size: 22px;
-            font-weight: 500;
-            line-height: 1.15;
-          }}
-          .moments-tl-unit {{
-            font-size: 12px;
-            font-weight: 500;
-          }}
-          .moments-cards-col {{
-            min-width: 0;
-          }}
-        </style>
-        <script>window.__CURRENT_USERNAME__={viewer_json};window.__IS_OWNER__={is_owner_js};window.__MOMENT_CARD_STYLE__={style_json};</script>
-        {nav}
-        <div class="subpage-header">
-          <h1 class="sc-page-title">说说</h1>
-          <a href="/" class="back-link">← 返回主页</a>
-        </div>
-        {moments_layout_html}
-        {modal_html}
-        {owner_script}
-        <script>
-        (() => {{
-          const asideEl = document.querySelector('.moments-timeline-aside');
-          let isHoveringTimeline = false;
-          let lastActiveYm = null;
-          let isLoadingMoments = false;
 
-          if (asideEl) {{
-            asideEl.addEventListener('pointerenter', () => {{ isHoveringTimeline = true; }});
-            asideEl.addEventListener('pointerleave', () => {{ isHoveringTimeline = false; }});
-          }}
-
-          function syncTimelineScroll(activeEl, force) {{
-            if (!asideEl || !activeEl) return;
-            if (!force && isHoveringTimeline) return;
-            const maxScroll = asideEl.scrollHeight - asideEl.clientHeight;
-            if (maxScroll <= 0) return;
-            const months = Array.from(asideEl.querySelectorAll('.moments-tl-month'));
-            const idx = months.indexOf(activeEl);
-            let targetTop;
-            if (idx <= 0) {{
-              targetTop = 0;
-            }} else if (idx >= months.length - 1) {{
-              targetTop = maxScroll;
-            }} else {{
-              const elTop = activeEl.offsetTop;
-              const elHeight = activeEl.offsetHeight;
-              targetTop = elTop - (asideEl.clientHeight - elHeight) / 2;
-              targetTop = Math.max(0, Math.min(maxScroll, targetTop));
-            }}
-            if (Math.abs(asideEl.scrollTop - targetTop) > 2) {{
-              asideEl.scrollTo({{ top: targetTop, behavior: 'smooth' }});
-            }}
-          }}
-
-          let ymJumpAbortCtrl = null;
-
-          function ensureMomentsLoadMoreWrap() {{
-            let wrap = document.getElementById('moments-load-more-wrap');
-            if (!wrap) {{
-              const list = document.getElementById('moments-cards-list');
-              if (!list || !list.parentElement) return null;
-              wrap = document.createElement('div');
-              wrap.id = 'moments-load-more-wrap';
-              wrap.style.cssText = 'text-align:center;margin:20px 0 8px;';
-              wrap.innerHTML = '<button type="button" id="moments-load-more-btn" class="m3-btn m3-btn-tonal sc-load-more-btn" data-offset="0" data-total="0" onclick="loadMoreMoments(this)">加载更多说说</button>';
-              list.insertAdjacentElement('afterend', wrap);
-            }}
-            return wrap;
-          }}
-
-          function setYmJumpBanner(ym, loading) {{
-            const list = document.getElementById('moments-cards-list');
-            if (!list) return null;
-            let banner = document.getElementById('moments-ym-jump-banner');
-            if (!ym) {{
-              if (banner) banner.remove();
-              return null;
-            }}
-            if (!banner) {{
-              banner = document.createElement('div');
-              banner.id = 'moments-ym-jump-banner';
-              banner.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 16px;margin-bottom:14px;border-radius:14px;background:color-mix(in srgb,var(--md-sys-color-surface-container-high) 85%,transparent);border:1px solid var(--md-sys-color-outline-variant);font-size:13px;';
-              list.insertAdjacentElement('beforebegin', banner);
-            }}
-            const label = ym.replace('-', '年') + '月';
-            if (loading) {{
-              banner.innerHTML = `<span>正在直达 <strong>${{label}}</strong> 的说说...</span>`;
-            }} else {{
-              banner.innerHTML = `<span>已直达 <strong>${{label}}</strong> 的说说</span><button type="button" class="m3-btn m3-btn-tonal" style="height:30px;padding:0 12px;font-size:12px;border-radius:999px;" onclick="resetMomentsToLatest()">返回最新说说 ↑</button>`;
-            }}
-            return banner;
-          }}
-
-          function appendMomentsHtml(html, replaceAll) {{
-            const list = document.getElementById('moments-cards-list');
-            if (!list) return;
-            if (replaceAll) list.innerHTML = '';
-            if (!html) return;
-            const tpl = document.createElement('div');
-            tpl.innerHTML = html;
-            Array.from(tpl.children).forEach((el) => list.appendChild(el));
-            if (window.initSanctuaryVideoPlayers) window.initSanctuaryVideoPlayers(list);
-            if (window.initSanctuaryMediaPreviews) window.initSanctuaryMediaPreviews(list);
-          }}
-
-          function updateMomentsLoadMoreBtn(data) {{
-            let wrap = document.getElementById('moments-load-more-wrap');
-            if (data.has_more) {{
-              wrap = ensureMomentsLoadMoreWrap();
-              const btn = document.getElementById('moments-load-more-btn');
-              if (btn) {{
-                const rem = Math.max(0, (data.total || 0) - (data.offset || 0));
-                btn.dataset.offset = String(data.offset || 0);
-                btn.dataset.total = String(data.total || 0);
-                btn.textContent = '加载更多说说（剩余 ' + rem + ' 条）';
-                btn.disabled = false;
-              }}
-            }} else if (wrap) {{
-              wrap.remove();
-            }}
-          }}
-
-          window.resetMomentsToLatest = async () => {{
-            if (ymJumpAbortCtrl) ymJumpAbortCtrl.abort();
-            ymJumpAbortCtrl = new AbortController();
-            if (typeof pjaxSetBar === 'function') pjaxSetBar(35, true);
-            try {{
-              const res = await fetch('/api/moments?limit=20&offset=0', {{ signal: ymJumpAbortCtrl.signal }});
-              if (!res.ok) throw new Error('请求失败');
-              const data = await res.json();
-              setYmJumpBanner(null, false);
-              appendMomentsHtml(data.html, true);
-              updateMomentsLoadMoreBtn(data);
-              const firstCard = document.querySelector('.qz-moment-card[data-ym]');
-              if (firstCard) setActiveYm(firstCard.dataset.ym, true);
-              window.scrollTo({{ top: 0, behavior: 'smooth' }});
-            }} catch (e) {{
-              if (e && e.name === 'AbortError') return;
-              alert('返回最新说说失败：' + (e && e.message ? e.message : String(e)));
-            }} finally {{
-              if (typeof pjaxSetBar === 'function') pjaxSetBar(100, false);
-            }}
-          }};
-
-          window.loadMoreMoments = async (btn, ymTarget) => {{
-            if (isLoadingMoments) return null;
-            const el = btn || document.getElementById('moments-load-more-btn');
-            if (!el) return null;
-            const offset = parseInt(el.dataset.offset || '0', 10);
-            const origText = el.textContent;
-            isLoadingMoments = true;
-            el.disabled = true;
-            el.textContent = ymTarget ? '正在定位月份...' : '加载中...';
-            try {{
-              let url = '/api/moments?limit=20&offset=' + offset;
-              if (ymTarget) url += '&ym=' + encodeURIComponent(ymTarget);
-              const res = await fetch(url);
-              if (!res.ok) throw new Error('请求失败');
-              const data = await res.json();
-              appendMomentsHtml(data.html, false);
-              updateMomentsLoadMoreBtn(data);
-              return data;
-            }} catch (e) {{
-              if (el) {{
-                el.textContent = origText;
-                el.disabled = false;
-              }}
-              alert('加载更多说说失败：' + (e && e.message ? e.message : String(e)));
-              return null;
-            }} finally {{
-              isLoadingMoments = false;
-            }}
-          }};
-
-          window.scrollToMomentYm = async (ym, btn) => {{
-            if (btn) setActiveYm(ym, true);
-            let target = document.querySelector(`.qz-moment-card[data-ym="${{ym}}"]`);
-            if (target) {{
-              target.scrollIntoView({{ behavior: 'smooth', block: 'start' }});
-              return;
-            }}
-            if (ymJumpAbortCtrl) ymJumpAbortCtrl.abort();
-            ymJumpAbortCtrl = new AbortController();
-            const signal = ymJumpAbortCtrl.signal;
-            const banner = setYmJumpBanner(ym, true);
-            if (typeof pjaxSetBar === 'function') pjaxSetBar(35, true);
-            if (banner) banner.scrollIntoView({{ behavior: 'smooth', block: 'nearest' }});
-            try {{
-              const url = '/api/moments?jump=1&limit=20&ym=' + encodeURIComponent(ym);
-              const res = await fetch(url, {{ signal }});
-              if (!res.ok) throw new Error('请求失败');
-              const data = await res.json();
-              if (signal.aborted) return;
-              appendMomentsHtml(data.html, true);
-              updateMomentsLoadMoreBtn(data);
-              if ((data.start_offset || 0) === 0) {{
-                setYmJumpBanner(null, false);
-              }} else {{
-                setYmJumpBanner(ym, false);
-              }}
-              target = document.querySelector(`.qz-moment-card[data-ym="${{ym}}"]`) || document.querySelector('.qz-moment-card[data-ym]');
-              const anchor = document.getElementById('moments-ym-jump-banner') || target;
-              if (anchor) anchor.scrollIntoView({{ behavior: 'smooth', block: 'start' }});
-            }} catch (e) {{
-              if (e && e.name === 'AbortError') return;
-              setYmJumpBanner(null, false);
-              alert('跳转月份失败：' + (e && e.message ? e.message : String(e)));
-            }} finally {{
-              if (typeof pjaxSetBar === 'function') pjaxSetBar(100, false);
-            }}
-          }};
-
-          function setActiveYm(ym, forceScroll) {{
-            if (!ym) return;
-            const changed = ym !== lastActiveYm;
-            lastActiveYm = ym;
-            let activeYear = null;
-            let activeBtn = null;
-            document.querySelectorAll('.moments-tl-month').forEach((el) => {{
-              const hit = el.dataset.ym === ym;
-              el.classList.toggle('active', hit);
-              if (hit) {{
-                activeYear = el.dataset.year;
-                activeBtn = el;
-              }}
-            }});
-            if (activeYear) {{
-              document.querySelectorAll('.moments-tl-year').forEach((el) => {{
-                el.classList.toggle('active', el.dataset.year === activeYear);
-              }});
-            }}
-            if (activeBtn && (changed || forceScroll)) {{
-              syncTimelineScroll(activeBtn, !!forceScroll);
-            }}
-          }}
-
-          let ticking = false;
-          window.addEventListener('scroll', () => {{
-            if (ticking) return;
-            ticking = true;
-            requestAnimationFrame(() => {{
-              ticking = false;
-              const cards = document.querySelectorAll('.qz-moment-card[data-ym]');
-              let bestYm = null;
-              let bestDist = Infinity;
-              cards.forEach((c) => {{
-                const rect = c.getBoundingClientRect();
-                const dist = Math.abs(rect.top - 90);
-                if (rect.bottom > 40 && dist < bestDist) {{
-                  bestDist = dist;
-                  bestYm = c.dataset.ym;
-                }}
-              }});
-              if (bestYm) setActiveYm(bestYm, false);
-            }});
-          }}, {{ passive: true }});
-        }})();
-        </script>
-        {fab}
-        "#,
-        viewer_json = viewer_json,
-        is_owner_js = if is_owner { "true" } else { "false" },
-        style_json = style_json,
-        nav = nav_grid_html("moments"),
-        moments_layout_html = moments_layout_html,
-        modal_html = modal_html,
-        owner_script = owner_script,
-        fab = fab,
-    );
+    let body = crate::web::template_engine::TemplateEngine::from_active_runtime()
+        .render_with_fallback(crate::web::template_engine::TEMPLATE_MOMENTS, &moments_vm);
 
     Html(m3_shell_with_context(
         &format!("说说 - {}", blog_title),

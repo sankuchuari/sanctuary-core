@@ -588,58 +588,53 @@ pub async fn index_page(State(state): State<AppState>, headers: HeaderMap) -> Ht
         home_live_preview_js = HOME_LIVE_PREVIEW_JS,
     );
 
-    let body = format!(
-        r#"
-        <section class="m3-card">
-          <div class="owner-profile">
-            <img class="owner-avatar" src="{avatar_src}" onerror="this.style.display='none'" alt="{owner_name} 的头像" width="84" height="84" fetchpriority="high" decoding="async">
-            <div>
-              <h1 class="owner-name sc-m-0">
-                <span>{owner_name}</span>
-                {badge_html}
-              </h1>
-              <p class="owner-bio">{bio}</p>
-            </div>
-          </div>
-          {socials_block}
-          {intro_block}
-        </section>
+    let socials_vm: Vec<crate::web::template_engine::SocialLinkViewModel> = zone
+        .socials
+        .iter()
+        .filter(|s| !s.url.trim().is_empty())
+        .map(|s| crate::web::template_engine::SocialLinkViewModel {
+            name: crate::config::resolve_social_name_from_url(&s.url),
+            url: s.url.clone(),
+        })
+        .collect();
 
-        {nav}
+    let home_vm = crate::web::template_engine::HomeViewModel {
+        owner: crate::web::template_engine::OwnerProfileViewModel {
+            name: owner_name.to_string(),
+            bio: zone.bio.clone(),
+            badge: zone.badge.trim().to_string(),
+            avatar_src: avatar_src.clone(),
+            blog_title: blog_title.to_string(),
+        },
+        socials: socials_vm,
+        total_feed,
+        loaded_feed,
+        has_more_feed,
+        guestbook_count: entries.len(),
+        is_owner,
+        live: crate::web::template_engine::LivePreviewViewModel {
+            active: initial_live_active,
+            webrtc: initial_live_webrtc,
+            title: initial_live_title,
+            viewers: live_viewers,
+            stream_url: initial_live_stream_url,
+        },
+        badge_html,
+        socials_block_html: socials_block,
+        intro_block_html: intro_block,
+        nav_html: nav_grid_html("home"),
+        marquee_html: render_marquee_wall(&entries, owner_name),
+        live_entry_slot_html: live_entry_slot,
+        feed_html,
+        load_more_html,
+        load_more_script_html: load_more_script.to_string(),
+        modal_html,
+        owner_script_html: owner_script.to_string(),
+        fab_html: fab,
+    };
 
-        <section class="m3-card sc-card-compact">
-          <div class="wall-header" style="margin-bottom:6px;">
-            <span class="wall-title">最新留言</span>
-            <a href="/guestbook" style="font-size:12px;color:var(--md-sys-color-primary);text-decoration:none;">点这儿留个言吧～</a>
-          </div>
-          {marquee}
-        </section>
-
-        {live_entry_slot}
-
-        <div id="home-feed-container">{feed_html}</div>
-        {load_more_html}
-        {load_more_script}
-        {modal_html}
-        {owner_script}
-        {fab}
-        "#,
-        avatar_src = escape_html(&avatar_src),
-        owner_name = escape_html(owner_name),
-        badge_html = badge_html,
-        bio = escape_html(&zone.bio),
-        socials_block = socials_block,
-        intro_block = intro_block,
-        nav = nav_grid_html("home"),
-        marquee = render_marquee_wall(&entries, owner_name),
-        live_entry_slot = live_entry_slot,
-        feed_html = feed_html,
-        load_more_html = load_more_html,
-        load_more_script = load_more_script,
-        modal_html = modal_html,
-        owner_script = owner_script,
-        fab = fab,
-    );
+    let body = crate::web::template_engine::TemplateEngine::from_active_runtime()
+        .render_with_fallback(crate::web::template_engine::TEMPLATE_HOME, &home_vm);
 
     Html(m3_shell_with_context(
         blog_title,

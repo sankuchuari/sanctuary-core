@@ -1,0 +1,33 @@
+<section class="m3-card">
+  <div class="owner-profile">
+    <img class="owner-avatar" src="{{ owner.avatar_src }}" onerror="this.style.display='none'" alt="{{ owner.name }} 的头像" width="84" height="84" fetchpriority="high" decoding="async">
+    <div>
+      <h1 class="owner-name sc-m-0">
+        <span>{{ owner.name }}</span>
+        {{ badge_html | safe }}
+      </h1>
+      <p class="owner-bio">{{ owner.bio }}</p>
+    </div>
+  </div>
+  {{ socials_block_html | safe }}
+  {{ intro_block_html | safe }}
+</section>
+
+{{ nav_html | safe }}
+
+<section class="m3-card sc-card-compact">
+  <div class="wall-header" style="margin-bottom:6px;">
+    <span class="wall-title">最新留言</span>
+    <a href="/guestbook" style="font-size:12px;color:var(--md-sys-color-primary);text-decoration:none;">点这儿留个言吧～</a>
+  </div>
+  {{ marquee_html | safe }}
+</section>
+
+{{ live_entry_slot_html | safe }}
+
+<div id="home-feed-container">{{ feed_html | safe }}</div>
+{{ load_more_html | safe }}
+{{ load_more_script_html | safe }}
+{{ modal_html | safe }}
+{{ owner_script_html | safe }}
+{{ fab_html | safe }}

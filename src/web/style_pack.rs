@@ -49,6 +49,16 @@ pub fn active_accessibility_config() -> &'static StyleAccessibilityConfig {
     active_pack().accessibility_config()
 }
 
+/// 返回当前激活样式组件包的磁盘目录路径（若回退到内置主题则返回 `None`）。
+pub fn active_pack_dir() -> Option<&'static std::path::Path> {
+    active_pack().pack_dir()
+}
+
+/// 返回当前激活样式组件包的完整清单（含 `settings_schema` 与元数据）。
+pub fn active_manifest() -> &'static StylePackManifest {
+    active_pack().manifest()
+}
+
 /// 校验并直接打开 `/style-assets/*path` 对应的磁盘静态资源文件句柄，减少 TOCTOU 竞争窗口。
 pub fn open_style_asset_file(rel_path: &str) -> Option<(std::fs::File, PathBuf)> {
     let pack_dir = active_pack()
