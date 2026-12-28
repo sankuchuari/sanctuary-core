@@ -84,6 +84,8 @@ const RAW_RUNTIME_JS: &str = r#"(() => {
       const targetId = Number(el.getAttribute('data-sc-target-id') || '0');
       if (!targetType || !targetId) return;
       event.preventDefault();
+      if (el.getAttribute('data-sc-busy') === '1') return;
+      el.setAttribute('data-sc-busy', '1');
       try {
         const res = await fetch('/api/like', {
           method: 'POST',
@@ -98,6 +100,8 @@ const RAW_RUNTIME_JS: &str = r#"(() => {
         }
       } catch (err) {
         console.error('[SanctuaryRuntime] like action failed:', err);
+      } finally {
+        el.removeAttribute('data-sc-busy');
       }
       return;
     }

@@ -265,11 +265,12 @@ pub async fn update_album_meta(
     }
     let desc = description.trim();
 
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
     sqlx::query("UPDATE albums SET album_name = ?1, description = ?2 WHERE id = ?3")
         .bind(name)
         .bind(desc)
         .bind(album_id)
-        .execute(pool)
+        .execute(&mut *tx)
         .await
         .map_err(|e| e.to_string())?;
 
@@ -280,9 +281,10 @@ pub async fn update_album_meta(
     .bind(name)
     .bind(desc)
     .bind(album_id)
-    .execute(pool)
+    .execute(&mut *tx)
     .await
-    .ok();
+    .map_err(|e| e.to_string())?;
+    tx.commit().await.map_err(|e| e.to_string())?;
 
     Ok(())
 }
@@ -468,7 +470,7 @@ pub async fn restore_album(pool: &SqlitePool, album_id: i64) -> Result<(), Strin
     Ok(())
 }
 
-/// 彻底删除相册（清理磁盘目录、媒体文件、关联动态与评论）
+/// 彻底删除相册（先提交数据库事务，再清理磁盘目录与媒体文件）
 pub async fn permanently_delete_album(pool: &SqlitePool, album_id: i64) -> Result<(), String> {
     let row: Option<(String, String)> =
         sqlx::query_as("SELECT ts_dir, images_json FROM albums WHERE id = ?1")
@@ -477,6 +479,43 @@ pub async fn permanently_delete_album(pool: &SqlitePool, album_id: i64) -> Resul
             .await
             .map_err(|e| e.to_string())?;
 
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+    sqlx::query(
+        "DELETE FROM comments WHERE (target_type = 'album' AND target_id = ?1)
+         OR (target_type = 'activity' AND target_id IN (
+             SELECT id FROM activities WHERE target_type = 'album' AND target_id = ?1
+         ))",
+    )
+    .bind(album_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    sqlx::query(
+        "DELETE FROM likes WHERE (target_type = 'album' AND target_id = ?1)
+         OR (target_type = 'activity' AND target_id IN (
+             SELECT id FROM activities WHERE target_type = 'album' AND target_id = ?1
+         ))",
+    )
+    .bind(album_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    sqlx::query("DELETE FROM activities WHERE target_type = 'album' AND target_id = ?1")
+        .bind(album_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    sqlx::query("DELETE FROM albums WHERE id = ?1")
+        .bind(album_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    tx.commit().await.map_err(|e| e.to_string())?;
+
     if let Some((ts_dir, images_json)) = row {
         let dir = PathBuf::from(ZONE_SOURCE_DIR).join("image").join(ts_dir);
         let _ = fs::remove_dir_all(dir).await;
@@ -484,24 +523,6 @@ pub async fn permanently_delete_album(pool: &SqlitePool, album_id: i64) -> Resul
             cleanup_local_media_urls(&imgs, "image").await;
         }
     }
-
-    sqlx::query("DELETE FROM comments WHERE target_type = 'album' AND target_id = ?1")
-        .bind(album_id)
-        .execute(pool)
-        .await
-        .ok();
-
-    sqlx::query("DELETE FROM activities WHERE target_type = 'album' AND target_id = ?1")
-        .bind(album_id)
-        .execute(pool)
-        .await
-        .ok();
-
-    sqlx::query("DELETE FROM albums WHERE id = ?1")
-        .bind(album_id)
-        .execute(pool)
-        .await
-        .map_err(|e| e.to_string())?;
 
     Ok(())
 }

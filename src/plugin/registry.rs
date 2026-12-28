@@ -278,20 +278,50 @@ impl PluginConfigStore {
         }
     }
 
-    /// 写入插件独立配置（要求顶层为 JSON Object）。
+    /// 写入插件独立配置（要求顶层为 JSON Object，大小 <= 256 KiB，采用临时文件 + fsync + rename 原子替换）。
     pub async fn write(&self, plugin_id: &str, value: &serde_json::Value) -> Result<(), String> {
+        const MAX_PLUGIN_CONFIG_BYTES: usize = 256 * 1024;
         if !value.is_object() {
             return Err("插件配置顶层必须是 JSON 对象".to_string());
         }
         let path = self.config_path(plugin_id)?;
+        let text =
+            serde_json::to_string_pretty(value).map_err(|e| format!("序列化插件配置失败: {e}"))?;
+        if text.len() > MAX_PLUGIN_CONFIG_BYTES {
+            return Err(format!(
+                "插件配置大小 {} 字节超过上限 {} 字节",
+                text.len(),
+                MAX_PLUGIN_CONFIG_BYTES
+            ));
+        }
         tokio::fs::create_dir_all(&self.root_dir)
             .await
             .map_err(|e| format!("创建插件配置目录失败: {e}"))?;
-        let text =
-            serde_json::to_string_pretty(value).map_err(|e| format!("序列化插件配置失败: {e}"))?;
-        tokio::fs::write(&path, text)
-            .await
-            .map_err(|e| format!("写入插件配置 {plugin_id}.json 失败: {e}"))
+        let tmp_name = format!(
+            ".{}.{}.tmp",
+            plugin_id.trim(),
+            uuid::Uuid::new_v4().simple()
+        );
+        let tmp_path = self.root_dir.join(tmp_name);
+        {
+            use tokio::io::AsyncWriteExt;
+            let mut file = tokio::fs::File::create(&tmp_path)
+                .await
+                .map_err(|e| format!("创建临时插件配置 {plugin_id}.json 失败: {e}"))?;
+            if let Err(e) = file.write_all(text.as_bytes()).await {
+                let _ = tokio::fs::remove_file(&tmp_path).await;
+                return Err(format!("写入临时插件配置 {plugin_id}.json 失败: {e}"));
+            }
+            if let Err(e) = file.sync_all().await {
+                let _ = tokio::fs::remove_file(&tmp_path).await;
+                return Err(format!("刷盘插件配置 {plugin_id}.json 失败: {e}"));
+            }
+        }
+        if let Err(e) = tokio::fs::rename(&tmp_path, &path).await {
+            let _ = tokio::fs::remove_file(&tmp_path).await;
+            return Err(format!("原子替换插件配置 {plugin_id}.json 失败: {e}"));
+        }
+        Ok(())
     }
 }
 

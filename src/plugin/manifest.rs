@@ -86,7 +86,10 @@ impl SemVer {
                     (self.major, self.minor, self.patch) >= (min.major, min.minor, min.patch);
                 return same_major && (self >= &min || (min.pre_release.is_none() && core_ok));
             }
-            return self.major == 0 && self.minor == min.minor && self >= &min;
+            if min.minor > 0 {
+                return self.major == 0 && self.minor == min.minor && self >= &min;
+            }
+            return self.major == 0 && self.minor == 0 && self.patch == min.patch && self >= &min;
         }
         if let Some(rest) = r.strip_prefix(">=") {
             return SemVer::parse(rest).map(|m| self >= &m).unwrap_or(false);
@@ -102,6 +105,29 @@ impl SemVer {
     }
 }
 
+fn compare_pre_release(a: &str, b: &str) -> Ordering {
+    let mut ia = a.split('.');
+    let mut ib = b.split('.');
+    loop {
+        match (ia.next(), ib.next()) {
+            (None, None) => return Ordering::Equal,
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(pa), Some(pb)) => {
+                if pa == pb {
+                    continue;
+                }
+                match (pa.parse::<u64>(), pb.parse::<u64>()) {
+                    (Ok(na), Ok(nb)) => return na.cmp(&nb),
+                    (Ok(_), Err(_)) => return Ordering::Less,
+                    (Err(_), Ok(_)) => return Ordering::Greater,
+                    (Err(_), Err(_)) => return pa.cmp(pb),
+                }
+            }
+        }
+    }
+}
+
 impl Ord for SemVer {
     fn cmp(&self, other: &Self) -> Ordering {
         (self.major, self.minor, self.patch)
@@ -110,7 +136,7 @@ impl Ord for SemVer {
                 (None, None) => Ordering::Equal,
                 (None, Some(_)) => Ordering::Greater,
                 (Some(_), None) => Ordering::Less,
-                (Some(a), Some(b)) => a.cmp(b),
+                (Some(a), Some(b)) => compare_pre_release(a, b),
             })
     }
 }
@@ -541,5 +567,17 @@ mod tests {
         );
         assert_eq!(lenient.accepted.len(), 2);
         assert!(lenient.accepted[1].resolved_name.starts_with("sync#"));
+    }
+
+    #[test]
+    fn semver_pre_release_numeric_ordering_and_caret_zero_zero() {
+        let a2 = SemVer::parse("2.0.0-alpha.2").unwrap();
+        let a10 = SemVer::parse("2.0.0-alpha.10").unwrap();
+        assert!(a10 > a2);
+
+        let v003 = SemVer::parse("0.0.3").unwrap();
+        let v004 = SemVer::parse("0.0.4").unwrap();
+        assert!(v003.matches_req("^0.0.3"));
+        assert!(!v004.matches_req("^0.0.3"));
     }
 }

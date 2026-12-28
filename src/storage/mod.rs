@@ -78,26 +78,33 @@ pub(crate) async fn backup_before_migration_if_needed(
     .await
     .unwrap_or((0,));
 
-    let applied_count: i64 = if has_mig_table.0 > 0 {
-        sqlx::query_as::<_, (i64,)>("SELECT COUNT(*) FROM _sqlx_migrations WHERE success = 1")
-            .fetch_one(write_pool)
+    let applied_versions: std::collections::HashSet<i64> = if has_mig_table.0 > 0 {
+        sqlx::query_as::<_, (i64,)>("SELECT version FROM _sqlx_migrations WHERE success = 1")
+            .fetch_all(write_pool)
             .await
+            .unwrap_or_default()
+            .into_iter()
             .map(|r| r.0)
-            .unwrap_or(0)
+            .collect()
     } else {
-        0
+        std::collections::HashSet::new()
     };
 
-    let expected_count = migrator.iter().count() as i64;
-    if applied_count >= expected_count {
+    let has_pending = migrator
+        .iter()
+        .any(|m| !applied_versions.contains(&m.version));
+    if !has_pending {
         return Ok(None);
     }
 
     let stem = db_filename.strip_suffix(".db").unwrap_or(db_filename);
-    let ts = Utc::now().format("%Y%m%d-%H%M%S");
-    let backup_path = db_dir
-        .join("backups")
-        .join(format!("pre-migrate-{}-{}.db", stem, ts));
+    let ts = Utc::now().format("%Y%m%d-%H%M%S-%3f");
+    let backup_dir = db_dir.join("backups");
+    let mut backup_path = backup_dir.join(format!("pre-migrate-{}-{}.db", stem, ts));
+    if backup_path.exists() {
+        let nonce = uuid::Uuid::new_v4().simple().to_string();
+        backup_path = backup_dir.join(format!("pre-migrate-{}-{}-{}.db", stem, ts, &nonce[..8]));
+    }
     backup::backup_pool_vacuum_into(write_pool, db_filename, &backup_path).await?;
     Ok(Some(backup_path))
 }

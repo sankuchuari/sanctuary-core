@@ -809,15 +809,6 @@ pub async fn replace_qzone_album_media(
     let old_urls: Vec<String> = serde_json::from_str(&old_images_json).unwrap_or_default();
     let old_len = old_urls.len();
     let new_len = new_image_urls.len();
-    let new_set: std::collections::HashSet<&str> =
-        new_image_urls.iter().map(|s| s.as_str()).collect();
-    for old_u in &old_urls {
-        if !new_set.contains(old_u.as_str())
-            && let Some(rel) = old_u.strip_prefix('/')
-        {
-            let _ = fs::remove_file(PathBuf::from(rel)).await;
-        }
-    }
 
     let new_images_json = serde_json::to_string(new_image_urls).unwrap_or_else(|_| "[]".into());
     let mut meta_map: HashMap<String, PhotoMeta> = HashMap::new();
@@ -870,6 +861,17 @@ pub async fn replace_qzone_album_media(
     .map_err(|e| e.to_string())?;
 
     tx.commit().await.map_err(|e| e.to_string())?;
+
+    // DB 事务提交成功后再删除孤立磁盘旧文件
+    let new_set: std::collections::HashSet<&str> =
+        new_image_urls.iter().map(|s| s.as_str()).collect();
+    for old_u in &old_urls {
+        if !new_set.contains(old_u.as_str())
+            && let Some(rel) = old_u.strip_prefix('/')
+        {
+            let _ = fs::remove_file(PathBuf::from(rel)).await;
+        }
+    }
     Ok((old_len, new_len))
 }
 

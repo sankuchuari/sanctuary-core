@@ -151,16 +151,24 @@ pub async fn get_diary_by_id(pool: &SqlitePool, id: i64) -> Option<DiaryRecord> 
         .flatten()
 }
 
-/// 按 diary.id 删除日志及关联动态、评论
+/// 按 diary.id 删除日志及关联动态、评论、点赞，事务提交成功后再清理磁盘目录。
 pub async fn delete_diary_by_id(pool: &SqlitePool, diary_id: i64) -> Result<(), String> {
-    if let Some(d) = get_diary_by_id(pool, diary_id).await {
-        let dir = PathBuf::from(ZONE_SOURCE_DIR).join("diary").join(&d.ts_dir);
-        let _ = fs::remove_dir_all(dir).await;
-    }
+    let ts_dir = get_diary_by_id(pool, diary_id).await.map(|d| d.ts_dir);
 
     let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
     sqlx::query(
-        "DELETE FROM comments WHERE target_type = 'diary' AND target_id = ?1
+        "DELETE FROM comments WHERE (target_type = 'diary' AND target_id = ?1)
+         OR (target_type = 'activity' AND target_id IN (
+             SELECT id FROM activities WHERE target_type = 'diary' AND target_id = ?1
+         ))",
+    )
+    .bind(diary_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    sqlx::query(
+        "DELETE FROM likes WHERE (target_type = 'diary' AND target_id = ?1)
          OR (target_type = 'activity' AND target_id IN (
              SELECT id FROM activities WHERE target_type = 'diary' AND target_id = ?1
          ))",
@@ -182,6 +190,11 @@ pub async fn delete_diary_by_id(pool: &SqlitePool, diary_id: i64) -> Result<(), 
         .await
         .map_err(|e| e.to_string())?;
     tx.commit().await.map_err(|e| e.to_string())?;
+
+    if let Some(dir_name) = ts_dir {
+        let dir = PathBuf::from(ZONE_SOURCE_DIR).join("diary").join(dir_name);
+        let _ = fs::remove_dir_all(dir).await;
+    }
 
     Ok(())
 }

@@ -202,13 +202,17 @@ impl ContentSink {
             .await
             .map_err(|e| format!("开启 ContentSink 事务失败: {e}"))?;
 
+        let mut upserted_ids: HashSet<String> = HashSet::new();
+        let mut pending_deletes: Vec<String> = Vec::new();
+
         for op in batch.ops {
             match op {
                 MomentOp::Upsert(input) => {
-                    let ext_id = input.external_id.trim();
+                    let ext_id = input.external_id.trim().to_string();
                     if ext_id.is_empty() {
                         return Err("MomentInput.external_id 不能为空".to_string());
                     }
+                    upserted_ids.insert(ext_id.clone());
                     let images: Vec<String> =
                         input.media.iter().map(|m| m.remote_url.clone()).collect();
                     let images_json =
@@ -224,7 +228,7 @@ impl ContentSink {
                         "SELECT id FROM moments WHERE source = ?1 AND external_id = ?2 LIMIT 1",
                     )
                     .bind(source)
-                    .bind(ext_id)
+                    .bind(&ext_id)
                     .fetch_optional(&mut *tx)
                     .await
                     .map_err(|e| e.to_string())?;
@@ -269,7 +273,7 @@ impl ContentSink {
                         .bind(input.created_at)
                         .bind(input.updated_at)
                         .bind(source)
-                        .bind(ext_id)
+                        .bind(&ext_id)
                         .bind(&quoted_json)
                         .execute(&mut *tx)
                         .await
@@ -292,43 +296,101 @@ impl ContentSink {
                     }
                 }
                 MomentOp::DeleteByExternalId(ext_id) => {
-                    let ext_id = ext_id.trim();
-                    if let Some((id,)) = sqlx::query_as::<_, (i64,)>(
-                        "SELECT id FROM moments WHERE source = ?1 AND external_id = ?2 LIMIT 1",
-                    )
-                    .bind(source)
-                    .bind(ext_id)
-                    .fetch_optional(&mut *tx)
-                    .await
-                    .map_err(|e| e.to_string())?
-                    {
-                        sqlx::query(
-                            "DELETE FROM comments WHERE target_type = 'moment' AND target_id = ?1",
-                        )
-                        .bind(id)
-                        .execute(&mut *tx)
-                        .await
-                        .map_err(|e| e.to_string())?;
-                        sqlx::query(
-                            "DELETE FROM activities WHERE target_type = 'moment' AND target_id = ?1",
-                        )
-                        .bind(id)
-                        .execute(&mut *tx)
-                        .await
-                        .map_err(|e| e.to_string())?;
-                        sqlx::query("DELETE FROM moments WHERE id = ?1 AND source = ?2")
-                            .bind(id)
-                            .bind(source)
-                            .execute(&mut *tx)
-                            .await
-                            .map_err(|e| e.to_string())?;
-                        report.deleted += 1;
+                    let ext_id = ext_id.trim().to_string();
+                    if !ext_id.is_empty() {
+                        pending_deletes.push(ext_id);
                     }
                 }
             }
         }
 
-        // 完整扫描删除对账 + 半数熔断保护
+        async fn cascade_delete_moment(
+            tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+            id: i64,
+            source: &str,
+        ) -> Result<(), String> {
+            sqlx::query(
+                "DELETE FROM comments WHERE (target_type = 'moment' AND target_id = ?1)
+                 OR (target_type = 'activity' AND target_id IN (
+                     SELECT id FROM activities WHERE target_type = 'moment' AND target_id = ?1
+                 ))",
+            )
+            .bind(id)
+            .execute(&mut **tx)
+            .await
+            .map_err(|e| e.to_string())?;
+            sqlx::query(
+                "DELETE FROM likes WHERE (target_type = 'moment' AND target_id = ?1)
+                 OR (target_type = 'activity' AND target_id IN (
+                     SELECT id FROM activities WHERE target_type = 'moment' AND target_id = ?1
+                 ))",
+            )
+            .bind(id)
+            .execute(&mut **tx)
+            .await
+            .map_err(|e| e.to_string())?;
+            sqlx::query("DELETE FROM activities WHERE target_type = 'moment' AND target_id = ?1")
+                .bind(id)
+                .execute(&mut **tx)
+                .await
+                .map_err(|e| e.to_string())?;
+            sqlx::query("DELETE FROM moments WHERE id = ?1 AND source = ?2")
+                .bind(id)
+                .bind(source)
+                .execute(&mut **tx)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(())
+        }
+
+        // 显式删除去重并纳入熔断保护（至少 2 条本地记录时超过 50% 触发熔断）
+        if !pending_deletes.is_empty() {
+            let (total_source,): (i64,) = sqlx::query_as(
+                "SELECT COUNT(*) FROM moments WHERE source = ?1 AND external_id != ''",
+            )
+            .bind(source)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|e| e.to_string())?;
+
+            let mut delete_targets: Vec<i64> = Vec::new();
+            let mut seen_del: HashSet<String> = HashSet::new();
+            for ext_id in pending_deletes {
+                if !seen_del.insert(ext_id.clone()) {
+                    continue;
+                }
+                if let Some((id,)) = sqlx::query_as::<_, (i64,)>(
+                    "SELECT id FROM moments WHERE source = ?1 AND external_id = ?2 LIMIT 1",
+                )
+                .bind(source)
+                .bind(&ext_id)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(|e| e.to_string())?
+                {
+                    delete_targets.push(id);
+                }
+            }
+
+            if total_source >= 2 && (delete_targets.len() as i64) * 2 > total_source {
+                report.circuit_breaker_triggered = true;
+                report.message = Some(format!(
+                    "显式删除熔断：本地共 {total_source} 条，待删 {} 条超过 50%，已中止删除以防误删",
+                    delete_targets.len()
+                ));
+                crate::logger::warn(format!(
+                    "[ContentSink] 插件 {source} {}",
+                    report.message.as_deref().unwrap_or("")
+                ));
+            } else {
+                for id in delete_targets {
+                    cascade_delete_moment(&mut tx, id, source).await?;
+                    report.deleted += 1;
+                }
+            }
+        }
+
+        // 完整扫描删除对账 + 半数熔断保护（自动保留本批 Upsert 的记录，避免同批自删）
         if batch.complete_scan {
             let min_ts = batch.window_min_ts.unwrap_or(0);
             let local_rows: Vec<(i64, String)> = sqlx::query_as(
@@ -340,12 +402,15 @@ impl ContentSink {
             .await
             .map_err(|e| e.to_string())?;
 
-            let alive: HashSet<&str> = batch
+            let mut alive: HashSet<&str> = batch
                 .alive_external_ids
                 .iter()
                 .map(|s| s.trim())
                 .filter(|s| !s.is_empty())
                 .collect();
+            for uid in &upserted_ids {
+                alive.insert(uid.as_str());
+            }
 
             let stale: Vec<(i64, String)> = local_rows
                 .iter()
@@ -354,7 +419,7 @@ impl ContentSink {
                 .collect();
 
             let total_local = local_rows.len();
-            if total_local > 0 && stale.len() * 2 > total_local {
+            if total_local >= 2 && stale.len() * 2 > total_local {
                 report.circuit_breaker_triggered = true;
                 report.message = Some(format!(
                     "删除对账熔断：窗口内本地共 {total_local} 条，待删 {} 条超过 50%，已中止删除以防误删",
@@ -366,26 +431,7 @@ impl ContentSink {
                 ));
             } else {
                 for (id, _) in stale {
-                    sqlx::query(
-                        "DELETE FROM comments WHERE target_type = 'moment' AND target_id = ?1",
-                    )
-                    .bind(id)
-                    .execute(&mut *tx)
-                    .await
-                    .map_err(|e| e.to_string())?;
-                    sqlx::query(
-                        "DELETE FROM activities WHERE target_type = 'moment' AND target_id = ?1",
-                    )
-                    .bind(id)
-                    .execute(&mut *tx)
-                    .await
-                    .map_err(|e| e.to_string())?;
-                    sqlx::query("DELETE FROM moments WHERE id = ?1 AND source = ?2")
-                        .bind(id)
-                        .bind(source)
-                        .execute(&mut *tx)
-                        .await
-                        .map_err(|e| e.to_string())?;
+                    cascade_delete_moment(&mut tx, id, source).await?;
                     report.deleted += 1;
                 }
             }
@@ -529,6 +575,102 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(cnt_b, 1);
+
+        // 显式删除超过半数（2/2）同样触发熔断
+        let explicit_cb = sink
+            .apply_moment_batch(
+                "plugin_a",
+                &ingest,
+                MomentBatch {
+                    ops: vec![
+                        MomentOp::DeleteByExternalId("ext-1".to_string()),
+                        MomentOp::DeleteByExternalId("ext-2".to_string()),
+                    ],
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert!(explicit_cb.circuit_breaker_triggered);
+        assert_eq!(explicit_cb.deleted, 0);
+
+        // 同批 Upsert 的记录不会被 complete_scan 误删，且单条记录允许正常对账删除（无小样本死锁）
+        let self_protect = sink
+            .apply_moment_batch(
+                "plugin_b",
+                &ingest,
+                MomentBatch {
+                    ops: vec![mk_upsert("ext-new", "同批新增", 200)],
+                    complete_scan: true,
+                    window_min_ts: Some(0),
+                    alive_external_ids: vec![],
+                },
+            )
+            .await
+            .unwrap();
+        assert!(!self_protect.circuit_breaker_triggered);
+        assert_eq!(self_protect.inserted, 1);
+        assert_eq!(self_protect.deleted, 1); // 删除旧的 ext-1，保留同批新增的 ext-new
+
+        // 验证级联删除清理 activity 评论与 likes
+        let (target_id,): (i64,) = sqlx::query_as(
+            "SELECT id FROM moments WHERE source = 'plugin_b' AND external_id = 'ext-new'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let (act_id,): (i64,) = sqlx::query_as(
+            "SELECT id FROM activities WHERE target_type = 'moment' AND target_id = ?1",
+        )
+        .bind(target_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO comments (comment_uid, target_type, target_id, user_id, username, content, created_at)
+             VALUES ('c-act', 'activity', ?1, 'u1', 'A', 'act comment', 300)",
+        )
+        .bind(act_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO likes (user_id, username, target_type, target_id) VALUES ('u1', 'A', 'moment', ?1)",
+        )
+        .bind(target_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let del_last = sink
+            .apply_moment_batch(
+                "plugin_b",
+                &ingest,
+                MomentBatch {
+                    ops: vec![],
+                    complete_scan: true,
+                    window_min_ts: Some(0),
+                    alive_external_ids: vec![],
+                },
+            )
+            .await
+            .unwrap();
+        assert!(!del_last.circuit_breaker_triggered);
+        assert_eq!(del_last.deleted, 1);
+        let (orphan_comments,): (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM comments WHERE comment_uid = 'c-act'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        let (orphan_likes,): (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM likes WHERE target_type = 'moment' AND target_id = ?1",
+        )
+        .bind(target_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(orphan_comments, 0);
+        assert_eq!(orphan_likes, 0);
     }
 
     #[test]

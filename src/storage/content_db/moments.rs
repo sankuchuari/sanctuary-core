@@ -210,7 +210,7 @@ pub async fn get_moment_by_id(pool: &SqlitePool, id: i64) -> Option<MomentSyncIt
     })
 }
 
-/// 按 moment.id 删除说说及关联媒体文件、动态、评论
+/// 按 moment.id 删除说说及关联动态、评论、点赞，事务提交成功后再清理磁盘媒体文件。
 pub async fn delete_moment_by_id(pool: &SqlitePool, moment_id: i64) -> Result<(), String> {
     let row: Option<(String, String, String)> =
         sqlx::query_as("SELECT ts_dir, images_json, quoted_json FROM moments WHERE id = ?1")
@@ -219,21 +219,20 @@ pub async fn delete_moment_by_id(pool: &SqlitePool, moment_id: i64) -> Result<()
             .await
             .map_err(|e| e.to_string())?;
 
-    if let Some((ts_dir, images_json, quoted_json)) = row {
-        let dir = PathBuf::from(ZONE_SOURCE_DIR).join("text").join(ts_dir);
-        let _ = fs::remove_dir_all(dir).await;
-        let mut media_urls = serde_json::from_str::<Vec<String>>(&images_json).unwrap_or_default();
-        if !quoted_json.trim().is_empty()
-            && let Ok(qval) = serde_json::from_str::<serde_json::Value>(&quoted_json)
-        {
-            collect_quoted_media_urls(&qval, &mut media_urls);
-        }
-        cleanup_local_media_urls(&media_urls, "text").await;
-    }
-
     let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
     sqlx::query(
         "DELETE FROM comments WHERE (target_type = 'moment' AND target_id = ?1)
+         OR (target_type = 'activity' AND target_id IN (
+             SELECT id FROM activities WHERE target_type = 'moment' AND target_id = ?1
+         ))",
+    )
+    .bind(moment_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| e.to_string())?;
+
+    sqlx::query(
+        "DELETE FROM likes WHERE (target_type = 'moment' AND target_id = ?1)
          OR (target_type = 'activity' AND target_id IN (
              SELECT id FROM activities WHERE target_type = 'moment' AND target_id = ?1
          ))",
@@ -256,6 +255,18 @@ pub async fn delete_moment_by_id(pool: &SqlitePool, moment_id: i64) -> Result<()
         .map_err(|e| e.to_string())?;
 
     tx.commit().await.map_err(|e| e.to_string())?;
+
+    if let Some((ts_dir, images_json, quoted_json)) = row {
+        let dir = PathBuf::from(ZONE_SOURCE_DIR).join("text").join(ts_dir);
+        let _ = fs::remove_dir_all(dir).await;
+        let mut media_urls = serde_json::from_str::<Vec<String>>(&images_json).unwrap_or_default();
+        if !quoted_json.trim().is_empty()
+            && let Ok(qval) = serde_json::from_str::<serde_json::Value>(&quoted_json)
+        {
+            collect_quoted_media_urls(&qval, &mut media_urls);
+        }
+        cleanup_local_media_urls(&media_urls, "text").await;
+    }
     Ok(())
 }
 

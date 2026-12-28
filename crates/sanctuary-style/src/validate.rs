@@ -186,7 +186,7 @@ fn scan_static_dir_warnings(pack_dir: &Path, sub_dir: &str, issues: &mut Vec<Val
     }
 }
 
-/// `.style` 主题包安全红线：禁止在主题包内携带任何 `.wasm` 二进制文件（与后端插件严格隔离）。
+/// `.style` 主题包安全红线：禁止在主题包内携带任何 `.wasm` 二进制文件或 `.wasm` 符号链接（与后端插件严格隔离）。
 fn scan_disallowed_wasm_files(pack_dir: &Path, issues: &mut Vec<ValidationIssue>) {
     let mut stack = vec![pack_dir.to_path_buf()];
     while let Some(dir) = stack.pop() {
@@ -198,18 +198,38 @@ fn scan_disallowed_wasm_files(pack_dir: &Path, issues: &mut Vec<ValidationIssue>
             let Ok(meta) = std::fs::symlink_metadata(&path) else {
                 continue;
             };
+            let is_wasm_name = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("wasm"));
             if meta.file_type().is_symlink() {
+                let target_is_wasm = std::fs::read_link(&path)
+                    .ok()
+                    .and_then(|t| {
+                        t.extension()
+                            .and_then(|e| e.to_str())
+                            .map(|s| s.to_string())
+                    })
+                    .is_some_and(|e| e.eq_ignore_ascii_case("wasm"));
+                if is_wasm_name || target_is_wasm {
+                    let rel_str = path
+                        .strip_prefix(pack_dir)
+                        .map(|p| p.to_string_lossy().replace('\\', "/"))
+                        .unwrap_or_else(|_| path.display().to_string());
+                    push_err(
+                        issues,
+                        "DISALLOWED_WASM_IN_STYLE",
+                        rel_str,
+                        "安全红线：.style 样式包严禁包含 .wasm 文件或指向 .wasm 的符号链接",
+                    );
+                }
                 continue;
             }
             if meta.is_dir() {
                 stack.push(path);
                 continue;
             }
-            if path
-                .extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| e.eq_ignore_ascii_case("wasm"))
-            {
+            if is_wasm_name {
                 let rel_str = path
                     .strip_prefix(pack_dir)
                     .map(|p| p.to_string_lossy().replace('\\', "/"))
