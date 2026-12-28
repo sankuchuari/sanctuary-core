@@ -1,0 +1,12 @@
+[package]
+name = "sanctuary-plugin-sdk"
+version = "2.0.0-alpha.2"
+edition = "2024"
+license = "BSD-3-Clause"
+description = "WIT contract, canonical content types, host capability traits, JSON Schema builder, and mock host testing harness for Sanctuary Core Wasm plugins."
+keywords = ["sanctuary", "plugin", "wasm", "wit", "sdk"]
+categories = ["wasm", "development-tools"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

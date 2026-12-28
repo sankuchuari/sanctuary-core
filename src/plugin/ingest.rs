@@ -8,164 +8,57 @@
 
 use super::registry::IngestRegistry;
 use crate::content_db::QuotedTweet;
-use serde::{Deserialize, Serialize};
+pub use sanctuary_plugin_sdk::{
+    ContentFormat, IngestReport, MediaInput, MediaKind, MomentBatch, MomentInput, MomentOp,
+    QuoteCard,
+};
 use sqlx::SqlitePool;
 use std::collections::HashSet;
 
-/// 媒体类型枚举。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum MediaKind {
-    Image,
-    Video,
-    Audio,
-}
+/// 将旧版平台强绑定的 `QuotedTweet` 转换为平台无关的 `QuoteCard`。
+pub fn quote_card_from_quoted_tweet(q: QuotedTweet) -> QuoteCard {
+    let nested_quote_json = q
+        .quoted
+        .map(|inner| quote_card_from_quoted_tweet(*inner))
+        .and_then(|card| serde_json::to_string(&card).ok());
+    let media = q
+        .media_urls
+        .into_iter()
+        .map(|url| {
+            let lower = url.to_ascii_lowercase();
+            let kind = if lower.ends_with(".mp4")
+                || lower.ends_with(".webm")
+                || lower.ends_with(".mov")
+                || lower.ends_with(".m3u8")
+            {
+                MediaKind::Video
+            } else if lower.ends_with(".mp3") || lower.ends_with(".flac") || lower.ends_with(".wav")
+            {
+                MediaKind::Audio
+            } else {
+                MediaKind::Image
+            };
+            MediaInput {
+                kind,
+                remote_url: url,
+                referer: None,
+                use_browser_cookies: false,
+                alt: None,
+            }
+        })
+        .collect();
 
-/// 标准媒体输入描述。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MediaInput {
-    pub kind: MediaKind,
-    pub remote_url: String,
-    #[serde(default)]
-    pub referer: Option<String>,
-    #[serde(default)]
-    pub use_browser_cookies: bool,
-    #[serde(default)]
-    pub alt: Option<String>,
-}
-
-/// 平台无关的引用/转发卡片（泛化替代旧版 `QuotedTweet`）。
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct QuoteCard {
-    #[serde(default)]
-    pub external_id: Option<String>,
-    #[serde(default)]
-    pub author_name: String,
-    #[serde(default)]
-    pub author_handle: Option<String>,
-    #[serde(default)]
-    pub author_avatar_url: Option<String>,
-    #[serde(default)]
-    pub text: String,
-    #[serde(default)]
-    pub media: Vec<MediaInput>,
-    #[serde(default)]
-    pub created_at: Option<i64>,
-    #[serde(default)]
-    pub source_url: Option<String>,
-    #[serde(default)]
-    pub nested_quote_json: Option<String>,
-}
-
-impl From<QuotedTweet> for QuoteCard {
-    fn from(q: QuotedTweet) -> Self {
-        let nested_quote_json = q
-            .quoted
-            .map(|inner| QuoteCard::from(*inner))
-            .and_then(|card| serde_json::to_string(&card).ok());
-        let media = q
-            .media_urls
-            .into_iter()
-            .map(|url| {
-                let lower = url.to_ascii_lowercase();
-                let kind = if lower.ends_with(".mp4")
-                    || lower.ends_with(".webm")
-                    || lower.ends_with(".mov")
-                    || lower.ends_with(".m3u8")
-                {
-                    MediaKind::Video
-                } else if lower.ends_with(".mp3")
-                    || lower.ends_with(".flac")
-                    || lower.ends_with(".wav")
-                {
-                    MediaKind::Audio
-                } else {
-                    MediaKind::Image
-                };
-                MediaInput {
-                    kind,
-                    remote_url: url,
-                    referer: None,
-                    use_browser_cookies: false,
-                    alt: None,
-                }
-            })
-            .collect();
-
-        Self {
-            external_id: (!q.id.is_empty()).then_some(q.id),
-            author_name: q.author_name,
-            author_handle: (!q.author_username.is_empty()).then_some(q.author_username),
-            author_avatar_url: (!q.author_avatar.is_empty()).then_some(q.author_avatar),
-            text: q.text,
-            media,
-            created_at: (q.created_at > 0).then_some(q.created_at),
-            source_url: (!q.url.is_empty()).then_some(q.url),
-            nested_quote_json,
-        }
+    QuoteCard {
+        external_id: (!q.id.is_empty()).then_some(q.id),
+        author_name: q.author_name,
+        author_handle: (!q.author_username.is_empty()).then_some(q.author_username),
+        author_avatar_url: (!q.author_avatar.is_empty()).then_some(q.author_avatar),
+        text: q.text,
+        media,
+        created_at: (q.created_at > 0).then_some(q.created_at),
+        source_url: (!q.url.is_empty()).then_some(q.url),
+        nested_quote_json,
     }
-}
-
-/// 文本正文格式。
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ContentFormat {
-    #[default]
-    PlainText,
-    Markdown,
-}
-
-/// 统一的说说标准输入结构（`source` 由宿主 `ContentSink` 强制覆写为 `plugin_id`）。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MomentInput {
-    pub external_id: String,
-    pub text: String,
-    #[serde(default)]
-    pub format: ContentFormat,
-    #[serde(default)]
-    pub media: Vec<MediaInput>,
-    #[serde(default)]
-    pub quote: Option<QuoteCard>,
-    #[serde(default)]
-    pub tags: Vec<String>,
-    pub created_at: i64,
-    #[serde(default)]
-    pub updated_at: Option<i64>,
-    #[serde(default)]
-    pub external_url: Option<String>,
-    #[serde(default)]
-    pub remote_signature: Option<String>,
-}
-
-/// 单条说说增量操作。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "op", rename_all = "snake_case")]
-pub enum MomentOp {
-    Upsert(Box<MomentInput>),
-    DeleteByExternalId(String),
-}
-
-/// 一次同步产出的说说批次（含可选完整扫描删除对账参数）。
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MomentBatch {
-    #[serde(default)]
-    pub ops: Vec<MomentOp>,
-    #[serde(default)]
-    pub complete_scan: bool,
-    #[serde(default)]
-    pub window_min_ts: Option<i64>,
-    #[serde(default)]
-    pub alive_external_ids: Vec<String>,
-}
-
-/// `ContentSink` 批次入库结果统计。
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct IngestReport {
-    pub inserted: usize,
-    pub updated: usize,
-    pub deleted: usize,
-    pub circuit_breaker_triggered: bool,
-    pub message: Option<String>,
 }
 
 /// 宿主统一内容入库服务。
@@ -686,7 +579,7 @@ mod tests {
             url: "https://x.com/alice/status/1".to_string(),
             quoted: None,
         };
-        let card = QuoteCard::from(legacy);
+        let card = quote_card_from_quoted_tweet(legacy);
         assert_eq!(card.external_id.as_deref(), Some("tw-1"));
         assert_eq!(card.author_handle.as_deref(), Some("alice"));
         assert_eq!(card.media.len(), 1);

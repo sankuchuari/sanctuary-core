@@ -1,11 +1,11 @@
 [workspace]
-members = [".", "crates/sanctuary-style", "crates/sanctuary-live"]
+members = [".", "crates/sanctuary-style", "crates/sanctuary-live", "crates/sanctuary-plugin-sdk"]
 exclude = ["packaging/windows/sanctuary-installer"]
 resolver = "2"
 
 [package]
 name = "sanctuary-core"
-version = "2.0.0-alpha.1"
+version = "2.0.0-alpha.2"
 edition = "2024"
 publish = false
 license = "BSD-3-Clause"
@@ -26,6 +26,7 @@ music = ["dep:ncmdump"]
 sync = []
 
 [dependencies]
+sanctuary-plugin-sdk = { path = "crates/sanctuary-plugin-sdk" }
 sanctuary-style = { path = "crates/sanctuary-style" }
 sanctuary-live = { path = "crates/sanctuary-live", optional = true }
 axum = { version = "0.8", features = ["ws", "form", "multipart"] }
@@ -58,7 +59,7 @@ webrtc-ice = { path = "patches/webrtc-ice" }
 name = "Sanctuary Core"
 identifier = "org.sanctuary.core"
 icon = ["assets/icon.icns"]
-version = "2.0.0-alpha.1"
+version = "2.0.0-alpha.2"
 copyright = "Copyright (c) 2025-2026 Sanctuary Project (BSD-3-Clause)"
 category = "public.app-category.utilities"
 short_description = "Sanctuary Core"

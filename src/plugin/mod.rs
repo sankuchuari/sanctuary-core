@@ -10,7 +10,7 @@ pub mod registry;
 
 pub use ingest::{
     ContentFormat, ContentSink, IngestReport, MediaInput, MediaKind, MomentBatch, MomentInput,
-    MomentOp, QuoteCard,
+    MomentOp, QuoteCard, quote_card_from_quoted_tweet,
 };
 pub use manifest::{
     MergeReport, NameConflictPolicy, PluginDependency, PluginManifest, PluginTaskSpec,

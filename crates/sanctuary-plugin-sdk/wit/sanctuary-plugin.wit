@@ -1,0 +1,211 @@
+package sanctuary:plugin@0.1.0;
+
+/// 宿主与 Wasm 插件共享的强类型数据结构契约（v0.1.0，A2-M0 冻结基线）。
+interface types {
+    /// 媒体类型枚举。
+    enum media-kind {
+        image,
+        video,
+        audio,
+    }
+
+    /// 标准媒体输入描述。
+    record media-input {
+        kind: media-kind,
+        remote-url: string,
+        referer: option<string>,
+        use-browser-cookies: bool,
+        alt: option<string>,
+    }
+
+    /// 平台无关的引用/转发卡片（泛化替代旧版 QuotedTweet）。
+    record quote-card {
+        external-id: option<string>,
+        author-name: string,
+        author-handle: option<string>,
+        author-avatar-url: option<string>,
+        text: string,
+        media: list<media-input>,
+        created-at: option<s64>,
+        source-url: option<string>,
+        nested-quote-json: option<string>,
+    }
+
+    /// 文本正文格式。
+    enum content-format {
+        plain-text,
+        markdown,
+    }
+
+    /// 统一的说说标准输入结构（source 由宿主 ContentSink 强制覆写为 plugin_id）。
+    record moment-input {
+        external-id: string,
+        text: string,
+        format: content-format,
+        media: list<media-input>,
+        quote: option<quote-card>,
+        tags: list<string>,
+        created-at: s64,
+        updated-at: option<s64>,
+        external-url: option<string>,
+        remote-signature: option<string>,
+    }
+
+    /// 单条说说增量操作。
+    variant moment-op {
+        upsert(moment-input),
+        delete-by-external-id(string),
+    }
+
+    /// 一次同步产出的说说批次（含可选完整扫描删除对账参数）。
+    record moment-batch {
+        ops: list<moment-op>,
+        complete-scan: bool,
+        window-min-ts: option<s64>,
+        alive-external-ids: list<string>,
+    }
+
+    /// ContentSink 批次入库结果统计。
+    record ingest-report {
+        inserted: u64,
+        updated: u64,
+        deleted: u64,
+        circuit-breaker-triggered: bool,
+        message: option<string>,
+    }
+
+    /// 事务调度触发类型。
+    enum task-kind {
+        interval,
+        manual,
+        rescan,
+    }
+
+    /// 插件向宿主 TaskRegistry 声明的事务条目。
+    record task-spec {
+        task-id: string,
+        kind: task-kind,
+        interval-secs: option<u64>,
+        timeout-secs: u64,
+        enabled: bool,
+    }
+
+    /// 插件 describe() 返回的自描述元数据。
+    record plugin-descriptor {
+        config-schema-json: string,
+        ingest-types: list<string>,
+        tasks: list<task-spec>,
+    }
+
+    /// 宿主调用 run-task 时注入的执行上下文。
+    record task-context {
+        task-id: string,
+        kind: task-kind,
+        config-json: string,
+        dry-run: bool,
+        triggered-at: s64,
+    }
+
+    /// 单次事务执行结果摘要。
+    record task-outcome {
+        summary: string,
+        ingest: option<ingest-report>,
+    }
+
+    /// HTTP 请求方法。
+    enum http-method {
+        get,
+        post,
+        put,
+        delete,
+        head,
+    }
+
+    /// HTTP 请求/响应头键值对。
+    record http-header {
+        name: string,
+        value: string,
+    }
+
+    /// 经宿主受控代理发出的 HTTP 请求。
+    record http-request {
+        method: http-method,
+        url: string,
+        headers: list<http-header>,
+        body: option<list<u8>>,
+        timeout-ms: option<u32>,
+    }
+
+    /// 宿主返回的 HTTP 响应。
+    record http-response {
+        status: u16,
+        headers: list<http-header>,
+        body: list<u8>,
+    }
+
+    /// 宿主 HTTP 能力错误分类。
+    variant http-error {
+        /// 目标域名不在 plugin.toml 白名单中
+        domain-not-allowed(string),
+        /// 目标地址命中内网/环回/链路本地 SSRF 防护
+        ssrf-blocked(string),
+        /// URL 非法或协议不受支持（仅允许 http/https）
+        invalid-url(string),
+        /// 请求超时
+        timeout(string),
+        /// 响应体超过宿主上限
+        response-too-large(u64),
+        /// 底层网络传输错误
+        network(string),
+    }
+
+    /// 插件日志级别。
+    enum log-level {
+        debug,
+        info,
+        warn,
+        error,
+    }
+}
+
+/// 宿主受控 HTTP 客户端能力（强制域名白名单 + SSRF 防护 + 体积/超时上限）。
+interface http-client {
+    use types.{http-request, http-response, http-error};
+
+    send: func(req: http-request) -> result<http-response, http-error>;
+}
+
+/// 宿主命名空间隔离键值状态存储（底层映射至 SQLite plugin_kv）。
+interface kv-state {
+    get: func(key: string) -> result<option<string>, string>;
+    set: func(key: string, value: string) -> result<_, string>;
+    delete: func(key: string) -> result<bool, string>;
+    list-keys: func(prefix: option<string>) -> result<list<string>, string>;
+}
+
+/// 宿主统一内容入库能力（强制锁定 source = plugin_id 并执行删除对账熔断）。
+interface content-sink {
+    use types.{moment-batch, ingest-report};
+
+    apply-moment-batch: func(batch: moment-batch) -> result<ingest-report, string>;
+}
+
+/// 宿主统一日志输出能力（自动附带 [plugin:<name>] 前缀）。
+interface logger {
+    use types.{log-level};
+
+    log: func(level: log-level, message: string);
+}
+
+/// 同步类 Wasm 插件标准 World（v0.1.0：覆盖 x-sync 等纯 HTTP 同步插件）。
+world sync-plugin {
+    use types.{plugin-descriptor, task-context, task-outcome};
+
+    import http-client;
+    import kv-state;
+    import content-sink;
+    import logger;
+
+    export describe: func() -> plugin-descriptor;
+    export run-task: func(ctx: task-context) -> result<task-outcome, string>;
+}

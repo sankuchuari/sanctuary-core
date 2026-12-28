@@ -199,46 +199,12 @@ pub async fn create_qzone_moment(
         let old_vid_cnt = old_urls.iter().filter(|u| is_vid_url(u)).count();
         let new_vid_cnt = image_urls.iter().filter(|u| is_vid_url(u)).count();
         let quoted_updated = !quoted_json.trim().is_empty() && old_quoted_json != quoted_json;
-        if quoted_updated {
-            let _ = sqlx::query("UPDATE moments SET quoted_json = ?1 WHERE id = ?2")
-                .bind(quoted_json)
-                .bind(existing_id)
-                .execute(pool)
-                .await;
-            // 转发说说的媒体已移入引用卡片内，外层 images_json 同步更新
-            if image_urls.is_empty() && !old_urls.is_empty() {
-                let _ = sqlx::query("UPDATE moments SET images_json = '[]' WHERE id = ?1")
-                    .bind(existing_id)
-                    .execute(pool)
-                    .await;
-                let _ = sqlx::query(
-                    "UPDATE activities SET images_json = '[]' WHERE target_type = 'moment' AND target_id = ?1",
-                )
-                .bind(existing_id)
-                .execute(pool)
-                .await;
-            }
-        }
-        if !image_urls.is_empty()
+        let media_updated = !image_urls.is_empty()
             && new_is_local
             && (has_hotlink
                 || image_urls.len() > old_len
                 || new_vid_cnt > old_vid_cnt
-                || image_urls != old_urls.as_slice())
-        {
-            let _ = sqlx::query("UPDATE moments SET images_json = ?1 WHERE id = ?2")
-                .bind(&new_images_json)
-                .bind(existing_id)
-                .execute(pool)
-                .await;
-            let _ = sqlx::query(
-                "UPDATE activities SET images_json = ?1 WHERE target_type = 'moment' AND target_id = ?2",
-            )
-            .bind(&new_images_json)
-            .bind(existing_id)
-            .execute(pool)
-            .await;
-        }
+                || image_urls != old_urls.as_slice());
         // 若旧正文因“展开查看全文”被截断而新正文更完整，则自动补全到 SQLite
         let old_text = if !old_content.is_empty() {
             old_content
@@ -249,38 +215,86 @@ pub async fn create_qzone_moment(
                 .join("content.txt");
             fs::read_to_string(&content_path).await.unwrap_or_default()
         };
-        if text.trim().chars().count() > old_text.trim().chars().count() {
-            let _ = sqlx::query("UPDATE moments SET content = ?1 WHERE id = ?2")
-                .bind(text)
-                .bind(existing_id)
-                .execute(pool)
-                .await;
-            let _ = sqlx::query(
-                "UPDATE activities SET summary = ?1 WHERE target_type = 'moment' AND target_id = ?2",
-            )
-            .bind(text)
-            .bind(existing_id)
-            .execute(pool)
-            .await;
-        }
-        // 若旧时间精确到日（00:00 CST）而新时间来自 /main 且包含具体时分，则升级发布时间
-        if created_at > 0
+        let text_updated = text.trim().chars().count() > old_text.trim().chars().count();
+        let time_updated = created_at > 0
             && is_cst_midnight(old_created_at)
             && !is_cst_midnight(created_at)
-            && cst_day_key(old_created_at) == cst_day_key(created_at)
-        {
-            let _ = sqlx::query("UPDATE moments SET created_at = ?1 WHERE id = ?2")
+            && cst_day_key(old_created_at) == cst_day_key(created_at);
+
+        if quoted_updated || media_updated || text_updated || time_updated {
+            let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+            if quoted_updated {
+                sqlx::query("UPDATE moments SET quoted_json = ?1 WHERE id = ?2")
+                    .bind(quoted_json)
+                    .bind(existing_id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                // 转发说说的媒体已移入引用卡片内，外层 images_json 同步更新
+                if image_urls.is_empty() && !old_urls.is_empty() {
+                    sqlx::query("UPDATE moments SET images_json = '[]' WHERE id = ?1")
+                        .bind(existing_id)
+                        .execute(&mut *tx)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    sqlx::query(
+                        "UPDATE activities SET images_json = '[]' WHERE target_type = 'moment' AND target_id = ?1",
+                    )
+                    .bind(existing_id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                }
+            }
+            if media_updated {
+                sqlx::query("UPDATE moments SET images_json = ?1 WHERE id = ?2")
+                    .bind(&new_images_json)
+                    .bind(existing_id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                sqlx::query(
+                    "UPDATE activities SET images_json = ?1 WHERE target_type = 'moment' AND target_id = ?2",
+                )
+                .bind(&new_images_json)
+                .bind(existing_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| e.to_string())?;
+            }
+            if text_updated {
+                sqlx::query("UPDATE moments SET content = ?1 WHERE id = ?2")
+                    .bind(text)
+                    .bind(existing_id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                sqlx::query(
+                    "UPDATE activities SET summary = ?1 WHERE target_type = 'moment' AND target_id = ?2",
+                )
+                .bind(text)
+                .bind(existing_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| e.to_string())?;
+            }
+            if time_updated {
+                sqlx::query("UPDATE moments SET created_at = ?1 WHERE id = ?2")
+                    .bind(created_at)
+                    .bind(existing_id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                sqlx::query(
+                    "UPDATE activities SET created_at = ?1 WHERE target_type = 'moment' AND target_id = ?2",
+                )
                 .bind(created_at)
                 .bind(existing_id)
-                .execute(pool)
-                .await;
-            let _ = sqlx::query(
-                "UPDATE activities SET created_at = ?1 WHERE target_type = 'moment' AND target_id = ?2",
-            )
-            .bind(created_at)
-            .bind(existing_id)
-            .execute(pool)
-            .await;
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| e.to_string())?;
+            }
+            tx.commit().await.map_err(|e| e.to_string())?;
         }
         return Ok(None);
     }
@@ -350,43 +364,49 @@ pub async fn create_qzone_diary(
         let old_title_dirty = old_title.contains("发表于") || old_title.contains("编辑于");
         let new_title_clean = !new_title.contains("发表于") && !new_title.contains("编辑于");
         let new_has_video = markdown.contains("<video") && !old_md.contains("<video");
-        if (old_empty && new_has_more)
+        let body_updated = (old_empty && new_has_more)
             || (has_hotlink && !markdown.contains("qpic.cn"))
             || (old_title_dirty && new_title_clean)
-            || new_has_video
-        {
-            let _ = sqlx::query("UPDATE diaries SET markdown = ?1 WHERE id = ?2")
-                .bind(markdown)
-                .bind(existing_id)
-                .execute(pool)
-                .await;
-            let _ = sqlx::query(
-                "UPDATE activities SET title = ?1, summary = ?2 WHERE target_type = 'diary' AND target_id = ?3",
-            )
-            .bind(&new_title)
-            .bind(&new_summary)
-            .bind(existing_id)
-            .execute(pool)
-            .await;
-        }
-        // 修复之前未能解析出正确发布时间（落到同步当天）或标题含时间的日志日期
-        if created_at > 0
+            || new_has_video;
+        let time_updated = created_at > 0
             && old_created_at != created_at
-            && (old_title_dirty || created_at < old_created_at - 3600)
-        {
-            let _ =
+            && (old_title_dirty || created_at < old_created_at - 3600);
+        if body_updated || time_updated {
+            let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+            if body_updated {
+                sqlx::query("UPDATE diaries SET markdown = ?1 WHERE id = ?2")
+                    .bind(markdown)
+                    .bind(existing_id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                sqlx::query(
+                    "UPDATE activities SET title = ?1, summary = ?2 WHERE target_type = 'diary' AND target_id = ?3",
+                )
+                .bind(&new_title)
+                .bind(&new_summary)
+                .bind(existing_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| e.to_string())?;
+            }
+            if time_updated {
                 sqlx::query("UPDATE diaries SET created_at = ?1, updated_at = ?1 WHERE id = ?2")
                     .bind(created_at)
                     .bind(existing_id)
-                    .execute(pool)
-                    .await;
-            let _ = sqlx::query(
-                "UPDATE activities SET created_at = ?1 WHERE target_type = 'diary' AND target_id = ?2",
-            )
-            .bind(created_at)
-            .bind(existing_id)
-            .execute(pool)
-            .await;
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                sqlx::query(
+                    "UPDATE activities SET created_at = ?1 WHERE target_type = 'diary' AND target_id = ?2",
+                )
+                .bind(created_at)
+                .bind(existing_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| e.to_string())?;
+            }
+            tx.commit().await.map_err(|e| e.to_string())?;
         }
         return Ok(None);
     }
@@ -464,55 +484,65 @@ pub async fn create_qzone_album(
             old_images_json.contains("http://") || old_images_json.contains("https://");
         let new_is_local =
             !new_images_json.contains("http://") && !new_images_json.contains("https://");
-        if !image_urls.is_empty()
+        let media_updated = !image_urls.is_empty()
             && new_is_local
             && (has_hotlink
                 || image_urls.len() > old_len
                 || new_vid_cnt > old_vid_cnt
-                || image_urls != old_urls.as_slice())
-        {
-            let mut meta_map: HashMap<String, PhotoMeta> = HashMap::new();
-            for u in image_urls {
-                meta_map.insert(
-                    u.clone(),
-                    PhotoMeta {
-                        description: String::new(),
-                        uploaded_at: created_at,
-                    },
-                );
-            }
-            let photo_meta_json = serde_json::to_string(&meta_map).unwrap_or_else(|_| "{}".into());
-            let _ = sqlx::query(
-                "UPDATE albums SET image_count = ?1, images_json = ?2, photo_meta_json = ?3 WHERE id = ?4",
-            )
-            .bind(image_urls.len() as i64)
-            .bind(&new_images_json)
-            .bind(&photo_meta_json)
-            .bind(existing_id)
-            .execute(pool)
-            .await;
-            let _ = sqlx::query(
-                "UPDATE activities SET images_json = ?1 WHERE target_type = 'album' AND target_id = ?2",
-            )
-            .bind(&new_images_json)
-            .bind(existing_id)
-            .execute(pool)
-            .await;
-        }
+                || image_urls != old_urls.as_slice());
         let desc_trimmed = description.trim();
-        if old_desc.trim().is_empty() && !desc_trimmed.is_empty() {
-            let _ = sqlx::query("UPDATE albums SET description = ?1 WHERE id = ?2")
+        let desc_updated = old_desc.trim().is_empty() && !desc_trimmed.is_empty();
+        if media_updated || desc_updated {
+            let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+            if media_updated {
+                let mut meta_map: HashMap<String, PhotoMeta> = HashMap::new();
+                for u in image_urls {
+                    meta_map.insert(
+                        u.clone(),
+                        PhotoMeta {
+                            description: String::new(),
+                            uploaded_at: created_at,
+                        },
+                    );
+                }
+                let photo_meta_json =
+                    serde_json::to_string(&meta_map).unwrap_or_else(|_| "{}".into());
+                sqlx::query(
+                    "UPDATE albums SET image_count = ?1, images_json = ?2, photo_meta_json = ?3 WHERE id = ?4",
+                )
+                .bind(image_urls.len() as i64)
+                .bind(&new_images_json)
+                .bind(&photo_meta_json)
+                .bind(existing_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| e.to_string())?;
+                sqlx::query(
+                    "UPDATE activities SET images_json = ?1 WHERE target_type = 'album' AND target_id = ?2",
+                )
+                .bind(&new_images_json)
+                .bind(existing_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| e.to_string())?;
+            }
+            if desc_updated {
+                sqlx::query("UPDATE albums SET description = ?1 WHERE id = ?2")
+                    .bind(desc_trimmed)
+                    .bind(existing_id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                sqlx::query(
+                    "UPDATE activities SET summary = ?1 WHERE target_type = 'album' AND target_id = ?2",
+                )
                 .bind(desc_trimmed)
                 .bind(existing_id)
-                .execute(pool)
-                .await;
-            let _ = sqlx::query(
-                "UPDATE activities SET summary = ?1 WHERE target_type = 'album' AND target_id = ?2",
-            )
-            .bind(desc_trimmed)
-            .bind(existing_id)
-            .execute(pool)
-            .await;
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| e.to_string())?;
+            }
+            tx.commit().await.map_err(|e| e.to_string())?;
         }
         return Ok(None);
     }
