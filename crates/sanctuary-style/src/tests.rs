@@ -793,3 +793,87 @@ fn open_style_asset_rejects_symlinked_pack_dir_root() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn v2_manifest_validates_uuidv7_recommended_plugins_and_cascade_layers() {
+    let dir = unique_temp_dir("sanctuary-style-v2-valid");
+    std::fs::create_dir_all(dir.join("styles")).unwrap();
+    std::fs::write(dir.join("styles/theme.css"), b"@layer theme { body{} }").unwrap();
+    std::fs::write(
+        dir.join("manifest.json"),
+        r#"{
+  "manifest_version": 2,
+  "id": "01950f80-1234-7abc-8def-0123456789ab",
+  "api_version": ">=2.0.0",
+  "name": "V2-Theme",
+  "version": "2.0.0",
+  "styles": ["styles/theme.css"],
+  "scripts": [],
+  "recommended_plugins": [
+    { "id": "01950f80-9999-7def-9abc-abcdef012345", "name": "Bilibili Sync", "min_version": "1.0.0" }
+  ],
+  "settings_schema": {
+    "type": "object",
+    "properties": { "accent_blur": { "type": "boolean", "default": true } }
+  }
+}"#,
+    )
+    .unwrap();
+
+    let report = validate_style_pack(&dir);
+    assert!(
+        report.is_valid(),
+        "valid v2 manifest should pass:\n{}",
+        report.format_text()
+    );
+    let manifest = report.manifest.expect("manifest parsed");
+    assert_eq!(manifest.manifest_version, 2);
+    assert_eq!(
+        manifest.id.as_deref(),
+        Some("01950f80-1234-7abc-8def-0123456789ab")
+    );
+    assert_eq!(manifest.recommended_plugins.len(), 1);
+    assert!(manifest.settings_schema.is_some());
+
+    let css = build_theme_override_css(&manifest);
+    assert!(
+        css.starts_with("@layer reset, base, components, plugin, theme, utilities;\n"),
+        "build_theme_override_css must prepend canonical CSS Cascade Layers order"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn v2_manifest_rejects_bad_version_non_uuidv7_and_wasm_files() {
+    let dir = unique_temp_dir("sanctuary-style-v2-invalid");
+    std::fs::create_dir_all(dir.join("styles")).unwrap();
+    std::fs::create_dir_all(dir.join("assets")).unwrap();
+    std::fs::write(dir.join("styles/base.css"), b"body{}").unwrap();
+    std::fs::write(dir.join("assets/sneaky.wasm"), b"\0asm\x01\0\0\0").unwrap();
+    std::fs::write(
+        dir.join("manifest.json"),
+        r#"{
+  "manifest_version": 99,
+  "id": "550e8400-e29b-41d4-a716-446655440000",
+  "name": "Bad-V2",
+  "version": "2.0.0",
+  "styles": ["styles/base.css"],
+  "scripts": [],
+  "recommended_plugins": [
+    { "id": "not-a-uuid", "name": "Bad Plugin" }
+  ]
+}"#,
+    )
+    .unwrap();
+
+    let report = validate_style_pack(&dir);
+    assert!(!report.is_valid());
+    let codes: Vec<&str> = report.errors().map(|e| e.code).collect();
+    assert!(codes.contains(&"UNSUPPORTED_MANIFEST_VERSION"));
+    assert!(codes.contains(&"INVALID_THEME_UUIDV7"));
+    assert!(codes.contains(&"INVALID_RECOMMENDED_PLUGIN_UUIDV7"));
+    assert!(codes.contains(&"DISALLOWED_WASM_IN_STYLE"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

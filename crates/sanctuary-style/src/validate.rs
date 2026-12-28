@@ -8,7 +8,7 @@ use crate::{
     ManifestReadError, StylePackManifest, embedded_fallback_asset_len, has_hidden_segment,
     is_allowed_runtime_asset_path, is_cleanly_absent_on_disk, is_embedded_fallback_asset,
     is_safe_css_background_position, is_safe_css_background_size, is_safe_css_color,
-    is_safe_css_token_name, is_safe_css_value, is_safe_relative_asset_path,
+    is_safe_css_token_name, is_safe_css_value, is_safe_relative_asset_path, is_valid_uuidv7,
     normalize_style_pack_dir_name, open_file_within_pack_dir, read_pack_manifest_safe,
     resolve_style_asset,
 };
@@ -180,6 +180,45 @@ fn scan_static_dir_warnings(pack_dir: &Path, sub_dir: &str, issues: &mut Vec<Val
                     "DISALLOWED_STATIC_ASSET",
                     rel_str,
                     "该文件扩展名或隐藏路径不在 /style-assets/* 白名单内，运行时无法被浏览器直接访问",
+                );
+            }
+        }
+    }
+}
+
+/// `.style` 主题包安全红线：禁止在主题包内携带任何 `.wasm` 二进制文件（与后端插件严格隔离）。
+fn scan_disallowed_wasm_files(pack_dir: &Path, issues: &mut Vec<ValidationIssue>) {
+    let mut stack = vec![pack_dir.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(meta) = std::fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            if meta.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            if path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("wasm"))
+            {
+                let rel_str = path
+                    .strip_prefix(pack_dir)
+                    .map(|p| p.to_string_lossy().replace('\\', "/"))
+                    .unwrap_or_else(|_| path.display().to_string());
+                push_err(
+                    issues,
+                    "DISALLOWED_WASM_IN_STYLE",
+                    rel_str,
+                    "安全红线：.style 样式包严禁包含 .wasm 文件，后端扩展逻辑必须通过独立插件分发",
                 );
             }
         }
@@ -402,7 +441,39 @@ pub fn validate_style_pack(pack_dir: &Path) -> StylePackValidationReport {
         }
     };
 
-    // 1. 元数据校验
+    // 1. 元数据与 v2 身份/推荐插件契约校验
+    if !matches!(manifest.manifest_version, 1 | 2) {
+        push_err(
+            &mut issues,
+            "UNSUPPORTED_MANIFEST_VERSION",
+            "manifest_version",
+            format!(
+                "不支持的 manifest_version={}（仅支持 1 或 2）",
+                manifest.manifest_version
+            ),
+        );
+    }
+    if let Some(ref theme_id) = manifest.id
+        && !is_valid_uuidv7(theme_id)
+    {
+        push_err(
+            &mut issues,
+            "INVALID_THEME_UUIDV7",
+            "id",
+            format!("主题 id `{}` 不是合法的 RFC 9562 UUIDv7 格式", theme_id),
+        );
+    }
+    for (idx, rec) in manifest.recommended_plugins.iter().enumerate() {
+        if !is_valid_uuidv7(&rec.id) {
+            push_err(
+                &mut issues,
+                "INVALID_RECOMMENDED_PLUGIN_UUIDV7",
+                format!("recommended_plugins[{}].id", idx),
+                format!("推荐插件 id `{}` 不是合法的 RFC 9562 UUIDv7 格式", rec.id),
+            );
+        }
+    }
+
     let trimmed_name = manifest.name.trim();
     if trimmed_name.is_empty() {
         push_err(&mut issues, "EMPTY_NAME", "name", "manifest.name 不能为空");
@@ -637,9 +708,10 @@ pub fn validate_style_pack(pack_dir: &Path) -> StylePackValidationReport {
         }
     }
 
-    // 6. 静态资源目录白名单扫描
+    // 6. 静态资源目录白名单与 .wasm 安全红线扫描
     scan_static_dir_warnings(pack_dir, "backgrounds", &mut issues);
     scan_static_dir_warnings(pack_dir, "assets", &mut issues);
+    scan_disallowed_wasm_files(pack_dir, &mut issues);
 
     StylePackValidationReport {
         pack_dir: pack_buf,

@@ -8,4 +8,5 @@
 pub use sanctuary_style::minify;
 
 pub mod page;
+pub mod runtime;
 pub mod style_pack;

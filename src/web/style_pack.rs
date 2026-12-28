@@ -6,12 +6,12 @@
 use std::{path::PathBuf, sync::OnceLock};
 
 pub use sanctuary_style::{
-    DEFAULT_STYLE_PACK, LoadedStylePack, STYLES_DIR, StyleAccessibilityConfig,
+    DEFAULT_STYLE_PACK, LoadedStylePack, RecommendedPlugin, STYLES_DIR, StyleAccessibilityConfig,
     StyleBackgroundConfig, StyleEffectsConfig, StyleMotionConfig, StylePackManifest,
     StylePackValidationReport, ValidationIssue, ValidationSeverity, build_background_override_css,
     build_theme_override_css, is_allowed_runtime_asset_path, is_safe_css_background_position,
     is_safe_css_background_size, is_safe_css_color, is_safe_css_token_name, is_safe_css_value,
-    is_safe_relative_asset_path, normalize_style_pack_dir_name, open_style_asset,
+    is_safe_relative_asset_path, is_valid_uuidv7, normalize_style_pack_dir_name, open_style_asset,
     resolve_style_asset, scaffold_minimal_style_pack, validate_style_pack,
 };
 

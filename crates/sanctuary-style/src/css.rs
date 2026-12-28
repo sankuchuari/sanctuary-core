@@ -477,8 +477,12 @@ pub fn build_background_override_css(bg: &StyleBackgroundConfig) -> String {
 }
 
 /// 根据完整 `manifest.json`（含 `background`、`motion`、`accessibility` 与 `tokens`）生成声明式 CSS 覆盖规则。
+///
+/// 始终在顶部声明标准 CSS Cascade Layers 层级顺序（`@layer reset, base, components, plugin, theme, utilities;`），
+/// 确保主题包与插件样式按确定优先级生效，避免 `!important` 覆盖冲突。
 pub fn build_theme_override_css(manifest: &StylePackManifest) -> String {
-    let mut out = build_background_override_css(&manifest.background);
+    let mut out = String::from("@layer reset, base, components, plugin, theme, utilities;\n");
+    out.push_str(&build_background_override_css(&manifest.background));
 
     let mut root_vars = String::new();
     let scale = manifest.motion.duration_scale.clamp(0.25, 3.0);

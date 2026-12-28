@@ -10,9 +10,53 @@ pub const STYLES_DIR: &str = "styles";
 /// 默认内置样式组件包名称（对应目录 `styles/Material-Design-3.style/`）。
 pub const DEFAULT_STYLE_PACK: &str = "Material-Design-3";
 
+/// 推荐搭配的插件声明（`.style` v2 清单扩展）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecommendedPlugin {
+    /// 推荐插件的全球唯一 UUIDv7 标识符。
+    pub id: String,
+    /// 插件展示名称（可选，便于 UI 展示）。
+    #[serde(default)]
+    pub name: String,
+    /// 最低兼容版本要求（可选 SemVer 约束）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_version: Option<String>,
+}
+
+/// 校验字符串是否为合法的 RFC 9562 UUIDv7 标准 36 位带连字符格式（`xxxxxxxx-xxxx-7xxx-[89ab]xxx-xxxxxxxxxxxx`）。
+pub fn is_valid_uuidv7(raw: &str) -> bool {
+    let s = raw.trim();
+    if s.len() != 36 {
+        return false;
+    }
+    let bytes = s.as_bytes();
+    for (idx, &b) in bytes.iter().enumerate() {
+        if matches!(idx, 8 | 13 | 18 | 23) {
+            if b != b'-' {
+                return false;
+            }
+        } else if !b.is_ascii_hexdigit() {
+            return false;
+        }
+    }
+    if bytes[14] != b'7' {
+        return false;
+    }
+    matches!(bytes[19], b'8' | b'9' | b'a' | b'b' | b'A' | b'B')
+}
+
 /// 样式包清单（`manifest.json`）结构定义。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StylePackManifest {
+    /// 清单规范版本（默认 `1`，v2 主题可声明为 `2`；完全向后兼容 v1）。
+    #[serde(default = "default_manifest_version")]
+    pub manifest_version: u32,
+    /// 主题包全球唯一 UUIDv7 标识符（v2 可选，填写时强制校验 UUIDv7 格式）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// 兼容的宿主主题契约 API 版本范围（例如 `">=2.0.0"`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_version: Option<String>,
     /// 样式包标识名称（与 `<name>.style` 目录名对应）。
     #[serde(default = "default_pack_name")]
     pub name: String,
@@ -49,6 +93,12 @@ pub struct StylePackManifest {
     /// 声明式 CSS 自定义属性覆写表（键需为 `--*`，例如 `--sc-nav-height`、`--brand-hue`）。
     #[serde(default)]
     pub tokens: BTreeMap<String, String>,
+    /// 推荐搭配的插件列表（v2 扩展，所有项的 `id` 必须为合法 UUIDv7）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recommended_plugins: Vec<RecommendedPlugin>,
+    /// 主题自定义配置项 JSON Schema（v2 扩展，供宿主自动渲染主题设置面板）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings_schema: Option<serde_json::Value>,
 }
 
 /// 网页背景图与动效叠加配置。
@@ -118,6 +168,9 @@ pub struct StyleAccessibilityConfig {
     pub respect_reduced_motion: bool,
 }
 
+fn default_manifest_version() -> u32 {
+    1
+}
 fn default_pack_name() -> String {
     DEFAULT_STYLE_PACK.to_string()
 }
@@ -215,6 +268,9 @@ impl Default for StyleAccessibilityConfig {
 impl Default for StylePackManifest {
     fn default() -> Self {
         serde_json::from_str(EMBEDDED_MANIFEST_JSON).unwrap_or_else(|_| Self {
+            manifest_version: default_manifest_version(),
+            id: None,
+            api_version: None,
             name: default_pack_name(),
             display_name: default_display_name(),
             version: default_version(),
@@ -227,6 +283,8 @@ impl Default for StylePackManifest {
             motion: StyleMotionConfig::default(),
             accessibility: StyleAccessibilityConfig::default(),
             tokens: BTreeMap::new(),
+            recommended_plugins: Vec::new(),
+            settings_schema: None,
         })
     }
 }

@@ -253,6 +253,7 @@ pub(super) fn m3_shell_with_context(
     };
     let (shell_css_hash, _) = shell_css_asset();
     let (shell_js_hash, _) = shell_js_asset();
+    let (runtime_js_hash, _) = crate::web::runtime::runtime_js_asset();
     let site_origin = crate::config::site_origin();
     let full_url = if site_origin.is_empty() {
         canonical_path.to_string()
@@ -321,6 +322,7 @@ pub(super) fn m3_shell_with_context(
 <head>
 <meta charset="UTF-8">
 <link rel="stylesheet" href="/static/shell-css/{shell_css_hash}.css">
+<link rel="preload" href="/static/runtime/{runtime_js_hash}.js" as="script">
 <link rel="preload" href="/static/shell-js/{shell_js_hash}.js" as="script">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content">
 <link rel="icon" href="/favicon.ico" sizes="48x48" type="image/x-icon">
@@ -368,7 +370,7 @@ pub(super) fn m3_shell_with_context(
   <div id="sanctuaryCursorDot" aria-hidden="true"></div>
   <div id="sanctuaryCursorRing" aria-hidden="true"></div>
   <div class="container" data-sc-container>
-    <header class="top-bar" data-sc-nav="topbar">
+    <header class="top-bar" data-sc-nav="topbar" data-sc-region="header">
       <div class="top-left-group">
         <a href="/" class="blog-title">{blog_title}</a>
         <span id="stdClock" class="top-clock" title="标准授时中心校准 · 本地时区">--:--:--</span>
@@ -444,12 +446,13 @@ pub(super) fn m3_shell_with_context(
       </div>
     </header>
 
-    <main id="pjaxMain">{body_html}</main>
+    <main id="pjaxMain" data-sc-region="main">{body_html}</main>
   </div>
 
   <div id="sanctuaryToastHost" class="sc-toast-host" data-sc-toast-host aria-live="polite" aria-atomic="true"></div>
 
   <script defer src="https://cdn.jsdelivr.net/npm/@twemoji/api@15.1.0/dist/twemoji.min.js" crossorigin="anonymous"></script>
+  <script defer src="/static/runtime/{runtime_js_hash}.js"></script>
   <script defer src="/static/shell-js/{shell_js_hash}.js"></script>
 </body>
 </html>"#
@@ -910,6 +913,9 @@ mod tests {
             "<body data-sc-route=\"default\" data-sc-layout=\"default\">",
             "data-sc-container",
             "data-sc-nav=\"topbar\"",
+            "data-sc-region=\"header\"",
+            "data-sc-region=\"main\"",
+            "/static/runtime/",
             "data-sc-player=\"music\"",
             "data-sc-player-controls",
             "data-sc-player-play",

@@ -259,6 +259,14 @@ async fn ssr_pages_security_headers_and_dom_contract_e2e() {
             "GET {path} 缺少 data-sc-nav=\"topbar\""
         );
         assert!(
+            html.contains("data-sc-region=\"header\""),
+            "GET {path} 缺少 data-sc-region=\"header\""
+        );
+        assert!(
+            html.contains("data-sc-region=\"main\""),
+            "GET {path} 缺少 data-sc-region=\"main\""
+        );
+        assert!(
             html.contains("data-sc-toast-host"),
             "GET {path} 缺少 data-sc-toast-host"
         );
@@ -775,6 +783,32 @@ async fn static_assets_etag_seo_and_security_rejection_e2e() {
     )
     .await;
     assert_eq!(js_304.status, 304);
+
+    // 宿主内置 runtime.js 强缓存、内容校验与 ETag 304 协商
+    let (runtime_hash, _) = sanctuary_core::web::runtime::runtime_js_asset();
+    let runtime_path = format!("/static/runtime/{runtime_hash}.js");
+    let runtime_resp = send_http(&server, "GET", &runtime_path, &[], &[]).await;
+    assert_eq!(runtime_resp.status, 200);
+    assert!(runtime_resp.text().contains("SanctuaryTheme"));
+    assert!(
+        runtime_resp
+            .header("cache-control")
+            .unwrap_or("")
+            .contains("immutable")
+    );
+    let runtime_etag = runtime_resp
+        .header("etag")
+        .expect("runtime js 应返回 ETag")
+        .to_string();
+    let runtime_304 = send_http(
+        &server,
+        "GET",
+        &runtime_path,
+        &[("If-None-Match", &runtime_etag)],
+        &[],
+    )
+    .await;
+    assert_eq!(runtime_304.status, 304);
 
     // 3. 安全拒绝边界：style-assets 白名单、owner_source 拒绝 .toml、zone_source 类型白名单、ext_img SSRF 防护
     assert_eq!(

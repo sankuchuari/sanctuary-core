@@ -34,8 +34,9 @@ pub(crate) use fs_safe::{
 pub use loader::{LoadedStylePack, load_style_pack};
 pub(crate) use loader::{embedded_fallback_asset_len, is_embedded_fallback_asset};
 pub use manifest::{
-    DEFAULT_STYLE_PACK, STYLES_DIR, StyleAccessibilityConfig, StyleBackgroundConfig,
-    StyleEffectsConfig, StyleMotionConfig, StylePackManifest,
+    DEFAULT_STYLE_PACK, RecommendedPlugin, STYLES_DIR, StyleAccessibilityConfig,
+    StyleBackgroundConfig, StyleEffectsConfig, StyleMotionConfig, StylePackManifest,
+    is_valid_uuidv7,
 };
 pub use scaffold::scaffold_minimal_style_pack;
 pub use validate::{

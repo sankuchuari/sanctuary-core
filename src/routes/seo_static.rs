@@ -455,6 +455,38 @@ pub(crate) async fn serve_shell_js(Path(req_hash): Path<String>, headers: Header
         .unwrap()
 }
 
+pub(crate) async fn serve_runtime_js(Path(req_hash): Path<String>, headers: HeaderMap) -> Response {
+    let (hash, js) = crate::web::runtime::runtime_js_asset();
+    let etag = format!("\"runtime-{}\"", hash);
+    if let Some(inm) = headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        && (inm.trim() == "*" || inm.split(',').any(|t| t.trim() == etag))
+    {
+        return Response::builder()
+            .status(StatusCode::NOT_MODIFIED)
+            .header(header::ETAG, &etag)
+            .header(header::CACHE_CONTROL, "public, max-age=31536000, immutable")
+            .body(Body::empty())
+            .unwrap();
+    }
+    let clean_hash = req_hash.strip_suffix(".js").unwrap_or(&req_hash);
+    let cache_ctrl = if clean_hash == hash {
+        "public, max-age=31536000, immutable"
+    } else {
+        "public, max-age=300"
+    };
+    Response::builder()
+        .header(
+            header::CONTENT_TYPE,
+            "application/javascript; charset=utf-8",
+        )
+        .header(header::ETAG, &etag)
+        .header(header::CACHE_CONTROL, cache_ctrl)
+        .body(Body::from(js))
+        .unwrap()
+}
+
 async fn ensure_optimized_owner_avatar(src_path: PathBuf) -> PathBuf {
     let Ok(src_meta) = fs::metadata(&src_path).await else {
         return src_path;

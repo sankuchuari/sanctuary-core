@@ -14,6 +14,10 @@
   - 新增 `src/plugin/ingest.rs`：将 `QuotedTweet` 泛化为平台无关的 `QuoteCard`，定义标准 `MomentInput` / `MomentOp` / `MomentBatch` 契约与宿主 `ContentSink` 入库服务（强制锁定 `source = plugin_id`、校验 `IngestRegistry` 权限、基于 `UNIQUE(source, external_id)` 事务幂等 `upsert`、删除对账半数熔断保护）；
   - 新增 `src/plugin/manifest.rs`：定义 `PluginManifest` 清单结构、严格 UUIDv7 身份校验（`id` / `build_uuid` / `requires_plugins[].id`）、SemVer 兼容匹配，以及四步归并筛选器（同 ID `author` 防抄袭绑定、版本与 `build_uuid` 择优、严格/宽松跨 ID 同名冲突策略、依赖拓扑排序与环检测）；
   - 新增 `src/plugin/registry.rs` 与 `src/routes/plugin.rs`：落地 `RegistryTree`（`设置 -> 插件配置` 动态节点挂载）、`TaskRegistry`、`IngestRegistry`、独立配置存储 `PluginConfigStore`（`config/plugins/<plugin_id>.json` 防路径穿越）及博主鉴权 API（`GET /api/owner/registry/tree`、`GET /api/owner/plugins/tasks`、`GET/PUT /api/owner/plugins/{plugin_id}/config`）。
+- **M3 页面与主题架构 v2 底座（`PAGE_CUSTOMIZATION_V2`）**：
+  - 扩展 `sanctuary-style`（`StylePackManifest` 与 `validate_style_pack`）以 100% 向后兼容 v1 的方式支持 `.style` v2 清单字段（`manifest_version`、`id` UUIDv7、`api_version`、`recommended_plugins` UUIDv7 强制校验、`settings_schema`），新增 `.style` 安全红线校验（禁止主题包携带任何 `.wasm` 二进制文件，错误码 `DISALLOWED_WASM_IN_STYLE`）；
+  - 在 `build_theme_override_css` 顶部统一声明 CSS Cascade Layers 层级顺序（`@layer reset, base, components, plugin, theme, utilities;`）；
+  - 新增宿主内置运行时 `src/web/runtime.rs` 及强缓存路由 `GET /static/runtime/{file}`（支持 ETag 304），提供 `window.SanctuaryTheme.register({ mount, unmount, onRouteChange, onThemeModeChange })` 生命周期注册、`AbortController` 路由级资源清理、`data-sc-action` 事件委托与主题模式变更观察，并在 `src/web/page/shell.rs` 注入 `runtime.js` 与语义区域属性 `data-sc-region="header"` / `data-sc-region="main"`。
 
 ### Changed
 - **进入 `v2.0.0-alpha.1` 开发周期（M0 依赖基线升级）**：

@@ -424,6 +424,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/favicon-96.png", get(seo_static::serve_favicon_png))
         .route("/static/shell-css/{file}", get(seo_static::serve_shell_css))
         .route("/static/shell-js/{file}", get(seo_static::serve_shell_js))
+        .route("/static/runtime/{file}", get(seo_static::serve_runtime_js))
         .route("/style-assets/{*path}", get(seo_static::serve_style_asset))
         .route("/sitemap.xml", get(seo_static::serve_sitemap_xml))
         .route("/robots.txt", get(seo_static::serve_robots_txt))
