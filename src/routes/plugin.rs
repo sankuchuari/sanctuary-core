@@ -49,6 +49,28 @@ pub(crate) async fn api_owner_plugin_tasks(
     )
 }
 
+/// `GET /api/owner/plugins/status` — 获取已加载与被门禁隔离的插件状态报告。
+pub(crate) async fn api_owner_plugin_status(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    if !verify_web_owner(&state, &headers).await {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({"ok": false, "error": "仅博主可查看插件加载状态"})),
+        );
+    }
+    let report = state.plugins.snapshot_load_report();
+    (
+        StatusCode::OK,
+        Json(serde_json::json!({
+            "ok": true,
+            "loaded": report.loaded,
+            "rejected": report.rejected
+        })),
+    )
+}
+
 /// `GET /api/owner/plugins/{plugin_id}/config` — 读取 `config/plugins/<plugin_id>.json`。
 pub(crate) async fn api_owner_get_plugin_config(
     State(state): State<AppState>,

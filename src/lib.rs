@@ -521,6 +521,20 @@ where
 
     let plugins = plugin::PluginRuntime::default();
     plugins.register_builtin_defaults();
+    let plugin_report = plugin::scan_and_load_plugins_dir(
+        std::path::Path::new("plugins"),
+        env!("CARGO_PKG_VERSION"),
+        plugin::NameConflictPolicy::Strict,
+        &plugins,
+    );
+    if !plugin_report.loaded.is_empty() || !plugin_report.rejected.is_empty() {
+        logger::info(format!(
+            "[Plugin] 启动扫描完成：已加载 {} 个插件，隔离 {} 个异常插件",
+            plugin_report.loaded.len(),
+            plugin_report.rejected.len()
+        ));
+    }
+    plugins.set_load_report(plugin_report);
     let state = AppState {
         pool: pool.clone(),
         read_pool: read_pool.clone(),

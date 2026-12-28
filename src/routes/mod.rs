@@ -372,6 +372,10 @@ pub fn build_router(state: AppState) -> Router {
             get(plugin::api_owner_plugin_tasks),
         )
         .route(
+            "/api/owner/plugins/status",
+            get(plugin::api_owner_plugin_status),
+        )
+        .route(
             "/api/owner/plugins/{plugin_id}/config",
             get(plugin::api_owner_get_plugin_config).put(plugin::api_owner_put_plugin_config),
         )

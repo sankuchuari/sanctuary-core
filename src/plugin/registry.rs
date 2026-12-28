@@ -337,6 +337,7 @@ struct PluginRuntimeInner {
     tree: RegistryTree,
     tasks: TaskRegistry,
     ingest: IngestRegistry,
+    load_report: super::loader::PluginLoadReport,
 }
 
 impl PluginRuntime {
@@ -424,6 +425,19 @@ impl PluginRuntime {
             .read()
             .map(|g| g.ingest.can_ingest(plugin_id, kind))
             .unwrap_or(false)
+    }
+
+    pub fn set_load_report(&self, report: super::loader::PluginLoadReport) {
+        if let Ok(mut guard) = self.inner.write() {
+            guard.load_report = report;
+        }
+    }
+
+    pub fn snapshot_load_report(&self) -> super::loader::PluginLoadReport {
+        self.inner
+            .read()
+            .map(|g| g.load_report.clone())
+            .unwrap_or_default()
     }
 }
 

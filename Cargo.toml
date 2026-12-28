@@ -15,7 +15,7 @@ keywords = ["blog", "axum", "sqlite", "ssr", "self-hosted"]
 categories = ["web-programming::http-server"]
 
 [features]
-default = ["gui", "live", "music", "sync"]
+default = ["gui", "live", "music", "sync", "wasm-plugins"]
 # 原生 Material 3 桌面 GUI（OpenWrt / 无头服务器构建时关闭以移除 eframe/egui 及 X11/Wayland/OpenGL 依赖）
 gui = ["dep:eframe", "dep:egui"]
 # 低延迟实时直播引擎（WebRTC WHEP / RTMP 1.0 / SRT v5 / HTTP-FLV / LL-HLS / WS-fMP4；关闭后移除 sanctuary-live 与 webrtc 依赖）
@@ -24,6 +24,8 @@ live = ["dep:sanctuary-live"]
 music = ["dep:ncmdump"]
 # 外部平台内容同步插件（X / QQ 空间）、全局补漏重扫与内置无头 Chromium 管理
 sync = []
+# WebAssembly Component Model 插件运行时（wasmtime + WIT；无头极简构建可关闭以大幅缩减二进制体积）
+wasm-plugins = ["dep:wasmtime"]
 
 [dependencies]
 sanctuary-plugin-sdk = { path = "crates/sanctuary-plugin-sdk" }
@@ -46,6 +48,8 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 tower-http = { version = "0.7", features = ["compression-br", "compression-gzip"] }
 tokio-stream = "0.1"
 bytes = "1"
+sha2 = "0.10"
+wasmtime = { version = "52", default-features = false, features = ["cranelift", "component-model", "runtime", "std"], optional = true }
 eframe = { version = "0.29", optional = true }
 egui = { version = "0.29", optional = true }
 

@@ -221,6 +221,12 @@ pub struct PluginManifest {
     /// 声明申请的宿主能力权限（如 `http-client`、`cdp-browser`、`media-ingest`、`kv-state`、`content-sink`）。
     #[serde(default)]
     pub permissions: Vec<String>,
+    /// `http-client` 允许访问的域名白名单（支持精确域名或 `*.example.com`）。
+    #[serde(default)]
+    pub allowed_domains: Vec<String>,
+    /// 可选 `plugin.wasm` 的预期 SHA-256 十六进制摘要（用于二级完整性门禁校验）。
+    #[serde(default)]
+    pub sha256: Option<String>,
     /// 声明注册的后台事务。
     #[serde(default)]
     pub tasks: Vec<PluginTaskSpec>,
@@ -495,6 +501,8 @@ mod tests {
             requires_plugins: vec![],
             ingest_types: vec!["moment".to_string()],
             permissions: vec!["kv-state".to_string(), "content-sink".to_string()],
+            allowed_domains: vec![],
+            sha256: None,
             tasks: vec![],
             config_schema: None,
         }
