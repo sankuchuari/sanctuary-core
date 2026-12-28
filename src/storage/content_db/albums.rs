@@ -1,10 +1,10 @@
 //! 相册（Albums）创建、照片增删、单图描述与回收站管理。
 
 use super::{
-    activities::record_activity,
+    activities::record_activity_in_tx,
     cleanup_local_media_urls,
     models::{AlbumRecord, AlbumSyncItem, PhotoMeta},
-    new_uid, now_secs, save_base64_images, write_empty_comments_json,
+    new_uid, now_secs, save_base64_images,
 };
 use crate::config::ZONE_SOURCE_DIR;
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
@@ -12,7 +12,7 @@ use sqlx::SqlitePool;
 use std::{collections::HashMap, path::PathBuf};
 use tokio::fs;
 
-/// 创建相册：自动在 zone_source/image/{ts} 创建目录、保存照片及 comments.json
+/// 创建相册：仅在包含照片时在 `zone_source/image/{ts_dir}` 保存媒体文件，不再写入 `comments.json`。
 pub async fn create_album(
     pool: &SqlitePool,
     album_name: &str,
@@ -25,12 +25,14 @@ pub async fn create_album(
     }
     let ts = now_secs();
     let ts_dir = new_uid();
-    let dir = PathBuf::from(ZONE_SOURCE_DIR).join("image").join(&ts_dir);
-    fs::create_dir_all(&dir).await.map_err(|e| e.to_string())?;
-    write_empty_comments_json(&dir).await?;
-
     let url_prefix = format!("/{}/image/{}", ZONE_SOURCE_DIR, ts_dir);
-    let image_urls = save_base64_images(&dir, &url_prefix, images_b64).await?;
+    let image_urls = if images_b64.is_empty() {
+        Vec::new()
+    } else {
+        let dir = PathBuf::from(ZONE_SOURCE_DIR).join("image").join(&ts_dir);
+        fs::create_dir_all(&dir).await.map_err(|e| e.to_string())?;
+        save_base64_images(&dir, &url_prefix, images_b64).await?
+    };
     let image_count = image_urls.len() as i64;
     let images_json = serde_json::to_string(&image_urls).unwrap_or_else(|_| "[]".into());
     let mut meta_map: HashMap<String, PhotoMeta> = HashMap::new();
@@ -44,24 +46,23 @@ pub async fn create_album(
         );
     }
     let photo_meta_json = serde_json::to_string(&meta_map).unwrap_or_else(|_| "{}".into());
-    let comments_json_url = format!("{}/comments.json", url_prefix);
 
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
     let res = sqlx::query(
         "INSERT INTO albums (album_name, description, ts_dir, album_url, image_count, images_json, photo_meta_json, likes, comments_json_url, created_at, last_upload_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, ?9, ?9)",
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, '', ?8, ?8)",
     )
-        .bind(name)
-        .bind(description.trim())
-        .bind(&ts_dir)
-        .bind(&url_prefix)
-        .bind(image_count)
-        .bind(&images_json)
-        .bind(&photo_meta_json)
-        .bind(&comments_json_url)
-        .bind(ts)
-        .execute(pool)
-        .await
-        .map_err(|e| e.to_string())?;
+    .bind(name)
+    .bind(description.trim())
+    .bind(&ts_dir)
+    .bind(&url_prefix)
+    .bind(image_count)
+    .bind(&images_json)
+    .bind(&photo_meta_json)
+    .bind(ts)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| e.to_string())?;
 
     let id = res.last_insert_rowid();
     let summary = if description.trim().is_empty() {
@@ -69,8 +70,8 @@ pub async fn create_album(
     } else {
         description.trim().to_string()
     };
-    record_activity(
-        pool,
+    record_activity_in_tx(
+        &mut tx,
         "album_create",
         "album",
         id,
@@ -79,7 +80,8 @@ pub async fn create_album(
         &images_json,
         ts,
     )
-    .await;
+    .await?;
+    tx.commit().await.map_err(|e| e.to_string())?;
     Ok(id)
 }
 
@@ -344,21 +346,22 @@ pub async fn append_album_images(
     let new_json = serde_json::to_string(&existing_urls).unwrap_or_else(|_| "[]".into());
     let new_meta_json = serde_json::to_string(&meta_map).unwrap_or_else(|_| "{}".into());
 
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
     sqlx::query(
         "UPDATE albums SET image_count = ?1, images_json = ?2, photo_meta_json = ?3, last_upload_at = ?4 WHERE id = ?5",
     )
-        .bind(new_count)
-        .bind(&new_json)
-        .bind(&new_meta_json)
-        .bind(now)
-        .bind(album_id)
-        .execute(pool)
-        .await
-        .map_err(|e| e.to_string())?;
+    .bind(new_count)
+    .bind(&new_json)
+    .bind(&new_meta_json)
+    .bind(now)
+    .bind(album_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| e.to_string())?;
 
     let added_json = serde_json::to_string(&added_urls).unwrap_or_else(|_| "[]".into());
-    record_activity(
-        pool,
+    record_activity_in_tx(
+        &mut tx,
         "album_append",
         "album",
         album_id,
@@ -371,7 +374,8 @@ pub async fn append_album_images(
         &added_json,
         now,
     )
-    .await;
+    .await?;
+    tx.commit().await.map_err(|e| e.to_string())?;
 
     Ok(new_count)
 }

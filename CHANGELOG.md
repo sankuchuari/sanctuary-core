@@ -4,11 +4,21 @@
 
 ## [Unreleased]
 
+### Added
+- **M1 存储层演进（`STORAGE_V2`）**：
+  - 引入基于 `sqlx::migrate!` 的版本化数据库迁移体系（`migrations/user/`、`migrations/content/`），启动时在检测到待执行迁移且存量数据库非空时自动执行 `VACUUM INTO` 迁移前热备份；生产环境与测试套件共用同一套迁移脚本；
+  - 新增 `DbPools` SQLite 读写分离连接池（单连接串行写池 + 多连接 `read_only` 只读池），接入 `AppState` 及搜索、站点地图、说说列表等只读路径，并统一启用 `PRAGMA foreign_keys = ON`；
+  - 新增插件命名空间隔离键值存储表 `plugin_kv(plugin_id, key, value, updated_at)` 与 CRUD 接口（`get_plugin_kv` / `set_plugin_kv` / `delete_plugin_kv` / `list_plugin_kv`）；
+  - 新增基于 SQLite FTS5 `trigram` 分词器的全文检索虚拟表（`moments_fts`、`diaries_fts`）与增删改自动同步触发器，提供 `content_db::search_content` 及公开接口 `GET /api/search?q=...&limit=...`。
+
 ### Changed
 - **进入 `v2.0.0-alpha.1` 开发周期（M0 依赖基线升级）**：
   - 将工作区各 Crate 与 Windows 安装器版本号统一切换为 `2.0.0-alpha.1`；
-  - 将 `sqlx` 升级至 `0.9`（清理点赞同步中的动态 SQL 拼接，改为静态语句）；
+  - 将 `sqlx` 升级至 `0.9`（启用 `migrate` 特性，清理点赞同步中的动态 SQL 拼接，改为静态语句）；
   - 将 `axum` 升级至 `0.8`、`axum-server` 升级至 `0.8`（路由路径参数全面迁移为 `/{param}` 与 `/{*path}`、移除自定义 extractor 的 `#[axum::async_trait]`、适配 WebSocket `Utf8Bytes`/`Bytes` 消息类型与 `from_tcp_rustls` 的 `Result` 返回值）。
+- **内容存储单一事实源与一致性加固（M1）**：
+  - 停止向磁盘冗余双写 `content.txt`、`content.md` 与 `comments.json`，说说正文直接存入 `moments.content`（启动时自动回填 v1.3 存量 `content.txt` 并保留读回退兼容），`zone_source/` 仅保留二进制媒体文件；
+  - 将 `moments`、`diaries`、`albums` 的同步去重唯一索引收紧为复合键 `UNIQUE(source, external_id)`，并将内容表与 `activities` 联动写入统一纳入 SQLite 事务。
 
 ## [1.3.0] - 2026-12-27
 

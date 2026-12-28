@@ -68,147 +68,28 @@ impl HttpResp {
 
 async fn init_test_user_pool() -> SqlitePool {
     let pool = SqlitePoolOptions::new()
-        .max_connections(4)
+        .max_connections(1)
         .connect("sqlite::memory:")
         .await
         .expect("connect in-memory users db failed");
 
-    sqlx::query(
-        r#"
-        CREATE TABLE users (
-            id TEXT PRIMARY KEY,
-            username TEXT NOT NULL UNIQUE,
-            password TEXT NOT NULL,
-            avatar_url TEXT NOT NULL DEFAULT '',
-            muted_until INTEGER NOT NULL DEFAULT 0,
-            x_uid TEXT NOT NULL DEFAULT '',
-            x_handle TEXT NOT NULL DEFAULT ''
-        );
-        CREATE TABLE sessions (
-            token TEXT PRIMARY KEY,
-            user_id TEXT NOT NULL
-        );
-        CREATE TABLE guestbook (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id TEXT NOT NULL,
-            username TEXT NOT NULL,
-            avatar_url TEXT NOT NULL DEFAULT '',
-            content TEXT NOT NULL,
-            is_pinned INTEGER NOT NULL DEFAULT 1,
-            created_at INTEGER NOT NULL
-        );
-        "#,
-    )
-    .execute(&pool)
-    .await
-    .expect("init users schema failed");
+    sanctuary_core::db::run_user_migrations(&pool)
+        .await
+        .expect("run user migrations failed");
 
     pool
 }
 
 async fn init_test_content_pool() -> SqlitePool {
     let pool = SqlitePoolOptions::new()
-        .max_connections(4)
+        .max_connections(1)
         .connect("sqlite::memory:")
         .await
         .expect("connect in-memory content db failed");
 
-    sqlx::query(
-        r#"
-        CREATE TABLE moments (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            ts_dir TEXT NOT NULL,
-            txt_url TEXT NOT NULL,
-            images_json TEXT NOT NULL DEFAULT '[]',
-            likes INTEGER NOT NULL DEFAULT 0,
-            comments_json_url TEXT NOT NULL,
-            created_at INTEGER NOT NULL,
-            updated_at INTEGER,
-            source TEXT NOT NULL DEFAULT '',
-            external_id TEXT NOT NULL DEFAULT '',
-            quoted_json TEXT NOT NULL DEFAULT ''
-        );
-        CREATE TABLE diaries (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            markdown TEXT NOT NULL DEFAULT '',
-            ts_dir TEXT NOT NULL,
-            md_url TEXT NOT NULL,
-            likes INTEGER NOT NULL DEFAULT 0,
-            comments_json_url TEXT NOT NULL,
-            created_at INTEGER NOT NULL,
-            updated_at INTEGER NOT NULL DEFAULT 0,
-            source TEXT NOT NULL DEFAULT '',
-            external_id TEXT NOT NULL DEFAULT ''
-        );
-        CREATE TABLE albums (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            album_name TEXT NOT NULL,
-            description TEXT NOT NULL DEFAULT '',
-            ts_dir TEXT NOT NULL,
-            album_url TEXT NOT NULL,
-            image_count INTEGER NOT NULL DEFAULT 0,
-            images_json TEXT NOT NULL DEFAULT '[]',
-            photo_meta_json TEXT NOT NULL DEFAULT '{}',
-            likes INTEGER NOT NULL DEFAULT 0,
-            comments_json_url TEXT NOT NULL,
-            created_at INTEGER NOT NULL,
-            last_upload_at INTEGER NOT NULL DEFAULT 0,
-            deleted_at INTEGER,
-            source TEXT NOT NULL DEFAULT '',
-            external_id TEXT NOT NULL DEFAULT ''
-        );
-        CREATE TABLE comments (
-            comment_uid TEXT PRIMARY KEY,
-            target_type TEXT NOT NULL,
-            target_id INTEGER NOT NULL,
-            user_id TEXT NOT NULL DEFAULT '',
-            username TEXT NOT NULL,
-            avatar_url TEXT NOT NULL DEFAULT '',
-            content TEXT NOT NULL,
-            created_at INTEGER NOT NULL,
-            parent_id TEXT,
-            reply_to TEXT
-        );
-        CREATE TABLE activities (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            kind TEXT NOT NULL,
-            target_type TEXT NOT NULL,
-            target_id INTEGER NOT NULL,
-            title TEXT NOT NULL DEFAULT '',
-            summary TEXT NOT NULL DEFAULT '',
-            images_json TEXT NOT NULL DEFAULT '[]',
-            created_at INTEGER NOT NULL,
-            updated_at INTEGER,
-            views INTEGER NOT NULL DEFAULT 0
-        );
-        CREATE TABLE likes (
-            user_id TEXT NOT NULL,
-            username TEXT NOT NULL DEFAULT '',
-            target_type TEXT NOT NULL,
-            target_id INTEGER NOT NULL,
-            PRIMARY KEY (user_id, target_type, target_id)
-        );
-        CREATE TABLE sync_state (
-            key TEXT PRIMARY KEY,
-            value TEXT NOT NULL DEFAULT ''
-        );
-        CREATE TABLE ama_questions (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id TEXT NOT NULL DEFAULT '',
-            question TEXT NOT NULL,
-            answer TEXT NOT NULL DEFAULT '',
-            card_style TEXT NOT NULL DEFAULT 'default',
-            avatar_bg TEXT NOT NULL DEFAULT '#7C6FE6',
-            views INTEGER NOT NULL DEFAULT 0,
-            likes INTEGER NOT NULL DEFAULT 0,
-            created_at INTEGER NOT NULL,
-            answered_at INTEGER NOT NULL DEFAULT 0
-        );
-        "#,
-    )
-    .execute(&pool)
-    .await
-    .expect("init content schema failed");
+    sanctuary_core::content_db::run_content_migrations(&pool)
+        .await
+        .expect("run content migrations failed");
 
     pool
 }
@@ -217,7 +98,9 @@ async fn spawn_test_server() -> TestServer {
     let pool = init_test_user_pool().await;
     let content_pool = init_test_content_pool().await;
     let state = AppState {
+        read_pool: pool.clone(),
         pool,
+        content_read_pool: content_pool.clone(),
         content_pool,
         live: sanctuary_core::live::new_live_hub(),
     };
@@ -401,6 +284,18 @@ async fn ssr_pages_security_headers_and_dom_contract_e2e() {
     let moments_resp = send_http(&server, "GET", "/api/moments", &[], &[]).await;
     assert_eq!(moments_resp.status, 200);
     assert!(moments_resp.json().get("html").is_some());
+
+    let search_resp = send_http(&server, "GET", "/api/search?q=E2E", &[], &[]).await;
+    assert_eq!(search_resp.status, 200);
+    let search_json = search_resp.json();
+    assert_eq!(search_json["ok"], serde_json::json!(true));
+    assert!(
+        search_json["hits"]
+            .as_array()
+            .map(|arr| !arr.is_empty())
+            .unwrap_or(false),
+        "GET /api/search?q=E2E 应命中种子日志"
+    );
 }
 
 #[tokio::test]
@@ -1314,10 +1209,8 @@ async fn link_preview_ssrf_and_sync_music_boundaries_e2e() {
 
 #[tokio::test]
 async fn owner_backup_endpoints_auth_and_snapshot_e2e() {
-    use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode};
-
     // SQLite 对 SQLITE_OPEN_MEMORY 连接执行 VACUUM INTO 不会落盘到文件系统，
-    // 因此热备份端到端测试需使用临时文件型 WAL 数据库以匹配真实生产环境。
+    // 因此热备份端到端测试需使用临时文件型 WAL 读写分离连接池以匹配真实生产环境。
     let ts_ns = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -1329,97 +1222,18 @@ async fn owner_backup_endpoints_auth_and_snapshot_e2e() {
     ));
     std::fs::create_dir_all(&temp_dir).expect("create e2e backup temp dir");
 
-    let user_opts = SqliteConnectOptions::new()
-        .filename(temp_dir.join("sanctuary.db"))
-        .create_if_missing(true)
-        .journal_mode(SqliteJournalMode::Wal);
-    let pool = SqlitePoolOptions::new()
-        .max_connections(4)
-        .connect_with(user_opts)
+    let user_pools = sanctuary_core::db::try_init_db_pools_in(&temp_dir)
         .await
-        .expect("connect file-backed users db failed");
-    sqlx::query(
-        r#"
-        CREATE TABLE users (
-            id TEXT PRIMARY KEY,
-            username TEXT NOT NULL UNIQUE,
-            password TEXT NOT NULL,
-            avatar_url TEXT NOT NULL DEFAULT '',
-            muted_until INTEGER NOT NULL DEFAULT 0,
-            x_uid TEXT NOT NULL DEFAULT '',
-            x_handle TEXT NOT NULL DEFAULT ''
-        );
-        CREATE TABLE sessions (
-            token TEXT PRIMARY KEY,
-            user_id TEXT NOT NULL
-        );
-        "#,
-    )
-    .execute(&pool)
-    .await
-    .expect("init file-backed users schema failed");
-
-    let content_opts = SqliteConnectOptions::new()
-        .filename(temp_dir.join("zone_content.db"))
-        .create_if_missing(true)
-        .journal_mode(SqliteJournalMode::Wal);
-    let content_pool = SqlitePoolOptions::new()
-        .max_connections(4)
-        .connect_with(content_opts)
+        .expect("init file-backed user pools failed");
+    let content_pools = sanctuary_core::content_db::try_init_content_db_pools_in(&temp_dir)
         .await
-        .expect("connect file-backed content db failed");
-    sqlx::query(
-        r#"
-        CREATE TABLE diaries (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            markdown TEXT NOT NULL DEFAULT '',
-            ts_dir TEXT NOT NULL,
-            md_url TEXT NOT NULL,
-            likes INTEGER NOT NULL DEFAULT 0,
-            comments_json_url TEXT NOT NULL,
-            created_at INTEGER NOT NULL,
-            updated_at INTEGER NOT NULL DEFAULT 0,
-            source TEXT NOT NULL DEFAULT '',
-            external_id TEXT NOT NULL DEFAULT ''
-        );
-        CREATE TABLE albums (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            album_name TEXT NOT NULL,
-            description TEXT NOT NULL DEFAULT '',
-            ts_dir TEXT NOT NULL,
-            album_url TEXT NOT NULL,
-            image_count INTEGER NOT NULL DEFAULT 0,
-            images_json TEXT NOT NULL DEFAULT '[]',
-            photo_meta_json TEXT NOT NULL DEFAULT '{}',
-            likes INTEGER NOT NULL DEFAULT 0,
-            comments_json_url TEXT NOT NULL,
-            created_at INTEGER NOT NULL,
-            last_upload_at INTEGER NOT NULL DEFAULT 0,
-            deleted_at INTEGER,
-            source TEXT NOT NULL DEFAULT '',
-            external_id TEXT NOT NULL DEFAULT ''
-        );
-        CREATE TABLE activities (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            kind TEXT NOT NULL,
-            target_type TEXT NOT NULL,
-            target_id INTEGER NOT NULL,
-            title TEXT NOT NULL DEFAULT '',
-            summary TEXT NOT NULL DEFAULT '',
-            images_json TEXT NOT NULL DEFAULT '[]',
-            created_at INTEGER NOT NULL,
-            updated_at INTEGER,
-            views INTEGER NOT NULL DEFAULT 0
-        );
-        "#,
-    )
-    .execute(&content_pool)
-    .await
-    .expect("init file-backed content schema failed");
+        .expect("init file-backed content pools failed");
 
     let state = AppState {
-        pool,
-        content_pool,
+        pool: user_pools.write.clone(),
+        read_pool: user_pools.read.clone(),
+        content_pool: content_pools.write.clone(),
+        content_read_pool: content_pools.read.clone(),
         live: sanctuary_core::live::new_live_hub(),
     };
     let app = build_router(state.clone());
@@ -1509,7 +1323,7 @@ async fn owner_backup_endpoints_auth_and_snapshot_e2e() {
         let _ = std::fs::remove_dir_all(&snap_dir);
     }
 
-    server.state.pool.close().await;
-    server.state.content_pool.close().await;
+    user_pools.close().await;
+    content_pools.close().await;
     let _ = std::fs::remove_dir_all(&temp_dir);
 }

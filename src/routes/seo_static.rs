@@ -212,11 +212,11 @@ pub(crate) async fn serve_sitemap_xml(
         sqlx::query_as::<_, (i64, i64, i64)>(
             "SELECT id, created_at, updated_at FROM diaries ORDER BY id DESC LIMIT 1000",
         )
-        .fetch_all(&state.content_pool),
+        .fetch_all(&state.content_read_pool),
         sqlx::query_as::<_, (i64, i64, i64)>(
             "SELECT id, created_at, last_upload_at FROM albums WHERE deleted_at IS NULL ORDER BY id DESC LIMIT 1000",
         )
-        .fetch_all(&state.content_pool),
+        .fetch_all(&state.content_read_pool),
     );
     let diaries = diaries_res.unwrap_or_default();
     let albums = albums_res.unwrap_or_default();

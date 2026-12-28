@@ -427,6 +427,7 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/api/home_feed", get(page::api_home_feed))
         .route("/api/moments", get(page::api_moments_page))
+        .route("/api/search", get(content::api_search_content))
         .route(
             "/user_source/{uid}/{filename}",
             get(seo_static::serve_user_source),
@@ -465,35 +466,21 @@ mod tests {
             .connect("sqlite::memory:")
             .await
             .unwrap();
-        sqlx::query(
-            r#"
-            CREATE TABLE users (
-                id TEXT PRIMARY KEY,
-                username TEXT NOT NULL UNIQUE,
-                password TEXT NOT NULL,
-                avatar_url TEXT NOT NULL DEFAULT '',
-                muted_until INTEGER NOT NULL DEFAULT 0,
-                x_uid TEXT NOT NULL DEFAULT '',
-                x_handle TEXT NOT NULL DEFAULT ''
-            );
-            CREATE TABLE sessions (
-                token TEXT PRIMARY KEY,
-                user_id TEXT NOT NULL
-            );
-            "#,
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
+        db::run_user_migrations(&pool).await.unwrap();
 
         let content_pool = SqlitePoolOptions::new()
             .max_connections(1)
             .connect("sqlite::memory:")
             .await
             .unwrap();
+        content_db::run_content_migrations(&content_pool)
+            .await
+            .unwrap();
 
         AppState {
+            read_pool: pool.clone(),
             pool,
+            content_read_pool: content_pool.clone(),
             content_pool,
             live: crate::live::new_live_hub(),
         }

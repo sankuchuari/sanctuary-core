@@ -52,13 +52,52 @@ pub(crate) fn sqlite_pool_max_connections() -> u32 {
     (cpus * 2).clamp(8, 32) as u32
 }
 
-/// 在指定目录初始化 `sanctuary.db` SQLite 连接池与数据表（返回可恢复错误）。
-pub async fn try_init_db_in(db_dir: &std::path::Path) -> Result<SqlitePool, String> {
+static USER_MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations/user");
+
+/// 在指定连接池上执行用户库版本化迁移（供测试与生产共用同一套脚本）。
+pub async fn run_user_migrations(pool: &SqlitePool) -> Result<(), String> {
+    USER_MIGRATOR
+        .run(pool)
+        .await
+        .map_err(|e| format!("执行用户数据库迁移失败: {}", e))
+}
+
+async fn ensure_legacy_v1_user_columns(pool: &SqlitePool) {
+    let cols: Vec<(i64, String, String, i64, Option<String>, i64)> =
+        sqlx::query_as("PRAGMA table_info(users);")
+            .fetch_all(pool)
+            .await
+            .unwrap_or_default();
+    if cols.is_empty() {
+        return;
+    }
+    let has = |name: &str| cols.iter().any(|c| c.1 == name);
+    if !has("muted_until") {
+        let _ = sqlx::query("ALTER TABLE users ADD COLUMN muted_until INTEGER NOT NULL DEFAULT 0")
+            .execute(pool)
+            .await;
+    }
+    if !has("x_uid") {
+        let _ = sqlx::query("ALTER TABLE users ADD COLUMN x_uid TEXT NOT NULL DEFAULT ''")
+            .execute(pool)
+            .await;
+    }
+    if !has("x_handle") {
+        let _ = sqlx::query("ALTER TABLE users ADD COLUMN x_handle TEXT NOT NULL DEFAULT ''")
+            .execute(pool)
+            .await;
+    }
+}
+
+/// 在指定目录初始化 `sanctuary.db` 读写分离连接池对（`write` 串行单连接 + `read` 并发只读）。
+pub async fn try_init_db_pools_in(
+    db_dir: &std::path::Path,
+) -> Result<crate::storage::DbPools, String> {
     tokio::fs::create_dir_all(db_dir)
         .await
         .map_err(|e| format!("创建数据库目录 {:?} 失败: {}", db_dir, e))?;
     let db_path = db_dir.join("sanctuary.db");
-    let opts = SqliteConnectOptions::new()
+    let write_opts = SqliteConnectOptions::new()
         .filename(&db_path)
         .create_if_missing(true)
         .journal_mode(SqliteJournalMode::Wal)
@@ -66,79 +105,61 @@ pub async fn try_init_db_in(db_dir: &std::path::Path) -> Result<SqlitePool, Stri
         .busy_timeout(Duration::from_secs(5))
         .foreign_keys(true);
 
-    let pool = SqlitePoolOptions::new()
-        .max_connections(sqlite_pool_max_connections())
-        .connect_with(opts)
+    let write_pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(write_opts)
         .await
         .map_err(|e| format!("连接 SQLite 数据库 {:?} 失败: {}", db_path, e))?;
 
-    sqlx::query(
-        r#"
-        CREATE TABLE IF NOT EXISTS users (
-            id TEXT PRIMARY KEY,
-            username TEXT NOT NULL UNIQUE,
-            password TEXT NOT NULL,
-            avatar_url TEXT NOT NULL DEFAULT ''
-        );
-        "#,
+    ensure_legacy_v1_user_columns(&write_pool).await;
+    crate::storage::backup_before_migration_if_needed(
+        &write_pool,
+        db_dir,
+        "sanctuary.db",
+        &USER_MIGRATOR,
     )
-    .execute(&pool)
-    .await
-    .map_err(|e| format!("创建 users 表失败: {}", e))?;
+    .await?;
+    run_user_migrations(&write_pool).await?;
 
-    sqlx::query("ALTER TABLE users ADD COLUMN muted_until INTEGER NOT NULL DEFAULT 0")
-        .execute(&pool)
+    let read_opts = SqliteConnectOptions::new()
+        .filename(&db_path)
+        .read_only(true)
+        .create_if_missing(false)
+        .busy_timeout(Duration::from_secs(5))
+        .foreign_keys(true);
+
+    let read_pool = SqlitePoolOptions::new()
+        .max_connections(sqlite_pool_max_connections())
+        .connect_with(read_opts)
         .await
-        .ok();
-    sqlx::query("ALTER TABLE users ADD COLUMN x_uid TEXT NOT NULL DEFAULT ''")
-        .execute(&pool)
-        .await
-        .ok();
-    sqlx::query("ALTER TABLE users ADD COLUMN x_handle TEXT NOT NULL DEFAULT ''")
-        .execute(&pool)
-        .await
-        .ok();
+        .map_err(|e| format!("连接 SQLite 只读数据库 {:?} 失败: {}", db_path, e))?;
 
-    sqlx::query(
-        r#"
-        CREATE TABLE IF NOT EXISTS sessions (
-            token TEXT PRIMARY KEY,
-            user_id TEXT NOT NULL,
-            FOREIGN KEY(user_id) REFERENCES users(id)
-        );
-        "#,
-    )
-    .execute(&pool)
-    .await
-    .map_err(|e| format!("创建 sessions 表失败: {}", e))?;
-
-    sqlx::query(
-        r#"
-        CREATE TABLE IF NOT EXISTS guestbook (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id TEXT NOT NULL,
-            username TEXT NOT NULL,
-            avatar_url TEXT NOT NULL DEFAULT '',
-            content TEXT NOT NULL,
-            is_pinned INTEGER NOT NULL DEFAULT 1,
-            created_at INTEGER NOT NULL
-        );
-        "#,
-    )
-    .execute(&pool)
-    .await
-    .map_err(|e| format!("创建 guestbook 表失败: {}", e))?;
-
-    Ok(pool)
+    Ok(crate::storage::DbPools {
+        write: write_pool,
+        read: read_pool,
+    })
 }
 
-/// 初始化 `sanctuary.db` SQLite 连接池与数据表（返回 `Result`，推荐启动路径使用）。
+/// 初始化 `sanctuary.db` 读写分离连接池对（推荐主服务启动路径使用）。
+pub async fn try_init_db_pools() -> Result<crate::storage::DbPools, String> {
+    let db_dir = crate::paths::db_dir();
+    try_init_db_pools_in(&db_dir).await
+}
+
+/// 在指定目录初始化 `sanctuary.db` SQLite 连接池与数据表（返回串行写连接池）。
+pub async fn try_init_db_in(db_dir: &std::path::Path) -> Result<SqlitePool, String> {
+    let pools = try_init_db_pools_in(db_dir).await?;
+    pools.read.close().await;
+    Ok(pools.write)
+}
+
+/// 初始化 `sanctuary.db` SQLite 连接池与数据表（返回 `Result`，推荐 CLI / 单池路径使用）。
 pub async fn try_init_db() -> Result<SqlitePool, String> {
     let db_dir = crate::paths::db_dir();
     try_init_db_in(&db_dir).await
 }
 
-/// 初始化 SQLite 连接池与数据表（1.x 兼容封装；新调用请优先使用 [`try_init_db`]）。
+/// 初始化 SQLite 连接池与数据表（1.x 兼容封装；新调用请优先使用 [`try_init_db_pools`]）。
 pub async fn init_db() -> SqlitePool {
     try_init_db().await.unwrap_or_else(|e| panic!("{}", e))
 }

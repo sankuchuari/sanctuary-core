@@ -1,17 +1,20 @@
 //! # 站点内容数据库模块（`zone_content.db`）
 //!
 //! 基于 SQLite（`sqlx`）持久化管理说说、日志、相册（含回收站与单图描述）、动态流、
-//! 评论、点赞、提问箱（AMA）及外部平台同步去重状态，并提供首页混合时间线分页查询。
+//! 评论、点赞、提问箱（AMA）、插件私有键值（`plugin_kv`）、FTS5 全文检索及外部平台同步去重状态，
+//! 并提供首页混合时间线分页查询。
 //!
-//! 内部按领域拆分为 8 个子模块，并在本入口统一扁平重导出以保持完全向后兼容：
+//! 内部按领域拆分为 10 个子模块，并在本入口统一扁平重导出以保持完全向后兼容：
 //! - `models`：数据库记录与同步载荷结构定义；
-//! - `schema`：数据库初始化与迁移；
+//! - `schema`：数据库读写分离连接池初始化与版本化迁移；
 //! - `moments`：说说读写与分页；
 //! - `diaries`：日志读写与摘要提取；
 //! - `albums`：相册管理、单图描述与回收站；
 //! - `activities`：首页动态流与级联删除；
 //! - `interactions`：点赞、评论、AMA 与用户资料绑定；
-//! - `sync_store`：X / QQ 空间同步入库与对账状态。
+//! - `sync_store`：X / QQ 空间同步入库与对账状态；
+//! - `plugin_kv`：按 `plugin_id` 隔离的插件私有键值存储；
+//! - `search`：基于 SQLite FTS5 的全站内容检索。
 
 mod activities;
 mod albums;
@@ -19,7 +22,9 @@ mod diaries;
 mod interactions;
 mod models;
 mod moments;
+mod plugin_kv;
 mod schema;
+mod search;
 mod sync_store;
 
 pub use activities::*;
@@ -28,7 +33,9 @@ pub use diaries::*;
 pub use interactions::*;
 pub use models::*;
 pub use moments::*;
+pub use plugin_kv::*;
 pub use schema::*;
+pub use search::*;
 pub use sync_store::*;
 
 use crate::config::ZONE_SOURCE_DIR;
@@ -48,16 +55,6 @@ pub(super) fn now_secs() -> i64 {
 
 pub(super) fn new_uid() -> String {
     uuid::Uuid::new_v4().simple().to_string()
-}
-
-pub(super) async fn write_empty_comments_json(dir: &Path) -> Result<(), String> {
-    let init = CommentIndexFile {
-        comment_uids: Vec::new(),
-    };
-    let text = serde_json::to_string_pretty(&init).map_err(|e| e.to_string())?;
-    fs::write(dir.join("comments.json"), text)
-        .await
-        .map_err(|e| e.to_string())
 }
 
 pub(super) async fn save_base64_images(

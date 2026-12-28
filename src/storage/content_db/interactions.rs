@@ -1,17 +1,14 @@
 //! 点赞、评论、提问箱（AMA）以及用户资料绑定与反刷屏查询。
 
 use super::{
-    models::{AmaRecord, CommentIndexFile, CommentRecord},
+    models::{AmaRecord, CommentRecord},
     now_secs,
 };
-use crate::config::ZONE_SOURCE_DIR;
 use sqlx::SqlitePool;
 use std::{
-    path::PathBuf,
     sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
-use tokio::fs;
 
 static COMMENT_COUNTER: AtomicU64 = AtomicU64::new(1);
 
@@ -301,57 +298,6 @@ pub async fn has_user_liked(
     row.is_some()
 }
 
-async fn append_comment_json_index(
-    pool: &SqlitePool,
-    target_type: &str,
-    target_id: i64,
-    uid: &str,
-) {
-    let json_dir: Option<PathBuf> = match target_type {
-        "moment" => sqlx::query_as::<_, (String,)>("SELECT ts_dir FROM moments WHERE id = ?1")
-            .bind(target_id)
-            .fetch_optional(pool)
-            .await
-            .ok()
-            .flatten()
-            .map(|(d,)| PathBuf::from(ZONE_SOURCE_DIR).join("text").join(d)),
-        "diary" => sqlx::query_as::<_, (String,)>("SELECT ts_dir FROM diaries WHERE id = ?1")
-            .bind(target_id)
-            .fetch_optional(pool)
-            .await
-            .ok()
-            .flatten()
-            .map(|(d,)| PathBuf::from(ZONE_SOURCE_DIR).join("diary").join(d)),
-        "album" => sqlx::query_as::<_, (String,)>("SELECT ts_dir FROM albums WHERE id = ?1")
-            .bind(target_id)
-            .fetch_optional(pool)
-            .await
-            .ok()
-            .flatten()
-            .map(|(d,)| PathBuf::from(ZONE_SOURCE_DIR).join("image").join(d)),
-        _ => None,
-    };
-
-    if let Some(dir) = json_dir {
-        let path = dir.join("comments.json");
-        let mut idx_file = if let Ok(raw) = fs::read_to_string(&path).await {
-            serde_json::from_str::<CommentIndexFile>(&raw).unwrap_or(CommentIndexFile {
-                comment_uids: Vec::new(),
-            })
-        } else {
-            CommentIndexFile {
-                comment_uids: Vec::new(),
-            }
-        };
-        if !idx_file.comment_uids.iter().any(|x| x == uid) {
-            idx_file.comment_uids.push(uid.to_string());
-            if let Ok(serialized) = serde_json::to_string_pretty(&idx_file) {
-                let _ = fs::write(path, serialized).await;
-            }
-        }
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 pub async fn add_comment(
     pool: &SqlitePool,
@@ -395,8 +341,6 @@ pub async fn add_comment(
         .await
         .map_err(|e| e.to_string())?;
 
-    append_comment_json_index(pool, target_type, target_id, &uid).await;
-
     // 双向 / 单向同步
     match target_type {
         "moment" | "diary" => {
@@ -438,45 +382,39 @@ pub async fn add_comment(
             if let Some((real_type, real_id)) = act_row {
                 match real_type.as_str() {
                     "moment" | "diary" => {
-                        let res = sqlx::query(
+                        let _ = sqlx::query(
                             "INSERT OR IGNORE INTO comments (comment_uid, target_type, target_id, user_id, username, avatar_url, content, created_at, parent_id, reply_to)
                              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                         )
-                            .bind(&uid)
-                            .bind(&real_type)
-                            .bind(real_id)
-                            .bind(user_id)
-                            .bind(username)
-                            .bind(avatar_url)
-                            .bind(text)
-                            .bind(ts)
-                            .bind(clean_parent)
-                            .bind(clean_reply)
-                            .execute(pool)
-                            .await;
-                        if res.is_ok() {
-                            append_comment_json_index(pool, &real_type, real_id, &uid).await;
-                        }
+                        .bind(&uid)
+                        .bind(&real_type)
+                        .bind(real_id)
+                        .bind(user_id)
+                        .bind(username)
+                        .bind(avatar_url)
+                        .bind(text)
+                        .bind(ts)
+                        .bind(clean_parent)
+                        .bind(clean_reply)
+                        .execute(pool)
+                        .await;
                     }
                     "album" => {
-                        let res = sqlx::query(
+                        let _ = sqlx::query(
                             "INSERT OR IGNORE INTO comments (comment_uid, target_type, target_id, user_id, username, avatar_url, content, created_at, parent_id, reply_to)
                              VALUES (?1, 'album', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                         )
-                            .bind(&uid)
-                            .bind(real_id)
-                            .bind(user_id)
-                            .bind(username)
-                            .bind(avatar_url)
-                            .bind(text)
-                            .bind(ts)
-                            .bind(clean_parent)
-                            .bind(clean_reply)
-                            .execute(pool)
-                            .await;
-                        if res.is_ok() {
-                            append_comment_json_index(pool, "album", real_id, &uid).await;
-                        }
+                        .bind(&uid)
+                        .bind(real_id)
+                        .bind(user_id)
+                        .bind(username)
+                        .bind(avatar_url)
+                        .bind(text)
+                        .bind(ts)
+                        .bind(clean_parent)
+                        .bind(clean_reply)
+                        .execute(pool)
+                        .await;
                     }
                     _ => {}
                 }

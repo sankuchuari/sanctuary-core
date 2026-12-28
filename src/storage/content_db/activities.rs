@@ -10,7 +10,7 @@ use sqlx::SqlitePool;
 use std::path::PathBuf;
 use tokio::fs;
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, dead_code)]
 pub(super) async fn record_activity(
     pool: &SqlitePool,
     kind: &str,
@@ -34,6 +34,34 @@ pub(super) async fn record_activity(
         .bind(created_at)
         .execute(pool)
         .await;
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn record_activity_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    kind: &str,
+    target_type: &str,
+    target_id: i64,
+    title: &str,
+    summary: &str,
+    images_json: &str,
+    created_at: i64,
+) -> Result<(), String> {
+    sqlx::query(
+        "INSERT INTO activities (kind, target_type, target_id, title, summary, images_json, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+    )
+    .bind(kind)
+    .bind(target_type)
+    .bind(target_id)
+    .bind(title)
+    .bind(summary)
+    .bind(images_json)
+    .bind(created_at)
+    .execute(&mut **tx)
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 /// 删除动态并按需同步清理说说 / 日志 / 相册及磁盘媒体文件

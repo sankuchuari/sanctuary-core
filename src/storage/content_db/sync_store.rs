@@ -1,18 +1,18 @@
 //! 外部平台（X / QQ 空间）内容同步入库、状态键值与对账查询。
 
 use super::{
-    activities::record_activity,
+    activities::record_activity_in_tx,
     collect_quoted_media_urls,
     diaries::extract_diary_title_and_summary,
     models::{PhotoMeta, QuotedTweet},
-    new_uid, write_empty_comments_json,
+    new_uid,
 };
 use crate::config::ZONE_SOURCE_DIR;
 use sqlx::SqlitePool;
 use std::{collections::HashMap, path::PathBuf};
 use tokio::fs;
 
-/// 从 X（Twitter）同步推文创建说说（按 external_id 自动去重）
+/// 从 X（Twitter）同步推文创建说说（按 `(source, external_id)` 自动去重）
 pub async fn create_x_moment(
     pool: &SqlitePool,
     external_id: &str,
@@ -26,7 +26,7 @@ pub async fn create_x_moment(
         return Ok(None);
     }
     let exists: Option<(i64,)> =
-        sqlx::query_as("SELECT id FROM moments WHERE external_id = ?1 LIMIT 1")
+        sqlx::query_as("SELECT id FROM moments WHERE source = 'x' AND external_id = ?1 LIMIT 1")
             .bind(ext_id)
             .fetch_optional(pool)
             .await
@@ -36,39 +36,30 @@ pub async fn create_x_moment(
     }
 
     let ts_dir = new_uid();
-    let dir = PathBuf::from(ZONE_SOURCE_DIR).join("text").join(&ts_dir);
-    fs::create_dir_all(&dir).await.map_err(|e| e.to_string())?;
-    fs::write(dir.join("content.txt"), text)
-        .await
-        .map_err(|e| e.to_string())?;
-    write_empty_comments_json(&dir).await?;
-
-    let url_prefix = format!("/{}/text/{}", ZONE_SOURCE_DIR, ts_dir);
     let images_json = serde_json::to_string(image_urls).unwrap_or_else(|_| "[]".into());
-    let txt_url = format!("{}/content.txt", url_prefix);
-    let comments_json_url = format!("{}/comments.json", url_prefix);
 
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
     let res = sqlx::query(
-        "INSERT OR IGNORE INTO moments (ts_dir, txt_url, images_json, likes, comments_json_url, created_at, source, external_id, quoted_json)
-         VALUES (?1, ?2, ?3, 0, ?4, ?5, 'x', ?6, ?7)",
+        "INSERT OR IGNORE INTO moments (ts_dir, txt_url, images_json, likes, comments_json_url, created_at, source, external_id, quoted_json, content)
+         VALUES (?1, '', ?2, 0, '', ?3, 'x', ?4, ?5, ?6)",
     )
     .bind(&ts_dir)
-    .bind(&txt_url)
     .bind(&images_json)
-    .bind(&comments_json_url)
     .bind(created_at)
     .bind(ext_id)
     .bind(quoted_json)
-    .execute(pool)
+    .bind(text)
+    .execute(&mut *tx)
     .await
     .map_err(|e| e.to_string())?;
 
     if res.rows_affected() == 0 {
+        tx.rollback().await.ok();
         return Ok(None);
     }
     let id = res.last_insert_rowid();
-    record_activity(
-        pool,
+    record_activity_in_tx(
+        &mut tx,
         "moment",
         "moment",
         id,
@@ -77,7 +68,8 @@ pub async fn create_x_moment(
         &images_json,
         created_at,
     )
-    .await;
+    .await?;
+    tx.commit().await.map_err(|e| e.to_string())?;
     Ok(Some(id))
 }
 
@@ -153,7 +145,7 @@ pub async fn set_x_last_tweet_id(pool: &SqlitePool, tweet_id: &str) -> Result<()
     Ok(())
 }
 
-/// 从 QQ 空间同步说说创建记录（按 external_id 去重；若旧记录仍为外链防盗链 URL 则自动更新为本地 URL）
+/// 从 QQ 空间同步说说创建记录（按 `(source, external_id)` 去重；若旧记录仍为外链防盗链 URL 则自动更新为本地 URL）
 fn is_cst_midnight(ts: i64) -> bool {
     ts > 0 && (ts + 8 * 3600).rem_euclid(86400) == 0
 }
@@ -175,13 +167,22 @@ pub async fn create_qzone_moment(
         return Ok(None);
     }
     let new_images_json = serde_json::to_string(image_urls).unwrap_or_else(|_| "[]".into());
-    let exists: Option<(i64, String, String, i64, String)> =
-        sqlx::query_as("SELECT id, images_json, ts_dir, created_at, quoted_json FROM moments WHERE external_id = ?1 LIMIT 1")
-            .bind(ext_id)
-            .fetch_optional(pool)
-            .await
-            .map_err(|e| e.to_string())?;
-    if let Some((existing_id, old_images_json, ts_dir, old_created_at, old_quoted_json)) = exists {
+    let exists: Option<(i64, String, String, i64, String, String)> = sqlx::query_as(
+        "SELECT id, images_json, ts_dir, created_at, quoted_json, content FROM moments WHERE source = 'qzone' AND external_id = ?1 LIMIT 1",
+    )
+    .bind(ext_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| e.to_string())?;
+    if let Some((
+        existing_id,
+        old_images_json,
+        ts_dir,
+        old_created_at,
+        old_quoted_json,
+        old_content,
+    )) = exists
+    {
         let has_hotlink =
             old_images_json.contains("http://") || old_images_json.contains("https://");
         let new_is_local =
@@ -238,22 +239,29 @@ pub async fn create_qzone_moment(
             .execute(pool)
             .await;
         }
-        // 若旧正文因“展开查看全文”被截断而新正文更完整，则自动补全
-        let content_path = PathBuf::from(ZONE_SOURCE_DIR)
-            .join("text")
-            .join(&ts_dir)
-            .join("content.txt");
-        if let Ok(old_text) = fs::read_to_string(&content_path).await
-            && text.trim().chars().count() > old_text.trim().chars().count()
-        {
-            let _ = fs::write(&content_path, text).await;
-            let _ = sqlx::query(
-                    "UPDATE activities SET summary = ?1 WHERE target_type = 'moment' AND target_id = ?2",
-                )
+        // 若旧正文因“展开查看全文”被截断而新正文更完整，则自动补全到 SQLite
+        let old_text = if !old_content.is_empty() {
+            old_content
+        } else {
+            let content_path = PathBuf::from(ZONE_SOURCE_DIR)
+                .join("text")
+                .join(&ts_dir)
+                .join("content.txt");
+            fs::read_to_string(&content_path).await.unwrap_or_default()
+        };
+        if text.trim().chars().count() > old_text.trim().chars().count() {
+            let _ = sqlx::query("UPDATE moments SET content = ?1 WHERE id = ?2")
                 .bind(text)
                 .bind(existing_id)
                 .execute(pool)
                 .await;
+            let _ = sqlx::query(
+                "UPDATE activities SET summary = ?1 WHERE target_type = 'moment' AND target_id = ?2",
+            )
+            .bind(text)
+            .bind(existing_id)
+            .execute(pool)
+            .await;
         }
         // 若旧时间精确到日（00:00 CST）而新时间来自 /main 且包含具体时分，则升级发布时间
         if created_at > 0
@@ -278,39 +286,30 @@ pub async fn create_qzone_moment(
     }
 
     let ts_dir = new_uid();
-    let dir = PathBuf::from(ZONE_SOURCE_DIR).join("text").join(&ts_dir);
-    fs::create_dir_all(&dir).await.map_err(|e| e.to_string())?;
-    fs::write(dir.join("content.txt"), text)
-        .await
-        .map_err(|e| e.to_string())?;
-    write_empty_comments_json(&dir).await?;
-
-    let url_prefix = format!("/{}/text/{}", ZONE_SOURCE_DIR, ts_dir);
     let images_json = serde_json::to_string(image_urls).unwrap_or_else(|_| "[]".into());
-    let txt_url = format!("{}/content.txt", url_prefix);
-    let comments_json_url = format!("{}/comments.json", url_prefix);
 
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
     let res = sqlx::query(
-        "INSERT OR IGNORE INTO moments (ts_dir, txt_url, images_json, likes, comments_json_url, created_at, source, external_id, quoted_json)
-         VALUES (?1, ?2, ?3, 0, ?4, ?5, 'qzone', ?6, ?7)",
+        "INSERT OR IGNORE INTO moments (ts_dir, txt_url, images_json, likes, comments_json_url, created_at, source, external_id, quoted_json, content)
+         VALUES (?1, '', ?2, 0, '', ?3, 'qzone', ?4, ?5, ?6)",
     )
     .bind(&ts_dir)
-    .bind(&txt_url)
     .bind(&images_json)
-    .bind(&comments_json_url)
     .bind(created_at)
     .bind(ext_id)
     .bind(quoted_json)
-    .execute(pool)
+    .bind(text)
+    .execute(&mut *tx)
     .await
     .map_err(|e| e.to_string())?;
 
     if res.rows_affected() == 0 {
+        tx.rollback().await.ok();
         return Ok(None);
     }
     let id = res.last_insert_rowid();
-    record_activity(
-        pool,
+    record_activity_in_tx(
+        &mut tx,
         "moment",
         "moment",
         id,
@@ -319,11 +318,12 @@ pub async fn create_qzone_moment(
         &images_json,
         created_at,
     )
-    .await;
+    .await?;
+    tx.commit().await.map_err(|e| e.to_string())?;
     Ok(Some(id))
 }
 
-/// 从 QQ 空间同步日志创建记录（按 external_id 去重；若旧记录为空正文或含外链防盗链图片则自动更新）
+/// 从 QQ 空间同步日志创建记录（按 `(source, external_id)` 去重；若旧记录为空正文或含外链防盗链图片则自动更新）
 pub async fn create_qzone_diary(
     pool: &SqlitePool,
     external_id: &str,
@@ -334,14 +334,14 @@ pub async fn create_qzone_diary(
     if ext_id.is_empty() {
         return Ok(None);
     }
-    let exists: Option<(i64, String, i64, String)> = sqlx::query_as(
-        "SELECT id, markdown, created_at, ts_dir FROM diaries WHERE external_id = ?1 LIMIT 1",
+    let exists: Option<(i64, String, i64)> = sqlx::query_as(
+        "SELECT id, markdown, created_at FROM diaries WHERE source = 'qzone' AND external_id = ?1 LIMIT 1",
     )
     .bind(ext_id)
     .fetch_optional(pool)
     .await
     .map_err(|e| e.to_string())?;
-    if let Some((existing_id, old_md, old_created_at, ts_dir)) = exists {
+    if let Some((existing_id, old_md, old_created_at)) = exists {
         let old_empty = old_md.trim().len() < 40;
         let has_hotlink = old_md.contains("qpic.cn") || old_md.contains("photo.store.qq.com");
         let new_has_more = markdown.trim().len() > old_md.trim().len();
@@ -355,9 +355,6 @@ pub async fn create_qzone_diary(
             || (old_title_dirty && new_title_clean)
             || new_has_video
         {
-            let dir = PathBuf::from(ZONE_SOURCE_DIR).join("diary").join(&ts_dir);
-            let _ = fs::create_dir_all(&dir).await;
-            let _ = fs::write(dir.join("content.md"), markdown).await;
             let _ = sqlx::query("UPDATE diaries SET markdown = ?1 WHERE id = ?2")
                 .bind(markdown)
                 .bind(existing_id)
@@ -395,43 +392,35 @@ pub async fn create_qzone_diary(
     }
 
     let ts_dir = new_uid();
-    let dir = PathBuf::from(ZONE_SOURCE_DIR).join("diary").join(&ts_dir);
-    fs::create_dir_all(&dir).await.map_err(|e| e.to_string())?;
-    fs::write(dir.join("content.md"), markdown)
-        .await
-        .map_err(|e| e.to_string())?;
-    write_empty_comments_json(&dir).await?;
 
-    let md_url = format!("/{}/diary/{}/content.md", ZONE_SOURCE_DIR, ts_dir);
-    let comments_json_url = format!("/{}/diary/{}/comments.json", ZONE_SOURCE_DIR, ts_dir);
-
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
     let res = sqlx::query(
         "INSERT OR IGNORE INTO diaries (markdown, ts_dir, md_url, likes, comments_json_url, created_at, updated_at, source, external_id)
-         VALUES (?1, ?2, ?3, 0, ?4, ?5, ?5, 'qzone', ?6)",
+         VALUES (?1, ?2, '', 0, '', ?3, ?3, 'qzone', ?4)",
     )
     .bind(markdown)
     .bind(&ts_dir)
-    .bind(&md_url)
-    .bind(&comments_json_url)
     .bind(created_at)
     .bind(ext_id)
-    .execute(pool)
+    .execute(&mut *tx)
     .await
     .map_err(|e| e.to_string())?;
 
     if res.rows_affected() == 0 {
+        tx.rollback().await.ok();
         return Ok(None);
     }
     let id = res.last_insert_rowid();
     let (title, summary) = extract_diary_title_and_summary(markdown);
-    record_activity(
-        pool, "diary", "diary", id, &title, &summary, "[]", created_at,
+    record_activity_in_tx(
+        &mut tx, "diary", "diary", id, &title, &summary, "[]", created_at,
     )
-    .await;
+    .await?;
+    tx.commit().await.map_err(|e| e.to_string())?;
     Ok(Some(id))
 }
 
-/// 从 QQ 空间同步相册创建记录（按 external_id 去重；若旧记录仍为外链防盗链 URL 或数量少于新抓取则自动更新）
+/// 从 QQ 空间同步相册创建记录（按 `(source, external_id)` 去重；若旧记录仍为外链防盗链 URL 或数量少于新抓取则自动更新）
 pub async fn create_qzone_album(
     pool: &SqlitePool,
     external_id: &str,
@@ -446,7 +435,7 @@ pub async fn create_qzone_album(
     }
     let new_images_json = serde_json::to_string(image_urls).unwrap_or_else(|_| "[]".into());
     let exists: Option<(i64, String, String)> = sqlx::query_as(
-        "SELECT id, images_json, description FROM albums WHERE external_id = ?1 LIMIT 1",
+        "SELECT id, images_json, description FROM albums WHERE source = 'qzone' AND external_id = ?1 LIMIT 1",
     )
     .bind(ext_id)
     .fetch_optional(pool)
@@ -534,10 +523,6 @@ pub async fn create_qzone_album(
         album_name.trim()
     };
     let ts_dir = new_uid();
-    let dir = PathBuf::from(ZONE_SOURCE_DIR).join("image").join(&ts_dir);
-    fs::create_dir_all(&dir).await.map_err(|e| e.to_string())?;
-    write_empty_comments_json(&dir).await?;
-
     let url_prefix = format!("/{}/image/{}", ZONE_SOURCE_DIR, ts_dir);
     let image_count = image_urls.len() as i64;
     let images_json = serde_json::to_string(image_urls).unwrap_or_else(|_| "[]".into());
@@ -552,11 +537,11 @@ pub async fn create_qzone_album(
         );
     }
     let photo_meta_json = serde_json::to_string(&meta_map).unwrap_or_else(|_| "{}".into());
-    let comments_json_url = format!("{}/comments.json", url_prefix);
 
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
     let res = sqlx::query(
         "INSERT OR IGNORE INTO albums (album_name, description, ts_dir, album_url, image_count, images_json, photo_meta_json, likes, comments_json_url, created_at, last_upload_at, source, external_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, ?9, ?9, 'qzone', ?10)",
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, '', ?8, ?8, 'qzone', ?9)",
     )
     .bind(name)
     .bind(description.trim())
@@ -565,14 +550,14 @@ pub async fn create_qzone_album(
     .bind(image_count)
     .bind(&images_json)
     .bind(&photo_meta_json)
-    .bind(&comments_json_url)
     .bind(created_at)
     .bind(ext_id)
-    .execute(pool)
+    .execute(&mut *tx)
     .await
     .map_err(|e| e.to_string())?;
 
     if res.rows_affected() == 0 {
+        tx.rollback().await.ok();
         return Ok(None);
     }
     let id = res.last_insert_rowid();
@@ -581,8 +566,8 @@ pub async fn create_qzone_album(
     } else {
         description.trim().to_string()
     };
-    record_activity(
-        pool,
+    record_activity_in_tx(
+        &mut tx,
         "album_create",
         "album",
         id,
@@ -591,7 +576,8 @@ pub async fn create_qzone_album(
         &images_json,
         created_at,
     )
-    .await;
+    .await?;
+    tx.commit().await.map_err(|e| e.to_string())?;
     Ok(Some(id))
 }
 
@@ -810,7 +796,7 @@ pub async fn replace_qzone_album_media(
 ) -> Result<(usize, usize), String> {
     let ext_id = external_id.trim();
     let row: Option<(i64, String, String)> = sqlx::query_as(
-        "SELECT id, images_json, description FROM albums WHERE external_id = ?1 AND deleted_at IS NULL LIMIT 1",
+        "SELECT id, images_json, description FROM albums WHERE source = 'qzone' AND external_id = ?1 AND deleted_at IS NULL LIMIT 1",
     )
     .bind(ext_id)
     .fetch_optional(pool)
@@ -852,7 +838,13 @@ pub async fn replace_qzone_album_media(
         album_name.trim()
     };
     let desc_trimmed = description.trim();
+    let summary = if desc_trimmed.is_empty() {
+        format!("同步了QQ空间相册《{}》", name_trimmed)
+    } else {
+        desc_trimmed.to_string()
+    };
 
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
     sqlx::query(
         "UPDATE albums SET album_name = ?1, description = ?2, image_count = ?3, images_json = ?4, photo_meta_json = ?5 WHERE id = ?6",
     )
@@ -862,25 +854,22 @@ pub async fn replace_qzone_album_media(
     .bind(&new_images_json)
     .bind(&photo_meta_json)
     .bind(existing_id)
-    .execute(pool)
+    .execute(&mut *tx)
     .await
     .map_err(|e| e.to_string())?;
 
-    let summary = if desc_trimmed.is_empty() {
-        format!("同步了QQ空间相册《{}》", name_trimmed)
-    } else {
-        desc_trimmed.to_string()
-    };
-    let _ = sqlx::query(
+    sqlx::query(
         "UPDATE activities SET title = ?1, summary = ?2, images_json = ?3 WHERE target_type = 'album' AND target_id = ?4",
     )
     .bind(name_trimmed)
     .bind(&summary)
     .bind(&new_images_json)
     .bind(existing_id)
-    .execute(pool)
-    .await;
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| e.to_string())?;
 
+    tx.commit().await.map_err(|e| e.to_string())?;
     Ok((old_len, new_len))
 }
 

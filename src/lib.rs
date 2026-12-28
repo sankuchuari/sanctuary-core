@@ -57,10 +57,14 @@ use tokio::{fs, net::TcpListener};
 /// 整个 Web 服务共享的全局应用状态。
 #[derive(Clone)]
 pub struct AppState {
-    /// 账号、会话与留言板数据库（`sanctuary.db`）。
+    /// 账号、会话与留言板数据库写连接池（`sanctuary.db`，单连接串行写）。
     pub pool: SqlitePool,
-    /// 说说、日志、相册、评论、点赞与提问箱数据库（`zone_content.db`）。
+    /// 账号、会话与留言板数据库只读连接池（`sanctuary.db`，多连接并发读）。
+    pub read_pool: SqlitePool,
+    /// 说说、日志、相册、评论、点赞与提问箱数据库写连接池（`zone_content.db`，单连接串行写）。
     pub content_pool: SqlitePool,
+    /// 说说、日志、相册、评论、点赞与提问箱数据库只读连接池（`zone_content.db`，多连接并发读）。
+    pub content_read_pool: SqlitePool,
     /// 直播状态与二进制分片广播中心。
     pub live: LiveHub,
 }
@@ -433,7 +437,7 @@ where
         }
     });
 
-    let (_, _, pool_res, content_pool_res) = tokio::join!(
+    let (_, _, user_pools_res, content_pools_res) = tokio::join!(
         routes::seo_static::generate_circular_favicon(),
         async {
             #[cfg(feature = "music")]
@@ -441,10 +445,10 @@ where
                 music::sync_music_list().await;
             }
         },
-        db::try_init_db(),
-        content_db::try_init_content_db(),
+        db::try_init_db_pools(),
+        content_db::try_init_content_db_pools(),
     );
-    let pool = match pool_res {
+    let user_pools = match user_pools_res {
         Ok(p) => p,
         Err(e) => {
             ntp_task.abort();
@@ -452,18 +456,22 @@ where
             return;
         }
     };
-    let content_pool = match content_pool_res {
+    let content_pools = match content_pools_res {
         Ok(p) => p,
         Err(e) => {
             ntp_task.abort();
-            pool.close().await;
+            user_pools.close().await;
             logger::tagged_exception("DB", format!("初始化内容数据库失败，服务终止启动: {}", e));
             return;
         }
     };
+    let pool = user_pools.write.clone();
+    let read_pool = user_pools.read.clone();
+    let content_pool = content_pools.write.clone();
+    let content_read_pool = content_pools.read.clone();
 
     db::ensure_owner_account(&pool).await;
-    let all_users = db::list_all_users_basic(&pool).await;
+    let all_users = db::list_all_users_basic(&read_pool).await;
     content_db::backfill_user_bindings(&content_pool, &all_users).await;
 
     if config::enable_sync() {
@@ -510,7 +518,9 @@ where
 
     let state = AppState {
         pool: pool.clone(),
+        read_pool: read_pool.clone(),
         content_pool: content_pool.clone(),
+        content_read_pool: content_read_pool.clone(),
         live: live::new_live_hub(),
     };
     let live_for_shutdown = state.live.clone();
@@ -561,7 +571,7 @@ where
         t.abort();
     }
     live_for_shutdown.stop().await;
-    tokio::join!(pool.close(), content_pool.close());
+    tokio::join!(user_pools.close(), content_pools.close());
     logger::tagged_info("main", "Sanctuary Core 服务与数据库连接池已优雅关闭");
 }
 

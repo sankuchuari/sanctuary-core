@@ -63,6 +63,9 @@ pub struct MomentRecord {
     #[serde(default)]
     #[sqlx(default)]
     pub quoted_json: String,
+    #[serde(default)]
+    #[sqlx(default)]
+    pub content: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -215,11 +218,6 @@ pub struct AlbumSyncItem {
     pub source: String,
     #[serde(default)]
     pub external_id: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub(super) struct CommentIndexFile {
-    pub comment_uids: Vec<String>,
 }
 
 /// 主页混合动态流轻量索引项

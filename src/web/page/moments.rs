@@ -25,7 +25,7 @@ pub async fn api_moments_page(
     let owner_name = zone.display_owner_name();
     let is_owner = is_owner_logged_in(&state, &headers).await;
     let cookie = headers.get(header::COOKIE).and_then(|v| v.to_str().ok());
-    let current_user = db::get_user_by_cookie(&state.pool, cookie).await;
+    let current_user = db::get_user_by_cookie(&state.read_pool, cookie).await;
     let can_comment = current_user.is_some();
     let raw_avatar = zone.avatar.trim();
     let avatar_src = if raw_avatar.is_empty() || raw_avatar == "/owner_source/avatar.jpg" {
@@ -45,7 +45,7 @@ pub async fn api_moments_page(
         && let Some(ym_end_ts) = utc8_ym_end_ts(ym)
     {
         let after_cnt =
-            content_db::count_moments_after_ts(&state.content_pool, ym_end_ts - 1).await;
+            content_db::count_moments_after_ts(&state.content_read_pool, ym_end_ts - 1).await;
         if q.jump == Some(1) {
             offset = after_cnt.max(0);
             limit = q.limit.unwrap_or(FEED_PAGE_SIZE).clamp(1, 50);
@@ -56,15 +56,15 @@ pub async fn api_moments_page(
         }
     }
 
-    let total = content_db::count_moments(&state.content_pool).await;
-    let moments = content_db::list_moments_page(&state.content_pool, limit, offset).await;
-    let views_map = content_db::list_moment_views_map(&state.content_pool).await;
+    let total = content_db::count_moments(&state.content_read_pool).await;
+    let moments = content_db::list_moments_page(&state.content_read_pool, limit, offset).await;
+    let views_map = content_db::list_moment_views_map(&state.content_read_pool).await;
     let mut html = String::new();
     for m in &moments {
         let comments =
-            content_db::list_comments_with_activity(&state.content_pool, "moment", m.id).await;
+            content_db::list_comments_with_activity(&state.content_read_pool, "moment", m.id).await;
         let liked = if let Some(u) = &current_user {
-            content_db::has_user_liked(&state.content_pool, &u.id, "moment", m.id).await
+            content_db::has_user_liked(&state.content_read_pool, &u.id, "moment", m.id).await
         } else {
             false
         };
@@ -113,7 +113,7 @@ pub async fn moments_page(State(state): State<AppState>, headers: HeaderMap) -> 
     let fab = owner_fab_html(&state, &headers, 0).await;
     let is_owner = is_owner_logged_in(&state, &headers).await;
     let cookie = headers.get(header::COOKIE).and_then(|v| v.to_str().ok());
-    let current_user = db::get_user_by_cookie(&state.pool, cookie).await;
+    let current_user = db::get_user_by_cookie(&state.read_pool, cookie).await;
     let can_comment = current_user.is_some();
 
     let edit_svg = r#"<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--md-sys-color-primary);flex-shrink:0;"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>"#;
@@ -155,12 +155,12 @@ pub async fn moments_page(State(state): State<AppState>, headers: HeaderMap) -> 
         String::new()
     };
 
-    let total_moments = content_db::count_moments(&state.content_pool).await;
-    let all_ts = content_db::list_moment_timestamps(&state.content_pool).await;
-    let moments = content_db::list_moments_page(&state.content_pool, FEED_PAGE_SIZE, 0).await;
+    let total_moments = content_db::count_moments(&state.content_read_pool).await;
+    let all_ts = content_db::list_moment_timestamps(&state.content_read_pool).await;
+    let moments = content_db::list_moments_page(&state.content_read_pool, FEED_PAGE_SIZE, 0).await;
     let loaded_moments = moments.len() as i64;
     let has_more_moments = loaded_moments < total_moments;
-    let views_map = content_db::list_moment_views_map(&state.content_pool).await;
+    let views_map = content_db::list_moment_views_map(&state.content_read_pool).await;
     let card_style = zone.normalized_moment_card_style();
     let zone_x_handle = crate::config::x_username(&zone);
     let mut cards_html = String::new();
@@ -179,9 +179,9 @@ pub async fn moments_page(State(state): State<AppState>, headers: HeaderMap) -> 
 
     for m in &moments {
         let comments =
-            content_db::list_comments_with_activity(&state.content_pool, "moment", m.id).await;
+            content_db::list_comments_with_activity(&state.content_read_pool, "moment", m.id).await;
         let liked = if let Some(u) = &current_user {
-            content_db::has_user_liked(&state.content_pool, &u.id, "moment", m.id).await
+            content_db::has_user_liked(&state.content_read_pool, &u.id, "moment", m.id).await
         } else {
             false
         };

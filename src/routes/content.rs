@@ -12,7 +12,7 @@ use crate::{
 };
 use axum::{
     Json,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Redirect, Response},
 };
@@ -20,6 +20,36 @@ use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use serde::Deserialize;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::fs;
+
+#[derive(Deserialize)]
+pub(crate) struct SearchQuery {
+    #[serde(default)]
+    q: String,
+    #[serde(default)]
+    limit: Option<i64>,
+}
+
+/// 站内全文检索接口（基于 SQLite FTS5 trigram 索引，走只读连接池）。
+pub(crate) async fn api_search_content(
+    State(state): State<AppState>,
+    Query(query): Query<SearchQuery>,
+) -> impl IntoResponse {
+    let q = query.q.trim();
+    if q.is_empty() {
+        return Json(serde_json::json!({
+            "ok": true,
+            "query": "",
+            "hits": []
+        }));
+    }
+    let limit = query.limit.unwrap_or(20).clamp(1, 50);
+    let hits = content_db::search_content(&state.content_read_pool, q, limit).await;
+    Json(serde_json::json!({
+        "ok": true,
+        "query": q,
+        "hits": hits
+    }))
+}
 
 #[derive(Deserialize)]
 pub(crate) struct GuestbookForm {
