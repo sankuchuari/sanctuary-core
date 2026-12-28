@@ -111,13 +111,14 @@ async fn serve_https_graceful(
     app: axum::Router,
     shutdown_rx: tokio::sync::watch::Receiver<bool>,
 ) -> std::io::Result<()> {
+    let server = axum_server::from_tcp_rustls(std_listener, tls_cfg)?;
     let handle = axum_server::Handle::new();
     let watcher_handle = handle.clone();
     let watcher = tokio::spawn(async move {
         wait_for_shutdown_flag(shutdown_rx).await;
         watcher_handle.graceful_shutdown(Some(Duration::from_secs(10)));
     });
-    let res = axum_server::from_tcp_rustls(std_listener, tls_cfg)
+    let res = server
         .handle(handle)
         .serve(app.into_make_service_with_connect_info::<std::net::SocketAddr>())
         .await;

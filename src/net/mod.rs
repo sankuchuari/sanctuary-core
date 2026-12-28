@@ -19,7 +19,6 @@ use std::net::SocketAddr;
 #[derive(Debug, Clone)]
 pub struct OptionalClientIp(pub String);
 
-#[axum::async_trait]
 impl<S: Send + Sync> FromRequestParts<S> for OptionalClientIp {
     type Rejection = std::convert::Infallible;
 

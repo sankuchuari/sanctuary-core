@@ -264,7 +264,7 @@ pub fn build_router(state: AppState) -> Router {
                 get(sync::api_owner_sync_providers),
             )
             .route(
-                "/api/owner/sync/trigger/:id",
+                "/api/owner/sync/trigger/{id}",
                 post(sync::api_owner_sync_trigger),
             )
             .route(
@@ -286,11 +286,11 @@ pub fn build_router(state: AppState) -> Router {
         app = app
             .route("/api/music/list", get(crate::music::api_music_list))
             .route(
-                "/api/music/stream/:filename",
+                "/api/music/stream/{filename}",
                 get(crate::music::api_music_stream),
             )
             .route(
-                "/api/music/cover/:filename",
+                "/api/music/cover/{filename}",
                 get(crate::music::api_music_cover),
             )
             .route(
@@ -307,48 +307,48 @@ pub fn build_router(state: AppState) -> Router {
     app.route("/api/like", post(content::api_toggle_like))
         .route("/api/comment", post(content::api_add_comment))
         .route(
-            "/api/comment/:comment_uid",
+            "/api/comment/{comment_uid}",
             delete(content::api_delete_comment),
         )
-        .route("/log/:id", get(page::log_detail_page))
+        .route("/log/{id}", get(page::log_detail_page))
         .route(
-            "/api/owner/album/:id/photo_desc",
+            "/api/owner/album/{id}/photo_desc",
             axum::routing::put(content::web_update_album_photo_desc),
         )
         .route(
-            "/api/owner/album/:id",
+            "/api/owner/album/{id}",
             axum::routing::put(content::web_update_album_meta).delete(content::web_delete_album),
         )
         .route(
-            "/api/owner/album/:id/restore",
+            "/api/owner/album/{id}/restore",
             post(content::web_restore_album),
         )
         .route(
-            "/api/owner/album/:id/permanent",
+            "/api/owner/album/{id}/permanent",
             delete(content::web_permanent_delete_album),
         )
         .route(
-            "/api/owner/diary/:id",
+            "/api/owner/diary/{id}",
             axum::routing::put(content::web_update_diary).delete(content::web_delete_diary),
         )
         .route(
-            "/api/owner/moment/:id",
+            "/api/owner/moment/{id}",
             axum::routing::put(content::web_update_moment).delete(content::web_delete_moment),
         )
         .route(
-            "/api/owner/activity/:id",
+            "/api/owner/activity/{id}",
             delete(content::web_delete_activity),
         )
         .route(
-            "/api/owner/album/:id/photo/remove",
+            "/api/owner/album/{id}/photo/remove",
             post(content::web_remove_album_photo_item),
         )
         .route(
-            "/api/owner/album/:id/activity/:aid/append",
+            "/api/owner/album/{id}/activity/{aid}/append",
             post(content::web_append_album_activity_photos),
         )
-        .route("/album/:id", get(page::album_detail_page))
-        .route("/activity/:id", get(page::activity_detail_page))
+        .route("/album/{id}", get(page::album_detail_page))
+        .route("/activity/{id}", get(page::activity_detail_page))
         .route("/edit/moments", get(page::edit_moments_page))
         .route("/edit/diaries", get(page::edit_diaries_page))
         .route("/edit/albums", get(page::edit_albums_page))
@@ -374,10 +374,10 @@ pub fn build_router(state: AppState) -> Router {
         .route("/ama", get(page::ama_page))
         .route("/api/ama", post(content::api_create_ama))
         .route(
-            "/api/owner/ama/:id/answer",
+            "/api/owner/ama/{id}/answer",
             post(content::api_answer_ama).put(content::api_answer_ama),
         )
-        .route("/api/owner/ama/:id", delete(content::api_delete_ama))
+        .route("/api/owner/ama/{id}", delete(content::api_delete_ama))
         .route("/api/social_icon", get(media_assets::api_social_icon))
         .route(
             "/guestbook",
@@ -391,7 +391,10 @@ pub fn build_router(state: AppState) -> Router {
             "/api/live/hls/index.m3u8",
             get(crate::live::llhls_playlist_handler),
         )
-        .route("/api/live/hls/:name", get(crate::live::llhls_asset_handler))
+        .route(
+            "/api/live/hls/{name}",
+            get(crate::live::llhls_asset_handler),
+        )
         .route("/api/live/status", get(live::api_live_status))
         .route("/api/live/chat", post(live::api_live_chat))
         .route("/api/live/description", post(live::api_live_description))
@@ -406,9 +409,9 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/check_username", get(self::auth::check_username_api))
         .route("/favicon.ico", get(seo_static::serve_favicon))
         .route("/favicon-96.png", get(seo_static::serve_favicon_png))
-        .route("/static/shell-css/:file", get(seo_static::serve_shell_css))
-        .route("/static/shell-js/:file", get(seo_static::serve_shell_js))
-        .route("/style-assets/*path", get(seo_static::serve_style_asset))
+        .route("/static/shell-css/{file}", get(seo_static::serve_shell_css))
+        .route("/static/shell-js/{file}", get(seo_static::serve_shell_js))
+        .route("/style-assets/{*path}", get(seo_static::serve_style_asset))
         .route("/sitemap.xml", get(seo_static::serve_sitemap_xml))
         .route("/robots.txt", get(seo_static::serve_robots_txt))
         .route("/api/video_poster", get(media_assets::api_video_poster))
@@ -419,21 +422,21 @@ pub fn build_router(state: AppState) -> Router {
             get(crate::link_preview::api_link_preview),
         )
         .route(
-            "/api/link_preview/img/:name",
+            "/api/link_preview/img/{name}",
             get(crate::link_preview::api_link_preview_img),
         )
         .route("/api/home_feed", get(page::api_home_feed))
         .route("/api/moments", get(page::api_moments_page))
         .route(
-            "/user_source/:uid/:filename",
+            "/user_source/{uid}/{filename}",
             get(seo_static::serve_user_source),
         )
         .route(
-            "/owner_source/:filename",
+            "/owner_source/{filename}",
             get(seo_static::serve_owner_source),
         )
         .route(
-            "/zone_source/:kind/:ts/:filename",
+            "/zone_source/{kind}/{ts}/{filename}",
             get(seo_static::serve_zone_source),
         )
         .merge(control_ws_routes)

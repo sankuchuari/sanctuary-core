@@ -230,7 +230,7 @@ mod enabled {
         let mut session_gen_rx = hub.subscribe_session_gen();
         if hub.current.read().await.is_none() {
             let _ = socket
-                .send(Message::Text(r#"{"type":"live_ended"}"#.to_string()))
+                .send(Message::Text(r#"{"type":"live_ended"}"#.into()))
                 .await;
             let _ = socket.send(Message::Close(None)).await;
             return;
@@ -254,13 +254,17 @@ mod enabled {
             let (init_seg, cached_clusters, seq) = hub.bootstrap_snapshot();
             last_sent_seq = seq;
             if let Some(init_bytes) = init_seg {
-                if socket.send(Message::Binary(init_bytes)).await.is_err() {
+                if socket
+                    .send(Message::Binary(init_bytes.into()))
+                    .await
+                    .is_err()
+                {
                     return;
                 }
                 sent_init = true;
                 for c in cached_clusters {
                     if socket
-                        .send(Message::Binary((*c.data).clone()))
+                        .send(Message::Binary((*c.data).clone().into()))
                         .await
                         .is_err()
                     {
@@ -273,7 +277,7 @@ mod enabled {
         if !is_preview {
             for old in hub.recent_chats().await {
                 if let Ok(text) = serde_json::to_string(&old)
-                    && socket.send(Message::Text(text)).await.is_err()
+                    && socket.send(Message::Text(text.into())).await.is_err()
                 {
                     return;
                 }
@@ -286,7 +290,7 @@ mod enabled {
                     if changed.is_err() || hub.current.read().await.is_none() {
                         let _ = tokio::time::timeout(
                             Duration::from_secs(2),
-                            socket.send(Message::Text(r#"{"type":"live_ended"}"#.to_string())),
+                            socket.send(Message::Text(r#"{"type":"live_ended"}"#.into())),
                         )
                         .await;
                         let _ = tokio::time::timeout(
@@ -303,7 +307,7 @@ mod enabled {
                             if !sent_init {
                                 let (init_opt, _, _) = hub.bootstrap_snapshot();
                                 if let Some(init_bytes) = init_opt {
-                                    if socket.send(Message::Binary(init_bytes)).await.is_err() {
+                                    if socket.send(Message::Binary(init_bytes.into())).await.is_err() {
                                         break;
                                     }
                                     sent_init = true;
@@ -315,7 +319,7 @@ mod enabled {
                                 continue;
                             }
                             last_sent_seq = cluster.seq;
-                            if socket.send(Message::Binary((*cluster.data).clone())).await.is_err() {
+                            if socket.send(Message::Binary((*cluster.data).clone().into())).await.is_err() {
                                 break;
                             }
                         }
@@ -327,7 +331,7 @@ mod enabled {
                     match res {
                         Ok(chat) => {
                             if let Ok(text) = serde_json::to_string(&chat)
-                                && socket.send(Message::Text(text)).await.is_err() {
+                                && socket.send(Message::Text(text.into())).await.is_err() {
                                     break;
                                 }
                         }
@@ -367,7 +371,7 @@ mod enabled {
                                             "error": format!("您已被禁言 {}", format_mute_hhmmss(until - now)),
                                             "muted_until": until,
                                         });
-                                        let _ = socket.send(Message::Text(payload.to_string())).await;
+                                        let _ = socket.send(Message::Text(payload.to_string().into())).await;
                                         continue;
                                     }
                                     let spam_key = current_user
@@ -392,7 +396,7 @@ mod enabled {
                                             "error": err_msg,
                                             "muted_until": until,
                                         });
-                                        let _ = socket.send(Message::Text(payload.to_string())).await;
+                                        let _ = socket.send(Message::Text(payload.to_string().into())).await;
                                         continue;
                                     }
                                 }

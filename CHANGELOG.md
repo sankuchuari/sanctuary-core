@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### Changed
+- **进入 `v2.0.0-alpha.1` 开发周期（M0 依赖基线升级）**：
+  - 将工作区各 Crate 与 Windows 安装器版本号统一切换为 `2.0.0-alpha.1`；
+  - 将 `sqlx` 升级至 `0.9`（清理点赞同步中的动态 SQL 拼接，改为静态语句）；
+  - 将 `axum` 升级至 `0.8`、`axum-server` 升级至 `0.8`（路由路径参数全面迁移为 `/{param}` 与 `/{*path}`、移除自定义 extractor 的 `#[axum::async_trait]`、适配 WebSocket `Utf8Bytes`/`Bytes` 消息类型与 `from_tcp_rustls` 的 `Result` 返回值）。
+
 ## [1.3.0] - 2026-12-27
 
 ### Added

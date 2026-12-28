@@ -43,10 +43,10 @@ async fn sync_like_to_target(
     target_id: i64,
     liked: bool,
 ) -> Result<(), String> {
-    let table = match target_type {
-        "moment" => "moments",
-        "diary" => "diaries",
-        "album" => "albums",
+    let update_sql = match target_type {
+        "moment" => "UPDATE moments SET likes = ?1 WHERE id = ?2",
+        "diary" => "UPDATE diaries SET likes = ?1 WHERE id = ?2",
+        "album" => "UPDATE albums SET likes = ?1 WHERE id = ?2",
         _ => return Ok(()),
     };
 
@@ -80,8 +80,7 @@ async fn sync_like_to_target(
             .await
             .map_err(|e| e.to_string())?;
 
-    let sql = format!("UPDATE {} SET likes = ?1 WHERE id = ?2", table);
-    sqlx::query(&sql)
+    sqlx::query(update_sql)
         .bind(count.0)
         .bind(target_id)
         .execute(pool)
@@ -138,13 +137,12 @@ pub async fn toggle_like(
             .await
             .map_err(|e| e.to_string())?;
 
-            let table = if target_type == "moment" {
-                "moments"
+            let update_sql = if target_type == "moment" {
+                "UPDATE moments SET likes = ?1 WHERE id = ?2"
             } else {
-                "diaries"
+                "UPDATE diaries SET likes = ?1 WHERE id = ?2"
             };
-            let sql = format!("UPDATE {} SET likes = ?1 WHERE id = ?2", table);
-            sqlx::query(&sql)
+            sqlx::query(update_sql)
                 .bind(count.0)
                 .bind(target_id)
                 .execute(pool)

@@ -815,7 +815,7 @@ mod tests {
     fn test_style_asset_router(pack_dir: PathBuf) -> axum::Router {
         use axum::routing::get;
         axum::Router::new().route(
-            "/style-assets/*rel",
+            "/style-assets/{*rel}",
             get(move |Path(rel): Path<String>| {
                 let pack_dir = pack_dir.clone();
                 async move {

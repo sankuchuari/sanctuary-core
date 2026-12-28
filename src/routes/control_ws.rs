@@ -69,7 +69,7 @@ async fn build_full_sync_packet(state: &AppState) -> DeckPacket {
 async fn send_full_sync(socket: &mut WebSocket, state: &AppState) {
     let snapshot = build_full_sync_packet(state).await;
     if let Ok(json) = serde_json::to_string(&snapshot) {
-        let _ = socket.send(Message::Text(json)).await;
+        let _ = socket.send(Message::Text(json.into())).await;
     }
 }
 
@@ -111,7 +111,7 @@ async fn handle_deck_socket(mut socket: WebSocket, state: AppState) {
                 if let Some((request_id, offer_sdp)) = whep_req {
                     let pkt = DeckPacket::WhepOffer { request_id, offer_sdp };
                     if let Ok(raw) = serde_json::to_string(&pkt)
-                        && socket.send(Message::Text(raw)).await.is_err() {
+                        && socket.send(Message::Text(raw.into())).await.is_err() {
                             break;
                         }
                 }
@@ -121,7 +121,7 @@ async fn handle_deck_socket(mut socket: WebSocket, state: AppState) {
                 if let Some((max_height, target_fps)) = quality_req {
                     let pkt = DeckPacket::SetLiveQuality { max_height, target_fps };
                     if let Ok(raw) = serde_json::to_string(&pkt)
-                        && socket.send(Message::Text(raw)).await.is_err() {
+                        && socket.send(Message::Text(raw.into())).await.is_err() {
                             break;
                         }
                 }
@@ -135,7 +135,7 @@ async fn handle_deck_socket(mut socket: WebSocket, state: AppState) {
                         ts: chat.ts,
                     };
                     if let Ok(raw) = serde_json::to_string(&pkt)
-                        && socket.send(Message::Text(raw)).await.is_err() {
+                        && socket.send(Message::Text(raw.into())).await.is_err() {
                             break;
                         }
                 }
@@ -149,7 +149,7 @@ async fn handle_deck_socket(mut socket: WebSocket, state: AppState) {
                     title: current.map(|s| s.title).unwrap_or_default(),
                 };
                 if let Ok(raw) = serde_json::to_string(&pkt)
-                    && socket.send(Message::Text(raw)).await.is_err() {
+                    && socket.send(Message::Text(raw.into())).await.is_err() {
                         break;
                     }
                 continue;
@@ -161,7 +161,7 @@ async fn handle_deck_socket(mut socket: WebSocket, state: AppState) {
                     match packet {
                         DeckPacket::Ping => {
                             if let Ok(reply) = serde_json::to_string(&DeckPacket::Pong) {
-                                let _ = socket.send(Message::Text(reply)).await;
+                                let _ = socket.send(Message::Text(reply.into())).await;
                             }
                         }
                         DeckPacket::RequestFullSync => {
@@ -221,7 +221,7 @@ async fn handle_deck_socket(mut socket: WebSocket, state: AppState) {
                                 },
                             };
                             if let Ok(raw) = serde_json::to_string(&resp) {
-                                let _ = socket.send(Message::Text(raw)).await;
+                                let _ = socket.send(Message::Text(raw.into())).await;
                             }
                             send_full_sync(&mut socket, &state).await;
                         }
@@ -243,7 +243,7 @@ async fn handle_deck_socket(mut socket: WebSocket, state: AppState) {
                                 },
                             };
                             if let Ok(raw) = serde_json::to_string(&resp) {
-                                let _ = socket.send(Message::Text(raw)).await;
+                                let _ = socket.send(Message::Text(raw.into())).await;
                             }
                             send_full_sync(&mut socket, &state).await;
                         }
@@ -268,7 +268,7 @@ async fn handle_deck_socket(mut socket: WebSocket, state: AppState) {
                                 },
                             };
                             if let Ok(raw) = serde_json::to_string(&resp) {
-                                let _ = socket.send(Message::Text(raw)).await;
+                                let _ = socket.send(Message::Text(raw.into())).await;
                             }
                             send_full_sync(&mut socket, &state).await;
                         }
@@ -295,7 +295,7 @@ async fn handle_deck_socket(mut socket: WebSocket, state: AppState) {
                                 },
                             };
                             if let Ok(raw) = serde_json::to_string(&resp) {
-                                let _ = socket.send(Message::Text(raw)).await;
+                                let _ = socket.send(Message::Text(raw.into())).await;
                             }
                             send_full_sync(&mut socket, &state).await;
                         }
@@ -356,7 +356,7 @@ async fn handle_deck_socket(mut socket: WebSocket, state: AppState) {
                                 title,
                             };
                             if let Ok(raw) = serde_json::to_string(&status) {
-                                let _ = socket.send(Message::Text(raw)).await;
+                                let _ = socket.send(Message::Text(raw.into())).await;
                             }
                         }
                         DeckPacket::LiveNetworkUpdate {
@@ -395,7 +395,7 @@ async fn handle_deck_socket(mut socket: WebSocket, state: AppState) {
                                 title: String::new(),
                             };
                             if let Ok(raw) = serde_json::to_string(&status) {
-                                let _ = socket.send(Message::Text(raw)).await;
+                                let _ = socket.send(Message::Text(raw.into())).await;
                             }
                         }
                         DeckPacket::LiveChat {
@@ -408,7 +408,7 @@ async fn handle_deck_socket(mut socket: WebSocket, state: AppState) {
                 }
             }
             Message::Binary(chunk) => {
-                state.live.push_chunk_async(chunk).await;
+                state.live.push_chunk_async(chunk.to_vec()).await;
             }
             _ => {}
         }

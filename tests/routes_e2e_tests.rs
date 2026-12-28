@@ -1314,7 +1314,122 @@ async fn link_preview_ssrf_and_sync_music_boundaries_e2e() {
 
 #[tokio::test]
 async fn owner_backup_endpoints_auth_and_snapshot_e2e() {
-    let server = spawn_test_server().await;
+    use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode};
+
+    // SQLite 对 SQLITE_OPEN_MEMORY 连接执行 VACUUM INTO 不会落盘到文件系统，
+    // 因此热备份端到端测试需使用临时文件型 WAL 数据库以匹配真实生产环境。
+    let ts_ns = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let temp_dir = std::env::temp_dir().join(format!(
+        "sanctuary_e2e_backup_{}_{}",
+        std::process::id(),
+        ts_ns
+    ));
+    std::fs::create_dir_all(&temp_dir).expect("create e2e backup temp dir");
+
+    let user_opts = SqliteConnectOptions::new()
+        .filename(temp_dir.join("sanctuary.db"))
+        .create_if_missing(true)
+        .journal_mode(SqliteJournalMode::Wal);
+    let pool = SqlitePoolOptions::new()
+        .max_connections(4)
+        .connect_with(user_opts)
+        .await
+        .expect("connect file-backed users db failed");
+    sqlx::query(
+        r#"
+        CREATE TABLE users (
+            id TEXT PRIMARY KEY,
+            username TEXT NOT NULL UNIQUE,
+            password TEXT NOT NULL,
+            avatar_url TEXT NOT NULL DEFAULT '',
+            muted_until INTEGER NOT NULL DEFAULT 0,
+            x_uid TEXT NOT NULL DEFAULT '',
+            x_handle TEXT NOT NULL DEFAULT ''
+        );
+        CREATE TABLE sessions (
+            token TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL
+        );
+        "#,
+    )
+    .execute(&pool)
+    .await
+    .expect("init file-backed users schema failed");
+
+    let content_opts = SqliteConnectOptions::new()
+        .filename(temp_dir.join("zone_content.db"))
+        .create_if_missing(true)
+        .journal_mode(SqliteJournalMode::Wal);
+    let content_pool = SqlitePoolOptions::new()
+        .max_connections(4)
+        .connect_with(content_opts)
+        .await
+        .expect("connect file-backed content db failed");
+    sqlx::query(
+        r#"
+        CREATE TABLE diaries (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            markdown TEXT NOT NULL DEFAULT '',
+            ts_dir TEXT NOT NULL,
+            md_url TEXT NOT NULL,
+            likes INTEGER NOT NULL DEFAULT 0,
+            comments_json_url TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL DEFAULT 0,
+            source TEXT NOT NULL DEFAULT '',
+            external_id TEXT NOT NULL DEFAULT ''
+        );
+        CREATE TABLE albums (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            album_name TEXT NOT NULL,
+            description TEXT NOT NULL DEFAULT '',
+            ts_dir TEXT NOT NULL,
+            album_url TEXT NOT NULL,
+            image_count INTEGER NOT NULL DEFAULT 0,
+            images_json TEXT NOT NULL DEFAULT '[]',
+            photo_meta_json TEXT NOT NULL DEFAULT '{}',
+            likes INTEGER NOT NULL DEFAULT 0,
+            comments_json_url TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            last_upload_at INTEGER NOT NULL DEFAULT 0,
+            deleted_at INTEGER,
+            source TEXT NOT NULL DEFAULT '',
+            external_id TEXT NOT NULL DEFAULT ''
+        );
+        CREATE TABLE activities (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            kind TEXT NOT NULL,
+            target_type TEXT NOT NULL,
+            target_id INTEGER NOT NULL,
+            title TEXT NOT NULL DEFAULT '',
+            summary TEXT NOT NULL DEFAULT '',
+            images_json TEXT NOT NULL DEFAULT '[]',
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER,
+            views INTEGER NOT NULL DEFAULT 0
+        );
+        "#,
+    )
+    .execute(&content_pool)
+    .await
+    .expect("init file-backed content schema failed");
+
+    let state = AppState {
+        pool,
+        content_pool,
+        live: sanctuary_core::live::new_live_hub(),
+    };
+    let app = build_router(state.clone());
+    let oct = NEXT_CLIENT_OCTET.fetch_add(1, Ordering::Relaxed);
+    let client_addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(198, 51, 100, oct)), 40000);
+    let server = TestServer {
+        app,
+        state,
+        client_addr,
+    };
     seed_sample_content(&server.state.content_pool).await;
 
     // 1. 未认证与错误密钥均返回 403
@@ -1347,7 +1462,12 @@ async fn owner_backup_endpoints_auth_and_snapshot_e2e() {
             br#"{"keep_latest":0}"#,
         )
         .await;
-        assert_eq!(create_resp.status, 200);
+        assert_eq!(
+            create_resp.status,
+            200,
+            "POST /api/owner/backup failed: {}",
+            create_resp.text()
+        );
         let body = create_resp.json();
         assert_eq!(body["ok"], serde_json::json!(true));
         let snap_id = body["snapshot"]["snapshot_id"]
@@ -1388,4 +1508,8 @@ async fn owner_backup_endpoints_auth_and_snapshot_e2e() {
 
         let _ = std::fs::remove_dir_all(&snap_dir);
     }
+
+    server.state.pool.close().await;
+    server.state.content_pool.close().await;
+    let _ = std::fs::remove_dir_all(&temp_dir);
 }
