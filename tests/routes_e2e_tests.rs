@@ -1567,3 +1567,188 @@ async fn data_registry_query_action_and_csrf_e2e() {
     .await;
     assert_eq!(owner_introspect_guest.status, 403);
 }
+
+#[tokio::test]
+async fn data_registry_policy_mute_and_runtime_contract_e2e() {
+    use sanctuary_core::storage::data_registry::{
+        AccessPolicy, ColumnSpec, ColumnType, OwnerNamespace, TableSpec,
+    };
+
+    let server = spawn_test_server().await;
+
+    // 1. 注册仅已登录可读、仅博主可写的私有表
+    server
+        .state
+        .data_registry
+        .register_table(
+            &server.state.content_pool,
+            OwnerNamespace::Plugin("audit_demo".to_string()),
+            TableSpec {
+                name: "notes".to_string(),
+                read: AccessPolicy::Authenticated,
+                write: AccessPolicy::Owner,
+                columns: vec![ColumnSpec {
+                    name: "body".to_string(),
+                    col_type: ColumnType::Text,
+                    required: true,
+                    default: None,
+                }],
+            },
+        )
+        .await
+        .expect("register private table");
+
+    // 注册登录可写表用于测试禁言拦截
+    server
+        .state
+        .data_registry
+        .register_table(
+            &server.state.content_pool,
+            OwnerNamespace::Theme("mute_demo".to_string()),
+            TableSpec {
+                name: "signs".to_string(),
+                read: AccessPolicy::Public,
+                write: AccessPolicy::Authenticated,
+                columns: vec![ColumnSpec {
+                    name: "nick".to_string(),
+                    col_type: ColumnType::Text,
+                    required: true,
+                    default: None,
+                }],
+            },
+        )
+        .await
+        .expect("register signs table");
+
+    // 2. 访客读取 Authenticated 表返回 401，未注册 ID 返回 404
+    let guest_read = send_http(
+        &server,
+        "GET",
+        "/api/query/plugin.audit_demo.notes.list",
+        &[],
+        &[],
+    )
+    .await;
+    assert_eq!(guest_read.status, 401);
+
+    let missing_query = send_http(
+        &server,
+        "GET",
+        "/api/query/theme.missing.tbl.list",
+        &[],
+        &[],
+    )
+    .await;
+    assert_eq!(missing_query.status, 404);
+
+    let missing_action = send_http(
+        &server,
+        "POST",
+        "/api/action/theme.missing.tbl.create",
+        &[("Content-Type", "application/json")],
+        br#"{}"#.as_slice(),
+    )
+    .await;
+    assert_eq!(missing_action.status, 404);
+
+    // 3. 注册普通用户：可读 Authenticated 表（200），但写 Owner 表被拒（403）
+    let boundary = "SanctuaryA2M5Boundary";
+    let ct = format!("multipart/form-data; boundary={boundary}");
+    let reg_body = build_multipart_form(
+        boundary,
+        &[
+            ("mode", "register"),
+            ("username", "e2e_a2m5_user"),
+            ("password", "M5@Pass749!"),
+        ],
+    );
+    let user_cookie = send_http(
+        &server,
+        "POST",
+        "/login",
+        &[("Content-Type", &ct)],
+        &reg_body,
+    )
+    .await
+    .session_cookie()
+    .expect("user cookie");
+
+    let auth_read = send_http(
+        &server,
+        "GET",
+        "/api/query/plugin.audit_demo.notes.list",
+        &[("Cookie", &user_cookie)],
+        &[],
+    )
+    .await;
+    assert_eq!(auth_read.status, 200);
+
+    let non_owner_write = send_http(
+        &server,
+        "POST",
+        "/api/action/plugin.audit_demo.notes.create",
+        &[
+            ("Content-Type", "application/json"),
+            ("Cookie", &user_cookie),
+        ],
+        br#"{"body":"unauthorized"}"#.as_slice(),
+    )
+    .await;
+    assert_eq!(non_owner_write.status, 403);
+
+    // 4. 非 JSON 对象请求体返回 400
+    let bad_body = send_http(
+        &server,
+        "POST",
+        "/api/action/theme.mute_demo.signs.create",
+        &[
+            ("Content-Type", "application/json"),
+            ("Cookie", &user_cookie),
+        ],
+        br#"["not-an-object"]"#.as_slice(),
+    )
+    .await;
+    assert_eq!(bad_body.status, 400);
+
+    // 5. 禁言状态下调用可写 Action 应返回 403
+    let future_ts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64
+        + 600;
+    sqlx::query("UPDATE users SET muted_until = ?1 WHERE username = 'e2e_a2m5_user'")
+        .bind(future_ts)
+        .execute(&server.state.pool)
+        .await
+        .expect("mute user");
+
+    let muted_action = send_http(
+        &server,
+        "POST",
+        "/api/action/theme.mute_demo.signs.create",
+        &[
+            ("Content-Type", "application/json"),
+            ("Cookie", &user_cookie),
+        ],
+        br#"{"nick":"muted"}"#.as_slice(),
+    )
+    .await;
+    assert_eq!(muted_action.status, 403);
+
+    // 6. 验证 runtime.js 暴露 A2-M4 声明式 Action 与 Query 运行时契约
+    let (runtime_hash, _) = sanctuary_core::web::runtime::runtime_js_asset();
+    let runtime_resp = send_http(
+        &server,
+        "GET",
+        &format!("/static/runtime/{runtime_hash}.js"),
+        &[],
+        &[],
+    )
+    .await;
+    assert_eq!(runtime_resp.status, 200);
+    let runtime_js = runtime_resp.text();
+    assert!(runtime_js.contains("invokeAction"));
+    assert!(runtime_js.contains("sanctuary:action:success"));
+    assert!(runtime_js.contains("/api/action/"));
+    assert!(runtime_js.contains("/api/query/"));
+}

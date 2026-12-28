@@ -123,11 +123,13 @@ sanctuary-core --validate-style styles/My-Theme.style
    - **进程级缓存与重启重载**：`src/web/style_pack.rs` 通过 `OnceLock<LoadedStylePack>` 在进程首次加载时拼装、压缩并缓存 CSS/JS，修改 `manifest.json`、CSS/JS 或切换 `style_pack` 后需重启进程生效；
    - **容错兜底**：主题磁盘目录缺失或 `manifest.json` 解析失败时，`sanctuary-style` 自动回退至编译期内嵌的 `Material-Design-3.style`。
 
-## 5. `v2.0.0-alpha.1` 主题契约 v2 底座与演进
+## 5. `v2.0.0-alpha.2` 主题契约 v2 能力与演进
 
-自 `v2.0.0-alpha.1` 起，Sanctuary Core 在保持 `.style` v1 100% 向后兼容的前提下，已落地以下主题契约 v2 基础能力（详见 [docs/PAGE_CUSTOMIZATION_V2.md](./PAGE_CUSTOMIZATION_V2.md)）：
+自 `v2.0.0-alpha.1` / `v2.0.0-alpha.2` 起，Sanctuary Core 在保持 `.style` v1 100% 向后兼容的前提下，已落地以下主题契约 v2 能力（详见 [docs/PAGE_CUSTOMIZATION_V2.md](./PAGE_CUSTOMIZATION_V2.md) 与 [docs/STORAGE_V2.md](./STORAGE_V2.md)）：
 
 - **`manifest_version: 2` 清单扩展**：支持 `manifest_version`（默认 `1`，允许 `1 | 2`）、可选 RFC 9562 UUIDv7 `id`、`api_version`、`recommended_plugins`（逐项强校验 UUIDv7）与 `settings_schema`；
+- **三层 MiniJinja 模板引擎与 `theme.settings`（`alpha.2`）**：支持 `styles/<active>.style/templates/` → `templates/` → 内置模板（`layout.html`、`home.html`、`moments.html`、`diaries.html`）三级覆写，自动合并 `settings_schema` 默认值与 `config/theme_settings.json` 用户覆写项，并向模板暴露只读 `query(name, params)` 全局函数；
+- **主题声明式数据表（`data/tables.json`，`alpha.2`）**：主题包可在 `data/tables.json` 中声明自定义表，宿主启动时自动建表（`theme_<id>_` 前缀隔离）并生成 `/api/query/{id}` 与 `/api/action/{id}` 端点；
 - **CSS Cascade Layers 声明**：`build_theme_override_css` 顶部统一声明 `@layer reset, base, components, plugin, theme, utilities;`，消除 `!important` 样式覆盖冲突；
-- **宿主内置运行时 `/static/runtime/{hash}.js`**：由服务端以 `immutable` + ETag 304 托管并在 `shell-js` 之前注入，提供 `window.SanctuaryTheme.register({ mount, unmount, onRouteChange, onThemeModeChange })`、按路由自动取消的 `AbortController`、`data-sc-action` 事件委托与主题模式观察；
-- **后续演进（`v2.0.0` 正式版前）**：将陆续引入 `MiniJinja` 模板两级覆写、`--dev` 热重载与主题设置面板自动渲染。
+- **宿主内置运行时 `/static/runtime/{hash}.js`**：由服务端以 `immutable` + ETag 304 托管并在 `shell-js` 之前注入，提供 `window.SanctuaryTheme.register(...)`、`invokeAction(id, payload)`、`query(id, params)`、按路由自动取消的 `AbortController`，以及 `<button>` / `<form>` 的 `data-sc-action` 声明式动作委托（支持 `data-sc-payload`、`data-sc-param-*`、`data-sc-confirm`、`data-sc-busy`、`data-sc-reload`、`data-sc-reset` 与 `sanctuary:action:success` / `sanctuary:action:error` 自定义事件）；
+- **后续演进（`v2.0.0-alpha.3` 及正式版前）**：将其余 SSR 页面（`albums`、`ama`、`guestbook`、`live`、`login`、详情页与编辑页）全部迁出至 MiniJinja 模板，并补充 `--dev` 热重载与主题设置面板自动渲染。

@@ -4,6 +4,33 @@
 
 ## [Unreleased]
 
+## [2.0.0-alpha.2] - 2026-12-28
+
+### Added
+- **A2-M0 契约冻结与官方插件 SDK（`sanctuary-plugin-sdk`）**：
+  - 冻结 `wit/sanctuary-plugin.wit`（`sanctuary:plugin@0.1.0`）WASM Component Model 宿主与插件双向接口契约；
+  - 新增工作区成员 `crates/sanctuary-plugin-sdk`，提供插件元数据/配置/批次强类型定义、JSON Schema 构建器以及带 SSRF/域名白名单与熔断模拟的离线 `MockHost` 测试套件；
+  - 新增 `wasm-plugins` Cargo Feature（默认启用，`--no-default-features` 可彻底剥离 `wasmtime` / `wasmtime-wasi` 依赖），将 `sync_store` 游标与状态写入统一纳入 SQLite 事务。
+- **A2-M1 WASM 插件宿主、L1–L4 加载器与任务调度器**：
+  - 新增 `src/plugin/wasm_host.rs`：基于 `wasmtime 52` Component Model 与 `wasmtime-wasi` p2 构建沙箱宿主，支持 `wasmtime::component::bindgen!`、燃料（Fuel）与 Epoch 超时中断、能力白名单（`http-fetch` 域名与 SSRF 校验、`kv-store` 隔离读写、`content-ingest` 受控入库）；
+  - 新增 `src/plugin/loader.rs`：落地 L1–L4 四级插件加载器（目录扫描、清单校验、安全句柄打开、`config/plugins.json` 启停与归并冲突策略）；
+  - 新增 `src/plugin/scheduler.rs`：落地 `TaskRegistry` 并发任务调度器，提供单插件互斥锁、指数退避重试与超时控制，并新增博主状态接口 `GET /api/owner/plugins/status`。
+- **A2-M2 沙箱 WASI p2 运行时、CLI 插件工具与外部官方插件拆仓**：
+  - 完善 WASI p2 零主机权限沙箱实例执行路径与 `--plugin-dir` 命令行覆写参数；
+  - 新增 CLI 子命令 `sanctuary-core plugin check <dir>`（静态校验清单、UUIDv7、能力声明与 `.wasm` 二进制）与 `sanctuary-core plugin pack <dir> [out]`（打包 `.scplugin` 归档）；
+  - 拆分官方 X 同步插件至独立仓库 `sanctuary-plugin-Xsync`（BSD-3-Clause）。
+- **A2-M3 三层 MiniJinja 模板引擎与核心页面 ViewModel 化**：
+  - 新增 `src/web/template_engine.rs`（`minijinja 2`）：支持 `StylePack -> LocalOverride -> Builtin` 三级模板查找、相对路径与符号链接安全校验、512 KiB 体积上限、HTML 自动转义及异常零白屏兜底回退；
+  - 自动合并主题 `manifest.json` 的 `settings_schema` 默认值与 `config/theme_settings.json` 用户覆写并注入 `theme.settings`；
+  - 新增内置模板 `src/web/page/templates/{layout,home,moments,diaries}.html`，将 `shell.rs`、`home.rs`、`moments.rs`、`logs.rs` 切换至 ViewModel 渲染。
+- **A2-M4 三权分立数据注册表、声明式 `data-sc-action` 与模板 `query()`**：
+  - 新增 `src/storage/data_registry.rs`：落地 `TableRegistry`（声明式建表、`data/tables.json` 启动加载、`theme_<id>_`/`plugin_<id>_` 前缀隔离、增量 `ALTER TABLE ADD COLUMN`）、`QueryRegistry`（`read_pool` 纯只读、`AccessPolicy` 鉴权）与 `ActionRegistry`（`write_pool` 显式事务与类型强绑定）；
+  - 新增 `src/routes/data_registry.rs` 并挂载 `GET /api/query/{id}`、`POST /api/action/{id}`（含 `Sec-Fetch-Site` / `Origin` 同源 CSRF 防护与禁言拦截）及 `GET /api/owner/data_registry`；
+  - 升级 `src/web/runtime.rs`：支持 `<button>` / `<form>` 的声明式 `data-sc-action` 委托（`FormData` / `data-sc-payload` / `data-sc-param-*` / `data-sc-confirm` / `data-sc-busy` / `sanctuary:action:*` 事件）与 `SanctuaryTheme.invokeAction` / `SanctuaryTheme.query`；
+  - 为 `TemplateEngine` 补充只读 `query(name, params)` MiniJinja 全局函数。
+- **A2-M5 安全与回归测试收口**：
+  - 在 `tests/routes_e2e_tests.rs` 补齐数据注册表 CRUD、同源 CSRF 拦截、权限矩阵、禁言阻断与 `runtime.js` 契约端到端回归测试，并同步更新迁移与主题契约文档。
+
 ## [2.0.0-alpha.1] - 2026-12-28
 
 ### Added
