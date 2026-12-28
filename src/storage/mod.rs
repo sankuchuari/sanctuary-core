@@ -9,6 +9,7 @@
 
 pub mod backup;
 pub mod content_db;
+pub mod data_registry;
 pub mod db;
 
 use chrono::Utc;

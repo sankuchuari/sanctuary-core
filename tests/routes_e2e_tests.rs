@@ -106,6 +106,7 @@ async fn spawn_test_server() -> TestServer {
         content_pool,
         live: sanctuary_core::live::new_live_hub(),
         plugins,
+        data_registry: sanctuary_core::storage::data_registry::DataRegistry::new(),
     };
     let app = build_router(state.clone());
     let oct = NEXT_CLIENT_OCTET.fetch_add(1, Ordering::Relaxed);
@@ -1279,6 +1280,7 @@ async fn owner_backup_endpoints_auth_and_snapshot_e2e() {
         content_read_pool: content_pools.read.clone(),
         live: sanctuary_core::live::new_live_hub(),
         plugins,
+        data_registry: sanctuary_core::storage::data_registry::DataRegistry::new(),
     };
     let app = build_router(state.clone());
     let oct = NEXT_CLIENT_OCTET.fetch_add(1, Ordering::Relaxed);
@@ -1370,4 +1372,198 @@ async fn owner_backup_endpoints_auth_and_snapshot_e2e() {
     user_pools.close().await;
     content_pools.close().await;
     let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[tokio::test]
+async fn data_registry_query_action_and_csrf_e2e() {
+    use sanctuary_core::storage::data_registry::{
+        AccessPolicy, ColumnSpec, ColumnType, OwnerNamespace, TableSpec,
+    };
+
+    let server = spawn_test_server().await;
+
+    // 1. 注册一张声明式主题自定义表（公开读、登录写/删）
+    let spec = TableSpec {
+        name: "wishes".to_string(),
+        read: AccessPolicy::Public,
+        write: AccessPolicy::Authenticated,
+        columns: vec![
+            ColumnSpec {
+                name: "author".to_string(),
+                col_type: ColumnType::Text,
+                required: true,
+                default: None,
+            },
+            ColumnSpec {
+                name: "message".to_string(),
+                col_type: ColumnType::Text,
+                required: true,
+                default: None,
+            },
+        ],
+    };
+    server
+        .state
+        .data_registry
+        .register_table(
+            &server.state.content_pool,
+            OwnerNamespace::Theme("demo".to_string()),
+            spec,
+        )
+        .await
+        .expect("register_table failed");
+
+    // 2. 公开只读查询：初始为空列表
+    let list_empty = send_http(
+        &server,
+        "GET",
+        "/api/query/theme.demo.wishes.list",
+        &[],
+        &[],
+    )
+    .await;
+    assert_eq!(list_empty.status, 200);
+    assert_eq!(list_empty.json()["ok"], serde_json::json!(true));
+    assert_eq!(
+        list_empty.json()["data"]["items"].as_array().unwrap().len(),
+        0
+    );
+
+    // 3. 未登录写入应被拒绝（401）
+    let unauth_create = send_http(
+        &server,
+        "POST",
+        "/api/action/theme.demo.wishes.create",
+        &[("Content-Type", "application/json")],
+        br#"{"author":"anon","message":"hi"}"#.as_slice(),
+    )
+    .await;
+    assert_eq!(unauth_create.status, 401);
+
+    // 注册一个普通访客获取 Cookie
+    let boundary = "SanctuaryDataRegE2E";
+    let ct = format!("multipart/form-data; boundary={boundary}");
+    let reg_body = build_multipart_form(
+        boundary,
+        &[
+            ("mode", "register"),
+            ("username", "e2e_reg_user"),
+            ("password", "R@eg749!Qz"),
+        ],
+    );
+    let user_cookie = send_http(
+        &server,
+        "POST",
+        "/login",
+        &[("Content-Type", &ct)],
+        &reg_body,
+    )
+    .await
+    .session_cookie()
+    .expect("user cookie");
+
+    // 4. CSRF 拦截：Sec-Fetch-Site: cross-site 与不匹配 Origin 均返回 403
+    let csrf_sfs = send_http(
+        &server,
+        "POST",
+        "/api/action/theme.demo.wishes.create",
+        &[
+            ("Content-Type", "application/json"),
+            ("Cookie", &user_cookie),
+            ("Sec-Fetch-Site", "cross-site"),
+        ],
+        br#"{"author":"u","message":"x"}"#.as_slice(),
+    )
+    .await;
+    assert_eq!(csrf_sfs.status, 403);
+
+    let bad_origin = format!("{}://{}", "https", "evil.invalid");
+    let csrf_origin = send_http(
+        &server,
+        "POST",
+        "/api/action/theme.demo.wishes.create",
+        &[
+            ("Content-Type", "application/json"),
+            ("Cookie", &user_cookie),
+            ("Origin", &bad_origin),
+        ],
+        br#"{"author":"u","message":"x"}"#.as_slice(),
+    )
+    .await;
+    assert_eq!(csrf_origin.status, 403);
+
+    // 5. 同源登录写入 -> 单条查询 -> 更新 -> 删除
+    let same_origin = format!("{}://{}", "http", "127.0.0.1:8080");
+    let created = send_http(
+        &server,
+        "POST",
+        "/api/action/theme.demo.wishes.create",
+        &[
+            ("Content-Type", "application/json"),
+            ("Cookie", &user_cookie),
+            ("Origin", &same_origin),
+        ],
+        br#"{"author":"e2e_reg_user","message":"hello v2"}"#.as_slice(),
+    )
+    .await;
+    assert_eq!(created.status, 200, "create failed: {}", created.text());
+    let created_id = created.json()["data"]["id"].as_i64().expect("created id");
+
+    let fetched = send_http(
+        &server,
+        "GET",
+        &format!("/api/query/theme.demo.wishes.get?id={created_id}"),
+        &[],
+        &[],
+    )
+    .await;
+    assert_eq!(fetched.status, 200);
+    assert_eq!(
+        fetched.json()["data"]["item"]["message"],
+        serde_json::json!("hello v2")
+    );
+
+    let updated = send_http(
+        &server,
+        "POST",
+        "/api/action/theme.demo.wishes.update",
+        &[
+            ("Content-Type", "application/json"),
+            ("Cookie", &user_cookie),
+            ("Origin", &same_origin),
+        ],
+        format!(r#"{{"id":{created_id},"message":"updated v2"}}"#).as_bytes(),
+    )
+    .await;
+    assert_eq!(updated.status, 200);
+    assert_eq!(
+        updated.json()["data"]["item"]["message"],
+        serde_json::json!("updated v2")
+    );
+
+    let deleted = send_http(
+        &server,
+        "POST",
+        "/api/action/theme.demo.wishes.delete",
+        &[
+            ("Content-Type", "application/json"),
+            ("Cookie", &user_cookie),
+            ("Origin", &same_origin),
+        ],
+        format!(r#"{{"id":{created_id}}}"#).as_bytes(),
+    )
+    .await;
+    assert_eq!(deleted.status, 200);
+    assert_eq!(deleted.json()["data"]["deleted"], serde_json::json!(true));
+
+    // 6. 博主注册表内省端点对普通用户返回 403
+    let owner_introspect_guest = send_http(
+        &server,
+        "GET",
+        "/api/owner/data_registry",
+        &[("Cookie", &user_cookie)],
+        &[],
+    )
+    .await;
+    assert_eq!(owner_introspect_guest.status, 403);
 }

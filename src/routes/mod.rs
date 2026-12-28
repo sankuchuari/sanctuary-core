@@ -3,6 +3,7 @@
 pub(crate) mod auth;
 pub(crate) mod content;
 pub(crate) mod control_ws;
+pub(crate) mod data_registry;
 pub(crate) mod live;
 pub(crate) mod media_assets;
 pub(crate) mod middleware;
@@ -363,6 +364,12 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/api/owner/backup", post(api_owner_create_backup))
         .route("/api/owner/backups", get(api_owner_list_backups))
+        .route("/api/query/{id}", get(data_registry::api_execute_query))
+        .route("/api/action/{id}", post(data_registry::api_execute_action))
+        .route(
+            "/api/owner/data_registry",
+            get(data_registry::api_owner_data_registry),
+        )
         .route(
             "/api/owner/registry/tree",
             get(plugin::api_owner_registry_tree),
@@ -504,6 +511,7 @@ mod tests {
             content_pool,
             live: crate::live::new_live_hub(),
             plugins,
+            data_registry: crate::storage::data_registry::DataRegistry::new(),
         }
     }
 

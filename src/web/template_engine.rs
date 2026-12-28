@@ -21,6 +21,11 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+/// 供 MiniJinja 模板 `query(name, params)` 全局函数调用的只读查询解析回调。
+pub type QueryResolver =
+    Arc<dyn Fn(&str, &Map<String, Value>) -> Result<Value, String> + Send + Sync>;
 
 /// 单模板文件最大允许字节数（512 KiB）。
 pub const MAX_TEMPLATE_BYTES: u64 = 512 * 1024;
@@ -345,11 +350,23 @@ pub fn resolve_theme_context(base_dir: &Path, manifest: &StylePackManifest) -> T
 }
 
 /// 三层 MiniJinja 模板引擎实例。
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct TemplateEngine {
     base_dir: PathBuf,
     active_style_dir: Option<PathBuf>,
     theme: ThemeContext,
+    query_resolver: Option<QueryResolver>,
+}
+
+impl std::fmt::Debug for TemplateEngine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TemplateEngine")
+            .field("base_dir", &self.base_dir)
+            .field("active_style_dir", &self.active_style_dir)
+            .field("theme", &self.theme)
+            .field("has_query_resolver", &self.query_resolver.is_some())
+            .finish()
+    }
 }
 
 impl TemplateEngine {
@@ -364,7 +381,14 @@ impl TemplateEngine {
             base_dir,
             active_style_dir,
             theme,
+            query_resolver: None,
         }
+    }
+
+    /// 绑定只读查询解析器，向模板暴露 `query(name, params)` 全局只读函数。
+    pub fn with_query_resolver(mut self, resolver: QueryResolver) -> Self {
+        self.query_resolver = Some(resolver);
+        self
     }
 
     /// 基于当前全局运行时配置与激活主题构造模板引擎。
@@ -423,6 +447,49 @@ impl TemplateEngine {
         });
     }
 
+    fn register_query_global(&self, env: &mut Environment<'_>) {
+        let resolver = self.query_resolver.clone();
+        env.add_function(
+            "query",
+            move |name: String,
+                  params: Option<minijinja::Value>|
+                  -> Result<minijinja::Value, minijinja::Error> {
+                let Some(ref cb) = resolver else {
+                    return Err(minijinja::Error::new(
+                        minijinja::ErrorKind::InvalidOperation,
+                        "query() resolver is not configured for this template render",
+                    ));
+                };
+                let param_map = match params {
+                    None => Map::new(),
+                    Some(v) if v.is_undefined() || v.is_none() => Map::new(),
+                    Some(v) => {
+                        let json_val = serde_json::to_value(v).map_err(|e| {
+                            minijinja::Error::new(
+                                minijinja::ErrorKind::InvalidOperation,
+                                format!("invalid query() params: {e}"),
+                            )
+                        })?;
+                        match json_val {
+                            Value::Object(map) => map,
+                            Value::Null => Map::new(),
+                            _ => {
+                                return Err(minijinja::Error::new(
+                                    minijinja::ErrorKind::InvalidOperation,
+                                    "query() params must be a mapping/object",
+                                ));
+                            }
+                        }
+                    }
+                };
+                let data = cb(&name, &param_map).map_err(|e| {
+                    minijinja::Error::new(minijinja::ErrorKind::InvalidOperation, e)
+                })?;
+                Ok(minijinja::Value::from_serialize(&data))
+            },
+        );
+    }
+
     /// 严格按 3-tier 查找并渲染指定模板（若模板语法错误或缺失则返回 `Err`）。
     pub fn render<T: Serialize>(
         &self,
@@ -436,6 +503,7 @@ impl TemplateEngine {
         let engine_clone = self.clone();
         let mut env = Environment::new();
         Self::configure_auto_escape(&mut env);
+        self.register_query_global(&mut env);
         env.set_loader(move |name| {
             Ok(engine_clone
                 .resolve_template_source(name)
@@ -457,6 +525,7 @@ impl TemplateEngine {
         let ctx = self.build_context(view_model)?;
         let mut env = Environment::new();
         Self::configure_auto_escape(&mut env);
+        self.register_query_global(&mut env);
         env.set_loader(|name| Ok(builtin_template_source(name).map(str::to_string)));
         let tmpl = env
             .get_template(template_name)
@@ -806,6 +875,36 @@ mod tests {
         let (tier, src) = engine.resolve_template_source(TEMPLATE_HOME).unwrap();
         assert_eq!(tier, TemplateTier::Builtin);
         assert!(!src.contains("SECRET_LEAK"));
+
+        let _ = fs::remove_dir_all(&base_dir);
+    }
+
+    #[test]
+    fn minijinja_query_function_executes_read_only_lookup() {
+        let base_dir = make_temp_dir("query_fn");
+        fs::create_dir_all(base_dir.join("templates")).unwrap();
+        fs::write(
+            base_dir.join("templates").join("home.html"),
+            "{% set res = query('theme.demo.links.list', {'limit': 2}) %}{% for item in res.items %}<span>{{ item.name }}</span>{% endfor %}",
+        )
+        .unwrap();
+
+        let manifest = StylePackManifest::default();
+        let resolver: QueryResolver = Arc::new(|name, params| {
+            assert_eq!(name, "theme.demo.links.list");
+            assert_eq!(params.get("limit").and_then(Value::as_i64), Some(2));
+            Ok(serde_json::json!({
+                "items": [
+                    {"name": "Alpha <1>"},
+                    {"name": "Beta"}
+                ]
+            }))
+        });
+
+        let engine =
+            TemplateEngine::new(base_dir.clone(), None, &manifest).with_query_resolver(resolver);
+        let html = engine.render(TEMPLATE_HOME, &sample_home_vm()).unwrap();
+        assert_eq!(html, "<span>Alpha &lt;1&gt;</span><span>Beta</span>");
 
         let _ = fs::remove_dir_all(&base_dir);
     }

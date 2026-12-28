@@ -70,6 +70,8 @@ pub struct AppState {
     pub live: LiveHub,
     /// 插件运行时注册表树、事务调度表、数据输入权限表与独立配置存储。
     pub plugins: plugin::PluginRuntime,
+    /// 三权分立数据注册表（`TableRegistry` / `QueryRegistry` / `ActionRegistry`）。
+    pub data_registry: storage::data_registry::DataRegistry,
 }
 
 /// 等待共享停机信号变为 `true`（或发送端关闭）。
@@ -547,6 +549,29 @@ pub async fn run_with_shutdown_and_plugin_dirs<F>(
         ));
     }
     plugins.set_load_report(plugin_report);
+    let data_registry = storage::data_registry::DataRegistry::new();
+    if let Some(pack_dir) = web::style_pack::active_pack_dir() {
+        let theme_key = web::style_pack::active_manifest().name.clone();
+        match data_registry
+            .load_theme_tables_json(&content_pool, pack_dir, &theme_key)
+            .await
+        {
+            Ok(tables) if !tables.is_empty() => {
+                logger::info(format!(
+                    "[DataRegistry] 已为激活主题 '{}' 自动建表并注册 {} 张动态表",
+                    theme_key,
+                    tables.len()
+                ));
+            }
+            Ok(_) => {}
+            Err(e) => {
+                logger::warn(format!(
+                    "[DataRegistry] 加载激活主题 '{}' 的 data/tables.json 失败: {}",
+                    theme_key, e
+                ));
+            }
+        }
+    }
     let state = AppState {
         pool: pool.clone(),
         read_pool: read_pool.clone(),
@@ -554,6 +579,7 @@ pub async fn run_with_shutdown_and_plugin_dirs<F>(
         content_read_pool: content_read_pool.clone(),
         live: live::new_live_hub(),
         plugins,
+        data_registry,
     };
     let live_for_shutdown = state.live.clone();
     live_ingest::spawn_ingest_servers(state.live.clone());
