@@ -107,12 +107,15 @@ impl PluginScheduler {
     }
 
     fn lock_for_plugin(&self, plugin_id: &str) -> Arc<Mutex<()>> {
-        if let Ok(guard) = self.plugin_locks.read()
-            && let Some(lock) = guard.get(plugin_id)
+        if let Some(lock) = self
+            .plugin_locks
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(plugin_id)
         {
             return lock.clone();
         }
-        let mut guard = self.plugin_locks.write().unwrap();
+        let mut guard = self.plugin_locks.write().unwrap_or_else(|e| e.into_inner());
         guard
             .entry(plugin_id.to_string())
             .or_insert_with(|| Arc::new(Mutex::new(())))
@@ -141,12 +144,13 @@ impl PluginScheduler {
         let prev_failures = self
             .records
             .read()
-            .ok()
-            .and_then(|m| m.get(&entry.task_id).map(|r| r.consecutive_failures))
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&entry.task_id)
+            .map(|r| r.consecutive_failures)
             .unwrap_or(0);
 
         {
-            let mut map = self.records.write().unwrap();
+            let mut map = self.records.write().unwrap_or_else(|e| e.into_inner());
             let rec = map
                 .entry(entry.task_id.clone())
                 .or_insert_with(|| TaskExecutionRecord::idle(&entry));
@@ -226,7 +230,7 @@ impl PluginScheduler {
 
         self.records
             .write()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .insert(entry.task_id.clone(), updated.clone());
         Ok(updated)
     }
@@ -235,7 +239,7 @@ impl PluginScheduler {
     pub async fn run_due_interval_tasks(&self, now_secs: i64) -> Vec<TaskExecutionRecord> {
         let due_ids: Vec<String> = {
             let tasks = self.runtime.snapshot_tasks();
-            let records = self.records.read().unwrap();
+            let records = self.records.read().unwrap_or_else(|e| e.into_inner());
             tasks
                 .into_iter()
                 .filter(|t| t.enabled && t.kind == TaskKind::Interval && t.interval_secs > 0)
@@ -282,7 +286,7 @@ impl PluginScheduler {
     /// 获取全部任务的最新执行状态快照。
     pub fn snapshot_records(&self) -> Vec<TaskExecutionRecord> {
         let tasks = self.runtime.snapshot_tasks();
-        let records = self.records.read().unwrap();
+        let records = self.records.read().unwrap_or_else(|e| e.into_inner());
         tasks
             .into_iter()
             .map(|t| {

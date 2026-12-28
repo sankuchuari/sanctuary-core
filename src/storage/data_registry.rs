@@ -546,6 +546,14 @@ impl DataRegistry {
         Self::default()
     }
 
+    fn read_inner(&self) -> std::sync::RwLockReadGuard<'_, RegistryInner> {
+        self.inner.read().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn write_inner(&self) -> std::sync::RwLockWriteGuard<'_, RegistryInner> {
+        self.inner.write().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// **TableRegistry**：声明式建表并自动向 `QueryRegistry` / `ActionRegistry` 注册标准 CRUD。
     pub async fn register_table(
         &self,
@@ -561,7 +569,7 @@ impl DataRegistry {
 
         // 限制单个命名空间最多声明的表数量
         {
-            let guard = self.inner.read().expect("data registry lock poisoned");
+            let guard = self.read_inner();
             let existing_for_ns = guard
                 .tables
                 .values()
@@ -641,7 +649,7 @@ impl DataRegistry {
             columns: spec.columns,
         };
 
-        let mut guard = self.inner.write().expect("data registry lock poisoned");
+        let mut guard = self.write_inner();
         guard
             .tables
             .insert(logical_name.clone(), registered.clone());
@@ -736,20 +744,12 @@ impl DataRegistry {
 
     /// 列出所有已注册的表。
     pub fn list_tables(&self) -> Vec<RegisteredTable> {
-        self.inner
-            .read()
-            .expect("data registry lock poisoned")
-            .tables
-            .values()
-            .cloned()
-            .collect()
+        self.read_inner().tables.values().cloned().collect()
     }
 
     /// 列出所有已注册的只读查询。
     pub fn list_queries(&self) -> Vec<QueryDescriptor> {
-        self.inner
-            .read()
-            .expect("data registry lock poisoned")
+        self.read_inner()
             .queries
             .values()
             .map(|e| e.descriptor.clone())
@@ -758,9 +758,7 @@ impl DataRegistry {
 
     /// 列出所有已注册的写入动作。
     pub fn list_actions(&self) -> Vec<ActionDescriptor> {
-        self.inner
-            .read()
-            .expect("data registry lock poisoned")
+        self.read_inner()
             .actions
             .values()
             .map(|e| e.descriptor.clone())
@@ -776,7 +774,7 @@ impl DataRegistry {
         caller: &CallerContext,
     ) -> Result<Value, RegistryError> {
         let (entry, table) = {
-            let guard = self.inner.read().expect("data registry lock poisoned");
+            let guard = self.read_inner();
             let entry =
                 guard.queries.get(query_id).cloned().ok_or_else(|| {
                     RegistryError::NotFound(format!("未注册的查询: `{query_id}`"))
@@ -879,7 +877,7 @@ impl DataRegistry {
         caller: &CallerContext,
     ) -> Result<Value, RegistryError> {
         let (entry, table) = {
-            let guard = self.inner.read().expect("data registry lock poisoned");
+            let guard = self.read_inner();
             let entry =
                 guard.actions.get(action_id).cloned().ok_or_else(|| {
                     RegistryError::NotFound(format!("未注册的动作: `{action_id}`"))

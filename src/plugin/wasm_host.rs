@@ -24,11 +24,16 @@ use wasmtime_wasi::{WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 use wit_bindings::SyncPlugin;
 use wit_bindings::sanctuary::plugin::types as wit_types;
 
-/// 单次 Wasm 沙箱执行的资源上限（CPU Fuel 与线性内存/表/实例上限）。
+/// Wasmtime epoch 抢占心跳间隔（100ms / tick）。
+const EPOCH_TICK_INTERVAL_MS: u64 = 100;
+
+/// 单次 Wasm 沙箱执行的资源上限（CPU Fuel、Epoch 抢占截断与线性内存/表/实例上限）。
 #[derive(Debug, Clone, Copy)]
 pub struct WasmLimits {
     pub describe_fuel: u64,
     pub task_fuel: u64,
+    pub describe_epoch_ticks: u64,
+    pub task_epoch_ticks: u64,
     pub max_memory_bytes: usize,
     pub max_table_elements: usize,
     pub max_instances: usize,
@@ -39,6 +44,8 @@ impl Default for WasmLimits {
         Self {
             describe_fuel: 20_000_000,
             task_fuel: 500_000_000,
+            describe_epoch_ticks: 50,
+            task_epoch_ticks: 300,
             max_memory_bytes: 32 * 1024 * 1024,
             max_table_elements: 10_000,
             max_instances: 10,
@@ -396,13 +403,46 @@ pub struct WasmPluginEngine {
     limits: WasmLimits,
 }
 
+struct EpochTickerGuard(tokio::task::JoinHandle<()>);
+
+impl Drop for EpochTickerGuard {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 impl WasmPluginEngine {
     pub fn new(limits: WasmLimits) -> Result<Self, String> {
         let mut config = Config::new();
         config.wasm_component_model(true);
         config.consume_fuel(true);
+        config.epoch_interruption(true);
         let engine = Engine::new(&config).map_err(|e| format!("初始化 Wasmtime 引擎失败: {e}"))?;
         Ok(Self { engine, limits })
+    }
+
+    /// 主动推进引擎 epoch（用于外部定时器或测试触发抢占中断）。
+    pub fn increment_epoch(&self) {
+        self.engine.increment_epoch();
+    }
+
+    fn start_scoped_epoch_ticker(&self) -> EpochTickerGuard {
+        let engine = self.engine.clone();
+        let handle = tokio::spawn(async move {
+            let mut ticker =
+                tokio::time::interval(std::time::Duration::from_millis(EPOCH_TICK_INTERVAL_MS));
+            ticker.tick().await;
+            loop {
+                ticker.tick().await;
+                engine.increment_epoch();
+            }
+        });
+        EpochTickerGuard(handle)
+    }
+
+    fn ticks_for_timeout(timeout: std::time::Duration) -> u64 {
+        let ms = timeout.as_millis() as u64;
+        ms.div_ceil(EPOCH_TICK_INTERVAL_MS).max(1)
     }
 
     fn build_store_limits(&self) -> StoreLimits {
@@ -443,11 +483,20 @@ impl WasmPluginEngine {
         Ok(component)
     }
 
-    /// L4：在 CPU Fuel 与内存上限沙箱中实例化并调用 `describe()`。
+    /// L4：在 CPU Fuel、Epoch 抢占与内存上限沙箱中实例化并调用 `describe()`。
     pub fn describe_sandboxed(
         &self,
         component: &Component,
         plugin_name: &str,
+    ) -> Result<PluginDescriptor, String> {
+        self.describe_sandboxed_with_epoch(component, plugin_name, self.limits.describe_epoch_ticks)
+    }
+
+    fn describe_sandboxed_with_epoch(
+        &self,
+        component: &Component,
+        plugin_name: &str,
+        epoch_ticks: u64,
     ) -> Result<PluginDescriptor, String> {
         let linker = self.build_linker()?;
         let mut store = Store::new(
@@ -455,6 +504,7 @@ impl WasmPluginEngine {
             WasmPluginState::describe_only(plugin_name, self.build_store_limits()),
         );
         store.limiter(|s| &mut s.limits);
+        store.set_epoch_deadline(epoch_ticks.max(1));
         store
             .set_fuel(self.limits.describe_fuel)
             .map_err(|e| format!("注入 describe Fuel 失败: {e}"))?;
@@ -467,12 +517,44 @@ impl WasmPluginEngine {
         Ok(from_wit_descriptor(desc))
     }
 
-    /// 在 CPU Fuel 与内存上限沙箱中运行插件单次 `run-task`。
+    /// 在 `spawn_blocking` 独立线程与 Epoch 抢占超时保护下异步执行 `describe()`。
+    pub async fn describe_sandboxed_async(
+        &self,
+        component: Component,
+        plugin_name: String,
+        timeout: std::time::Duration,
+    ) -> Result<PluginDescriptor, String> {
+        let engine = self.clone();
+        let ticks = Self::ticks_for_timeout(timeout);
+        let _ticker = self.start_scoped_epoch_ticker();
+        tokio::task::spawn_blocking(move || {
+            engine.describe_sandboxed_with_epoch(&component, &plugin_name, ticks)
+        })
+        .await
+        .map_err(|e| format!("L4 Wasm 执行线程异常: {e}"))?
+    }
+
+    /// 在 CPU Fuel、Epoch 抢占与内存上限沙箱中运行插件单次 `run-task`。
     pub fn run_task_sandboxed(
         &self,
         component: &Component,
         capabilities: PluginCapabilities,
         ctx: &TaskContext,
+    ) -> Result<TaskOutcome, String> {
+        self.run_task_sandboxed_with_epoch(
+            component,
+            capabilities,
+            ctx,
+            self.limits.task_epoch_ticks,
+        )
+    }
+
+    fn run_task_sandboxed_with_epoch(
+        &self,
+        component: &Component,
+        capabilities: PluginCapabilities,
+        ctx: &TaskContext,
+        epoch_ticks: u64,
     ) -> Result<TaskOutcome, String> {
         let linker = self.build_linker()?;
         let mut store = Store::new(
@@ -480,6 +562,7 @@ impl WasmPluginEngine {
             WasmPluginState::with_capabilities(capabilities, self.build_store_limits()),
         );
         store.limiter(|s| &mut s.limits);
+        store.set_epoch_deadline(epoch_ticks.max(1));
         store
             .set_fuel(self.limits.task_fuel)
             .map_err(|e| format!("注入 run-task Fuel 失败: {e}"))?;
@@ -499,7 +582,7 @@ impl WasmPluginEngine {
         };
         let res = instance
             .call_run_task(&mut store, &wit_ctx)
-            .map_err(|e| format!("Wasm 插件运行异常或超出 Fuel/内存上限: {e}"))?;
+            .map_err(|e| format!("Wasm 插件运行异常或超出 Fuel/Epoch/内存上限: {e}"))?;
         match res {
             Ok(outcome) => Ok(TaskOutcome {
                 summary: outcome.summary,
@@ -507,6 +590,24 @@ impl WasmPluginEngine {
             }),
             Err(plugin_err) => Err(plugin_err),
         }
+    }
+
+    /// 在 `spawn_blocking` 独立线程与 Epoch 抢占超时保护下异步执行 `run-task`（不阻塞 Tokio worker）。
+    pub async fn run_task_sandboxed_async(
+        &self,
+        component: Component,
+        capabilities: PluginCapabilities,
+        ctx: TaskContext,
+        timeout: std::time::Duration,
+    ) -> Result<TaskOutcome, String> {
+        let engine = self.clone();
+        let ticks = Self::ticks_for_timeout(timeout);
+        let _ticker = self.start_scoped_epoch_ticker();
+        tokio::task::spawn_blocking(move || {
+            engine.run_task_sandboxed_with_epoch(&component, capabilities, &ctx, ticks)
+        })
+        .await
+        .map_err(|e| format!("Wasm 任务执行线程异常: {e}"))?
     }
 }
 

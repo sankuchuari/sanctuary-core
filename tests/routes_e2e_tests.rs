@@ -1735,6 +1735,80 @@ async fn data_registry_policy_mute_and_runtime_contract_e2e() {
     .await;
     assert_eq!(muted_action.status, 403);
 
+    // 5b. 无 Origin 时跨站 Referer 应被 CSRF 校验拦截（403）
+    let bad_referer = format!("{}://{}/attack.html", "https", "evil.invalid");
+    let csrf_referer = send_http(
+        &server,
+        "POST",
+        "/api/action/theme.mute_demo.signs.create",
+        &[
+            ("Content-Type", "application/json"),
+            ("Cookie", &user_cookie),
+            ("Referer", &bad_referer),
+        ],
+        br#"{"nick":"csrf"}"#.as_slice(),
+    )
+    .await;
+    assert_eq!(csrf_referer.status, 403);
+
+    // 5c. 启用 live 特性时，IP 级禁言应同时拦截 Guest 与未禁言账号调用 Action
+    #[cfg(feature = "live")]
+    {
+        server
+            .state
+            .data_registry
+            .register_table(
+                &server.state.content_pool,
+                OwnerNamespace::Theme("pub_mute".to_string()),
+                TableSpec {
+                    name: "pings".to_string(),
+                    read: AccessPolicy::Public,
+                    write: AccessPolicy::Public,
+                    columns: vec![ColumnSpec {
+                        name: "msg".to_string(),
+                        col_type: ColumnType::Text,
+                        required: true,
+                        default: None,
+                    }],
+                },
+            )
+            .await
+            .expect("register public write table");
+
+        // 解除账号级禁言，仅设置客户端 IP 级禁言
+        sqlx::query("UPDATE users SET muted_until = 0 WHERE username = 'e2e_a2m5_user'")
+            .execute(&server.state.pool)
+            .await
+            .expect("unmute user");
+        server
+            .state
+            .live
+            .set_ip_mute(&server.client_addr.ip().to_string(), future_ts);
+
+        let guest_ip_muted = send_http(
+            &server,
+            "POST",
+            "/api/action/theme.pub_mute.pings.create",
+            &[("Content-Type", "application/json")],
+            br#"{"msg":"guest-blocked"}"#.as_slice(),
+        )
+        .await;
+        assert_eq!(guest_ip_muted.status, 403);
+
+        let auth_ip_muted = send_http(
+            &server,
+            "POST",
+            "/api/action/theme.mute_demo.signs.create",
+            &[
+                ("Content-Type", "application/json"),
+                ("Cookie", &user_cookie),
+            ],
+            br#"{"nick":"auth-ip-blocked"}"#.as_slice(),
+        )
+        .await;
+        assert_eq!(auth_ip_muted.status, 403);
+    }
+
     // 6. 验证 runtime.js 暴露 A2-M4 声明式 Action 与 Query 运行时契约
     let (runtime_hash, _) = sanctuary_core::web::runtime::runtime_js_asset();
     let runtime_resp = send_http(

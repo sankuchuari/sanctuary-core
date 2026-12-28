@@ -80,7 +80,21 @@ pub async fn logs_page(State(state): State<AppState>, headers: HeaderMap) -> Htm
         fab_html: fab,
     };
 
-    let body = crate::web::template_engine::TemplateEngine::from_active_runtime()
+    let cookie = headers.get(header::COOKIE).and_then(|v| v.to_str().ok());
+    let current_user = db::get_user_by_cookie(&state.read_pool, cookie).await;
+    let caller = if is_owner {
+        crate::storage::data_registry::CallerContext::Owner {
+            user_id: current_user.as_ref().map(|u| u.id.clone()),
+        }
+    } else if let Some(ref u) = current_user {
+        crate::storage::data_registry::CallerContext::Authenticated {
+            user_id: u.id.clone(),
+        }
+    } else {
+        crate::storage::data_registry::CallerContext::Guest
+    };
+
+    let body = crate::web::template_engine::TemplateEngine::from_app_state(&state, caller)
         .render_with_fallback(crate::web::template_engine::TEMPLATE_DIARIES, &diaries_vm);
 
     Html(m3_shell_with_context(

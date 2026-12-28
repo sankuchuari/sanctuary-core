@@ -18,6 +18,10 @@ use std::net::IpAddr;
 
 /// 单次插件 HTTP 响应体默认上限（4 MiB）。
 pub const DEFAULT_HTTP_MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+/// 单次插件 HTTP 响应头解析缓冲上限（64 KiB），防止分块/流式响应耗尽内存。
+const MAX_HTTP_HEADER_BYTES: usize = 64 * 1024;
+/// 单次插件 HTTP stderr 日志捕获上限（16 KiB）。
+const MAX_HTTP_STDERR_BYTES: u64 = 16 * 1024;
 /// 单次插件 HTTP 请求默认超时（15 秒）与最大超时（30 秒）。
 pub const DEFAULT_HTTP_TIMEOUT_MS: u32 = 15_000;
 pub const MAX_HTTP_TIMEOUT_MS: u32 = 30_000;
@@ -181,6 +185,7 @@ impl HostHttpClient {
         let req_clone = req.clone();
 
         tokio::task::spawn_blocking(move || {
+            use std::io::{Read, Write};
             let mut cmd = crate::core::new_background_command("curl");
             cmd.args([
                 "-sS",
@@ -201,45 +206,85 @@ impl HostHttpClient {
             for h in &req_clone.headers {
                 cmd.arg("-H").arg(format!("{}: {}", h.name.trim(), h.value));
             }
-            if let Some(body) = &req_clone.body {
-                use std::io::Write;
+            if req_clone.body.is_some() {
                 cmd.args(["--data-binary", "@-"]);
-                cmd.arg(&req_clone.url);
-                cmd.stdin(std::process::Stdio::piped())
-                    .stdout(std::process::Stdio::piped())
-                    .stderr(std::process::Stdio::piped());
-                let mut child = cmd
-                    .spawn()
-                    .map_err(|e| HttpError::Network(format!("启动 curl 失败: {e}")))?;
-                if let Some(mut stdin) = child.stdin.take() {
-                    stdin
-                        .write_all(body)
-                        .map_err(|e| HttpError::Network(format!("写入请求体失败: {e}")))?;
-                }
-                let out = child
-                    .wait_with_output()
-                    .map_err(|e| HttpError::Network(format!("等待 curl 响应失败: {e}")))?;
-                parse_curl_output(out, max_bytes)
+                cmd.stdin(std::process::Stdio::piped());
             } else {
-                cmd.arg(&req_clone.url);
-                let out = cmd
-                    .output()
-                    .map_err(|e| HttpError::Network(format!("执行 curl 失败: {e}")))?;
-                parse_curl_output(out, max_bytes)
+                cmd.stdin(std::process::Stdio::null());
             }
+            cmd.arg(&req_clone.url)
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped());
+
+            let mut child = cmd
+                .spawn()
+                .map_err(|e| HttpError::Network(format!("启动 curl 失败: {e}")))?;
+
+            if let Some(body) = &req_clone.body
+                && let Some(mut stdin) = child.stdin.take()
+            {
+                stdin
+                    .write_all(body)
+                    .map_err(|e| HttpError::Network(format!("写入请求体失败: {e}")))?;
+            }
+
+            // 并发有界读取 stderr（防止管道写满死锁）
+            let stderr_handle = child.stderr.take().map(|err_pipe| {
+                std::thread::spawn(move || {
+                    let mut buf = Vec::new();
+                    let _ = err_pipe.take(MAX_HTTP_STDERR_BYTES).read_to_end(&mut buf);
+                    buf
+                })
+            });
+
+            // 有界读取 stdout，防止 chunked / 流式响应绕过 --max-filesize 引发 OOM
+            let total_cap = max_bytes.saturating_add(MAX_HTTP_HEADER_BYTES);
+            let stdout_buf = if let Some(out_pipe) = child.stdout.take() {
+                read_bounded_stream(out_pipe, total_cap)
+                    .map_err(|e| HttpError::Network(format!("读取 curl 响应流失败: {e}")))?
+            } else {
+                Vec::new()
+            };
+            if stdout_buf.len() > total_cap {
+                let _ = child.kill();
+                let _ = child.wait();
+                if let Some(h) = stderr_handle {
+                    let _ = h.join();
+                }
+                return Err(HttpError::ResponseTooLarge(max_bytes as u64));
+            }
+
+            let status = child
+                .wait()
+                .map_err(|e| HttpError::Network(format!("等待 curl 响应失败: {e}")))?;
+            let stderr_buf = stderr_handle
+                .and_then(|h| h.join().ok())
+                .unwrap_or_default();
+            parse_curl_output(status, stdout_buf, stderr_buf, max_bytes)
         })
         .await
         .map_err(|e| HttpError::Network(format!("HTTP 执行线程异常: {e}")))?
     }
 }
 
+/// 从流中最多读取 `max_bytes + 1` 字节；若返回长度大于 `max_bytes` 表示已超限。
+fn read_bounded_stream<R: std::io::Read>(reader: R, max_bytes: usize) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut buf = Vec::new();
+    let limit = (max_bytes as u64).saturating_add(1);
+    reader.take(limit).read_to_end(&mut buf)?;
+    Ok(buf)
+}
+
 fn parse_curl_output(
-    out: std::process::Output,
+    status: std::process::ExitStatus,
+    stdout: Vec<u8>,
+    stderr_bytes: Vec<u8>,
     max_bytes: usize,
 ) -> Result<HttpResponse, HttpError> {
-    if !out.status.success() {
-        let code = out.status.code().unwrap_or(-1);
-        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    if !status.success() {
+        let code = status.code().unwrap_or(-1);
+        let stderr = String::from_utf8_lossy(&stderr_bytes).trim().to_string();
         if code == 28 {
             return Err(HttpError::Timeout(stderr));
         }
@@ -253,7 +298,7 @@ fn parse_curl_output(
         }));
     }
 
-    let raw = out.stdout;
+    let raw = stdout;
     let sep = raw
         .windows(4)
         .position(|w| w == b"\r\n\r\n")
@@ -445,6 +490,35 @@ impl PluginCapabilities {
     pub fn has_permission(&self, cap: &str) -> bool {
         self.permissions.contains(&cap.trim().to_ascii_lowercase())
     }
+
+    /// 安全地同步阻塞等待异步能力调用：无论当前线程位于 `spawn_blocking`、
+    /// 多线程 Tokio worker 还是单线程测试运行时，均不会触发 `block_on` 嵌套 panic 或死锁。
+    fn block_on_safe<F>(&self, fut: F) -> F::Output
+    where
+        F: std::future::Future + Send,
+        F::Output: Send,
+    {
+        if let Ok(cur) = tokio::runtime::Handle::try_current() {
+            match cur.runtime_flavor() {
+                tokio::runtime::RuntimeFlavor::MultiThread => {
+                    tokio::task::block_in_place(|| self.handle.block_on(fut))
+                }
+                _ => std::thread::scope(|s| {
+                    s.spawn(move || {
+                        tokio::runtime::Builder::new_current_thread()
+                            .enable_all()
+                            .build()
+                            .expect("build isolated current-thread runtime for capability bridge")
+                            .block_on(fut)
+                    })
+                    .join()
+                    .expect("capability bridge thread panicked")
+                }),
+            }
+        } else {
+            self.handle.block_on(fut)
+        }
+    }
 }
 
 impl HttpClient for PluginCapabilities {
@@ -455,7 +529,7 @@ impl HttpClient for PluginCapabilities {
                 self.plugin_name
             )));
         }
-        self.handle.block_on(self.http.send_async(req))
+        self.block_on_safe(self.http.send_async(req))
     }
 }
 
@@ -464,28 +538,28 @@ impl KvState for PluginCapabilities {
         if !self.has_permission("kv-state") {
             return Err(format!("插件 {} 未声明 kv-state 权限", self.plugin_name));
         }
-        self.handle.block_on(self.kv.get_async(key))
+        self.block_on_safe(self.kv.get_async(key))
     }
 
     fn set(&self, key: &str, value: &str) -> Result<(), String> {
         if !self.has_permission("kv-state") {
             return Err(format!("插件 {} 未声明 kv-state 权限", self.plugin_name));
         }
-        self.handle.block_on(self.kv.set_async(key, value))
+        self.block_on_safe(self.kv.set_async(key, value))
     }
 
     fn delete(&self, key: &str) -> Result<bool, String> {
         if !self.has_permission("kv-state") {
             return Err(format!("插件 {} 未声明 kv-state 权限", self.plugin_name));
         }
-        self.handle.block_on(self.kv.delete_async(key))
+        self.block_on_safe(self.kv.delete_async(key))
     }
 
     fn list_keys(&self, prefix: Option<&str>) -> Result<Vec<String>, String> {
         if !self.has_permission("kv-state") {
             return Err(format!("插件 {} 未声明 kv-state 权限", self.plugin_name));
         }
-        self.handle.block_on(self.kv.list_keys_async(prefix))
+        self.block_on_safe(self.kv.list_keys_async(prefix))
     }
 }
 
@@ -497,8 +571,7 @@ impl ContentSinkClient for PluginCapabilities {
                 self.plugin_name
             ));
         }
-        self.handle
-            .block_on(self.sink.apply_moment_batch_async(batch))
+        self.block_on_safe(self.sink.apply_moment_batch_async(batch))
     }
 }
 
@@ -650,5 +723,45 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(cnt_after_real, 1);
+    }
+
+    #[test]
+    fn read_bounded_stream_caps_oversized_input() {
+        let small = std::io::Cursor::new(b"hello".to_vec());
+        let ok_buf = read_bounded_stream(small, 8).unwrap();
+        assert_eq!(ok_buf, b"hello");
+
+        let huge = std::io::Cursor::new(vec![b'x'; 128]);
+        let capped = read_bounded_stream(huge, 16).unwrap();
+        assert_eq!(capped.len(), 17);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn plugin_capabilities_block_on_safe_works_on_worker_and_blocking_threads() {
+        let pool = new_test_pool().await;
+        let rt = PluginRuntime::default();
+        let caps = PluginCapabilities::new(
+            "0194f2a8-7c3e-7b12-8a4f-9c2d1e5b6a09",
+            "bridge-test",
+            vec!["kv-state".to_string()],
+            Vec::<String>::new(),
+            pool,
+            rt,
+            true,
+        );
+        // 1. 直接在 Tokio 多线程 worker 上同步调用（走 block_in_place 分支，不再 panic）
+        caps.set("k1", "v1")
+            .expect("set inside multi_thread worker");
+        assert_eq!(caps.get("k1").unwrap().as_deref(), Some("v1"));
+
+        // 2. 在 spawn_blocking 线程上同步调用（模拟 Wasm 沙箱执行线程）
+        let caps_bg = caps.clone();
+        let val = tokio::task::spawn_blocking(move || {
+            caps_bg.set("k2", "v2").expect("set inside spawn_blocking");
+            caps_bg.get("k2").expect("get inside spawn_blocking")
+        })
+        .await
+        .expect("spawn_blocking join");
+        assert_eq!(val.as_deref(), Some("v2"));
     }
 }

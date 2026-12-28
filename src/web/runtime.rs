@@ -246,8 +246,11 @@ const RAW_RUNTIME_JS: &str = r#"(() => {
       }
       const suffix = qs.toString() ? ('?' + qs.toString()) : '';
       const res = await fetch('/api/query/' + encodeURIComponent(queryId) + suffix);
-      const json = await res.json();
-      if (!res.ok || (json && json.ok === false)) {
+      let json = null;
+      try {
+        json = await res.json();
+      } catch (_) {}
+      if (!res.ok || !json || json.ok === false) {
         throw new Error((json && json.error) || ('查询失败 (' + res.status + ')'));
       }
       return json.data;

@@ -24,6 +24,8 @@ use std::{
 
 /// 单个 `plugin.wasm` 允许的最大体积（32 MiB）。
 pub const MAX_PLUGIN_WASM_BYTES: u64 = 32 * 1024 * 1024;
+/// 单个插件清单/校验文件（`plugin.toml` / `checksums.json`）允许的最大体积（256 KiB）。
+pub const MAX_PLUGIN_META_BYTES: u64 = 256 * 1024;
 
 /// 已通过门禁并挂载的插件运行状态。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -71,6 +73,57 @@ pub fn compute_sha256_hex(bytes: &[u8]) -> String {
     hex
 }
 
+/// 安全读取普通文件（拒绝符号链接 + 在已打开句柄上执行有界 `Read::take`，避免 TOCTOU 与大文件 OOM）。
+fn read_regular_file_bounded(
+    path: &Path,
+    max_bytes: u64,
+    stage: &str,
+    file_label: &str,
+) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let meta =
+        std::fs::symlink_metadata(path).map_err(|_| format!("{stage} 缺少 {file_label} 文件"))?;
+    if meta.file_type().is_symlink() {
+        return Err(format!("{stage} 安全拒绝：{file_label} 禁止使用符号链接"));
+    }
+    if !meta.is_file() {
+        return Err(format!("{stage} {file_label} 必须是普通文件"));
+    }
+    if meta.len() > max_bytes {
+        return Err(format!(
+            "{stage} {file_label} 体积 {} 字节超过上限 {} 字节",
+            meta.len(),
+            max_bytes
+        ));
+    }
+    let file =
+        std::fs::File::open(path).map_err(|e| format!("{stage} 打开 {file_label} 失败: {e}"))?;
+    let open_meta = file
+        .metadata()
+        .map_err(|e| format!("{stage} 读取 {file_label} 句柄元数据失败: {e}"))?;
+    if !open_meta.is_file() {
+        return Err(format!("{stage} {file_label} 必须是普通文件"));
+    }
+    if open_meta.len() > max_bytes {
+        return Err(format!(
+            "{stage} {file_label} 体积 {} 字节超过上限 {} 字节",
+            open_meta.len(),
+            max_bytes
+        ));
+    }
+    let mut buf = Vec::with_capacity(open_meta.len().min(max_bytes) as usize);
+    file.take(max_bytes.saturating_add(1))
+        .read_to_end(&mut buf)
+        .map_err(|e| format!("{stage} 读取 {file_label} 失败: {e}"))?;
+    if buf.len() as u64 > max_bytes {
+        return Err(format!(
+            "{stage} {file_label} 体积超过上限 {} 字节",
+            max_bytes
+        ));
+    }
+    Ok(buf)
+}
+
 fn read_expected_sha256(
     plugin_dir: &Path,
     manifest: &PluginManifest,
@@ -87,13 +140,14 @@ fn read_expected_sha256(
     if !checksums_path.exists() {
         return Ok(None);
     }
-    let meta = std::fs::symlink_metadata(&checksums_path)
-        .map_err(|e| format!("L2 读取 checksums.json 元数据失败: {e}"))?;
-    if meta.file_type().is_symlink() || !meta.is_file() {
-        return Err("L2 checksums.json 必须是普通文件且禁止符号链接".to_string());
-    }
-    let raw = std::fs::read_to_string(&checksums_path)
-        .map_err(|e| format!("L2 读取 checksums.json 失败: {e}"))?;
+    let raw_bytes = read_regular_file_bounded(
+        &checksums_path,
+        MAX_PLUGIN_META_BYTES,
+        "L2",
+        "checksums.json",
+    )?;
+    let raw = String::from_utf8(raw_bytes)
+        .map_err(|e| format!("L2 checksums.json 不是合法 UTF-8: {e}"))?;
     let map: serde_json::Value =
         serde_json::from_str(&raw).map_err(|e| format!("L2 解析 checksums.json 失败: {e}"))?;
     Ok(map
@@ -108,25 +162,10 @@ fn read_and_verify_wasm_l1_l2(
     manifest: &PluginManifest,
 ) -> Result<(Vec<u8>, String), String> {
     let wasm_path = plugin_dir.join("plugin.wasm");
-    let meta = std::fs::symlink_metadata(&wasm_path)
-        .map_err(|_| "L1 缺少 plugin.wasm 文件".to_string())?;
-    if meta.file_type().is_symlink() {
-        return Err("L1 安全拒绝：plugin.wasm 禁止使用符号链接".to_string());
-    }
-    if !meta.is_file() {
-        return Err("L1 plugin.wasm 必须是普通文件".to_string());
-    }
-    if meta.len() == 0 {
+    let bytes = read_regular_file_bounded(&wasm_path, MAX_PLUGIN_WASM_BYTES, "L1", "plugin.wasm")?;
+    if bytes.is_empty() {
         return Err("L1 plugin.wasm 不能为空文件".to_string());
     }
-    if meta.len() > MAX_PLUGIN_WASM_BYTES {
-        return Err(format!(
-            "L1 plugin.wasm 体积 {} 字节超过上限 {} 字节",
-            meta.len(),
-            MAX_PLUGIN_WASM_BYTES
-        ));
-    }
-    let bytes = std::fs::read(&wasm_path).map_err(|e| format!("L1 读取 plugin.wasm 失败: {e}"))?;
     let actual_sha = compute_sha256_hex(&bytes);
     if let Some(expected) = read_expected_sha256(plugin_dir, manifest)?
         && expected != actual_sha
@@ -221,18 +260,13 @@ fn collect_plugin_dirs_from_root(
 
     for path in dirs_to_scan {
         let toml_path = path.join("plugin.toml");
-        let Ok(toml_meta) = std::fs::symlink_metadata(&toml_path) else {
-            continue;
-        };
-        if toml_meta.file_type().is_symlink() || !toml_meta.is_file() {
-            rejected.push((
-                path.display().to_string(),
-                "L1 安全拒绝：plugin.toml 禁止使用符号链接".to_string(),
-            ));
+        if std::fs::symlink_metadata(&toml_path).is_err() {
             continue;
         }
-        match std::fs::read_to_string(&toml_path)
-            .map_err(|e| format!("读取 plugin.toml 失败: {e}"))
+        match read_regular_file_bounded(&toml_path, MAX_PLUGIN_META_BYTES, "L1", "plugin.toml")
+            .and_then(|bytes| {
+                String::from_utf8(bytes).map_err(|e| format!("L1 plugin.toml 不是合法 UTF-8: {e}"))
+            })
             .and_then(|raw| {
                 toml::from_str::<PluginManifest>(&raw)
                     .map_err(|e| format!("解析 plugin.toml 失败: {e}"))
@@ -527,6 +561,51 @@ permissions = ["kv-state", "content-sink"]
                 .rejected
                 .iter()
                 .any(|(id, msg)| id == missing_id && msg.contains("L1"))
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn loader_rejects_oversized_manifest_and_checksums_files() {
+        let root = std::env::temp_dir().join(format!(
+            "sanctuary-plugin-loader-bounds-test-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let rt = PluginRuntime::default();
+
+        // 1. 超大 plugin.toml (> MAX_PLUGIN_META_BYTES) -> L1 拒绝
+        let huge_toml_dir = root.join("huge_toml");
+        std::fs::create_dir_all(&huge_toml_dir).unwrap();
+        let padding = "#".repeat((MAX_PLUGIN_META_BYTES + 64) as usize);
+        std::fs::write(huge_toml_dir.join("plugin.toml"), padding).unwrap();
+
+        // 2. 超大 checksums.json (> MAX_PLUGIN_META_BYTES) -> L2 拒绝
+        let huge_cs_id = "0194f2a8-7c3e-7b12-8a4f-9c2d1e5b6a29";
+        let huge_cs_dir = root.join("huge_checksums");
+        write_test_plugin(&huge_cs_dir, huge_cs_id, "huge_cs", None, b"fake-wasm");
+        let huge_json = format!(
+            "{{\"pad\":\"{}\"}}",
+            "a".repeat((MAX_PLUGIN_META_BYTES + 64) as usize)
+        );
+        std::fs::write(huge_cs_dir.join("checksums.json"), huge_json).unwrap();
+
+        let report =
+            scan_and_load_plugins_dir(&root, "2.0.0-alpha.2", NameConflictPolicy::Strict, &rt);
+        assert!(report.loaded.is_empty());
+        assert_eq!(report.rejected.len(), 2);
+        assert!(
+            report
+                .rejected
+                .iter()
+                .any(|(p, msg)| p.contains("huge_toml")
+                    && msg.contains("L1")
+                    && msg.contains("超过上限"))
+        );
+        assert!(
+            report.rejected.iter().any(|(id, msg)| id == huge_cs_id
+                && msg.contains("L2")
+                && msg.contains("超过上限"))
         );
 
         let _ = std::fs::remove_dir_all(&root);

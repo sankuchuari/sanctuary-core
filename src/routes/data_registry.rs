@@ -48,9 +48,31 @@ async fn resolve_caller(state: &AppState, headers: &HeaderMap) -> CallerContext 
     }
 }
 
+fn extract_url_host(raw: &str) -> &str {
+    raw.strip_prefix("https://")
+        .or_else(|| raw.strip_prefix("http://"))
+        .unwrap_or(raw)
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or("")
+}
+
+fn is_matching_site_host(candidate_host: &str, headers: &HeaderMap) -> bool {
+    let req_host = headers
+        .get(axum::http::header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .unwrap_or("");
+    let site_origin = crate::config::site_origin();
+    let site_host = extract_url_host(&site_origin);
+    (!req_host.is_empty() && candidate_host.eq_ignore_ascii_case(req_host))
+        || (!site_host.is_empty() && candidate_host.eq_ignore_ascii_case(site_host))
+}
+
 /// 同源 CSRF 防护校验（用于 `POST /api/action/{id}`）：
 /// - 显式拦截浏览器跨站请求（`Sec-Fetch-Site: cross-site`）；
-/// - 若存在 `Origin` 头，要求其 host 与当前 `Host` 头或站点配置 origin 匹配。
+/// - 若存在 `Origin` 头，要求其 host 与当前 `Host` 头或站点配置 origin 匹配；
+/// - 若缺失 `Origin` 但存在 `Referer` 头，回退校验 `Referer` host 作为纵深防御。
 fn verify_same_origin_csrf(headers: &HeaderMap) -> Result<(), RegistryError> {
     if let Some(sfs) = headers
         .get("sec-fetch-site")
@@ -69,31 +91,22 @@ fn verify_same_origin_csrf(headers: &HeaderMap) -> Result<(), RegistryError> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        let origin_host = origin
-            .strip_prefix("https://")
-            .or_else(|| origin.strip_prefix("http://"))
-            .unwrap_or(origin)
-            .split('/')
-            .next()
-            .unwrap_or("");
-        let req_host = headers
-            .get(axum::http::header::HOST)
-            .and_then(|v| v.to_str().ok())
-            .map(str::trim)
-            .unwrap_or("");
-        let site_origin = crate::config::site_origin();
-        let site_host = site_origin
-            .strip_prefix("https://")
-            .or_else(|| site_origin.strip_prefix("http://"))
-            .unwrap_or("")
-            .split('/')
-            .next()
-            .unwrap_or("");
-        let host_ok = (!req_host.is_empty() && origin_host.eq_ignore_ascii_case(req_host))
-            || (!site_host.is_empty() && origin_host.eq_ignore_ascii_case(site_host));
-        if !host_ok {
+        let origin_host = extract_url_host(origin);
+        if !is_matching_site_host(origin_host, headers) {
             return Err(RegistryError::Forbidden(
                 "CSRF 拦截：请求 Origin 与当前站点不匹配".to_string(),
+            ));
+        }
+    } else if let Some(referer) = headers
+        .get(axum::http::header::REFERER)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let referer_host = extract_url_host(referer);
+        if !is_matching_site_host(referer_host, headers) {
+            return Err(RegistryError::Forbidden(
+                "CSRF 拦截：请求 Referer 与当前站点不匹配".to_string(),
             ));
         }
     }
@@ -129,10 +142,11 @@ pub(crate) async fn api_execute_query(
     }
 }
 
-/// `POST /api/action/{id}`：执行已注册的声明式写入/删除动作（走 `write_pool` 事务 + 鉴权 + CSRF）。
+/// `POST /api/action/{id}`：执行已注册的声明式写入/删除动作（走 `write_pool` 事务 + 鉴权 + CSRF + 账号/IP 禁言）。
 pub(crate) async fn api_execute_action(
     State(state): State<AppState>,
     headers: HeaderMap,
+    crate::live::OptionalClientIp(client_ip): crate::live::OptionalClientIp,
     Path(id): Path<String>,
     body: Option<Json<Value>>,
 ) -> impl IntoResponse {
@@ -141,14 +155,29 @@ pub(crate) async fn api_execute_action(
     }
 
     let caller = resolve_caller(&state, &headers).await;
-    if let CallerContext::Authenticated { ref user_id } = caller
-        && check_effective_mute(&state, Some(user_id.as_str()), "")
-            .await
-            .is_some()
-    {
-        return registry_err_response(RegistryError::Forbidden(
-            "当前账号处于禁言状态，无法执行写入操作".to_string(),
-        ));
+    match &caller {
+        CallerContext::Owner { .. } => {}
+        CallerContext::Authenticated { user_id } => {
+            if check_effective_mute(&state, Some(user_id.as_str()), &client_ip)
+                .await
+                .is_some()
+            {
+                return registry_err_response(RegistryError::Forbidden(
+                    "当前账号或 IP 处于禁言状态，无法执行写入操作".to_string(),
+                ));
+            }
+        }
+        CallerContext::Guest => {
+            if !client_ip.is_empty()
+                && check_effective_mute(&state, None, &client_ip)
+                    .await
+                    .is_some()
+            {
+                return registry_err_response(RegistryError::Forbidden(
+                    "当前 IP 处于禁言状态，无法执行写入操作".to_string(),
+                ));
+            }
+        }
     }
 
     let payload = match body {

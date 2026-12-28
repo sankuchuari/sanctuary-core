@@ -31,6 +31,8 @@ pub type QueryResolver =
 pub const MAX_TEMPLATE_BYTES: u64 = 512 * 1024;
 /// 主题设置覆写文件最大允许字节数（128 KiB）。
 pub const MAX_THEME_SETTINGS_BYTES: u64 = 128 * 1024;
+/// 单次模板渲染允许消耗的 MiniJinja 最大指令燃料，防止恶意循环或递归宏卡死工作线程。
+pub const DEFAULT_TEMPLATE_FUEL: u64 = 100_000;
 
 pub const TEMPLATE_LAYOUT: &str = "layout.html";
 pub const TEMPLATE_HOME: &str = "home.html";
@@ -399,6 +401,50 @@ impl TemplateEngine {
         Self::new(base_dir, active_style_dir, manifest)
     }
 
+    /// 基于当前全局运行时配置、激活主题与 `AppState` 构造模板引擎，
+    /// 自动挂载只读 `DataRegistry` `query()` 解析器（仅走 `content_read_pool`）。
+    pub fn from_app_state(
+        state: &crate::AppState,
+        caller: crate::storage::data_registry::CallerContext,
+    ) -> Self {
+        let engine = Self::from_active_runtime();
+        let registry = state.data_registry.clone();
+        let read_pool = state.content_read_pool.clone();
+        let resolver: QueryResolver = Arc::new(move |query_id, params| {
+            let reg = registry.clone();
+            let pool = read_pool.clone();
+            let query_id = query_id.to_string();
+            let params = params.clone();
+            let caller = caller.clone();
+            let fut = async move {
+                reg.execute_query(&pool, &query_id, &params, &caller)
+                    .await
+                    .map_err(|e| e.to_string())
+            };
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                match handle.runtime_flavor() {
+                    tokio::runtime::RuntimeFlavor::MultiThread => {
+                        tokio::task::block_in_place(|| handle.block_on(fut))
+                    }
+                    _ => std::thread::scope(|s| {
+                        s.spawn(move || {
+                            tokio::runtime::Builder::new_current_thread()
+                                .enable_all()
+                                .build()
+                                .map_err(|e| format!("failed to build template query runtime: {e}"))
+                                .and_then(|rt| rt.block_on(fut))
+                        })
+                        .join()
+                        .unwrap_or_else(|_| Err("template query thread panicked".to_string()))
+                    }),
+                }
+            } else {
+                Err("query() requires an active Tokio runtime".to_string())
+            }
+        });
+        engine.with_query_resolver(resolver)
+    }
+
     /// 返回当前解析后的主题上下文（含 `theme.settings`）。
     pub fn theme_context(&self) -> &ThemeContext {
         &self.theme
@@ -502,6 +548,7 @@ impl TemplateEngine {
         let ctx = self.build_context(view_model)?;
         let engine_clone = self.clone();
         let mut env = Environment::new();
+        env.set_fuel(Some(DEFAULT_TEMPLATE_FUEL));
         Self::configure_auto_escape(&mut env);
         self.register_query_global(&mut env);
         env.set_loader(move |name| {
@@ -524,6 +571,7 @@ impl TemplateEngine {
     ) -> Result<String, String> {
         let ctx = self.build_context(view_model)?;
         let mut env = Environment::new();
+        env.set_fuel(Some(DEFAULT_TEMPLATE_FUEL));
         Self::configure_auto_escape(&mut env);
         self.register_query_global(&mut env);
         env.set_loader(|name| Ok(builtin_template_source(name).map(str::to_string)));
@@ -905,6 +953,33 @@ mod tests {
             TemplateEngine::new(base_dir.clone(), None, &manifest).with_query_resolver(resolver);
         let html = engine.render(TEMPLATE_HOME, &sample_home_vm()).unwrap();
         assert_eq!(html, "<span>Alpha &lt;1&gt;</span><span>Beta</span>");
+
+        let _ = fs::remove_dir_all(&base_dir);
+    }
+
+    #[test]
+    fn template_fuel_limit_stops_excessive_loop_and_falls_back_safely() {
+        let base_dir = make_temp_dir("fuel_limit");
+        fs::create_dir_all(base_dir.join("templates")).unwrap();
+        fs::write(
+            base_dir.join("templates").join("home.html"),
+            "{% for i in range(100000) %}x{% endfor %}",
+        )
+        .unwrap();
+
+        let manifest = StylePackManifest::default();
+        let engine = TemplateEngine::new(base_dir.clone(), None, &manifest);
+
+        let err = engine
+            .render(TEMPLATE_HOME, &sample_home_vm())
+            .expect_err("excessive loop should exhaust MiniJinja fuel");
+        assert!(
+            err.to_ascii_lowercase().contains("fuel"),
+            "expected fuel error, got: {err}"
+        );
+
+        let fallback_html = engine.render_with_fallback(TEMPLATE_HOME, &sample_home_vm());
+        assert!(fallback_html.contains("id=\"home-feed-container\""));
 
         let _ = fs::remove_dir_all(&base_dir);
     }
