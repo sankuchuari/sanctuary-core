@@ -156,7 +156,7 @@ pub fn render_edit_diaries_page(
     let editor_css = EDIT_DIARIES_CSS;
     let editor_script = render_diary_editor_script(&init_imgs_json, &api_url, api_method);
     let body = format!(
-        r####"
+        r#####"
         <style>
 {editor_css}
         </style>
@@ -184,9 +184,13 @@ pub fn render_edit_diaries_page(
                 <button type="button" class="tb-btn" data-prefix="# " title="一级标题">H1</button>
                 <button type="button" class="tb-btn" data-prefix="## " title="二级标题">H2</button>
                 <button type="button" class="tb-btn" data-prefix="### " title="三级标题">H3</button>
+                <button type="button" class="tb-btn" data-prefix="#### " title="四级标题">H4</button>
                 <span class="tb-sep"></span>
-                <button type="button" class="tb-btn" data-wrap="**" title="加粗">
+                <button type="button" class="tb-btn" data-wrap="**" title="加粗高亮 (**文本**)">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4h8a4 4 0 0 1 4 4 4 4 0 0 1-4 4H6z"/><path d="M6 12h9a4 4 0 0 1 4 4 4 4 0 0 1-4 4H6z"/></svg>
+                </button>
+                <button type="button" class="tb-btn" data-wrap="==" title="荧光高亮 (==文本==)">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="m9 11-6 6v3h9l3-3"/><path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"/></svg>
                 </button>
                 <button type="button" class="tb-btn" data-wrap="*" title="斜体">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="4" x2="10" y2="4"/><line x1="14" y1="20" x2="5" y2="20"/><line x1="15" y1="4" x2="9" y2="20"/></svg>
@@ -245,6 +249,8 @@ pub fn render_edit_diaries_page(
             <div class="editor-statusbar">
               <div class="status-left-group">
                 <span id="cursorPosLabel" class="cursor-pos-pill" title="当前光标位置（行:列）">1:1</span>
+                <span id="draftStatusLabel" class="draft-status-pill" title="本地草稿自动保存状态">草稿就绪</span>
+                <button type="button" id="discardDraftBtn" class="draft-discard-btn" style="display:none;" title="放弃本地草稿并恢复原内容">还原原稿</button>
                 <span id="diagSummaryBtn" class="diag-count-pill" style="display:none;" title="点击跳转到下一处可优化建议"></span>
                 <div id="diaryPreview" style="display:flex;align-items:center;gap:6px;overflow-x:auto;"></div>
               </div>
@@ -274,7 +280,7 @@ pub fn render_edit_diaries_page(
         <script>
 {editor_script}
         </script>
-        "####
+        "#####
     );
 
     m3_shell_with_context(

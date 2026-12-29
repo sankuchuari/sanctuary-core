@@ -125,7 +125,9 @@ pub(super) fn build_log_toc_aside(markdown_body: &str) -> String {
             continue;
         }
 
-        let (level, title) = if let Some(rest) = t.strip_prefix("### ") {
+        let (level, title) = if let Some(rest) = t.strip_prefix("#### ") {
+            (4, rest.trim())
+        } else if let Some(rest) = t.strip_prefix("### ") {
             (3, rest.trim())
         } else if let Some(rest) = t.strip_prefix("## ") {
             (2, rest.trim())
@@ -574,7 +576,19 @@ pub(super) fn render_inline_markdown_ssr(raw: &str) -> String {
             continue;
         }
 
-        // 7. Strikethrough ~~...~~
+        // 7. Highlight ==...==
+        if rest.starts_with("==")
+            && let Some(end) = rest[2..].find("==")
+            && end > 0
+        {
+            out.push_str("<mark>");
+            out.push_str(&render_inline_markdown_ssr(&rest[2..2 + end]));
+            out.push_str("</mark>");
+            i += end + 4;
+            continue;
+        }
+
+        // 8. Strikethrough ~~...~~
         if rest.starts_with("~~")
             && let Some(end) = rest[2..].find("~~")
             && end > 0
@@ -586,7 +600,7 @@ pub(super) fn render_inline_markdown_ssr(raw: &str) -> String {
             continue;
         }
 
-        // 8. Italic *...*
+        // 9. Italic *...*
         if rest.starts_with('*')
             && !rest.starts_with("**")
             && let Some(end) = rest[1..].find('*')
@@ -597,6 +611,31 @@ pub(super) fn render_inline_markdown_ssr(raw: &str) -> String {
             out.push_str(&render_inline_markdown_ssr(&rest[1..1 + end]));
             out.push_str("</em>");
             i += end + 2;
+            continue;
+        }
+
+        // 10. 保留行首缩进（空格 / Tab）与连续多个空格
+        if rest.starts_with('\t') {
+            out.push_str("&nbsp;&nbsp;&nbsp;&nbsp;");
+            i += 1;
+            continue;
+        }
+        if rest.starts_with(' ') {
+            let run = rest.bytes().take_while(|&b| b == b' ').count();
+            let is_leading = raw[..i].bytes().all(|b| b == b' ' || b == b'\t');
+            if is_leading {
+                for _ in 0..run {
+                    out.push_str("&nbsp;");
+                }
+            } else if run >= 2 {
+                for _ in 0..(run - 1) {
+                    out.push_str("&nbsp;");
+                }
+                out.push(' ');
+            } else {
+                out.push(' ');
+            }
+            i += run;
             continue;
         }
 
@@ -757,9 +796,32 @@ pub(super) fn render_markdown_ssr(md: &str) -> String {
             continue;
         }
 
-        if let Some(rest) = t.strip_prefix("#### ") {
+        if let Some(rest) = t.strip_prefix("###### ") {
             out.push_str(&format!(
-                "<h4>{}</h4>",
+                "<h6>{}</h6>",
+                render_inline_markdown_ssr(rest.trim())
+            ));
+            i += 1;
+            continue;
+        }
+
+        if let Some(rest) = t.strip_prefix("##### ") {
+            out.push_str(&format!(
+                "<h5>{}</h5>",
+                render_inline_markdown_ssr(rest.trim())
+            ));
+            i += 1;
+            continue;
+        }
+
+        if let Some(rest) = t.strip_prefix("#### ") {
+            let id = heading_idx;
+            if !rest.trim().is_empty() {
+                heading_idx += 1;
+            }
+            out.push_str(&format!(
+                r#"<h4 id="sec-h-{}" style="scroll-margin-top:24px;">{}</h4>"#,
+                id,
                 render_inline_markdown_ssr(rest.trim())
             ));
             i += 1;
@@ -914,6 +976,7 @@ pub(super) fn strip_markdown_plain(md: &str, max_chars: usize) -> String {
             .replace("&gt;", ">")
             .replace("&amp;", "&")
             .replace("**", "")
+            .replace("==", "")
             .replace("~~", "")
             .replace(['`', '*'], "");
         for word in cleaned.split_whitespace() {
@@ -935,5 +998,57 @@ pub(super) fn strip_markdown_plain(md: &str, max_chars: usize) -> String {
         truncated
     } else {
         plain
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::web::page::edit_diaries::render_edit_diaries_page;
+
+    #[test]
+    fn renders_h4_to_h6_and_includes_h4_in_toc() {
+        let md = "# 一级\n#### 四级标题\n##### 五级\n###### 六级";
+        let html = render_markdown_ssr(md);
+        assert!(html.contains(r#"<h1 id="sec-h-0""#));
+        assert!(html.contains(r#"<h4 id="sec-h-1" style="scroll-margin-top:24px;">四级标题</h4>"#));
+        assert!(html.contains("<h5>五级</h5>"));
+        assert!(html.contains("<h6>六级</h6>"));
+
+        let toc = build_log_toc_aside(md);
+        assert!(toc.contains(r#"class="tl-nav-item toc-lv-4" data-target="sec-h-1""#));
+        assert!(toc.contains("四级标题"));
+    }
+
+    #[test]
+    fn preserves_leading_and_consecutive_spaces() {
+        let md = "    缩进内容   连续空格\t制表符";
+        let html = render_markdown_ssr(md);
+        assert!(html.contains("<p>&nbsp;&nbsp;&nbsp;&nbsp;缩进内容&nbsp;&nbsp; 连续空格&nbsp;&nbsp;&nbsp;&nbsp;制表符</p>"));
+    }
+
+    #[test]
+    fn renders_bold_and_mark_highlights() {
+        let md = "这是 **加粗高亮** 与 ** 带空格高亮 ** 和 ==荧光高亮==";
+        let html = render_markdown_ssr(md);
+        assert!(html.contains("<strong>加粗高亮</strong>"));
+        assert!(html.contains("<strong>&nbsp;带空格高亮 </strong>"));
+        assert!(html.contains("<mark>荧光高亮</mark>"));
+
+        let plain = strip_markdown_plain(md, 100);
+        assert!(!plain.contains("**"));
+        assert!(!plain.contains("=="));
+        assert!(plain.contains("荧光高亮"));
+    }
+
+    #[test]
+    fn diary_editor_includes_h4_highlight_and_autosave_hooks() {
+        let html = render_edit_diaries_page("Sanctuary", "", None);
+        assert!(html.contains("data-prefix=\"#### \""));
+        assert!(html.contains(r#"data-wrap="==""#));
+        assert!(html.contains(r#"id="draftStatusLabel""#));
+        assert!(html.contains(r#"id="discardDraftBtn""#));
+        assert!(html.contains("sanctuary_diary_draft_v1:"));
+        assert!(html.contains("beforeunload"));
     }
 }
