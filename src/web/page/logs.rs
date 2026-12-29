@@ -739,6 +739,15 @@ pub async fn log_detail_page(
             color: var(--md-sys-color-outline);
             opacity: 0.88;
           }}
+          .tl-nav-item.toc-lv-4 {{
+            padding-left: 42px;
+          }}
+          .tl-nav-item.toc-lv-4 .tl-nav-title-track {{
+            font-size: 11.5px;
+            font-weight: 400;
+            color: var(--md-sys-color-outline);
+            opacity: 0.78;
+          }}
           .tl-nav-title-clip {{
             position: relative;
             width: 100%;
@@ -805,8 +814,8 @@ pub async fn log_detail_page(
           const navItems = Array.from(document.querySelectorAll('#logTocNav .tl-nav-item'));
           if (!articleEl || !navItems.length) return;
 
-          // 给正文渲染出的 h1/h2/h3 绑定与目录对应的 id
-          const headings = Array.from(articleEl.querySelectorAll('h1, h2, h3'));
+          // 给正文渲染出的 h1/h2/h3/h4 绑定与目录对应的 id
+          const headings = Array.from(articleEl.querySelectorAll('h1, h2, h3, h4'));
           headings.forEach((h, i) => {{
             h.id = 'sec-h-' + i;
             h.style.scrollMarginTop = '24px';

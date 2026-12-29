@@ -304,6 +304,16 @@
 
   const SAFE_HTML_TAG_RE = /<\/?(?:a|abbr|article|aside|audio|b|bdi|bdo|big|blockquote|br|caption|center|cite|code|col|colgroup|data|dd|del|details|dfn|div|dl|dt|em|figcaption|figure|font|footer|h[1-6]|header|hr|i|iframe|img|ins|kbd|li|main|mark|nav|ol|p|pre|q|rp|rt|ruby|s|samp|section|small|source|span|strong|style|sub|summary|sup|svg|path|circle|rect|line|polygon|polyline|g|table|tbody|td|tfoot|th|thead|time|tr|u|ul|var|video|wbr)\b[^>]*>/gi;
 
+  function preserveInlineSpaces(text) {
+    // 保留行首缩进（空格 / Tab）与连续多个空格，避免浏览器折叠
+    let out = text.replace(/^[ \t]+/, (lead) =>
+      lead.replace(/\t/g, '    ').replace(/ /g, '&nbsp;')
+    );
+    out = out.replace(/\t/g, '&nbsp;&nbsp;&nbsp;&nbsp;');
+    out = out.replace(/ {2,}/g, (spaces) => '&nbsp;'.repeat(spaces.length - 1) + ' ');
+    return out;
+  }
+
   function renderInlineRich(raw, localImageMap) {
     const map = localImageMap || {};
     const tokens = [];
@@ -316,7 +326,10 @@
     let s = raw.replace(/<(style|svg)\b[^>]*>[\s\S]*?<\/\1>/gi, (blk) => pushTok(sanitizeEmbedHtml(blk, map)));
     s = s.replace(SAFE_HTML_TAG_RE, (tag) => pushTok(sanitizeEmbedHtml(tag, map)));
 
-    // 2. 保护嵌套徽章链接 [![alt](imgUrl)](linkUrl)
+    // 2. 保护行内代码 `...`（避免内部 ** / 空格 / 符号被二次解析）
+    s = s.replace(/`([^`]+)`/g, (_, code) => pushTok(`<code>${escHtml(code)}</code>`));
+
+    // 3. 保护嵌套徽章链接 [![alt](imgUrl)](linkUrl)
     s = s.replace(/\[!\[([^\]]*)\]\(([^)]+)\)\]\(([^)]+)\)/g, (_, alt, imgUrl, linkUrl) => {
       const cleanImg = imgUrl.replace(/\\&/g, '&');
       const cleanLink = linkUrl.replace(/\\&/g, '&');
@@ -325,7 +338,7 @@
       );
     });
 
-    // 3. 保护独立 Markdown 图片 / Shields.io 徽章 ![alt](imgUrl)
+    // 4. 保护独立 Markdown 图片 / Shields.io 徽章 ![alt](imgUrl)
     s = s.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (_, alt, imgUrl) => {
       const cleanImg = imgUrl.replace(/\\&/g, '&');
       const isBadge = cleanImg.includes('shields.io') || cleanImg.includes('badge');
@@ -335,16 +348,20 @@
       return pushTok(`<img src="${escHtml(map[cleanImg] || cleanImg)}" alt="${escHtml(alt)}" style="${style}">`);
     });
 
-    // 4. 行内代码、粗体、斜体、普通链接
-    s = escHtml(s)
-      .replace(/`([^`]+)`/g, '<code>$1</code>')
-      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-      .replace(/\*([^*]+)\*/g, '<em>$1</em>')
-      .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+    // 5. 转义文本并保留空格，随后解析普通链接、加粗高亮、标记高亮、删除线、斜体
+    s = preserveInlineSpaces(escHtml(s))
+      .replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, txt, href) =>
+        pushTok(`<a href="${href}" target="_blank" rel="noopener">${txt}</a>`)
+      )
+      .replace(/\*\*((?:\*(?!\*)|[^*])+?)\*\*/g, '<strong>$1</strong>')
+      .replace(/==((?:=(?!=)|[^=])+?)==/g, '<mark>$1</mark>')
+      .replace(/~~((?:~(?!~)|[^~])+?)~~/g, '<del>$1</del>')
+      .replace(/\*([^\s*](?:[^*]*?[^\s*])?)\*/g, '<em>$1</em>');
 
-    tokens.forEach((t, i) => {
-      s = s.replace(`@@TOK_${i}@@`, t);
-    });
+    // 6. 还原占位符（按逆序支持嵌套）
+    for (let i = tokens.length - 1; i >= 0; i--) {
+      s = s.replace(`@@TOK_${i}@@`, tokens[i]);
+    }
     return s;
   }
 
@@ -478,16 +495,14 @@
         continue;
       }
 
+      const headingMatch = t.match(/^(#{1,6})\s+(.+)$/);
       if (!t) {
         out.push('<div style="height:8px;"></div>');
       } else if (t === '---' || t === '***') {
         out.push('<hr>');
-      } else if (raw.startsWith('### ')) {
-        out.push(`<h3>${renderInlineRich(raw.slice(4), localImageMap)}</h3>`);
-      } else if (raw.startsWith('## ')) {
-        out.push(`<h2>${renderInlineRich(raw.slice(3), localImageMap)}</h2>`);
-      } else if (raw.startsWith('# ')) {
-        out.push(`<h1>${renderInlineRich(raw.slice(2), localImageMap)}</h1>`);
+      } else if (headingMatch) {
+        const lvl = headingMatch[1].length;
+        out.push(`<h${lvl}>${renderInlineRich(headingMatch[2], localImageMap)}</h${lvl}>`);
       } else if (raw.startsWith('> ')) {
         out.push(`<blockquote>${renderInlineRich(raw.slice(2), localImageMap)}</blockquote>`);
       } else if (raw.startsWith('- ') || raw.startsWith('* ')) {

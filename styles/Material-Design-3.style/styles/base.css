@@ -637,6 +637,25 @@
   .md-rich-body h1 { font-size: 22px; font-weight: 700; margin: 8px 0 10px; }
   .md-rich-body h2 { font-size: 19px; font-weight: 700; margin: 14px 0 6px; }
   .md-rich-body h3 { font-size: 16px; font-weight: 700; margin: 10px 0 4px; }
+  .md-rich-body h4 { font-size: 15px; font-weight: 700; margin: 8px 0 4px; color: var(--md-sys-color-on-surface); }
+  .md-rich-body h5 { font-size: 14px; font-weight: 700; margin: 6px 0 3px; color: var(--md-sys-color-on-surface-variant); }
+  .md-rich-body h6 { font-size: 13px; font-weight: 600; margin: 6px 0 3px; color: var(--md-sys-color-outline); }
+  .md-rich-body strong {
+    font-weight: 700;
+    color: var(--md-sys-color-on-surface);
+    background: hsla(var(--brand-hue), 55%, 52%, 0.14);
+    padding: 0 4px;
+    border-radius: 4px;
+  }
+  html[data-theme="dark"] .md-rich-body strong {
+    background: hsla(var(--brand-hue), 55%, 62%, 0.22);
+  }
+  .md-rich-body mark {
+    background: var(--md-sys-color-tertiary-container);
+    color: var(--md-sys-color-on-tertiary-container);
+    padding: 0 4px;
+    border-radius: 4px;
+  }
   .md-rich-body p { margin: 6px 0; }
   .md-rich-body a, .qz-text a, .feed-text a { color: var(--md-sys-color-primary); text-decoration: underline; text-underline-offset: 2px; }
   .md-rich-body blockquote {

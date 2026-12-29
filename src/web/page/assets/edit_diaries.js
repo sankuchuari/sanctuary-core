@@ -7,6 +7,8 @@
   const outlineCountEl = document.getElementById('outlineCount');
   const wordCountEl = document.getElementById('wordCountLabel');
   const cursorPosEl = document.getElementById('cursorPosLabel');
+  const draftStatusEl = document.getElementById('draftStatusLabel');
+  const discardDraftBtn = document.getElementById('discardDraftBtn');
   const diagSummaryBtn = document.getElementById('diagSummaryBtn');
   const splitBody = document.getElementById('editorSplitBody');
   const resizerEl = document.getElementById('splitResizer');
@@ -22,6 +24,102 @@
   let currentDiags = [];
   let activeDiag = null;
   let hidePopTimer = null;
+
+  // 0. 本地草稿自动保存与防意外退出丢失
+  const DRAFT_KEY = 'sanctuary_diary_draft_v1:' + '__DIARY_API_URL__';
+  const initialServerContent = ta.value;
+  let isPublished = false;
+  let draftSaveTimer = null;
+
+  function fmtDraftClock(ts) {
+    const d = new Date(ts || Date.now());
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  }
+
+  function setDraftStatus(text, stateClass, showDiscard) {
+    if (draftStatusEl) {
+      draftStatusEl.textContent = text;
+      draftStatusEl.classList.remove('is-saved', 'is-restored');
+      if (stateClass) draftStatusEl.classList.add(stateClass);
+    }
+    if (discardDraftBtn) {
+      discardDraftBtn.style.display = showDiscard ? 'inline-flex' : 'none';
+    }
+  }
+
+  function hasUnsavedChanges() {
+    return ta.value !== initialServerContent;
+  }
+
+  function clearLocalDraft() {
+    if (draftSaveTimer) {
+      clearTimeout(draftSaveTimer);
+      draftSaveTimer = null;
+    }
+    try {
+      localStorage.removeItem(DRAFT_KEY);
+    } catch (_) {}
+  }
+
+  function saveLocalDraftNow() {
+    if (isPublished) return;
+    if (draftSaveTimer) {
+      clearTimeout(draftSaveTimer);
+      draftSaveTimer = null;
+    }
+    if (!hasUnsavedChanges()) {
+      clearLocalDraft();
+      setDraftStatus('未修改', '', false);
+      return;
+    }
+    const now = Date.now();
+    try {
+      localStorage.setItem(DRAFT_KEY, JSON.stringify({ content: ta.value, updatedAt: now }));
+      setDraftStatus(`已自动保存 ${fmtDraftClock(now)}`, 'is-saved', true);
+    } catch (_) {
+      setDraftStatus('本地草稿空间不足', '', true);
+    }
+  }
+
+  function scheduleDraftSave() {
+    if (isPublished) return;
+    if (!hasUnsavedChanges()) {
+      clearLocalDraft();
+      setDraftStatus('未修改', '', false);
+      return;
+    }
+    setDraftStatus('正在保存草稿…', '', true);
+    if (draftSaveTimer) clearTimeout(draftSaveTimer);
+    draftSaveTimer = setTimeout(saveLocalDraftNow, 600);
+  }
+
+  function tryRestoreLocalDraft() {
+    try {
+      const raw = localStorage.getItem(DRAFT_KEY);
+      if (!raw) {
+        setDraftStatus('自动保存已开启', '', false);
+        return;
+      }
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed.content === 'string' && parsed.content !== initialServerContent && parsed.content.trim().length > 0) {
+        ta.value = parsed.content;
+        setDraftStatus(`已恢复草稿 (${fmtDraftClock(parsed.updatedAt)})`, 'is-restored', true);
+        return;
+      }
+      localStorage.removeItem(DRAFT_KEY);
+    } catch (_) {}
+    setDraftStatus('自动保存已开启', '', false);
+  }
+
+  if (discardDraftBtn) {
+    discardDraftBtn.addEventListener('click', () => {
+      clearLocalDraft();
+      ta.value = initialServerContent;
+      setDraftStatus('已还原原稿', '', false);
+      syncAll(true);
+    });
+  }
 
   // 1. 中间拖拽调节左右比例
   let isDraggingSplit = false;
@@ -145,8 +243,11 @@
         strings: { doc: rawVal },
         config: {
           default: true,
+          MD009: false,
+          MD010: false,
           MD013: false,
           MD033: false,
+          MD037: false,
           MD041: false
         }
       });
@@ -252,8 +353,10 @@
     s = s.replace(/^(\s*(?:[-*+]|\d+\.)\s+)/, '<span class="md-syn-list">$1</span>');
     s = s.replace(/(&lt;\/?[a-zA-Z0-9-]+(?:\s[^&]*?)?\/?&gt;)/g, '<span class="md-syn-html">$1</span>');
     s = s.replace(/(`[^`]+`)/g, '<span class="md-syn-code">$1</span>');
-    s = s.replace(/(\*\*[^*]+\*\*)/g, '<span class="md-syn-bold">$1</span>');
-    s = s.replace(/(\*[^*\s][^*]*\*)/g, '<span class="md-syn-italic">$1</span>');
+    s = s.replace(/(\*\*(?:\*(?!\*)|[^*])+?\*\*)/g, '<span class="md-syn-bold">$1</span>');
+    s = s.replace(/(==(?:=(?!=)|[^=])+?==)/g, '<span class="md-syn-mark">$1</span>');
+    s = s.replace(/(~~(?:~(?!~)|[^~])+?~~)/g, '<span class="md-syn-strike">$1</span>');
+    s = s.replace(/(^|[^*])(\*[^*\s](?:[^*]*?[^*\s])?\*)(?!\*)/g, '$1<span class="md-syn-italic">$2</span>');
     s = s.replace(/(!?\[[^\]]*\])(\([^)]*\))/g, '<span class="md-syn-link-txt">$1</span><span class="md-syn-link-url">$2</span>');
     return s;
   }
@@ -428,6 +531,31 @@
   });
 
   ta.addEventListener('keydown', (e) => {
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      const start = ta.selectionStart ?? 0;
+      const end = ta.selectionEnd ?? 0;
+      const val = ta.value;
+      const indent = '  ';
+      if (start === end && !e.shiftKey) {
+        ta.value = val.slice(0, start) + indent + val.slice(end);
+        ta.setSelectionRange(start + indent.length, start + indent.length);
+      } else {
+        const lineStart = val.lastIndexOf('\n', start - 1) + 1;
+        const selectedBlock = val.slice(lineStart, end);
+        const blockLines = selectedBlock.split('\n');
+        let nextBlock;
+        if (e.shiftKey) {
+          nextBlock = blockLines.map((ln) => ln.replace(/^(?:  |\t| )/, '')).join('\n');
+        } else {
+          nextBlock = blockLines.map((ln) => indent + ln).join('\n');
+        }
+        ta.value = val.slice(0, lineStart) + nextBlock + val.slice(end);
+        ta.setSelectionRange(lineStart, lineStart + nextBlock.length);
+      }
+      syncAll(true);
+      return;
+    }
     if (e.altKey && e.key === 'Enter') {
       e.preventDefault();
       if (e.shiftKey) {
@@ -528,6 +656,9 @@
       updateHighlightOnly(activeLine);
       return;
     }
+    if (lastRenderedSource !== null && rawVal !== lastRenderedSource) {
+      scheduleDraftSave();
+    }
     lastRenderedSource = rawVal;
 
     const lines = rawVal.split('\n');
@@ -567,13 +698,13 @@
       if (t.startsWith('```')) { inFence = !inFence; return; }
       if (inFence) return;
 
-      const m = line.match(/^(#{1,3})\s+(.+)$/);
+      const m = line.match(/^(#{1,6})\s+(.+)$/);
       if (m) {
         headingCount++;
         const level = m[1].length;
         const item = document.createElement('div');
         item.className = 'toc-item';
-        item.style.paddingLeft = (6 + (level - 1) * 12) + 'px';
+        item.style.paddingLeft = (6 + Math.min(level - 1, 4) * 10) + 'px';
         item.innerHTML = `<span class="toc-lvl-badge">H${level}</span><span class="toc-text">${escHtml(m[2])}</span>`;
         item.onclick = () => {
           ta.focus();
@@ -690,7 +821,39 @@
   });
 
   diaryStore.loadExisting(__DIARY_INIT_IMGS__);
+  tryRestoreLocalDraft();
   syncAll(true);
+
+  const onBeforeUnload = (e) => {
+    if (isPublished || !hasUnsavedChanges()) return;
+    saveLocalDraftNow();
+    e.preventDefault();
+    e.returnValue = '';
+  };
+  const onPageHide = () => {
+    if (!isPublished && hasUnsavedChanges()) saveLocalDraftNow();
+  };
+  const onVisibilityChange = () => {
+    if (document.visibilityState === 'hidden' && !isPublished && hasUnsavedChanges()) {
+      saveLocalDraftNow();
+    }
+  };
+
+  window.addEventListener('beforeunload', onBeforeUnload);
+  window.addEventListener('pagehide', onPageHide);
+  document.addEventListener('visibilitychange', onVisibilityChange);
+  window.__pjaxBeforeNavigate = () => {
+    if (!isPublished && hasUnsavedChanges()) saveLocalDraftNow();
+  };
+  window.__pjaxCleanup = () => {
+    window.removeEventListener('beforeunload', onBeforeUnload);
+    window.removeEventListener('pagehide', onPageHide);
+    document.removeEventListener('visibilitychange', onVisibilityChange);
+    if (draftSaveTimer) {
+      clearTimeout(draftSaveTimer);
+      draftSaveTimer = null;
+    }
+  };
 
   const btn = document.getElementById('publishDiaryBtn');
   btn.onclick = async () => {
@@ -711,6 +874,8 @@
         body: JSON.stringify({ title, markdown, images })
       });
       if (res.ok) {
+        isPublished = true;
+        clearLocalDraft();
         window.location.href = '/logs';
       } else {
         alert(await res.text());
