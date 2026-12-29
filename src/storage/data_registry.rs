@@ -1,11 +1,11 @@
 //! # 注册表驱动数据库层（`TableRegistry` / `QueryRegistry` / `ActionRegistry`）
 //!
-//! 对齐 `docs/STORAGE_V2.md` 第 2 节“三权分立注册表”设计：
-//! - **[`TableRegistry`]（建表 DDL）**：仅接受声明式字段 Schema（禁止原始 SQL），自动附加
+//! 对齐 `docs/STORAGE_V2.md` 第 2 节“三权分立注册表”设计（统一由 [`DataRegistry`] 提供）：
+//! - **`TableRegistry`（建表 DDL）**：仅接受声明式字段 Schema（禁止原始 SQL），自动附加
 //!   `theme_<id>_` 或 `plugin_<id>_` 命名空间前缀，启动时建表并支持安全增量加列迁移；
-//! - **[`QueryRegistry`]（只读查询 Read）**：纯只读、白名单约束、绑定 `read_pool`，供路由
+//! - **`QueryRegistry`（只读查询 Read）**：纯只读、白名单约束、绑定 `read_pool`，供路由
 //!   ViewModel、`GET /api/query/:id` 及 MiniJinja `query()` 向上调用；
-//! - **[`ActionRegistry`]（写入/删除 Write）**：绑定 `write_pool` 与显式 SQLite 事务，
+//! - **`ActionRegistry`（写入/删除 Write）**：绑定 `write_pool` 与显式 SQLite 事务，
 //!   由 `POST /api/action/:id` 与 `runtime.js` `data-sc-action` 统一驱动，严格按 `AccessPolicy`
 //!   鉴权并限制仅可操作自身声明的字段与表。
 //!
